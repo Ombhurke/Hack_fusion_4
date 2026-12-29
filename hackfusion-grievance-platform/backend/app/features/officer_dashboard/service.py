@@ -649,6 +649,31 @@ def get_officer_command_center(
             actor.user_id, permitted_depts, department_id
         )
 
+        actor_display_name: str | None = None
+        if isinstance(conn, Connection):
+            try:
+                with conn.cursor() as cur:
+                    cur.execute("SAVEPOINT g2_cc_profile_name")
+                    cur.execute(
+                        """
+                        SELECT display_name
+                        FROM app.user_profiles
+                        WHERE id = %s
+                        """,
+                        (actor.user_id,),
+                    )
+                    profile_row = cur.fetchone()
+                    if profile_row and profile_row[0]:
+                        actor_display_name = str(profile_row[0]).strip() or None
+                    cur.execute("RELEASE SAVEPOINT g2_cc_profile_name")
+            except (
+                pg_errors.UndefinedTable,
+                pg_errors.UndefinedColumn,
+                pg_errors.InsufficientPrivilege,
+            ):
+                with conn.cursor() as cur:
+                    cur.execute("ROLLBACK TO SAVEPOINT g2_cc_profile_name")
+
         # Check ready-for-verification fieldwork tasks safely (under SAVEPOINT)
         ready_verif_task_gids: set[uuid.UUID] = set()
         if isinstance(conn, Connection):
@@ -937,6 +962,7 @@ def get_officer_command_center(
 
     return OfficerCommandCenterResponse(
         actor_user_id=actor.user_id,
+        actor_display_name=actor_display_name,
         primary_role=primary_role,
         selected_department_id=department_id,
         permitted_departments=scopes,

@@ -32,7 +32,7 @@ const OfficerEscalationsReviewContent: React.FC<OfficerEscalationsReviewPageProp
   initialTab = 'triage',
 }) => {
   const staffScope = useContext(StaffScopeContext)
-  const navItems = getOfficerNavItems('/officer', {
+  const navItems = getOfficerNavItems('/officer/escalations', {
     isAdmin: Boolean(staffScope?.isAdmin),
   })
   const [activeTab, setActiveTab] = useState<ReviewTab>(() => {

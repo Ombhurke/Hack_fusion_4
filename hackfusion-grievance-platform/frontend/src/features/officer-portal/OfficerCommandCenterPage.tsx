@@ -18,6 +18,7 @@ import {
   type OfficerCommandCenterResponse,
 } from './group2Api'
 import { getOfficerNavItems, getOfficerUserMenuItems } from './officerNav'
+import { formatOfficerWelcomeMessage } from './officerWelcome'
 import { OfficerSchedulingPanel } from './OfficerSchedulingPanel'
 import { ContractorAutomationPanel } from '../contractor-portal/ContractorAutomationPanel'
 import { getCachedOfficerIsAdmin } from './officerScopeCache'
@@ -107,12 +108,24 @@ export const OfficerCommandCenterContent: React.FC = () => {
     ...(data?.priority_distribution.map((p) => p.total_count) ?? [1]),
   )
 
+  const uniqueDepartments = Array.from(
+    new Map(
+      (data?.permitted_departments ?? [])
+        .filter((d): d is typeof d & { department_id: string } => Boolean(d.department_id))
+        .map((d) => [d.department_id, d]),
+    ).values(),
+  )
+  const welcomeMessage = formatOfficerWelcomeMessage({
+    userId: authSession.userId,
+    actorDisplayName: data?.actor_display_name ?? null,
+    suggestedDisplayName: authSession.suggestedDisplayName ?? null,
+    email: authSession.email,
+    lastSignInAt: authSession.lastSignInAt ?? null,
+  })
+
   return (
     <WorkspaceShell
       workspaceLabel="OFFICER WORKSPACE"
-      breadcrumb="LOKSUNO / OFFICER / COMMAND CENTER"
-      title="Officer Command Center"
-      subtitle="Live operational overview of assigned grievances, public-safety priorities, SLA health, departmental workload, and pending actions."
       navItems={getOfficerNavItems('/officer', { isAdmin })}
       userMenuItems={getOfficerUserMenuItems()}
       userLabel={authSession.email}
@@ -120,74 +133,58 @@ export const OfficerCommandCenterContent: React.FC = () => {
       showEmergencyCall={false}
     >
       <div className="space-y-6">
-        {/* Top Control & Quick Navigation Strip */}
-        <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs">
+        <header className="border-b border-[var(--ls-divider)] pb-3">
+          <h1 className="text-xl font-semibold tracking-tight text-[var(--ls-ink)] sm:text-2xl">
+            {welcomeMessage}
+          </h1>
+        </header>
+
+        {/* Top Scope & Refresh Bar */}
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3 shadow-xs">
           <div className="flex flex-wrap items-center gap-2">
-            <label htmlFor="cc-dept-filter" className="text-xs font-medium text-[var(--ls-ink)]">
-              Department Scope:
-            </label>
-            <select
-              id="cc-dept-filter"
-              value={selectedDeptId}
-              onChange={(e) => setSelectedDeptId(e.target.value)}
-              className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
-            >
-              <option value="">All Authorized Departments</option>
-              {(data?.permitted_departments ?? []).map((d) =>
-                d.department_id ? (
-                  <option key={d.assignment_id} value={d.department_id}>
-                    {d.department_name || d.department_code}
-                    {d.jurisdiction_name ? ` (${d.jurisdiction_name})` : ''}
-                  </option>
-                ) : null,
-              )}
-            </select>
-            <button
-              type="button"
-              onClick={() => void loadCommandCenter()}
-              className="rounded border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
-            >
-              Refresh Metrics
-            </button>
+            {uniqueDepartments.length > 1 ? (
+              <>
+                <label htmlFor="cc-dept-filter" className="text-xs font-medium text-[var(--ls-ink)]">
+                  Department Scope:
+                </label>
+                <select
+                  id="cc-dept-filter"
+                  value={selectedDeptId}
+                  onChange={(e) => setSelectedDeptId(e.target.value)}
+                  className="rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+                >
+                  <option value="">All Authorized Departments</option>
+                  {uniqueDepartments.map((d) => (
+                    <option key={d.assignment_id} value={d.department_id}>
+                      {d.department_name || d.department_code}
+                      {d.jurisdiction_name ? ` (${d.jurisdiction_name})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </>
+            ) : (
+              <>
+                <span className="text-xs font-medium text-[var(--ls-muted)]">Department Scope:</span>
+                <span className="inline-flex items-center rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)]">
+                  {uniqueDepartments.length === 1
+                    ? `${uniqueDepartments[0].department_name || uniqueDepartments[0].department_code}${
+                        uniqueDepartments[0].jurisdiction_name
+                          ? ` (${uniqueDepartments[0].jurisdiction_name})`
+                          : ''
+                      }`
+                    : 'Assigned Scope'}
+                </span>
+              </>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => navigateSpa('/officer/grievances')}
-              className="rounded bg-[#24586D] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E4B5D]"
-            >
-              Open Command Queue
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateSpa('/officer/calendar')}
-              className="rounded border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
-            >
-              Field Scheduling &amp; Calendar
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateSpa('/officer/work-orders')}
-              className="rounded border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
-            >
-              Work Orders &amp; Contractors
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateSpa('/officer/inbox')}
-              className="rounded border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
-            >
-              Review Inbox
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateSpa('/officer/insights?tab=workload')}
-              className="rounded border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
-            >
-              Workload &amp; Insights
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => void loadCommandCenter()}
+            className="rounded-[var(--ls-radius-control)] border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+          >
+            Refresh Metrics
+          </button>
         </section>
 
         {error ? (

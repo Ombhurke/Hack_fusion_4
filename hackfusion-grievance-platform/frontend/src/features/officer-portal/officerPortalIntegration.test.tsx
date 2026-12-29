@@ -70,17 +70,20 @@ describe('Officer Portal unified abstraction & Admin Ops separation', () => {
     const hrefs = items.map((i) => i.href)
     expect(hrefs).toEqual([
       '/officer',
+      '/officer/inbox',
       '/officer/grievances',
       '/officer/calendar',
       '/officer/work-orders',
       '/officer/ai',
       '/officer/insights',
     ])
-    expect(items.find((i) => i.id === 'command_center')?.active).toBe(true)
+    expect(items.find((i) => i.id === 'inbox')?.active).toBe(true)
+    expect(getOfficerNavItems('/officer').find((i) => i.id === 'command_center')?.active).toBe(true)
 
     const adminItems = getOfficerNavItems('/officer/ai/operations', { isAdmin: true })
     expect(adminItems.map((i) => i.href)).toEqual([
       '/officer',
+      '/officer/inbox',
       '/officer/grievances',
       '/officer/calendar',
       '/officer/work-orders',

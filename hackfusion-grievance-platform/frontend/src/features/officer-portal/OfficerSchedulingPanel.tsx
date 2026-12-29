@@ -14,6 +14,7 @@ import {
   type FieldVisitScheduleItem,
   type ScheduleWorkspaceResponse,
 } from './group2Api'
+import { SchedulingSelect } from './SchedulingSelect'
 
 export interface OfficerSchedulingPanelProps {
   departmentId?: string
@@ -40,6 +41,15 @@ function contractorTone(status: ContractorResponseStatus): BadgeTone {
 
 function todayIso(): string {
   return new Date().toISOString().slice(0, 10)
+}
+
+function formatContractorOptionLabel(c: FieldContactRecord): { label: string; hint?: string } {
+  const primary = (c.full_name || c.email || 'Field Contact').trim()
+  const team = (c.field_team || c.designation || '').trim()
+  if (team && !primary.toLowerCase().includes(team.toLowerCase())) {
+    return { label: `${primary} — ${team}` }
+  }
+  return { label: primary }
 }
 
 export const OfficerSchedulingPanel: React.FC<OfficerSchedulingPanelProps> = ({
@@ -231,25 +241,24 @@ export const OfficerSchedulingPanel: React.FC<OfficerSchedulingPanelProps> = ({
 
       <form
         onSubmit={(e) => void handleCreateSchedule(e)}
-        className="grid grid-cols-1 gap-3 rounded border border-slate-200 bg-slate-50 p-3.5 text-xs sm:grid-cols-2 lg:grid-cols-4"
+        className="grid grid-cols-1 gap-3 rounded border border-slate-200 bg-slate-50 p-3.5 text-xs sm:grid-cols-2 lg:grid-cols-12"
       >
-        <div>
-          <label className="block font-medium text-slate-800" htmlFor="sched-ref">
+        <div className="sm:col-span-2 lg:col-span-5">
+          <label id="sched-ref-label" className="block font-medium text-slate-800" htmlFor="sched-ref">
             Grievance Ref
           </label>
           {workspace && workspace.pending_field_work.length > 0 && !defaultTrackingRef ? (
-            <select
+            <SchedulingSelect
               id="sched-ref"
+              labelId="sched-ref-label"
               value={selectedRef}
-              onChange={(e) => setSelectedRef(e.target.value)}
-              className="mt-1 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-            >
-              {workspace.pending_field_work.map((c) => (
-                <option key={c.grievance_id} value={c.tracking_ref}>
-                  {c.tracking_ref} — {c.title.slice(0, 32)}
-                </option>
-              ))}
-            </select>
+              onChange={setSelectedRef}
+              placeholder="Select grievance reference"
+              options={workspace.pending_field_work.map((c) => ({
+                value: c.tracking_ref,
+                label: `${c.tracking_ref} — ${c.title}`,
+              }))}
+            />
           ) : (
             <input
               id="sched-ref"
@@ -257,12 +266,12 @@ export const OfficerSchedulingPanel: React.FC<OfficerSchedulingPanelProps> = ({
               value={selectedRef}
               onChange={(e) => setSelectedRef(e.target.value)}
               placeholder="LS-2026-..."
-              className="mt-1 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              className="mt-1 min-h-[34px] w-full rounded-[var(--ls-radius-control)] border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
             />
           )}
         </div>
 
-        <div>
+        <div className="lg:col-span-3">
           <label className="block font-medium text-slate-800" htmlFor="sched-date">
             Field Visit Date
           </label>
@@ -272,11 +281,11 @@ export const OfficerSchedulingPanel: React.FC<OfficerSchedulingPanelProps> = ({
             required
             value={visitDate}
             onChange={(e) => setVisitDate(e.target.value)}
-            className="mt-1 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+            className="mt-1 min-h-[34px] w-full rounded-[var(--ls-radius-control)] border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
           />
         </div>
 
-        <div className="grid grid-cols-2 gap-1.5">
+        <div className="grid grid-cols-2 gap-2 lg:col-span-4">
           <div>
             <label className="block font-medium text-slate-800" htmlFor="sched-start">
               Start Time
@@ -287,7 +296,7 @@ export const OfficerSchedulingPanel: React.FC<OfficerSchedulingPanelProps> = ({
               required
               value={startTime}
               onChange={(e) => setStartTime(e.target.value)}
-              className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs"
+              className="mt-1 min-h-[34px] w-full rounded-[var(--ls-radius-control)] border border-slate-300 bg-white px-2 py-1.5 text-xs"
             />
           </div>
           <div>
@@ -300,50 +309,62 @@ export const OfficerSchedulingPanel: React.FC<OfficerSchedulingPanelProps> = ({
               required
               value={endTime}
               onChange={(e) => setEndTime(e.target.value)}
-              className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs"
+              className="mt-1 min-h-[34px] w-full rounded-[var(--ls-radius-control)] border border-slate-300 bg-white px-2 py-1.5 text-xs"
             />
           </div>
         </div>
 
-        <div>
-          <label className="block font-medium text-slate-800" htmlFor="sched-contractor">
+        <div className="lg:col-span-6">
+          <label
+            id="sched-contractor-label"
+            className="block font-medium text-slate-800"
+            htmlFor="sched-contractor"
+          >
             Contractor / Field Contact
           </label>
-          <select
+          <SchedulingSelect
             id="sched-contractor"
+            labelId="sched-contractor-label"
             value={selectedContractorId}
-            onChange={(e) => setSelectedContractorId(e.target.value)}
-            className="mt-1 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-          >
-            <option value="">Unassigned / Direct Officer</option>
-            {contacts.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.full_name || c.email} ({c.field_team || c.designation || 'Field'})
-              </option>
-            ))}
-          </select>
+            onChange={setSelectedContractorId}
+            options={[
+              { value: '', label: 'Unassigned / Direct Officer' },
+              ...contacts.map((c) => {
+                const formatted = formatContractorOptionLabel(c)
+                return {
+                  value: c.id,
+                  label: formatted.label,
+                  hint: formatted.hint,
+                }
+              }),
+            ]}
+          />
         </div>
 
-        <div>
-          <label className="block font-medium text-slate-800" htmlFor="sched-officer">
+        <div className="lg:col-span-6">
+          <label
+            id="sched-officer-label"
+            className="block font-medium text-slate-800"
+            htmlFor="sched-officer"
+          >
             Supervising Officer
           </label>
-          <select
+          <SchedulingSelect
             id="sched-officer"
+            labelId="sched-officer-label"
             value={selectedOfficerId}
-            onChange={(e) => setSelectedOfficerId(e.target.value)}
-            className="mt-1 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-          >
-            <option value="">Current / Case Assignee</option>
-            {officers.map((o) => (
-              <option key={o.user_id} value={o.user_id}>
-                {o.label}
-              </option>
-            ))}
-          </select>
+            onChange={setSelectedOfficerId}
+            options={[
+              { value: '', label: 'Current / Case Assignee' },
+              ...officers.map((o) => ({
+                value: o.user_id,
+                label: o.label,
+              })),
+            ]}
+          />
         </div>
 
-        <div className="sm:col-span-2">
+        <div className="sm:col-span-2 lg:col-span-8">
           <label className="block font-medium text-slate-800" htmlFor="sched-notes">
             Visit Instructions / Notes
           </label>
@@ -353,12 +374,12 @@ export const OfficerSchedulingPanel: React.FC<OfficerSchedulingPanelProps> = ({
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             placeholder="Inspection scope, required proof, safety access notes..."
-            className="mt-1 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+            className="mt-1 min-h-[34px] w-full rounded-[var(--ls-radius-control)] border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
           />
         </div>
 
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-700">
+        <div className="flex flex-wrap items-end justify-between gap-2 sm:col-span-2 lg:col-span-4">
+          <label className="inline-flex min-h-[34px] items-center gap-1.5 text-[11px] text-slate-700">
             <input
               type="checkbox"
               checked={allowConflict}
@@ -369,7 +390,7 @@ export const OfficerSchedulingPanel: React.FC<OfficerSchedulingPanelProps> = ({
           <button
             type="submit"
             disabled={busy}
-            className="rounded bg-[#24586D] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#1E4B5D] disabled:opacity-50"
+            className="min-h-[34px] rounded-[var(--ls-radius-control)] bg-[#24586D] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#1E4B5D] disabled:opacity-50"
           >
             {busy ? 'Scheduling...' : 'Schedule Visit'}
           </button>
