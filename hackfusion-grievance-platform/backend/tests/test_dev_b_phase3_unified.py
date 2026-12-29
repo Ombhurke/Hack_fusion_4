@@ -274,7 +274,8 @@ def test_sweep_confirmation_never_calls_twilio_under_db_lock_and_uses_planner(
                 )
             )
         ),
-        MagicMock(),
+        MagicMock(),  # INSERT INTO app.workflow_jobs
+        MagicMock(),  # UPDATE app.contractor_assignments
     ]
     fake_conn.execute.side_effect = results
 
@@ -293,26 +294,32 @@ def test_sweep_confirmation_never_calls_twilio_under_db_lock_and_uses_planner(
     ):
         res = g3_service.sweep_confirmation_timeouts_and_calls(cfg, planner_store=planner)
 
-    # Zero direct Twilio calls; planner ran STRICTLY AFTER DB lock released!
+    # Zero direct Twilio calls; durable job inserted inside tx; unconsented intent blocked
+    # by pre-dispatch fence OUTSIDE lock before calling planner!
     twilio_mock.assert_not_called()
-    assert planner_called_while_locked == [False]
+    assert lock_active["held"] is False
+    assert planner_called_while_locked == []
+    assert any("INSERT INTO app.workflow_jobs" in str(c.args[0]) for c in fake_conn.execute.call_args_list)
     assert res.scanned_count == 1
-    assert res.calls_attempted == 1
-    # Contractor phone without explicit voice consent is safely suppressed (never auto-dialed).
+    # Queued/suppressed/blocked intents NEVER inflate actual call attempts or calls_sent!
+    assert res.calls_attempted == 0
     assert res.calls_unconfigured == 1
     assert res.calls_sent == 0
 
-    # Duplicate sweep invocation is idempotent (same case/version/event_kind intent in planner).
+    # Duplicate sweep invocation is idempotent using distinct contractor_confirmation event_kind.
     res2_sig = planner_mod.CaseSignal(
         case_ref="LS-2026-SWEEP1",
         case_version=1,
-        event_kind="callback_requested",
+        event_kind="contractor_confirmation",
         authorized_phone="+919665486040",
         phone_verified=False,
         consent_active=False,
     )
+    first_enq = real_enqueue(res2_sig)
+    assert first_enq["status"] == "suppressed"
     dup = real_enqueue(res2_sig)
     assert dup["status"] == "suppressed"
+    assert dup["duplicate"] is True
 
 
 def test_case_work_order_binding_preserves_explicit_origin() -> None:

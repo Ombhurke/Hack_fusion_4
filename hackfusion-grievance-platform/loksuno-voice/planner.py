@@ -34,6 +34,7 @@ ALLOWED_EVENT_KINDS = frozenset(
         "declining_response",
         "sla_risk",
         "status_update",
+        "contractor_confirmation",
         "other",
     }
 )
@@ -170,6 +171,13 @@ def plan_call_decision(signal: CaseSignal, *, now_ts: float) -> CallPlanDecision
         obj_type = "resolution_verification" if signal.cycle_id else "clarification"
         reason = "sla_risk_justified"
         summary = "SLA risk justifies proactive voice outreach during permitted IST hours."
+    elif signal.event_kind == "contractor_confirmation":
+        prio, obj_type, reason, summary = (
+            85,
+            "clarification",
+            "contractor_confirmation_justified",
+            "Unacknowledged contractor assignment justifies a focused confirmation call.",
+        )
     elif signal.event_kind == "callback_requested":
         prio, obj_type, reason, summary = 80, "clarification", "callback_requested_justified", "Citizen explicitly requested a callback."
     elif signal.event_kind == "resolution_verification":

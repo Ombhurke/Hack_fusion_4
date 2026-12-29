@@ -544,7 +544,9 @@ def test_group3_timeout_sweep_calls_once_and_expires_after_limit() -> None:
         res = sweep_confirmation_timeouts_and_calls(cfg)
 
     assert res.scanned_count == 1
-    assert res.calls_attempted == 1
+    # Queued/suppressed planner intents never increment actual calls_attempted or calls_sent.
+    assert res.calls_attempted == 0
+    assert res.calls_sent == 0
     assert res.calls_unconfigured == 1
     assert res.expired_count == 1
 

@@ -324,6 +324,8 @@ class AssignWorkOrderContractorRequest(BaseModel):
     confirmation_deadline: datetime | None = None
     work_instructions: str | None = Field(default=None, min_length=5, max_length=2000)
     await_confirmation: bool = True
+    waiver_policy_authorized: bool = False
+    waiver_reason: str | None = Field(default=None, max_length=400)
     note: str = Field(default="", max_length=400)
     expected_version: int | None = Field(default=None, ge=1)
     idempotency_key: str | None = Field(default=None, max_length=120)

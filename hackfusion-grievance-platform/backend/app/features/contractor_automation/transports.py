@@ -350,21 +350,78 @@ def queue_meta_whatsapp(
     body_text: str,
     idempotency_key: str,
     template_variables: dict[str, str] | None = None,
+    policy_version: str = "v1",
+    expected_case_version: int | None = None,
+    expected_workflow_epoch: int | None = None,
+    order_version: int | None = None,
+    approved_by_user_id: uuid.UUID | None = None,
+    consent_confirmed: bool = True,
+    lab_mock_only: bool = False,
+    mock_webhook_id: str | None = None,
 ) -> DeliveryOutcome:
     """Queue a message on the shared WhatsApp outbox, in the caller's transaction.
 
-    The caller must already have authorized the actor for this grievance.
-    `template_variables` lets the contractor template be used when the 24h window is closed.
+    Enforces `evaluate_pre_dispatch_fences` immediately before reserving outbox dispatch.
+    When `lab_mock_only=True`, returns a synthetic mock receipt without contacting any provider.
     """
+    from app.features.work_orders.unified_binding import (
+        CommunicationCommand,
+        build_lab_mock_receipt,
+        evaluate_pre_dispatch_fences,
+    )
 
     def _outcome(
-        kind: DeliveryStatusKind, code: str | None = None, detail: str | None = None
+        kind: DeliveryStatusKind,
+        code: str | None = None,
+        detail: str | None = None,
+        sid: str | None = None,
     ) -> DeliveryOutcome:
         return DeliveryOutcome(
             delivery_status=kind,
-            provider_name="meta_whatsapp",
+            provider_name="lab_mock" if code == "AUTHORIZED_LAB_MOCK" else "meta_whatsapp",
+            provider_message_sid=sid,
             error_code=code,
             error_detail=detail,
+        )
+
+    to_contractor = audience == "CONTRACTOR"
+    if lab_mock_only:
+        mock_cmd = CommunicationCommand(
+            command_id=idempotency_key,
+            case_ref=tracking_ref,
+            grievance_id=grievance_id,
+            origin_kind="contractor_assignment" if to_contractor else "grievance_notification",
+            channel="mock",
+            purpose="work_order_dispatch" if to_contractor else "status_update",
+            recipient_scope="contractor" if to_contractor else "citizen",
+            recipient_ref=str(assignment_id or grievance_id),
+            case_version=int(expected_case_version or 1),
+            workflow_epoch=int(expected_workflow_epoch or 1),
+            policy_version=policy_version,
+            order_version=order_version,
+            contractor_assignment_id=assignment_id if to_contractor else None,
+            consent_confirmed=consent_confirmed,
+            approved_by_user_id=approved_by_user_id,
+            requires_officer_approval=False,
+            lab_mock_only=True,
+            mock_webhook_id=mock_webhook_id,
+        )
+        fence = evaluate_pre_dispatch_fences(
+            mock_cmd,
+            current_case_version=int(expected_case_version or 1),
+            current_workflow_epoch=int(expected_workflow_epoch or 1),
+            current_policy_version=policy_version,
+            current_order_version=order_version,
+            recipient_verified=False,
+        )
+        if not fence.allowed:
+            return _outcome("FAILED", fence.reason_code, fence.detail)
+        rcpt = build_lab_mock_receipt(mock_cmd)
+        return _outcome(
+            "SKIPPED_SANDBOX_POLICY",
+            "AUTHORIZED_LAB_MOCK",
+            "Authorized synthetic lab mock receipt; zero external send.",
+            sid=rcpt.provider_message_or_call_id,
         )
 
     missing = _meta_whatsapp_missing(settings)
@@ -380,7 +437,6 @@ def queue_meta_whatsapp(
             "FAILED", "INVALID_PHONE", "Recipient has no valid E.164 WhatsApp phone number."
         )
 
-    to_contractor = audience == "CONTRACTOR"
     try:
         # Savepoint: a queue failure must not undo the officer's assignment.
         with conn.transaction():
@@ -421,6 +477,38 @@ def queue_meta_whatsapp(
                     "MISSING_ASSIGNMENT_OR_CONTACT",
                     "Contractor dispatch requires an explicit assignment_id and verified contact_id.",
                 )
+
+            # Real production pre-dispatch fence check (version/epoch/policy/order/origin/consent).
+            cmd = CommunicationCommand(
+                command_id=idempotency_key,
+                case_ref=tracking_ref,
+                grievance_id=grievance_id,
+                origin_kind="contractor_assignment" if to_contractor else "grievance_notification",
+                channel="whatsapp",
+                purpose="work_order_dispatch" if to_contractor else "status_update",
+                recipient_scope="contractor" if to_contractor else "citizen",
+                recipient_ref=str(contact_id if to_contractor else citizen_id),
+                case_version=int(expected_case_version if expected_case_version is not None else version),
+                workflow_epoch=int(expected_workflow_epoch if expected_workflow_epoch is not None else epoch),
+                policy_version=policy_version,
+                order_version=order_version,
+                contractor_assignment_id=assignment_id if to_contractor else None,
+                consent_confirmed=consent_confirmed,
+                approved_by_user_id=approved_by_user_id,
+                requires_officer_approval=False,
+            )
+            fence = evaluate_pre_dispatch_fences(
+                cmd,
+                current_case_version=int(version),
+                current_workflow_epoch=int(epoch),
+                current_policy_version=policy_version,
+                current_order_version=order_version,
+                recipient_verified=bool(contact_id if to_contractor else citizen_id),
+            )
+            if not fence.allowed:
+                conn.execute(set_role, (previous[0], previous[1]))
+                return _outcome("FAILED", fence.reason_code, fence.detail)
+
             # Never stuff raw grievance_id into work_order_id (prevents UUID collision with assignments).
             explicit_work_order_ref = (
                 str(assignment_id) if to_contractor else f"milestone:{grievance_id}"

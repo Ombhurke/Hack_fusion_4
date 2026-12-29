@@ -1774,16 +1774,24 @@ def assign_contractor_to_work_order(
             max_call_retries=settings.contractor_call_max_retries,
         )
 
-        # IMPORTANT (P0): await_confirmation=False records a confirmation waiver metadata entry
-        # on status='ASSIGNED' with accepted_at=NULL — NEVER claims ACCEPTED without explicit
-        # contractor acknowledgement.
+        # IMPORTANT (P0): await_confirmation=False requires explicit policy-authorized waiver
+        # flag AND non-empty reason (fail closed — never invent a default waiver reason or trust
+        # a bare UI boolean). Leaves status='ASSIGNED' and accepted_at=NULL.
         confirmation_waived = not payload.await_confirmation
-        waiver_at_iso = datetime.now(UTC).isoformat() if confirmation_waived else None
-        waiver_reason = (
-            (payload.note.strip() or "Policy-authorized confirmation waiver.")
-            if confirmation_waived
-            else None
-        )
+        waiver_reason: str | None = None
+        waiver_at_iso: str | None = None
+        if confirmation_waived:
+            clean_waiver = (payload.waiver_reason or "").strip()
+            if not payload.waiver_policy_authorized or len(clean_waiver) < 5:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail=(
+                        "Confirmation waiver requires explicit policy authorization "
+                        "(waiver_policy_authorized=true) and a waiver_reason (min 5 chars)."
+                    ),
+                )
+            waiver_reason = clean_waiver
+            waiver_at_iso = datetime.now(UTC).isoformat()
         target_st: WorkOrderStatus = (
             "AWAITING_CONFIRMATION" if payload.await_confirmation else "ASSIGNED"
         )
