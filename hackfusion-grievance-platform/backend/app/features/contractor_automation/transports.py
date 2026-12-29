@@ -414,6 +414,17 @@ def queue_meta_whatsapp(
             ).fetchone()
             assert case is not None
             dept_id, version, citizen_id, contact_id, epoch = case
+            if to_contractor and (assignment_id is None or contact_id is None):
+                conn.execute(set_role, (previous[0], previous[1]))
+                return _outcome(
+                    "FAILED",
+                    "MISSING_ASSIGNMENT_OR_CONTACT",
+                    "Contractor dispatch requires an explicit assignment_id and verified contact_id.",
+                )
+            # Never stuff raw grievance_id into work_order_id (prevents UUID collision with assignments).
+            explicit_work_order_ref = (
+                str(assignment_id) if to_contractor else f"milestone:{grievance_id}"
+            )
             result, info = reserve_outbound_whatsapp_in_tx(
                 conn,
                 settings,
@@ -423,7 +434,7 @@ def queue_meta_whatsapp(
                 body_text=body_text,
                 grievance_id=str(grievance_id),
                 department_id=str(dept_id),
-                work_order_id=str(assignment_id or grievance_id),
+                work_order_id=explicit_work_order_ref,
                 tracking_ref=tracking_ref,
                 template_name=(
                     settings.meta_whatsapp_template_contractor_name if template_variables else None

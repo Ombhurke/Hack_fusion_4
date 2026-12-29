@@ -1383,7 +1383,8 @@ def _load_open_contractor_dispatches(
           ON ca.id::text = wd.work_order_id
          AND ca.grievance_id = wd.grievance_id
          AND ca.id::text <> wd.grievance_id::text
-         AND (wd.contact_id IS NULL OR ca.contractor_contact_id = wd.contact_id)
+         AND wd.contact_id IS NOT NULL
+         AND ca.contractor_contact_id = wd.contact_id
         WHERE wd.flow_kind = 'contractor_coordination'
           AND wd.recipient_address = %s
           AND wd.status IN ('QUEUED', 'SENDING', 'SENT', 'DELIVERED', 'READ')
