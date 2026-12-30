@@ -1,0 +1,447 @@
+{
+  "id": "2U55qHY1Tj05dw8Q",
+  "name": "LokSuno - Central Notification Router",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "timezone": "Asia/Kolkata",
+    "saveManualExecutions": false,
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none"
+  },
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json || {};\nconst body = input.body || input;\nconst headers = input.headers || {};\nconst required = ['event_id', 'event_type', 'recipient_type', 'correlation_id', 'grievance'];\nfor (const field of required) {\n  if (!body[field]) {\n    return [{ json: { valid: false, status_code: 422, error: `Missing required field: ${field}` } }];\n  }\n}\n// Reject citizen + worker/voice cross-audience violations\nif (body.recipient_type === 'citizen' && (String(body.event_type).startsWith('worker.') || String(body.event_type).toLowerCase().includes('voice'))) {\n  return [{ json: { valid: false, status_code: 422, error: 'Citizen recipients cannot receive worker assignment or voice-call events' } }];\n}\n// Validate X-LokSuno-Signature format: t=<unix_epoch>,v1=<64-hex-hmac-sha256> and 5-minute replay window.\n// Authoritative HMAC-SHA256 verification against rawBody is performed by the backend-assisted verifier / ingress.\nconst sigHeader = String(headers['x-loksuno-signature'] || headers['X-LokSuno-Signature'] || body.signature_header || '').trim();\nif (!sigHeader) {\n  return [{ json: { valid: false, status_code: 401, error: 'Missing X-LokSuno-Signature header' } }];\n}\nconst parts = Object.fromEntries(sigHeader.split(',').map((p) => p.split('=').map((s) => s.trim())));\nconst ts = Number(parts.t);\nconst v1 = String(parts.v1 || '');\nif (!Number.isInteger(ts) || !/^[a-f0-9]{64}$/i.test(v1)) {\n  return [{ json: { valid: false, status_code: 401, error: 'Malformed X-LokSuno-Signature header' } }];\n}\nconst nowSec = Math.floor(Date.now() / 1000);\nif (Math.abs(nowSec - ts) > 300) {\n  return [{ json: { valid: false, status_code: 401, error: 'Stale X-LokSuno-Signature timestamp' } }];\n}\nconst staticData = $getWorkflowStaticData('global');\nstaticData.seenEventIds = Array.isArray(staticData.seenEventIds) ? staticData.seenEventIds : [];\nif (staticData.seenEventIds.includes(body.event_id)) {\n  return [{ json: { valid: true, duplicate: true, event_id: body.event_id, correlation_id: body.correlation_id, route: 'duplicate_ignored' } }];\n}\nstaticData.seenEventIds.push(body.event_id);\nif (staticData.seenEventIds.length > 5000) {\n  staticData.seenEventIds = staticData.seenEventIds.slice(-4000);\n}\nlet route = 'unsupported';\nif (body.recipient_type === 'citizen' && String(body.event_type).startsWith('citizen.')) {\n  route = 'citizen_email';\n} else if ((body.recipient_type === 'worker' || body.recipient_type === 'contractor') && String(body.event_type).startsWith('worker.assignment.')) {\n  route = 'worker_orchestrator';\n} else if (body.recipient_type === 'officer') {\n  route = 'officer_alert';\n} else if (body.recipient_type === 'field_personnel' || body.recipient_type === 'field_delegate') {\n  route = 'field_personnel_alert';\n}\n// Forward minimal event reference ONLY (never store recipient email/phone in router output)\nconst safeEvent = {\n  event_id: body.event_id,\n  event_type: body.event_type,\n  recipient_type: body.recipient_type,\n  correlation_id: body.correlation_id,\n  assignment_id: body.assignment_id || null,\n  work_order_id: body.work_order_id || null,\n  delegation_id: body.delegation_id || null,\n  grievance: { id: body.grievance && body.grievance.id },\n  metadata: body.metadata || {}\n};\nreturn [{ json: { valid: true, duplicate: false, route, event_id: body.event_id, correlation_id: body.correlation_id, event: safeEvent } }];"
+      },
+      "id": "8e8cc6ee-1317-4d4a-892f-b9b0e21b45b9",
+      "name": "Validate, Normalize & Dedupe",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        256,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "cond-valid",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "cond-not-dup",
+              "leftValue": "={{ $json.duplicate }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "777ce251-bf77-49d1-aa07-f40676658eee",
+      "name": "Is Valid Non-Duplicate?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        496,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "citizen_email",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Citizen Email"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "worker_orchestrator",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Worker Orchestrator"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "officer_alert",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Officer Alert"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "field_personnel_alert",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Field Personnel Alert"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "id": "03ba9ffd-4d66-424f-92db-9d1ec109077f",
+      "name": "Route By Audience & Event",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        768,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "T3mkfJjCxfAsRztG",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "596b82b8-1de8-4ada-bed2-bf12f2c6ac25",
+      "name": "Execute Citizen Email Notifications",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.1,
+      "position": [
+        1040,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "yP3wkUHeHR6lwTst",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "4b7fbd68-2ea7-403a-ac69-60ad61959a6c",
+      "name": "Execute Contractor Orchestrator",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.1,
+      "position": [
+        1040,
+        144
+      ]
+    },
+    {
+      "id": "d3259444-cb45-49b8-9fca-9b221d8667d4",
+      "name": "Execute Officer Communication",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1260,
+        340
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "6p1vRiT5kr47DLo2",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "b4a1d283-0a68-4a1e-b9d2-8c7e293226a2",
+      "name": "Execute Field Personnel Communication",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1260,
+        480
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "D65s9hcN3Fzzcvlg",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "84beff99-b2c3-4f21-97c3-a6882827fa7a",
+      "name": "When Called by Dispatcher",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        220,
+        320
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "a6b8d717-d21a-4c4b-a58b-32e295905fdf",
+      "name": "Return Accepted",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1520,
+        200
+      ],
+      "parameters": {
+        "jsCode": "const v = $('Validate, Normalize & Dedupe').first().json || {}; return [{ json: { status: 'accepted', duplicate: false, route: v.route, event_id: v.event_id, correlation_id: v.correlation_id } }];"
+      }
+    },
+    {
+      "id": "7e156b5c-020b-471e-b016-a985086091f1",
+      "name": "Return Duplicate Or Invalid",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        980,
+        440
+      ],
+      "parameters": {
+        "jsCode": "const j = $input.first().json || {}; return [{ json: j.duplicate ? { status: 'duplicate_ignored', duplicate: true, event_id: j.event_id, correlation_id: j.correlation_id } : { status: 'rejected', status_code: j.status_code || 422, error: j.error } }];"
+      }
+    },
+    {
+      "id": "ccd3e88a-7bc4-4237-a777-05ba215a0f95",
+      "name": "Return Unsupported Route",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1260,
+        380
+      ],
+      "parameters": {
+        "jsCode": "const j = $input.first().json || {}; return [{ json: { status: 'ignored', reason: 'unsupported_route', route: j.route, event_id: j.event_id } }];"
+      }
+    }
+  ],
+  "connections": {
+    "Validate, Normalize & Dedupe": {
+      "main": [
+        [
+          {
+            "node": "Is Valid Non-Duplicate?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Valid Non-Duplicate?": {
+      "main": [
+        [
+          {
+            "node": "Route By Audience & Event",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Duplicate Or Invalid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route By Audience & Event": {
+      "main": [
+        [
+          {
+            "node": "Execute Citizen Email Notifications",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Execute Contractor Orchestrator",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Execute Officer Communication",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Execute Field Personnel Communication",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Unsupported Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Called by Dispatcher": {
+      "main": [
+        [
+          {
+            "node": "Validate, Normalize & Dedupe",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute Citizen Email Notifications": {
+      "main": [
+        [
+          {
+            "node": "Return Accepted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute Contractor Orchestrator": {
+      "main": [
+        [
+          {
+            "node": "Return Accepted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute Officer Communication": {
+      "main": [
+        [
+          {
+            "node": "Return Accepted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute Field Personnel Communication": {
+      "main": [
+        [
+          {
+            "node": "Return Accepted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "tags": [
+    {
+      "name": "loksuno"
+    },
+    {
+      "name": "communications"
+    },
+    {
+      "name": "router"
+    }
+  ],
+  "pinData": {}
+}

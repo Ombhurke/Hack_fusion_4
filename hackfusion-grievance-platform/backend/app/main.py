@@ -24,7 +24,7 @@ from app.api.v1.public_grievances import router as public_grievances_router
 from app.api.v1.public_transparency import router as public_transparency_router
 from app.api.v1.report_exports import router as report_exports_router
 from app.api.v1.temporal_geo import router as temporal_geo_router
-from app.core.config import Settings, get_settings
+from app.core.config import Settings, get_settings, validate_production_communications_config
 from app.core.langfuse_tracing import shutdown_langfuse
 from app.features.access_hierarchy.router import router as access_hierarchy_router
 from app.features.activity_timeline.router import router as activity_timeline_router
@@ -34,6 +34,12 @@ from app.features.assignments.router import router as assignments_router
 from app.features.audit.router import router as audit_router
 from app.features.browser_extension.router import router as browser_extension_router
 from app.features.bulk_assignment.router import router as bulk_assignment_router
+from app.features.communications.router import (
+    internal_router as communications_internal_router,
+)
+from app.features.communications.router import (
+    public_router as communications_public_router,
+)
 from app.features.consent.router import router as consent_router
 from app.features.contractor_automation.router import router as contractor_automation_router
 from app.features.department_ai.router import router as department_ai_router
@@ -64,6 +70,15 @@ from app.features.work_orders.router import router as work_orders_router
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Construct and configure the FastAPI application instance."""
     app_settings = settings or get_settings()
+    if (
+        app_settings.app_env or ""
+    ).strip().lower() == "production" and app_settings.communication_orchestrator_mode != "python":
+        prod_errors = validate_production_communications_config(app_settings)
+        if prod_errors:
+            raise RuntimeError(
+                "Refusing to start in production with invalid communications configuration: "
+                + "; ".join(prod_errors)
+            )
 
     @asynccontextmanager
     async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -176,6 +191,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(internal_notes_router, prefix="/api/v1")
     application.include_router(nearby_support_router, prefix="/api/v1")
     application.include_router(notifications_router, prefix="/api/v1")
+    application.include_router(communications_internal_router)
+    application.include_router(communications_internal_router, prefix="/api/v1")
+    application.include_router(communications_public_router, prefix="/api/v1")
     application.include_router(event_replay_router, prefix="/api/v1")
     application.include_router(open311_router, prefix="/api/v1")
     application.include_router(ai_case_router, prefix="/api/v1")

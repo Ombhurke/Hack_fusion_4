@@ -1,0 +1,410 @@
+﻿# READ-ONLY LIVE CATALOG BASELINE SNAPSHOT (2026-12-29)
+# Captures 19 live-only app.* tables and 3 trigger functions missing from repo migrations.
+# DO NOT place inside supabase/migrations/ or execute directly against live Supabase.
+
+MIGRATION_HISTORY_UNAVAILABLE=InsufficientPrivilege: permission denied for schema supabase_migrations
+LINE 1: SELECT version, name FROM supabase_migrations.schema_migrati...
+
+=== app.citizen_contact_verifications (rls=True, force=False, cols=15, idx=3, pol=2) ===
+  COLS: id uuid NOT NULL DEFAULT gen_random_uuid(); user_id uuid NOT NULL; channel text NOT NULL; target_value_normalized text NOT NULL; challenge_hash text; status text NOT NULL DEFAULT 'PENDING'::text; attempts integer NOT NULL DEFAULT 0; max_attempts integer NOT NULL DEFAULT 5; expires_at timestamp with time zone NOT NULL; resend_available_at timestamp with time zone NOT NULL; verified_at timestamp with time zone; provider_name text; provider_ref text; created_at timestamp with time zone NOT NULL DEFAULT now(); updated_at timestamp with time zone NOT NULL DEFAULT now()
+  IDXS: citizen_contact_verifications_pkey, idx_citizen_contact_verif_active, idx_citizen_contact_verif_user_channel_created
+  CON[c] citizen_contact_verifications_attempts_check: CHECK ((attempts >= 0))
+  CON[c] citizen_contact_verifications_channel_check: CHECK ((channel = ANY (ARRAY['email'::text, 'phone'::text])))
+  CON[c] citizen_contact_verifications_max_attempts_check: CHECK (((max_attempts >= 1) AND (max_attempts <= 10)))
+  CON[c] citizen_contact_verifications_status_check: CHECK ((status = ANY (ARRAY['PENDING'::text, 'VERIFIED'::text, 'EXPIRED'::text, 'LOCKED'::text, 'CANCELLED'::text])))
+  CON[f] citizen_contact_verifications_user_id_fkey: FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE
+  POL[r] citizen_contact_verif_self_select FOR ['authenticated']: (user_id = app.current_actor_id())
+  POL[*] citizen_contact_verif_worker_all FOR ['loksuno_service_worker']: (current_setting('app.execution_context'::text, true) = 'backend_worker'::text)
+
+=== app.citizen_notification_preferences (rls=True, force=True, cols=9, idx=1, pol=4) ===
+  COLS: user_id uuid NOT NULL; whatsapp_e164 text; whatsapp_verified boolean NOT NULL DEFAULT false; whatsapp_opt_in boolean NOT NULL DEFAULT false; whatsapp_opted_out_at timestamp with time zone; preferred_language text NOT NULL DEFAULT 'en'::text; milestone_events_enabled boolean NOT NULL DEFAULT true; verification_requests_enabled boolean NOT NULL DEFAULT true; updated_at timestamp with time zone NOT NULL DEFAULT now()
+  IDXS: citizen_notification_preferences_pkey
+  CON[c] citizen_notification_preferences_preferred_language_check: CHECK ((preferred_language = ANY (ARRAY['en'::text, 'hi'::text, 'mr'::text])))
+  CON[c] citizen_notification_preferences_whatsapp_e164_check: CHECK (((whatsapp_e164 IS NULL) OR (whatsapp_e164 ~ '^\+[1-9][0-9]{7,14}$'::text)))
+  CON[f] citizen_notification_preferences_user_id_fkey: FOREIGN KEY (user_id) REFERENCES app.user_profiles(id) ON DELETE CASCADE
+  POL[r] citizen_notif_prefs_self_select FOR ['authenticated']: (user_id = auth.uid())
+  POL[*] citizen_notif_prefs_self_upsert FOR ['authenticated']: (user_id = auth.uid())
+  POL[*] citizen_notif_prefs_service_all FOR ['service_role']: true
+  POL[*] citizen_notif_prefs_worker_all FOR ['loksuno_service_worker']: (current_setting('app.execution_context'::text, true) = 'backend_worker'::text)
+
+=== app.contractor_assignments (rls=True, force=False, cols=26, idx=5, pol=2) ===
+  COLS: id uuid NOT NULL DEFAULT gen_random_uuid(); grievance_id uuid NOT NULL; department_id uuid NOT NULL; contractor_contact_id uuid NOT NULL; field_visit_schedule_id uuid; assigned_by_officer_id uuid NOT NULL; assignment_status text NOT NULL DEFAULT 'PENDING_CONFIRMATION'::text; work_instructions text NOT NULL; visit_date date NOT NULL; visit_window_start time without time zone NOT NULL; visit_window_end time without time zone NOT NULL; resolution_deadline timestamp with time zone NOT NULL; confirmation_deadline timestamp with time zone NOT NULL; confirmation_token_hash text NOT NULL; confirmation_decision_note text; confirmed_at timestamp with time zone; started_at timestamp with time zone; completed_at timestamp with time zone; reassigned_from_id uuid; phone_fallback_attempts integer NOT NULL DEFAULT 0; phone_fallback_max_attempts integer NOT NULL DEFAULT 2; phone_fallback_next_at timestamp with time zone; phone_fallback_last_status text; idempotency_key text; created_at timestamp with time zone NOT NULL DEFAULT now(); updated_at timestamp with time zone NOT NULL DEFAULT now()
+  IDXS: contractor_assignments_idempotency_key_key, contractor_assignments_pkey, idx_contractor_assignments_dept_status, idx_contractor_assignments_grievance, uq_contractor_assignment_active_grievance
+  CON[c] contractor_assignments_assignment_status_check: CHECK ((assignment_status = ANY (ARRAY['PENDING_CONFIRMATION'::text, 'ACCEPTED'::text, 'REJECTED'::text, 'EXPIRED'::text, 'IN_PROGRESS'::text, 'COMPLETED'::text, 'REASSIGNED'::text, 'CANCELLED'::text])))
+  CON[c] contractor_assignments_window_check: CHECK ((visit_window_end > visit_window_start))
+  CON[c] contractor_assignments_work_instructions_check: CHECK ((char_length(btrim(work_instructions)) >= 5))
+  CON[f] contractor_assignments_assigned_by_officer_id_fkey: FOREIGN KEY (assigned_by_officer_id) REFERENCES auth.users(id) ON DELETE RESTRICT
+  CON[f] contractor_assignments_contractor_contact_id_fkey: FOREIGN KEY (contractor_contact_id) REFERENCES app.field_contacts(id) ON DELETE RESTRICT
+  CON[f] contractor_assignments_department_id_fkey: FOREIGN KEY (department_id) REFERENCES app.departments(id) ON DELETE RESTRICT
+  CON[f] contractor_assignments_field_visit_schedule_id_fkey: FOREIGN KEY (field_visit_schedule_id) REFERENCES app.field_visit_schedules(id) ON DELETE SET NULL
+  CON[f] contractor_assignments_grievance_id_fkey: FOREIGN KEY (grievance_id) REFERENCES app.grievances(id) ON DELETE CASCADE
+  CON[f] contractor_assignments_reassigned_from_id_fkey: FOREIGN KEY (reassigned_from_id) REFERENCES app.contractor_assignments(id) ON DELETE SET NULL
+  CON[u] contractor_assignments_idempotency_key_key: UNIQUE (idempotency_key)
+  POL[*] contractor_assignments_staff_access FOR ['authenticated']: (app.is_platform_admin(app.current_actor_id()) OR (EXISTS ( SELECT 1
+   FROM app.staff_assignments sa
+  WHERE ((sa.user_id = app.current_act
+  POL[*] contractor_assignments_worker_access FOR ['loksuno_service_worker']: (current_setting('app.execution_context'::text, true) = 'backend_worker'::text)
+
+=== app.contractor_communication_logs (rls=True, force=False, cols=17, idx=4, pol=2) ===
+  COLS: id uuid NOT NULL DEFAULT gen_random_uuid(); assignment_id uuid; grievance_id uuid NOT NULL; audience text NOT NULL; channel text NOT NULL; event_stage text NOT NULL; recipient_masked text NOT NULL; subject text; body_preview text NOT NULL; delivery_status text NOT NULL; provider_name text; provider_message_sid text; error_code text; error_detail text; retry_count integer NOT NULL DEFAULT 0; idempotency_key text NOT NULL; attempted_at timestamp with time zone NOT NULL DEFAULT now()
+  IDXS: contractor_communication_logs_idempotency_key_key, contractor_communication_logs_pkey, idx_contractor_comm_logs_assignment, idx_contractor_comm_logs_grievance
+  CON[c] contractor_communication_logs_audience_check: CHECK ((audience = ANY (ARRAY['CONTRACTOR'::text, 'CITIZEN'::text, 'OFFICER'::text])))
+  CON[c] contractor_communication_logs_channel_check: CHECK ((channel = ANY (ARRAY['EMAIL'::text, 'WHATSAPP'::text, 'PHONE_CALL'::text, 'IN_APP'::text])))
+  CON[c] contractor_communication_logs_delivery_status_check: CHECK ((delivery_status = ANY (ARRAY['QUEUED'::text, 'SENT'::text, 'DELIVERED'::text, 'FAILED'::text, 'PROVIDER_NOT_CONFIGURED'::text, 'SKIPPED_SANDBOX_POLICY'::text, 'RECEIVED'::text])))
+  CON[f] contractor_communication_logs_assignment_id_fkey: FOREIGN KEY (assignment_id) REFERENCES app.contractor_assignments(id) ON DELETE CASCADE
+  CON[f] contractor_communication_logs_grievance_id_fkey: FOREIGN KEY (grievance_id) REFERENCES app.grievances(id) ON DELETE CASCADE
+  CON[u] contractor_communication_logs_idempotency_key_key: UNIQUE (idempotency_key)
+  POL[*] contractor_comm_logs_staff_access FOR ['authenticated']: (app.is_platform_admin(app.current_actor_id()) OR (EXISTS ( SELECT 1
+   FROM (app.grievances g
+     JOIN app.staff_assignments sa ON ((sa.de
+  POL[*] contractor_comm_logs_worker_access FOR ['loksuno_service_worker']: (current_setting('app.execution_context'::text, true) = 'backend_worker'::text)
+
+=== app.contractor_completion_evidence (rls=True, force=False, cols=18, idx=2, pol=2) ===
+  COLS: id uuid NOT NULL DEFAULT gen_random_uuid(); assignment_id uuid NOT NULL; grievance_id uuid NOT NULL; storage_bucket text NOT NULL; storage_object_key text NOT NULL; original_filename text NOT NULL; verified_mime_type text NOT NULL; file_size_bytes integer NOT NULL; sha256 text NOT NULL; gps_latitude double precision; gps_longitude double precision; gps_source text NOT NULL DEFAULT 'unavailable'::text; completion_notes text NOT NULL DEFAULT ''::text; verification_status text NOT NULL DEFAULT 'PENDING_REVIEW'::text; reviewed_by_officer_id uuid; review_reason text; reviewed_at timestamp with time zone; submitted_at timestamp with time zone NOT NULL DEFAULT now()
+  IDXS: contractor_completion_evidence_pkey, idx_contractor_completion_ev_assign
+  CON[c] contractor_completion_evidence_gps_source_check: CHECK ((gps_source = ANY (ARRAY['exif'::text, 'device_reported'::text, 'unavailable'::text])))
+  CON[c] contractor_completion_evidence_verification_status_check: CHECK ((verification_status = ANY (ARRAY['PENDING_REVIEW'::text, 'APPROVED'::text, 'REJECTED'::text])))
+  CON[f] contractor_completion_evidence_assignment_id_fkey: FOREIGN KEY (assignment_id) REFERENCES app.contractor_assignments(id) ON DELETE CASCADE
+  CON[f] contractor_completion_evidence_grievance_id_fkey: FOREIGN KEY (grievance_id) REFERENCES app.grievances(id) ON DELETE CASCADE
+  CON[f] contractor_completion_evidence_reviewed_by_officer_id_fkey: FOREIGN KEY (reviewed_by_officer_id) REFERENCES auth.users(id) ON DELETE SET NULL
+  POL[*] contractor_completion_ev_staff_access FOR ['authenticated']: (app.is_platform_admin(app.current_actor_id()) OR (EXISTS ( SELECT 1
+   FROM (app.grievances g
+     JOIN app.staff_assignments sa ON ((sa.de
+  POL[*] contractor_completion_ev_worker_access FOR ['loksuno_service_worker']: (current_setting('app.execution_context'::text, true) = 'backend_worker'::text)
+
+=== app.field_visit_schedules (rls=True, force=False, cols=17, idx=5, pol=2) ===
+  COLS: id uuid NOT NULL DEFAULT gen_random_uuid(); grievance_id uuid NOT NULL; department_id uuid NOT NULL; scheduled_date date NOT NULL; time_window_start time without time zone NOT NULL; time_window_end time without time zone NOT NULL; assigned_officer_id uuid; contractor_contact_id uuid; field_work_task_id uuid; schedule_status text NOT NULL DEFAULT 'SCHEDULED'::text; reschedule_count integer NOT NULL DEFAULT 0; reschedule_reason text; notes text NOT NULL DEFAULT ''::text; created_by_user_id uuid NOT NULL; updated_by_user_id uuid NOT NULL; created_at timestamp with time zone NOT NULL DEFAULT now(); updated_at timestamp with time zone NOT NULL DEFAULT now()
+  IDXS: field_visit_schedules_pkey, idx_field_visit_schedules_assignee, idx_field_visit_schedules_contractor, idx_field_visit_schedules_date_dept, idx_field_visit_schedules_grievance
+  CON[c] field_visit_schedules_schedule_status_check: CHECK ((schedule_status = ANY (ARRAY['SCHEDULED'::text, 'RESCHEDULED'::text, 'COMPLETED'::text, 'CANCELLED'::text])))
+  CON[c] field_visit_schedules_window_check: CHECK ((time_window_end > time_window_start))
+  CON[f] field_visit_schedules_assigned_officer_id_fkey: FOREIGN KEY (assigned_officer_id) REFERENCES auth.users(id) ON DELETE SET NULL
+  CON[f] field_visit_schedules_contractor_contact_id_fkey: FOREIGN KEY (contractor_contact_id) REFERENCES app.field_contacts(id) ON DELETE SET NULL
+  CON[f] field_visit_schedules_created_by_user_id_fkey: FOREIGN KEY (created_by_user_id) REFERENCES auth.users(id) ON DELETE RESTRICT
+  CON[f] field_visit_schedules_department_id_fkey: FOREIGN KEY (department_id) REFERENCES app.departments(id) ON DELETE RESTRICT
+  CON[f] field_visit_schedules_field_work_task_id_fkey: FOREIGN KEY (field_work_task_id) REFERENCES app.field_work_tasks(id) ON DELETE SET NULL
+  CON[f] field_visit_schedules_grievance_id_fkey: FOREIGN KEY (grievance_id) REFERENCES app.grievances(id) ON DELETE CASCADE
+  CON[f] field_visit_schedules_updated_by_user_id_fkey: FOREIGN KEY (updated_by_user_id) REFERENCES auth.users(id) ON DELETE RESTRICT
+  POL[*] field_visit_schedules_dept_access FOR ['authenticated']: (app.is_platform_admin(app.current_actor_id()) OR (EXISTS ( SELECT 1
+   FROM app.staff_assignments sa
+  WHERE ((sa.user_id = app.current_act
+  POL[*] field_visit_schedules_worker_access FOR ['loksuno_service_worker']: (current_setting('app.execution_context'::text, true) = 'backend_worker'::text)
+
+=== app.field_visit_schedule_history (rls=True, force=False, cols=14, idx=2, pol=3) ===
+  COLS: id uuid NOT NULL DEFAULT gen_random_uuid(); schedule_id uuid NOT NULL; grievance_id uuid NOT NULL; action text NOT NULL; previous_date date; previous_window_start time without time zone; previous_window_end time without time zone; new_date date NOT NULL; new_window_start time without time zone NOT NULL; new_window_end time without time zone NOT NULL; reason text NOT NULL DEFAULT ''::text; changed_by_user_id uuid NOT NULL; actor_role text NOT NULL; created_at timestamp with time zone NOT NULL DEFAULT now()
+  IDXS: field_visit_schedule_history_pkey, idx_field_visit_schedule_history_sched
+  CON[c] field_visit_schedule_history_action_check: CHECK ((action = ANY (ARRAY['SCHEDULED'::text, 'RESCHEDULED'::text, 'COMPLETED'::text, 'CANCELLED'::text, 'REASSIGNED'::text])))
+  CON[c] field_visit_schedule_history_actor_role_check: CHECK ((actor_role = ANY (ARRAY['officer'::text, 'admin'::text])))
+  CON[f] field_visit_schedule_history_changed_by_user_id_fkey: FOREIGN KEY (changed_by_user_id) REFERENCES auth.users(id) ON DELETE RESTRICT
+  CON[f] field_visit_schedule_history_grievance_id_fkey: FOREIGN KEY (grievance_id) REFERENCES app.grievances(id) ON DELETE CASCADE
+  CON[f] field_visit_schedule_history_schedule_id_fkey: FOREIGN KEY (schedule_id) REFERENCES app.field_visit_schedules(id) ON DELETE CASCADE
+  POL[a] field_visit_schedule_history_dept_insert FOR ['authenticated']: None
+  POL[r] field_visit_schedule_history_dept_select FOR ['authenticated']: (app.is_platform_admin(app.current_actor_id()) OR (EXISTS ( SELECT 1
+   FROM (app.field_visit_schedules s
+     JOIN app.staff_assignments sa
+  POL[*] field_visit_schedule_history_worker_access FOR ['loksuno_service_worker']: (current_setting('app.execution_context'::text, true) = 'backend_worker'::text)
+
+=== app.work_orders (rls=True, force=False, cols=34, idx=6, pol=2) ===
+  COLS: id uuid NOT NULL DEFAULT gen_random_uuid(); work_order_number text NOT NULL; grievance_id uuid NOT NULL; department_id uuid NOT NULL; jurisdiction_id uuid; contractor_contact_id uuid; field_visit_schedule_id uuid; contractor_assignment_id uuid; created_by_officer_id uuid NOT NULL; assigned_by_officer_id uuid; status text NOT NULL DEFAULT 'DRAFT'::text; priority text NOT NULL DEFAULT 'MEDIUM'::text; title text NOT NULL; issue_description text NOT NULL; location_label text NOT NULL DEFAULT ''::text; service_category text; required_skills text[] NOT NULL DEFAULT '{}'::text[]; work_instructions text NOT NULL; visit_date date; visit_window_start time without time zone; visit_window_end time without time zone; confirmation_deadline timestamp with time zone; resolution_deadline timestamp with time zone; accepted_at timestamp with time zone; started_at timestamp with time zone; completion_submitted_at timestamp with time zone; completed_at timestamp with time zone; cancelled_at timestamp with time zone; reassigned_from_id uuid; reassignment_reason text; cancellation_reason text; version integer NOT NULL DEFAULT 1; created_at timestamp with time zone NOT NULL DEFAULT now(); updated_at timestamp with time zone NOT NULL DEFAULT now()
+  IDXS: idx_work_orders_assignment_sync, idx_work_orders_contractor, idx_work_orders_dept_status, uq_work_order_active_grievance, work_orders_pkey, work_orders_work_order_number_key
+  CON[c] work_orders_priority_check: CHECK ((priority = ANY (ARRAY['CRITICAL'::text, 'HIGH'::text, 'MEDIUM'::text, 'LOW'::text])))
+  CON[c] work_orders_status_check: CHECK ((status = ANY (ARRAY['DRAFT'::text, 'READY_FOR_ASSIGNMENT'::text, 'ASSIGNED'::text, 'AWAITING_CONFIRMATION'::text, 'ACCEPTED'::text, 'REJECTED'::text, 'IN_PROGRESS'::text, 'COMPLETION_SUBMITTED'::text, 'COMPLETED'::text, 'OVERDUE'::text, 'CANCELLED'::text, 'REASSIGNED'::text])))
+  CON[c] work_orders_title_check: CHECK ((char_length(btrim(title)) >= 3))
+  CON[c] work_orders_version_check: CHECK ((version >= 1))
+  CON[c] work_orders_window_check: CHECK ((((visit_window_start IS NULL) AND (visit_window_end IS NULL)) OR ((visit_window_start IS NOT NULL) AND (visit_window_end IS NOT NULL) AND (visit_window_end > visit_window_start))))
+  CON[c] work_orders_work_instructions_check: CHECK ((char_length(btrim(work_instructions)) >= 5))
+  CON[f] work_orders_assigned_by_officer_id_fkey: FOREIGN KEY (assigned_by_officer_id) REFERENCES auth.users(id) ON DELETE SET NULL
+  CON[f] work_orders_contractor_assignment_id_fkey: FOREIGN KEY (contractor_assignment_id) REFERENCES app.contractor_assignments(id) ON DELETE SET NULL
+  CON[f] work_orders_contractor_contact_id_fkey: FOREIGN KEY (contractor_contact_id) REFERENCES app.field_contacts(id) ON DELETE SET NULL
+  CON[f] work_orders_created_by_officer_id_fkey: FOREIGN KEY (created_by_officer_id) REFERENCES auth.users(id) ON DELETE RESTRICT
+  CON[f] work_orders_department_id_fkey: FOREIGN KEY (department_id) REFERENCES app.departments(id) ON DELETE RESTRICT
+  CON[f] work_orders_field_visit_schedule_id_fkey: FOREIGN KEY (field_visit_schedule_id) REFERENCES app.field_visit_schedules(id) ON DELETE SET NULL
+  CON[f] work_orders_grievance_id_fkey: FOREIGN KEY (grievance_id) REFERENCES app.grievances(id) ON DELETE CASCADE
+  CON[f] work_orders_jurisdiction_id_fkey: FOREIGN KEY (jurisdiction_id) REFERENCES app.jurisdictions(id) ON DELETE SET NULL
+  CON[f] work_orders_reassigned_from_id_fkey: FOREIGN KEY (reassigned_from_id) REFERENCES app.work_orders(id) ON DELETE SET NULL
+  CON[u] work_orders_work_order_number_key: UNIQUE (work_order_number)
+  POL[*] work_orders_staff_access FOR ['authenticated']: (app.is_platform_admin(app.current_actor_id()) OR (EXISTS ( SELECT 1
+   FROM app.staff_assignments sa
+  WHERE ((sa.user_id = app.current_act
+  POL[*] work_orders_worker_access FOR ['loksuno_service_worker']: (current_setting('app.execution_context'::text, true) = 'backend_worker'::text)
+
+=== app.work_order_history (rls=True, force=False, cols=13, idx=2, pol=3) ===
+  COLS: id uuid NOT NULL DEFAULT gen_random_uuid(); work_order_id uuid NOT NULL; grievance_id uuid NOT NULL; event_type text NOT NULL; from_status text; to_status text; previous_contractor_id uuid; new_contractor_id uuid; actor_user_id uuid; actor_role text NOT NULL DEFAULT 'officer'::text; reason text NOT NULL DEFAULT ''::text; metadata_json jsonb NOT NULL DEFAULT '{}'::jsonb; created_at timestamp with time zone NOT NULL DEFAULT now()
+  IDXS: idx_work_order_history_wo, work_order_history_pkey
+  CON[f] work_order_history_actor_user_id_fkey: FOREIGN KEY (actor_user_id) REFERENCES auth.users(id) ON DELETE SET NULL
+  CON[f] work_order_history_grievance_id_fkey: FOREIGN KEY (grievance_id) REFERENCES app.grievances(id) ON DELETE CASCADE
+  CON[f] work_order_history_new_contractor_id_fkey: FOREIGN KEY (new_contractor_id) REFERENCES app.field_contacts(id) ON DELETE SET NULL
+  CON[f] work_order_history_previous_contractor_id_fkey: FOREIGN KEY (previous_contractor_id) REFERENCES app.field_contacts(id) ON DELETE SET NULL
+  CON[f] work_order_history_work_order_id_fkey: FOREIGN KEY (work_order_id) REFERENCES app.work_orders(id) ON DELETE CASCADE
+  POL[r] work_order_history_staff_access FOR ['authenticated']: (EXISTS ( SELECT 1
+   FROM app.work_orders wo
+  WHERE (wo.id = work_order_history.work_order_id)))
+  POL[a] work_order_history_staff_insert FOR ['authenticated']: None
+  POL[*] work_order_history_worker_access FOR ['loksuno_service_worker']: (current_setting('app.execution_context'::text, true) = 'backend_worker'::text)
+
+=== app.grievance_priority_decisions (rls=True, force=False, cols=13, idx=2, pol=2) ===
+  COLS: id uuid NOT NULL DEFAULT gen_random_uuid(); grievance_id uuid NOT NULL; original_priority text; recommended_priority text NOT NULL; decided_priority text NOT NULL; decision_kind text NOT NULL; explanation text NOT NULL; recommendation_reason text NOT NULL DEFAULT ''::text; factors_json jsonb NOT NULL DEFAULT '[]'::jsonb; data_availability_json jsonb NOT NULL DEFAULT '{}'::jsonb; decided_by_user_id uuid NOT NULL; actor_role text NOT NULL; created_at timestamp with time zone NOT NULL DEFAULT now()
+  IDXS: grievance_priority_decisions_pkey, idx_grievance_priority_decisions_grievance
+  CON[c] grievance_priority_decisions_actor_role_check: CHECK ((actor_role = ANY (ARRAY['officer'::text, 'admin'::text])))
+  CON[c] grievance_priority_decisions_decided_priority_check: CHECK ((decided_priority = ANY (ARRAY['CRITICAL'::text, 'HIGH'::text, 'MEDIUM'::text, 'LOW'::text])))
+  CON[c] grievance_priority_decisions_decision_kind_check: CHECK ((decision_kind = ANY (ARRAY['APPROVED_RECOMMENDATION'::text, 'MANUAL_OVERRIDE'::text])))
+  CON[c] grievance_priority_decisions_explanation_check: CHECK ((char_length(btrim(explanation)) >= 5))
+  CON[c] grievance_priority_decisions_recommended_priority_check: CHECK ((recommended_priority = ANY (ARRAY['CRITICAL'::text, 'HIGH'::text, 'MEDIUM'::text, 'LOW'::text])))
+  CON[f] grievance_priority_decisions_decided_by_user_id_fkey: FOREIGN KEY (decided_by_user_id) REFERENCES auth.users(id) ON DELETE RESTRICT
+  CON[f] grievance_priority_decisions_grievance_id_fkey: FOREIGN KEY (grievance_id) REFERENCES app.grievances(id) ON DELETE CASCADE
+  POL[a] grievance_priority_decisions_staff_insert FOR ['authenticated']: None
+  POL[r] grievance_priority_decisions_staff_select FOR ['authenticated']: (app.is_platform_admin(app.current_actor_id()) OR (EXISTS ( SELECT 1
+   FROM (app.grievances g
+     JOIN app.staff_assignments sa ON ((sa.de
+
+=== app.public_safety_assets (rls=True, force=False, cols=10, idx=3, pol=1) ===
+  COLS: id uuid NOT NULL DEFAULT gen_random_uuid(); asset_name text NOT NULL; asset_type text NOT NULL; jurisdiction_id uuid; address text NOT NULL DEFAULT ''::text; location extensions.geography(Point,4326); verified_source text NOT NULL; verified_at timestamp with time zone; is_active boolean NOT NULL DEFAULT true; created_at timestamp with time zone NOT NULL DEFAULT now()
+  IDXS: idx_public_safety_assets_geo, idx_public_safety_assets_jur, public_safety_assets_pkey
+  CON[c] public_safety_assets_asset_type_check: CHECK ((asset_type = ANY (ARRAY['hospital'::text, 'school'::text, 'anganwadi'::text, 'emergency_service'::text, 'water_plant'::text, 'transit_hub'::text])))
+  CON[f] public_safety_assets_jurisdiction_id_fkey: FOREIGN KEY (jurisdiction_id) REFERENCES app.jurisdictions(id) ON DELETE SET NULL
+  POL[r] public_safety_assets_staff_read FOR ['authenticated']: ((is_active = true) AND (app.is_platform_admin(app.current_actor_id()) OR (EXISTS ( SELECT 1
+   FROM app.staff_assignments sa
+  WHERE ((sa.u
+
+=== app.whatsapp_dispatches (rls=True, force=True, cols=48, idx=9, pol=3) ===
+  COLS: id uuid NOT NULL DEFAULT gen_random_uuid(); dispatch_idempotency_key text NOT NULL; grievance_id uuid NOT NULL; field_work_task_id uuid; communication_id uuid; department_id uuid NOT NULL; contact_id uuid; contact_version_id uuid; approval_id uuid; approval_revision integer NOT NULL DEFAULT 1; case_epoch integer NOT NULL DEFAULT 1; work_order_id text NOT NULL; message_part integer NOT NULL DEFAULT 1; from_address text NOT NULL; recipient_address text NOT NULL; body_text text NOT NULL DEFAULT ''::text; media_attachment_id uuid; media_url_token_id uuid; template_key text; template_content_sid text; template_variables_json jsonb NOT NULL DEFAULT '{}'::jsonb; status text NOT NULL DEFAULT 'QUEUED'::text; attempt_count integer NOT NULL DEFAULT 0; provider_message_sid text; provider_status text; provider_error_code text; provider_error_message text; workflow_job_id uuid; created_by uuid; sent_at timestamp with time zone; delivered_at timestamp with time zone; read_at timestamp with time zone; created_at timestamp with time zone NOT NULL DEFAULT now(); updated_at timestamp with time zone NOT NULL DEFAULT now(); draft_subject text; draft_source text; v4_dispatch_record_id uuid; provider text NOT NULL DEFAULT 'twilio'::text; flow_kind text NOT NULL DEFAULT 'contractor_coordination'::text; tracking_ref text; case_version integer; consultation_cycle_id text; recipient_user_id uuid; template_language text NOT NULL DEFAULT 'en'::text; media_filename text; media_mime_type text; estimated_cost_usd numeric NOT NULL DEFAULT 0; next_retry_at timestamp with time zone
+  IDXS: idx_wa_dispatches_cycle, idx_wa_dispatches_outbox_retry, idx_wa_dispatches_provider_status, idx_wa_dispatches_tracking_ref, idx_whatsapp_dispatches_dept_case, idx_whatsapp_dispatches_open_match, whatsapp_dispatches_dispatch_idempotency_key_key, whatsapp_dispatches_pkey, whatsapp_dispatches_provider_message_sid_key
+  CON[c] whatsapp_dispatches_approval_revision_check: CHECK ((approval_revision >= 1))
+  CON[c] whatsapp_dispatches_attempt_count_check: CHECK ((attempt_count >= 0))
+  CON[c] whatsapp_dispatches_case_epoch_check: CHECK ((case_epoch >= 1))
+  CON[c] whatsapp_dispatches_estimated_cost_check: CHECK ((estimated_cost_usd >= (0)::numeric))
+  CON[c] whatsapp_dispatches_flow_kind_check: CHECK ((flow_kind = ANY (ARRAY['contractor_coordination'::text, 'citizen_verification'::text, 'milestone_notification'::text, 'clarification'::text])))
+  CON[c] whatsapp_dispatches_message_part_check: CHECK ((message_part >= 1))
+  CON[c] whatsapp_dispatches_provider_check: CHECK ((provider = ANY (ARRAY['twilio'::text, 'meta_cloud'::text])))
+  CON[c] whatsapp_dispatches_status_check: CHECK ((status = ANY (ARRAY['DRAFT'::text, 'PENDING_APPROVAL'::text, 'QUEUED'::text, 'AWAITING_TEMPLATE'::text, 'SENDING'::text, 'SENT'::text, 'DELIVERED'::text, 'READ'::text, 'UNDELIVERED'::text, 'FAILED'::text, 'UNKNOWN'::text, 'BLOCKED'::text])))
+  CON[f] whatsapp_dispatches_approval_id_fkey: FOREIGN KEY (approval_id) REFERENCES app.ai_action_approvals(id) ON DELETE SET NULL
+  CON[f] whatsapp_dispatches_communication_id_fkey: FOREIGN KEY (communication_id) REFERENCES app.field_work_communications(id) ON DELETE SET NULL
+  CON[f] whatsapp_dispatches_contact_id_fkey: FOREIGN KEY (contact_id) REFERENCES app.field_contacts(id) ON DELETE SET NULL
+  CON[f] whatsapp_dispatches_contact_version_id_fkey: FOREIGN KEY (contact_version_id) REFERENCES app.field_contact_document_versions(id) ON DELETE SET NULL
+  CON[f] whatsapp_dispatches_created_by_fkey: FOREIGN KEY (created_by) REFERENCES auth.users(id) ON DELETE SET NULL
+  CON[f] whatsapp_dispatches_department_id_fkey: FOREIGN KEY (department_id) REFERENCES app.departments(id) ON DELETE CASCADE
+  CON[f] whatsapp_dispatches_field_work_task_id_fkey: FOREIGN KEY (field_work_task_id) REFERENCES app.field_work_tasks(id) ON DELETE SET NULL
+  CON[f] whatsapp_dispatches_grievance_id_fkey: FOREIGN KEY (grievance_id) REFERENCES app.grievances(id) ON DELETE CASCADE
+  CON[f] whatsapp_dispatches_recipient_user_id_fkey: FOREIGN KEY (recipient_user_id) REFERENCES app.user_profiles(id) ON DELETE SET NULL
+  CON[f] whatsapp_dispatches_v4_dispatch_record_id_fkey: FOREIGN KEY (v4_dispatch_record_id) REFERENCES app.v4_dispatch_records(id) ON DELETE SET NULL
+  CON[f] whatsapp_dispatches_workflow_job_id_fkey: FOREIGN KEY (workflow_job_id) REFERENCES app.workflow_jobs(id) ON DELETE SET NULL
+  CON[u] whatsapp_dispatches_dispatch_idempotency_key_key: UNIQUE (dispatch_idempotency_key)
+  CON[u] whatsapp_dispatches_provider_message_sid_key: UNIQUE (provider_message_sid)
+  POL[*] backend_worker_scoped_access FOR ['loksuno_service_worker']: true
+  POL[r] whatsapp_dispatches_staff_select FOR ['authenticated']: (app.is_platform_admin(app.current_actor_id()) OR (EXISTS ( SELECT 1
+   FROM app.staff_assignments sa
+  WHERE ((sa.user_id = app.current_act
+  POL[w] whatsapp_dispatches_staff_update FOR ['authenticated']: (app.is_platform_admin(app.current_actor_id()) OR (EXISTS ( SELECT 1
+   FROM app.staff_assignments sa
+  WHERE ((sa.user_id = app.current_act
+
+=== app.whatsapp_dispatch_attempts (rls=True, force=True, cols=11, idx=2, pol=2) ===
+  COLS: id uuid NOT NULL DEFAULT gen_random_uuid(); dispatch_id uuid NOT NULL; attempt_number integer NOT NULL; status text NOT NULL; provider_message_sid text; provider_status text; provider_error_code text; provider_error_message text; reserved_cost_usd numeric(10,4) NOT NULL DEFAULT 0.0050; started_at timestamp with time zone NOT NULL DEFAULT now(); finished_at timestamp with time zone
+  IDXS: whatsapp_dispatch_attempts_dispatch_id_attempt_number_key, whatsapp_dispatch_attempts_pkey
+  CON[c] whatsapp_dispatch_attempts_attempt_number_check: CHECK ((attempt_number >= 1))
+  CON[c] whatsapp_dispatch_attempts_status_check: CHECK ((status = ANY (ARRAY['RESERVED'::text, 'SENDING'::text, 'SENT'::text, 'DELIVERED'::text, 'READ'::text, 'UNDELIVERED'::text, 'FAILED'::text, 'UNKNOWN'::text])))
+  CON[f] whatsapp_dispatch_attempts_dispatch_id_fkey: FOREIGN KEY (dispatch_id) REFERENCES app.whatsapp_dispatches(id) ON DELETE CASCADE
+  CON[u] whatsapp_dispatch_attempts_dispatch_id_attempt_number_key: UNIQUE (dispatch_id, attempt_number)
+  POL[*] backend_worker_scoped_access FOR ['loksuno_service_worker']: true
+  POL[r] whatsapp_attempts_staff_select FOR ['authenticated']: (app.is_platform_admin(app.current_actor_id()) OR (EXISTS ( SELECT 1
+   FROM (app.whatsapp_dispatches d
+     JOIN app.staff_assignments sa O
+
+=== app.whatsapp_budget_ledger (rls=True, force=True, cols=15, idx=1, pol=2) ===
+  COLS: id uuid NOT NULL DEFAULT gen_random_uuid(); dispatch_id uuid; attempt_id uuid; grievance_id uuid; direction text NOT NULL; reserved_usd numeric(10,4) NOT NULL DEFAULT 0; actual_usd numeric(10,4); status text NOT NULL DEFAULT 'reserved'::text; provider_message_sid text; created_at timestamp with time zone NOT NULL DEFAULT now(); updated_at timestamp with time zone NOT NULL DEFAULT now(); provider text NOT NULL DEFAULT 'twilio'::text; pricing_billable boolean; pricing_category text; pricing_model text
+  IDXS: whatsapp_budget_ledger_pkey
+  CON[c] whatsapp_budget_ledger_actual_usd_check: CHECK (((actual_usd IS NULL) OR (actual_usd >= (0)::numeric)))
+  CON[c] whatsapp_budget_ledger_direction_check: CHECK ((direction = ANY (ARRAY['outbound'::text, 'inbound'::text, 'media'::text])))
+  CON[c] whatsapp_budget_ledger_provider_check: CHECK ((provider = ANY (ARRAY['twilio'::text, 'meta_cloud'::text])))
+  CON[c] whatsapp_budget_ledger_reserved_usd_check: CHECK ((reserved_usd >= (0)::numeric))
+  CON[c] whatsapp_budget_ledger_status_check: CHECK ((status = ANY (ARRAY['reserved'::text, 'committed'::text, 'released'::text])))
+  CON[f] whatsapp_budget_ledger_attempt_id_fkey: FOREIGN KEY (attempt_id) REFERENCES app.whatsapp_dispatch_attempts(id) ON DELETE SET NULL
+  CON[f] whatsapp_budget_ledger_dispatch_id_fkey: FOREIGN KEY (dispatch_id) REFERENCES app.whatsapp_dispatches(id) ON DELETE SET NULL
+  CON[f] whatsapp_budget_ledger_grievance_id_fkey: FOREIGN KEY (grievance_id) REFERENCES app.grievances(id) ON DELETE SET NULL
+  POL[*] backend_worker_scoped_access FOR ['loksuno_service_worker']: true
+  POL[r] whatsapp_budget_admin_select FOR ['authenticated']: (app.is_platform_admin(app.current_actor_id()) OR (EXISTS ( SELECT 1
+   FROM app.staff_assignments sa
+  WHERE ((sa.user_id = app.current_act
+
+=== app.whatsapp_inbound_attachments (rls=True, force=True, cols=18, idx=4, pol=3) ===
+  COLS: id uuid NOT NULL DEFAULT gen_random_uuid(); webhook_event_id uuid NOT NULL; communication_id uuid; grievance_id uuid; media_index integer NOT NULL DEFAULT 0; provider_media_url text; filename text NOT NULL; declared_mime_type text; verified_mime_type text; size_bytes bigint NOT NULL DEFAULT 0; sha256 text; exif_stripped boolean NOT NULL DEFAULT false; storage_object_key text; storage_bucket text; validation_status text NOT NULL; rejection_reason text; created_at timestamp with time zone NOT NULL DEFAULT now(); provider_media_id text
+  IDXS: idx_whatsapp_inbound_att_comm, idx_whatsapp_inbound_att_grievance, whatsapp_inbound_attachments_pkey, whatsapp_inbound_attachments_webhook_event_id_media_index_key
+  CON[c] whatsapp_inbound_attachments_media_index_check: CHECK ((media_index >= 0))
+  CON[c] whatsapp_inbound_attachments_size_bytes_check: CHECK ((size_bytes >= 0))
+  CON[c] whatsapp_inbound_attachments_validation_status_check: CHECK ((validation_status = ANY (ARRAY['VALIDATED'::text, 'REJECTED'::text, 'FAILED_FETCH'::text, 'FAILED_UPLOAD'::text])))
+  CON[f] whatsapp_inbound_attachments_communication_id_fkey: FOREIGN KEY (communication_id) REFERENCES app.field_work_communications(id) ON DELETE SET NULL
+  CON[f] whatsapp_inbound_attachments_grievance_id_fkey: FOREIGN KEY (grievance_id) REFERENCES app.grievances(id) ON DELETE SET NULL
+  CON[f] whatsapp_inbound_attachments_webhook_event_id_fkey: FOREIGN KEY (webhook_event_id) REFERENCES app.twilio_webhook_events(id) ON DELETE CASCADE
+  CON[u] whatsapp_inbound_attachments_webhook_event_id_media_index_key: UNIQUE (webhook_event_id, media_index)
+  POL[*] wa_inbound_att_service_all FOR ['service_role']: true
+  POL[r] wa_inbound_att_staff_select FOR ['authenticated']: ((grievance_id IS NOT NULL) AND (EXISTS ( SELECT 1
+   FROM app.grievances g
+  WHERE ((g.id = whatsapp_inbound_attachments.grievance_id) AND 
+  POL[*] wa_inbound_att_worker_all FOR ['loksuno_service_worker']: true
+
+=== app.whatsapp_media_tokens (rls=True, force=True, cols=13, idx=2, pol=1) ===
+  COLS: id uuid NOT NULL DEFAULT gen_random_uuid(); token_hash text NOT NULL; storage_bucket text NOT NULL; storage_object_key text NOT NULL; mime_type text NOT NULL; grievance_id uuid NOT NULL; dispatch_id uuid; issued_by uuid; expires_at timestamp with time zone NOT NULL; max_hits integer NOT NULL DEFAULT 5; hit_count integer NOT NULL DEFAULT 0; revoked_at timestamp with time zone; created_at timestamp with time zone NOT NULL DEFAULT now()
+  IDXS: whatsapp_media_tokens_pkey, whatsapp_media_tokens_token_hash_key
+  CON[c] whatsapp_media_tokens_hit_count_check: CHECK ((hit_count >= 0))
+  CON[c] whatsapp_media_tokens_max_hits_check: CHECK ((max_hits >= 1))
+  CON[f] whatsapp_media_tokens_dispatch_id_fkey: FOREIGN KEY (dispatch_id) REFERENCES app.whatsapp_dispatches(id) ON DELETE SET NULL
+  CON[f] whatsapp_media_tokens_grievance_id_fkey: FOREIGN KEY (grievance_id) REFERENCES app.grievances(id) ON DELETE CASCADE
+  CON[f] whatsapp_media_tokens_issued_by_fkey: FOREIGN KEY (issued_by) REFERENCES auth.users(id) ON DELETE SET NULL
+  CON[u] whatsapp_media_tokens_token_hash_key: UNIQUE (token_hash)
+  POL[*] backend_worker_scoped_access FOR ['loksuno_service_worker']: true
+
+=== app.whatsapp_service_windows (rls=True, force=True, cols=7, idx=1, pol=2) ===
+  COLS: from_address text NOT NULL; recipient_address text NOT NULL; last_inbound_at timestamp with time zone NOT NULL; last_inbound_message_sid text; expires_at timestamp with time zone NOT NULL; opt_out_status text NOT NULL DEFAULT 'active'::text; updated_at timestamp with time zone NOT NULL DEFAULT now()
+  IDXS: whatsapp_service_windows_pkey
+  CON[c] whatsapp_service_windows_opt_out_status_check: CHECK ((opt_out_status = ANY (ARRAY['active'::text, 'opted_out'::text])))
+  POL[*] backend_worker_scoped_access FOR ['loksuno_service_worker']: true
+  POL[r] whatsapp_windows_staff_select FOR ['authenticated']: (app.is_platform_admin(app.current_actor_id()) OR (EXISTS ( SELECT 1
+   FROM app.staff_assignments sa
+  WHERE ((sa.user_id = app.current_act
+
+=== app.whatsapp_verification_challenges (rls=True, force=True, cols=11, idx=5, pol=3) ===
+  COLS: id uuid NOT NULL DEFAULT gen_random_uuid(); user_id uuid NOT NULL; whatsapp_e164 text NOT NULL; challenge_salt text NOT NULL; challenge_hash text NOT NULL; status text NOT NULL DEFAULT 'PENDING'::text; expires_at timestamp with time zone NOT NULL; consumed_at timestamp with time zone; consumed_by_message_sid text; failed_attempts integer NOT NULL DEFAULT 0; created_at timestamp with time zone NOT NULL DEFAULT now()
+  IDXS: idx_wa_verify_pending_phone, idx_wa_verify_user_recent, uq_wa_verify_active_per_user, whatsapp_verification_challenges_consumed_by_message_sid_key, whatsapp_verification_challenges_pkey
+  CON[c] whatsapp_verification_challenges_failed_attempts_check: CHECK ((failed_attempts >= 0))
+  CON[c] whatsapp_verification_challenges_status_check: CHECK ((status = ANY (ARRAY['PENDING'::text, 'CONSUMED'::text, 'EXPIRED'::text, 'REVOKED'::text])))
+  CON[c] whatsapp_verification_challenges_whatsapp_e164_check: CHECK ((whatsapp_e164 ~ '^\+[1-9][0-9]{7,14}$'::text))
+  CON[f] whatsapp_verification_challenges_user_id_fkey: FOREIGN KEY (user_id) REFERENCES app.user_profiles(id) ON DELETE CASCADE
+  CON[u] whatsapp_verification_challenges_consumed_by_message_sid_key: UNIQUE (consumed_by_message_sid)
+  POL[r] wa_verify_challenges_self_select FOR ['authenticated']: (user_id = auth.uid())
+  POL[*] wa_verify_challenges_service_all FOR ['service_role']: true
+  POL[*] wa_verify_challenges_worker_all FOR ['loksuno_service_worker']: (current_setting('app.execution_context'::text, true) = 'backend_worker'::text)
+
+=== app.twilio_webhook_events (rls=True, force=True, cols=23, idx=3, pol=2) ===
+  COLS: id uuid NOT NULL DEFAULT gen_random_uuid(); event_kind text NOT NULL; account_sid text NOT NULL; message_sid text NOT NULL; event_fingerprint text NOT NULL; signature_verified boolean NOT NULL DEFAULT true; from_address text; to_address text; original_replied_message_sid text; original_replied_message_sender text; message_status text; error_code text; error_message text; num_media integer NOT NULL DEFAULT 0; payload_json jsonb NOT NULL DEFAULT '{}'::jsonb; processing_status text NOT NULL DEFAULT 'PENDING'::text; communication_id uuid; workflow_job_id uuid; department_id uuid; grievance_id uuid; received_at timestamp with time zone NOT NULL DEFAULT now(); processed_at timestamp with time zone; provider text NOT NULL DEFAULT 'twilio'::text
+  IDXS: idx_twilio_webhook_events_sid, twilio_webhook_events_event_fingerprint_key, twilio_webhook_events_pkey
+  CON[c] twilio_webhook_events_event_kind_check: CHECK ((event_kind = ANY (ARRAY['inbound_message'::text, 'status_callback'::text])))
+  CON[c] twilio_webhook_events_num_media_check: CHECK ((num_media >= 0))
+  CON[c] twilio_webhook_events_processing_status_check: CHECK ((processing_status = ANY (ARRAY['PENDING'::text, 'QUEUED'::text, 'PROCESSED'::text, 'UNMATCHED'::text, 'DUPLICATE'::text, 'FAILED'::text])))
+  CON[c] twilio_webhook_events_provider_check: CHECK ((provider = ANY (ARRAY['twilio'::text, 'meta_cloud'::text])))
+  CON[f] twilio_webhook_events_communication_id_fkey: FOREIGN KEY (communication_id) REFERENCES app.field_work_communications(id) ON DELETE SET NULL
+  CON[f] twilio_webhook_events_department_id_fkey: FOREIGN KEY (department_id) REFERENCES app.departments(id) ON DELETE SET NULL
+  CON[f] twilio_webhook_events_grievance_id_fkey: FOREIGN KEY (grievance_id) REFERENCES app.grievances(id) ON DELETE SET NULL
+  CON[f] twilio_webhook_events_workflow_job_id_fkey: FOREIGN KEY (workflow_job_id) REFERENCES app.workflow_jobs(id) ON DELETE SET NULL
+  CON[u] twilio_webhook_events_event_fingerprint_key: UNIQUE (event_fingerprint)
+  POL[*] backend_worker_scoped_access FOR ['loksuno_service_worker']: true
+  POL[r] twilio_webhook_events_staff_select FOR ['authenticated']: (app.is_platform_admin(app.current_actor_id()) OR ((department_id IS NOT NULL) AND (EXISTS ( SELECT 1
+   FROM app.staff_assignments sa
+  WHE
+
+ROLE_PERMISSIONS_DENIED=InsufficientPrivilege
+
+--- FN app.enforce_citizen_whatsapp_verification_guard ---
+CREATE OR REPLACE FUNCTION app.enforce_citizen_whatsapp_verification_guard()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+DECLARE
+    v_is_authenticated_client boolean := (
+        session_user = 'authenticated'
+        OR COALESCE(current_setting('role', true), '') = 'authenticated'
+    );
+    v_is_trusted_otp_sync boolean := (
+        COALESCE(current_setting('loksuno.trusted_otp_sync', true), '') = '1'
+        AND NOT v_is_authenticated_client
+    );
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.whatsapp_verified = true AND NOT v_is_trusted_otp_sync THEN
+            NEW.whatsapp_verified := false;
+        END IF;
+    ELSIF TG_OP = 'UPDATE' THEN
+        IF NEW.whatsapp_e164 IS DISTINCT FROM OLD.whatsapp_e164 THEN
+            IF NOT v_is_trusted_otp_sync THEN
+                NEW.whatsapp_verified := false;
+            END IF;
+        ELSIF NEW.whatsapp_verified = true
+              AND OLD.whatsapp_verified = false
+              AND NOT v_is_trusted_otp_sync THEN
+            NEW.whatsapp_verified := false;
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$function$
+
+
+--- FN app.handle_auth_user_verification_sync ---
+CREATE OR REPLACE FUNCTION app.handle_auth_user_verification_sync()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'app', 'auth', 'pg_temp'
+AS $function$
+BEGIN
+    IF (OLD.email_confirmed_at IS DISTINCT FROM NEW.email_confirmed_at)
+       OR (OLD.phone_confirmed_at IS DISTINCT FROM NEW.phone_confirmed_at)
+       OR (OLD.phone IS DISTINCT FROM NEW.phone) THEN
+        UPDATE app.user_profiles
+        SET updated_at = now()
+        WHERE id = NEW.id;
+    END IF;
+    RETURN NEW;
+END;
+$function$
+
+
+--- FN app.sync_user_profile_derived_state ---
+CREATE OR REPLACE FUNCTION app.sync_user_profile_derived_state()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'app', 'auth', 'pg_temp'
+AS $function$
+DECLARE
+    v_email_confirmed_at timestamptz;
+    v_phone_confirmed_at timestamptz;
+    v_auth_phone text;
+    v_parent_district_id uuid;
+    v_parent_district_name text;
+    v_fields_ok boolean := false;
+    v_has_valid_pin boolean := false;
+    v_is_verified_phone boolean := false;
+    v_new_level text := 'none';
+BEGIN
+    -- Prevent direct tampering by authenticated role on server-managed verification fields.
+    -- Note: inside SECURITY DEFINER, current_user is the owner, so inspect session_user / role setting.
+    IF session_user = 'authenticated' OR current_setting('role', true) = 'authenticated' THEN
+        IF TG_OP = 'UPDATE' THEN
+            NEW.email_verified := OLD.email_verified;
+            NEW.email_verified_at := OLD.email_verified_at;
+            NEW.phone_verified := OLD.phone_verified;
+            NEW.phone_verified_at := OLD.phone_verified_at;
+            NEW.verified_phone_e164 := OLD.verified_phone_e164;
+            NEW.identity_verification_level := OLD.identity_verification_level;
+        ELSE
+            NEW.email_verified := false;
+            NEW.email_verified_at := NULL;
+            NEW.phone_verified := false;
+            NEW.phone_verified_at := NULL;
+            NEW.verified_phone_e164 := NULL;
+            NEW.identity_verification_level := 'none';
+        END IF;
+    EN
+CNT app.v4_contractor_providers=0
+CNT app.v4_contractor_contracts=0
+CNT app.v4_eligibility_decisions=5
+CNT app.v4_work_order_tasks=5
+CNT app.v4_dispatch_records=1
+CNT app.v4_notification_receipts=0
+CNT app.contractor_assignments=1
+CNT app.contractor_communication_logs=3
+CNT app.contractor_completion_evidence=0
+CNT app.work_orders=1
+CNT app.work_order_history=0
+CNT app.field_visit_schedules=1
+CNT app.field_visit_schedule_history=1
+CNT app.field_contacts=4
+CNT app.field_work_tasks=0
+CNT app.whatsapp_dispatches=1
+CNT app.whatsapp_dispatch_attempts=5
+CNT app.whatsapp_budget_ledger=1
+CNT app.whatsapp_service_windows=2
+CNT app.whatsapp_verification_challenges=3
+CNT app.twilio_webhook_events=41
+

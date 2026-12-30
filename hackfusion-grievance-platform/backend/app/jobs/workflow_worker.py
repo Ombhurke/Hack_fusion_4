@@ -1847,6 +1847,12 @@ class PostgresWorkflowWorker:
                 PostgresOperationsRepository(self._settings).activate_due_department_splits()
             except Exception as exc:  # pragma: no cover - non-fatal when split table absent
                 logger.debug("Skipping scheduled split activation check: %s", exc)
+            try:
+                from app.features.communications.outbox_publisher import OutboxEventPublisher
+
+                OutboxEventPublisher(self._settings).publish_batch()
+            except Exception as exc:  # pragma: no cover - non-fatal when outbox unavailable
+                logger.debug("Skipping communication outbox publish cycle: %s", exc)
 
         now_mono = time.monotonic()
         if (

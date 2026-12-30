@@ -1,0 +1,283 @@
+{
+  "id": "n0ZAOhJREo2ZKOa8",
+  "name": "LokSuno - Worker Assignment Email",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false,
+    "availableInMCP": true
+  },
+  "nodes": [
+    {
+      "id": "fd05e596-63be-480c-b3da-8c10e3b3ade9",
+      "name": "Execute Workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        128
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "f383826b-b249-4fb1-8eae-5df137dca8ce",
+      "name": "Resolve Contractor Recipient From Backend",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        224,
+        128
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://REPLACE_WITH_PUBLIC_API_BASE_URL/internal/communications/resolve-dispatch",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ audience: 'contractor', channel: 'email', contractor_assignment_id: ($json.event || $json).assignment_id, event_kind: 'operational' }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "QCs0ddl5yoTKsHI2",
+          "name": "LokSuno Backend API"
+        }
+      }
+    },
+    {
+      "id": "744570e8-b6cc-4bc7-a6b0-ada249e10dda",
+      "name": "Is Allowed By Backend?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        448,
+        128
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.allowed }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              },
+              "rightValue": true
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "17ca3849-4d2f-4376-b203-756f226883bf",
+      "name": "Compose Assignment Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        48
+      ],
+      "parameters": {
+        "jsCode": "const input = $('Execute Workflow Trigger').first().json || {};\nconst ev = input.event || input;\nconst r = $input.first().json || {};\nconst links = r.action_links || {};\nif (!r.allowed || !r.recipient_email || !r.assignment_id) {\n  return [{ json: { status: 'skipped', reason: 'not_authorized_by_backend', event_id: ev.event_id || null } }];\n}\nif (!links.accept || !links.decline || !links.clarify) {\n  return [{ json: { status: 'skipped', reason: 'missing_signed_action_links', event_id: ev.event_id || null } }];\n}\nconst woRef = r.work_order_number || ev.work_order_id || r.assignment_id;\nconst subject = r.safe_subject || 'New Work Assignment \u2013 Confirmation Required';\nconst text = 'Work Order: ' + woRef + '\\nSummary: ' + (r.safe_summary || 'Sign in to portal for details.') + '\\nAccept: ' + links.accept + '\\nDecline: ' + links.decline + '\\nClarify: ' + links.clarify + '\\nDo not forward these signed expiring links.';\nreturn [{ json: { event_id: ev.event_id || null, correlation_id: ev.correlation_id || null, assignment_id: r.assignment_id, work_order_id: r.work_order_number || ev.work_order_id || null, grievance_id: r.grievance_id || null, recipient_id: r.recipient_id || null, to: r.recipient_email, from: 'onboarding@resend.dev', delivery_mode: 'sandbox', sandbox_allowlist: [], subject, text } }];"
+      }
+    },
+    {
+      "id": "20ae1f2b-f8ec-4cf8-a9c3-b65247748419",
+      "name": "Execute Resend Email Delivery",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        896,
+        48
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "Xue8jSqXcMZhxleY",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "0b31a154-ac3e-4b68-9f4b-71146ee2f8e0",
+      "name": "Was Email Sent Or Failed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1120,
+        48
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.status }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "sent"
+            },
+            {
+              "leftValue": "={{ $json.status }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "failed"
+            }
+          ],
+          "combinator": "or"
+        }
+      }
+    },
+    {
+      "id": "cf701e67-c2f6-4412-b9cc-601b9e39d3ab",
+      "name": "Record EMAIL_SENT Status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1344,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://REPLACE_WITH_PUBLIC_API_BASE_URL/internal/communications/delivery-status",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ idempotency_key: 'worker-email:' + ($('Compose Assignment Email').item.json.assignment_id || 'na') + ':' + ($('Compose Assignment Email').item.json.event_id || 'na') + ':' + $json.status.toUpperCase(), event_id: $('Compose Assignment Email').item.json.event_id, assignment_id: $('Compose Assignment Email').item.json.assignment_id, work_order_id: $('Compose Assignment Email').item.json.work_order_id, grievance_id: $('Compose Assignment Email').item.json.grievance_id, recipient_id: $('Compose Assignment Email').item.json.recipient_id, channel: 'email', delivery_status: ($json.status === 'sent' ? 'SENT' : 'FAILED'), acknowledgement_progress: ($json.status === 'sent' ? 'EMAIL_SENT' : 'FAILED'), provider_message_id: $json.provider_message_id || null, correlation_id: $('Compose Assignment Email').item.json.correlation_id }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "QCs0ddl5yoTKsHI2",
+          "name": "LokSuno Backend API"
+        }
+      }
+    },
+    {
+      "id": "3c41074e-83a1-46d2-8220-679cefb87fc0",
+      "name": "Return Suppressed Or Skipped",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1344,
+        224
+      ],
+      "parameters": {
+        "jsCode": "const p = $input.first().json || {}; return [{ json: { status: p.status || 'skipped', reason: p.reason || 'backend_denied_or_sandbox' } }];"
+      }
+    }
+  ],
+  "connections": {
+    "Execute Workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Resolve Contractor Recipient From Backend",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve Contractor Recipient From Backend": {
+      "main": [
+        [
+          {
+            "node": "Is Allowed By Backend?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Allowed By Backend?": {
+      "main": [
+        [
+          {
+            "node": "Compose Assignment Email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Suppressed Or Skipped",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose Assignment Email": {
+      "main": [
+        [
+          {
+            "node": "Execute Resend Email Delivery",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute Resend Email Delivery": {
+      "main": [
+        [
+          {
+            "node": "Was Email Sent Or Failed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Was Email Sent Or Failed?": {
+      "main": [
+        [
+          {
+            "node": "Record EMAIL_SENT Status",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Suppressed Or Skipped",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "tags": [],
+  "pinData": {}
+}
