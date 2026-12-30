@@ -187,10 +187,10 @@ describe('Phase 3 Staff Triage Queue & Routing Review UI', () => {
     render(<TriageRoutingReviewCard grievanceRefOrId="LS-2026-P3UI1" onRoutingUpdated={onUpdated} />)
 
     await waitFor(() => {
-      expect(screen.getByText('CAT-PARKS-01')).toBeInTheDocument()
+      expect(screen.getByLabelText('Authoritative Category')).toHaveValue('CAT-PARKS-01')
     })
     expect(screen.getByText(/Department AI employee is currently paused/)).toBeInTheDocument()
-    expect(screen.getByText('grievance.classification_completed')).toBeInTheDocument()
+    expect(screen.getByText('AI sorting completed')).toBeInTheDocument()
 
     fireEvent.change(screen.getByLabelText('Staff Review Rationale Note'), {
       target: { value: 'Confirmed park branch cleanup goes to Parks department.' },

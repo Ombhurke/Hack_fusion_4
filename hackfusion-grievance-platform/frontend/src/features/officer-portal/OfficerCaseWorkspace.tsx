@@ -56,12 +56,9 @@ import {
 } from '../v4-portals/v4ApiClient'
 import { V4CoordinationPanel } from '../v4-portals/V4CoordinationPanel'
 import { AuditComparisonSection } from './AuditComparisonPanel'
-import { B6EventFeedPanel } from './B6EventFeedPanel'
 import { isOverdue } from './caseDates'
-import { adaptExecutionEventsToB6, type B6OperationalEvent } from './b6OperationalEvents'
-import { deriveOfficerWorkflowStage } from './officerWorkflowStage'
+import { type B6OperationalEvent } from './b6OperationalEvents'
 import { humanize } from './operations/format'
-import { OperationalPolicySummaryCard } from './OperationalPolicySummaryCard'
 import { ContractorAutomationPanel } from '../contractor-portal/ContractorAutomationPanel'
 import {
   formatCompactLocation,
@@ -83,6 +80,8 @@ import {
 } from './officerQueueVisuals'
 import { OfficerReviewDecisionBar } from './OfficerReviewDecisionBar'
 import { OfficerSchedulingPanel } from './OfficerSchedulingPanel'
+import { OperationalPolicySummaryCard } from './OperationalPolicySummaryCard'
+import { deriveOfficerWorkflowStage } from './officerWorkflowStage'
 import { PriorityIntelligenceCard } from './PriorityIntelligenceCard'
 import { SupportGroupSummaryCard } from './SupportGroupSummaryCard'
 import { fetchGrievanceEscalationHistory, type EscalationHistoryItem } from './group2Api'
@@ -156,7 +155,6 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
   onCaseUpdated,
   aiRuns = [],
   aiExecutionEvents = [],
-  b6Events,
   onRefreshAiRuns,
 }) => {
   const { t, tDynamic, formatDateTime, language } = useLocale()
@@ -164,8 +162,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
   const isAdmin = Boolean(staffScope?.isAdmin)
   const v4Role: 'officer' | 'admin' = isAdmin ? 'admin' : 'officer'
 
-  const hasParentAiEvents =
-    aiExecutionEvents.length > 0 || (b6Events !== undefined && b6Events.length > 0)
+  const hasParentAiEvents = aiExecutionEvents.length > 0
   const liveAi = useCaseAiActivity(item.tracking_ref, { enabled: !hasParentAiEvents })
   const effectiveAiEvents = hasParentAiEvents ? aiExecutionEvents : liveAi.aiExecutionEvents
   const effectiveAiRuns = aiRuns.length > 0 ? aiRuns : liveAi.aiRuns
@@ -1365,11 +1362,6 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
               executionEvents={effectiveAiEvents}
               refreshing={liveAi.loading}
               onRefresh={handleRefreshAi}
-            />
-
-            <B6EventFeedPanel
-              events={b6Events ?? adaptExecutionEventsToB6(effectiveAiEvents)}
-              canViewRestricted={isAdmin}
             />
 
             <OfficerVoiceFollowUpPanel

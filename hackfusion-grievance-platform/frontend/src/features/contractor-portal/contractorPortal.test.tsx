@@ -180,8 +180,11 @@ describe('Group 3 Contractor Assignment & Multi-Channel UI', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getByText('Twilio WhatsApp ready')).toBeInTheDocument()
-      expect(screen.getByText('TWILIO_VOICE_FROM missing')).toBeInTheDocument()
+      expect(screen.getByText('EMAIL')).toBeInTheDocument()
+      expect(screen.getByText('WHATSAPP')).toBeInTheDocument()
+      expect(screen.getByText('PHONE_CALL')).toBeInTheDocument()
+      expect(screen.getByText('Configured')).toBeInTheDocument()
+      expect(screen.getAllByText('Unconfigured')).toHaveLength(2)
       expect(screen.getByText('drain-fixed.jpg')).toBeInTheDocument()
     })
 

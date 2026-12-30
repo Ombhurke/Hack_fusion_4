@@ -9,20 +9,11 @@ import type {
   DispatchStatus,
   StaffTriageDetailResponse,
   TriagePriorityLevel,
-  ValidationOutcome,
 } from '../types'
 
 export interface TriageRoutingReviewCardProps {
   grievanceRefOrId: string
   onRoutingUpdated?: () => void
-}
-
-const VALIDATION_BADGES: Record<ValidationOutcome, string> = {
-  VALIDATED: 'border-[#bbf7d0] bg-[#f0fdf4] text-[#166534]',
-  INVALID_MAPPING: 'border-[#fecaca] bg-[#fef2f2] text-[#991b1b]',
-  AMBIGUOUS: 'border-[#fde68a] bg-[#fffbeb] text-[#92400e]',
-  POLICY_RESTRICTED: 'border-[#fed7aa] bg-[#fff7ed] text-[#9a3412]',
-  PROVIDER_FAILURE: 'border-[#fecaca] bg-[#fef2f2] text-[#991b1b]',
 }
 
 const DISPATCH_LABELS: Record<DispatchStatus, string> = {
@@ -33,6 +24,47 @@ const DISPATCH_LABELS: Record<DispatchStatus, string> = {
   EMPLOYEE_PAUSED: 'Department employee paused',
   EMPLOYEE_SCOPE_MISMATCH: 'Jurisdiction outside employee scope',
   FAILED: 'Dispatch failed',
+}
+
+const EVENT_TYPE_LABELS: Record<string, string> = {
+  'grievance.classification_enqueued': 'Queued for AI sorting',
+  'grievance.classification_started': 'AI sorting started',
+  'grievance.classification_completed': 'AI sorting completed',
+  'grievance.classification_validated': 'AI sorting verified',
+  'grievance.classification_needs_review': 'Flagged for officer review',
+  'grievance.classification_failed': 'AI sorting failed',
+  'grievance.classified_and_dispatched': 'Sorted and sent to department',
+  'grievance.routing_reviewed': 'Routing reviewed by officer',
+  'grievance.assigned': 'Assigned to department or officer',
+  'v4.workflow_step_enqueued': 'Next workflow step queued',
+  'department_ai.dispatch_skipped_v4_owned': 'Handled by automated case workflow',
+  'department_ai.dispatch_blocked': 'Department AI dispatch blocked',
+  'department_ai.work_dispatched': 'Sent to department AI employee',
+  'department_ai.run_started': 'Department AI started working',
+  'department_ai.checkpoint_saved': 'Progress saved',
+  'department_ai.model_requested_tools': 'AI requested case tools',
+  'department_employee.work_started': 'Department AI began work',
+  'investigation.completed': 'Investigation completed',
+}
+
+const ACTOR_KIND_LABELS: Record<string, string> = {
+  system: 'System',
+  agent: 'AI Assistant',
+  citizen: 'Citizen',
+  officer: 'Officer',
+  admin: 'Admin',
+}
+
+function formatExecutionEventType(eventType: string): string {
+  const known = EVENT_TYPE_LABELS[eventType]
+  if (known) return known
+  const stripped = eventType.includes('.') ? eventType.split('.').slice(1).join(' ') : eventType
+  const words = stripped.replaceAll('_', ' ').replace(/\bv4\b/gi, 'case').trim()
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : eventType
+}
+
+function formatActorKind(actorKind: string): string {
+  return ACTOR_KIND_LABELS[actorKind.toLowerCase()] ?? actorKind.replaceAll('_', ' ')
 }
 
 export const TriageRoutingReviewCard: React.FC<TriageRoutingReviewCardProps> = ({
@@ -254,91 +286,22 @@ export const TriageRoutingReviewCard: React.FC<TriageRoutingReviewCardProps> = (
 
       {!loading && run && (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
-            <div className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-3">
-              <div className="text-[11px] font-medium text-[var(--ls-ink-muted)]">Validation Outcome</div>
-              <div className="mt-1">
-                <span
-                  className={`inline-block rounded border px-2 py-0.5 text-xs font-semibold ${VALIDATION_BADGES[run.validation_outcome]}`}
-                >
-                  {run.validation_outcome}
-                </span>
-              </div>
-              <div className="mt-1.5 text-[11px] text-[var(--ls-ink-muted)] tabular-nums">
-                Status: {run.classification_status}
-              </div>
-            </div>
-
-            <div className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-3">
-              <div className="text-[11px] font-medium text-[var(--ls-ink-muted)]">Recommended Route</div>
-              <div className="mt-1 text-sm font-semibold text-[var(--ls-ink)]">
-                {run.recommended_category_id || 'Unassigned'}
-              </div>
-              <div className="mt-0.5 text-xs text-[var(--ls-ink-muted)]">
-                Dept: {run.recommended_department_code || run.current_department_code || 'N/A'} | Jur:{' '}
-                {run.recommended_jurisdiction_code || 'Unclear'}
-              </div>
-            </div>
-
-            <div className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-3">
-              <div className="text-[11px] font-medium text-[var(--ls-ink-muted)]">Confidence &amp; Model</div>
-              <div className="mt-1 text-sm font-semibold text-[var(--ls-ink)] tabular-nums">
-                {run.confidence !== null ? `${Math.round(run.confidence * 100)}% (${run.confidence_band})` : 'No prediction'}
-              </div>
-              <div className="mt-0.5 text-[11px] text-[var(--ls-ink-muted)] truncate">
-                {run.provider_name || 'none'} / {run.model_name || 'none'} ({run.catalogue_version})
-              </div>
-            </div>
-
-            <div className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-3">
-              <div className="text-[11px] font-medium text-[var(--ls-ink-muted)]">Employee Dispatch</div>
-              <div className="mt-1 text-xs font-semibold text-[var(--ls-ink)]">
-                {DISPATCH_LABELS[run.dispatch_status]}
-              </div>
-              <div className="mt-0.5 text-[11px] text-[var(--ls-ink-muted)]">
-                Human Review: {run.human_review_status}
-                {workItem ? ` | Work item: ${workItem.status}` : ''}
-              </div>
-              <div className="mt-0.5 text-[11px] text-[var(--ls-ink-muted)]">
-                Routed to department queue; individual officer assignment is managed separately.
-              </div>
-            </div>
-          </div>
-
-          <div className="rounded-md border border-[var(--ls-border)] bg-white p-3 space-y-2">
-            <div className="text-xs font-semibold text-[var(--ls-ink)]">Model Rationale</div>
-            <p className="text-xs leading-relaxed text-[var(--ls-ink)]">{run.rationale}</p>
-
-            {run.validation_errors.length > 0 && (
-              <div className="rounded border border-[#fecaca] bg-[#fef2f2] p-2.5 text-xs text-[#991b1b]">
-                <div className="font-semibold">Policy Validation Errors</div>
-                <ul className="mt-1 list-disc pl-4 space-y-0.5">
-                  {run.validation_errors.map((errText, idx) => (
-                    <li key={idx}>{errText}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {run.review_reasons.length > 0 && (
-              <div className="flex flex-wrap gap-1.5 pt-1">
-                {run.review_reasons.map((reason) => (
-                  <span
-                    key={reason}
-                    className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700"
-                  >
-                    {reason}
-                  </span>
+          {run.validation_errors.length > 0 && (
+            <div className="rounded border border-[#fecaca] bg-[#fef2f2] p-2.5 text-xs text-[#991b1b]">
+              <div className="font-semibold">Policy Validation Errors</div>
+              <ul className="mt-1 list-disc pl-4 space-y-0.5">
+                {run.validation_errors.map((errText, idx) => (
+                  <li key={idx}>{errText}</li>
                 ))}
-              </div>
-            )}
+              </ul>
+            </div>
+          )}
 
-            {workItem?.blocked_reason && (
-              <div className="rounded border border-[#fed7aa] bg-[#fff7ed] p-2.5 text-xs text-[#9a3412]">
-                <strong>Blocked Dispatch Reason:</strong> {workItem.blocked_reason}
-              </div>
-            )}
-          </div>
+          {workItem?.blocked_reason && (
+            <div className="rounded border border-[#fed7aa] bg-[#fff7ed] p-2.5 text-xs text-[#9a3412]">
+              <strong>Blocked Dispatch Reason:</strong> {workItem.blocked_reason}
+            </div>
+          )}
 
           <div className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -443,13 +406,13 @@ export const TriageRoutingReviewCard: React.FC<TriageRoutingReviewCardProps> = (
           {detail && detail.execution_events.length > 0 && (
             <div className="rounded-md border border-[var(--ls-border)] bg-white p-3">
               <div className="text-xs font-semibold text-[var(--ls-ink)] mb-2">
-                Classification &amp; Dispatch Execution Trace ({detail.execution_events.length})
+                Activity History ({detail.execution_events.length})
               </div>
               <ol className="space-y-1.5 text-[11px] text-[var(--ls-ink-muted)]">
                 {detail.execution_events.map((ev) => (
                   <li key={ev.seq_id} className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-1 last:border-b-0">
                     <span>
-                      <strong className="text-[var(--ls-ink)]">{ev.event_type}</strong> ({ev.actor_kind})
+                      <strong className="text-[var(--ls-ink)]">{formatExecutionEventType(ev.event_type)}</strong> · {formatActorKind(ev.actor_kind)}
                     </span>
                     <span className="tabular-nums">{new Date(ev.occurred_at).toLocaleString()}</span>
                   </li>

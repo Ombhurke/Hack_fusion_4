@@ -258,6 +258,7 @@ class GrievanceDraftProgressState(StrictSupportModel):
     submission_ref: str | None = Field(default=None, max_length=32)
     missing_fields: list[str] = Field(default_factory=list, max_length=12)
     known_facts: dict[str, str] = Field(default_factory=dict)
+    source_message_ids: list[str] = Field(default_factory=list, max_length=40)
 
 
 class ClientSupportContext(StrictSupportModel):

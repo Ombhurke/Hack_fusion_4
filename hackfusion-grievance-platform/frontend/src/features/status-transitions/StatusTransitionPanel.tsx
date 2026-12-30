@@ -313,7 +313,7 @@ export const StatusTransitionPanel: React.FC<StatusTransitionPanelProps> = ({
         <form onSubmit={handleFormSubmit} className="mt-3 space-y-3">
           <p className="text-sm text-[var(--ls-ink)]">
             {t('statusTransitions.currentStatusLabel')}:{' '}
-            <strong>{data.current_label}</strong> (v{data.version})
+            <strong>{data.current_label}</strong>
           </p>
 
           {allowedTransitions.length === 0 ? (

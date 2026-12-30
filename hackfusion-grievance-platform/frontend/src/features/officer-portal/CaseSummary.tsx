@@ -12,7 +12,7 @@ export const CaseSummary: React.FC<{
   incidentDate?: string | null
   referenceNumber?: string | null
   reviewReason?: string | null
-}> = ({ item, aiSummary, requestedOutcome, incidentDate, referenceNumber, reviewReason }) => {
+}> = ({ item, aiSummary, requestedOutcome, incidentDate, referenceNumber }) => {
   const [open, setOpen] = useState(false)
   const date = useCaseDate()
   const short = aiSummary?.trim()
@@ -50,9 +50,6 @@ export const CaseSummary: React.FC<{
       </div>
       {requestedOutcome ? (
         <p className="max-w-[75ch] text-base text-[var(--ls-ink)]"><span className="font-semibold">Citizen asks for:</span> {requestedOutcome}</p>
-      ) : null}
-      {reviewReason ? (
-        <p className="rounded-md border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-3 py-2 text-sm text-[var(--ls-state-warning-fg)]"><span className="font-semibold">Why a person must check this:</span> {reviewReason}</p>
       ) : null}
       <dl className="grid grid-cols-1 gap-x-6 gap-y-3 border-t border-[var(--ls-divider)] pt-4 sm:grid-cols-2 lg:grid-cols-4">
         {facts.map(([label, value]) => (
