@@ -189,18 +189,18 @@ export const AgenticCommandCenterContent: React.FC = () => {
   return (
     <WorkspaceShell
       workspaceLabel="AGENTIC OPERATIONS"
-      title="Agentic Operations Command Center"
-      subtitle="Every active grievance in one city. The AI advises and officers decide."
+      title="Operations Center"
+      subtitle="Live city view & active grievances."
       navItems={agenticNavItems}
       userMenuItems={getOfficerUserMenuItems()}
       userLabel={authSession.email}
       onSignOut={() => void signOutAndRedirectToLogin('/officer/agentic')}
       showEmergencyCall={false}
     >
-      <div className="space-y-4">
+      <div className="space-y-3">
         <section
           aria-label="Sync and key figures"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-4 py-2.5"
+          className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3.5 py-2"
         >
           {/* Sync status */}
           <div className="flex shrink-0 items-center gap-2 text-xs text-[var(--ls-muted)]">
@@ -213,24 +213,24 @@ export const AgenticCommandCenterContent: React.FC = () => {
             )}
             <span className="whitespace-nowrap">
               {feed.lastSyncedAt ? (
-                <>Synced <Age at={new Date(feed.lastSyncedAt).toISOString()} /></>
+                <Age at={new Date(feed.lastSyncedAt).toISOString()} />
               ) : (
-                'Not synced yet'
+                'Not synced'
               )}
             </span>
           </div>
 
           {/* Concise divided metrics */}
-          <dl className="flex min-w-0 flex-1 flex-wrap items-center justify-center gap-y-2 sm:justify-start lg:justify-center">
+          <dl className="flex min-w-0 flex-1 flex-wrap items-center justify-start gap-y-1.5 lg:justify-center">
             {headline.map((m, idx) => (
               <div
                 key={m.key}
                 title={`${m.label} — Source: ${m.source} (${m.status})`}
-                className={`flex items-baseline gap-2 px-3.5 ${
+                className={`flex items-baseline gap-1.5 px-3 ${
                   idx > 0 ? 'border-l border-[var(--ls-divider)]' : ''
                 }`}
               >
-                <dt className="whitespace-nowrap text-xs text-[var(--ls-muted)]">
+                <dt className="whitespace-nowrap text-[11px] text-[var(--ls-muted)]">
                   {shortMetricLabel(m.label)}
                 </dt>
                 <dd className="text-sm font-semibold tabular-nums text-[var(--ls-ink)]">
@@ -240,8 +240,8 @@ export const AgenticCommandCenterContent: React.FC = () => {
             ))}
           </dl>
 
-          {/* Compact aligned controls (Manual/Agentic switcher already lives in header) */}
-          <div className="flex shrink-0 items-center gap-2">
+          {/* Compact aligned controls */}
+          <div className="flex shrink-0 items-center gap-1.5">
             <Button
               size="sm"
               variant="secondary"
@@ -261,34 +261,52 @@ export const AgenticCommandCenterContent: React.FC = () => {
         </section>
 
         {feed.denied ? (
-          <InlineNotice tone="warning" description="Your account cannot read operations data. Sign in again or ask an administrator for an active assignment." />
+          <InlineNotice tone="warning" description="Your account cannot read operations data." />
         ) : feed.errors.length ? (
-          <InlineNotice tone="danger" title="Some data did not refresh" description={`${feed.errors.join('. ')}. The last confirmed data stays on screen and the next try is automatic.`} />
+          <InlineNotice tone="danger" title="Refresh failed" description={`${feed.errors.join('. ')}. Showing last synced data.`} />
         ) : null}
-        {feed.city?.scope_truncated ? <InlineNotice tone="warning" description="Your scope holds more records than one view can load. Counts cover the loaded part only." /> : null}
-        {feed.city && feed.city.returned < feed.city.total_in_scope ? <InlineNotice tone="info" description={`The city shows ${feed.city.returned} of ${feed.city.total_in_scope} grievances, most urgent first.`} /> : null}
+        {feed.city?.scope_truncated ? <InlineNotice tone="warning" description="Partial scope loaded." /> : null}
+        {feed.city && feed.city.returned < feed.city.total_in_scope ? <InlineNotice tone="info" description={`Showing ${feed.city.returned} of ${feed.city.total_in_scope} cases.`} /> : null}
 
-        <div className="space-y-4">
-          <div role="group" aria-label="Map" className="flex flex-wrap gap-2">
-            {MAPS.map((m, i) => (
-              <button
-                key={m.id} type="button" aria-pressed={m === map}
-                onClick={() => { if (m !== map) clear(); setChosenMap(m.id) }}
-                className={`min-h-10 rounded-[var(--ls-radius-control)] border px-4 text-sm font-semibold ${m === map ? 'border-[var(--ls-brand)] bg-[var(--ls-brand)] text-[var(--ls-on-brand)]' : 'border-[var(--ls-border-strong)] bg-[var(--ls-surface)] text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]'}`}
-              >
-                {m.name} <span className="font-normal">({onMap[i]} here)</span>
-              </button>
-            ))}
-          </div>
-          <CityFiltersBar cases={cases} value={filters} shown={visible.length} onChange={setFilters} />
-          <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
-            <div className="min-w-0 space-y-4">
+        <div className="space-y-3">
+          {/* Unified map selector & filters card */}
+          <section className="space-y-2.5 rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3.5 py-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div role="group" aria-label="Map" className="inline-flex flex-wrap gap-1 rounded-lg bg-[var(--ls-surface-subtle)] p-1">
+                {MAPS.map((m, i) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    aria-pressed={m === map}
+                    title={m.name}
+                    onClick={() => { if (m !== map) clear(); setChosenMap(m.id) }}
+                    className={`min-h-8 rounded-md px-3 text-xs font-semibold transition-colors ${
+                      m === map
+                        ? 'bg-[var(--ls-brand)] text-[var(--ls-on-brand)] shadow-xs'
+                        : 'text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)]'
+                    }`}
+                  >
+                    {m.name.split(',')[0]} <span className="ml-1 font-normal opacity-80">({onMap[i]})</span>
+                  </button>
+                ))}
+              </div>
+              <span role="status" className="text-xs font-medium tabular-nums text-[var(--ls-muted)]">
+                {visible.length} / {cases.length} shown
+              </span>
+            </div>
+            <div className="border-t border-[var(--ls-divider)] pt-2.5">
+              <CityFiltersBar cases={cases} value={filters} shown={visible.length} onChange={setFilters} />
+            </div>
+          </section>
+
+          <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_320px]">
+            <div className="min-w-0 space-y-3">
               <div
                 ref={frame}
                 className={
                   fullscreen
                     ? 'fixed inset-0 z-50 h-screen w-screen bg-[var(--ls-canvas)]'
-                    : 'h-[min(72vh,680px)] min-h-[440px]'
+                    : 'h-[min(74vh,700px)] min-h-[440px]'
                 }
               >
                 <CivicCity
@@ -307,21 +325,21 @@ export const AgenticCommandCenterContent: React.FC = () => {
                   onGroup={select}
                   onPick={pick}
                   onClearSelection={clear}
-                  banner={replaying ? 'Replay of recorded history. Not live.' : null}
+                  banner={replaying ? 'Replay mode · not live' : null}
                 />
               </div>
-              <Panel title={selected ? `Lifecycle of ${selected.tracking_ref}` : 'Lifecycle and replay'} note={selected ? undefined : 'Select a grievance to see its nine stages.'}>
+              <Panel title={selected ? `Lifecycle · ${selected.tracking_ref}` : 'Lifecycle & replay'} note={selected ? undefined : 'Select a grievance for its 9 stages.'}>
                 {selected ? <LifecycleBar states={states} selected={stage ?? liveStage} onSelect={pickStage} /> : null}
-                <div className={selected ? 'mt-4 border-t border-[var(--ls-divider)] pt-3' : ''}>
+                <div className={selected ? 'mt-3 border-t border-[var(--ls-divider)] pt-3' : ''}>
                   <ReplayBar events={history} replay={replay} scope={scopeName} incomplete={Boolean(selected ? !execution || execution.history_truncated || execution.unavailable_sources.length : feed.events.length)} />
                 </div>
               </Panel>
-              <Panel title={selected ? `Activity of ${selected.tracking_ref}` : 'Recent activity'} note={replaying ? 'Up to the replay position.' : undefined}>
+              <Panel title={selected ? `Activity · ${selected.tracking_ref}` : 'Recent activity'} note={replaying ? 'Up to replay position.' : undefined}>
                 {played.length ? (
-                  <ul className="max-h-80 divide-y divide-[var(--ls-divider)] overflow-y-auto rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)]">
+                  <ul className="max-h-72 divide-y divide-[var(--ls-divider)] overflow-y-auto rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)]">
                     {played.slice(-40).reverse().map((e, i) => <EventRow key={e.event_id} event={e} current={replaying && i === 0} onSelectCase={selected ? undefined : (id) => pick({ kind: 'grievance', id })} />)}
                   </ul>
-                ) : <Empty>{feed.lastSyncedAt ? 'No event is recorded.' : 'Waiting for the first sync.'}</Empty>}
+                ) : <Empty>{feed.lastSyncedAt ? 'No events recorded.' : 'Waiting for sync.'}</Empty>}
               </Panel>
             </div>
             <aside aria-label="Operational details" className="min-w-0">
@@ -332,9 +350,9 @@ export const AgenticCommandCenterContent: React.FC = () => {
               ) : selection && selection.kind !== 'grievance' ? (
                 <ObjectInspector pick={selection} cases={cases} placed={placeCases(cases, map).placed} incidents={incidents} overview={feed.overview} onSelectCase={(id) => pick({ kind: 'grievance', id })} onClose={clear} />
               ) : (
-                <div className="space-y-4">
-                  <Panel title="Needs attention" note={`${attention.length} with an incident, pending approval or evidence to review.`}>
-                    {attention.length ? <CaseList cases={attention.slice(0, 40)} onSelect={(id) => pick({ kind: 'grievance', id })} /> : <Empty>{feed.city ? 'Nothing needs attention in this view.' : 'Grievances have not loaded.'}</Empty>}
+                <div className="space-y-3">
+                  <Panel title="Needs attention" note={`${attention.length} need review or approval.`}>
+                    {attention.length ? <CaseList cases={attention.slice(0, 40)} onSelect={(id) => pick({ kind: 'grievance', id })} /> : <Empty>{feed.city ? 'All clear.' : 'Not loaded.'}</Empty>}
                   </Panel>
                   <ElsewherePanel cases={visible} map={map} onSelect={(id) => pick({ kind: 'grievance', id })} />
                 </div>

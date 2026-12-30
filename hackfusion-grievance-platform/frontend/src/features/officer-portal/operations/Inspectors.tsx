@@ -237,7 +237,7 @@ export const ElsewherePanel: React.FC<{ cases: CityCase[]; map: CityMap; onSelec
   const total = shown.reduce((n, [, list]) => n + list.length, 0)
   if (!total) return null
   return (
-    <Panel title={`Not on this map (${total})`} note="A pin needs the exact place that the citizen confirmed.">
+    <Panel title={`Not on this map (${total})`} note="Missing verified pin.">
       <div className="space-y-2">
         {shown.map(([label, list]) => (
           <details key={label} className="rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] px-3 py-2">
