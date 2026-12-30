@@ -1579,7 +1579,7 @@ def _enrich_proposal_detail(
         {"id": str(j.id), "name": j.name, "jurisdiction_code": j.jurisdiction_code}
         for j in authorized_jurs
     ]
-    return {
+    detail_out = {
         **item,
         "service_scope": dept.service_scope if dept else item.get("service_scope", ""),
         "category_details": (
@@ -1609,6 +1609,10 @@ def _enrich_proposal_detail(
         "active_policy_version": bundle.policy_version,
         "active_policy_snapshot_id": bundle.policy_snapshot_id,
     }
+    from app.features.operations_intelligence.manager_ui_blocks import build_config_diff_card
+
+    detail_out["config_diff_card"] = build_config_diff_card(detail_out).model_dump(mode="json")
+    return detail_out
 
 
 def list_onboarding_proposals(
@@ -2076,18 +2080,43 @@ def decide_onboarding_proposal(
                     409,
                     f"Proposal is already {cur_status.lower()} (idempotent rejection).",
                 )
+            if expected_proposal_version is None or not (expected_content_sha256 or "").strip():
+                raise HTTPException(
+                    422,
+                    "DECISION_FENCE_REQUIRED: Both expected_proposal_version and "
+                    "expected_content_sha256 are required to reject or cancel a proposal.",
+                )
+            if expected_proposal_version != cur_ver:
+                raise HTTPException(
+                    409,
+                    f"PROPOSAL_VERSION_CONFLICT: expected v{expected_proposal_version}, "
+                    f"current is v{cur_ver}. Review the updated proposal before cancelling.",
+                )
+            if expected_content_sha256.strip() != cur_sha:
+                raise HTTPException(
+                    409,
+                    "PROPOSAL_CONTENT_CHANGED: Proposal content hash changed since your review. "
+                    "Review the latest version before cancelling.",
+                )
             dept_id = uuid.UUID(str(item["department_id"]))
             repo.append_manager_event(
                 conn,
                 PROPOSAL_REJECTED,
                 proposal_id,
-                {"department_id": str(dept_id), "note": note, "outcome": "REJECTED"},
+                {
+                    "department_id": str(dept_id),
+                    "proposal_version": cur_ver,
+                    "content_sha256": cur_sha,
+                    "note": note,
+                    "outcome": "REJECTED",
+                },
                 actor_kind="admin",
                 actor_id=str(actor.user_id),
             )
             return {
                 "proposal_id": str(proposal_id),
                 "source_department_id": item.get("source_department_id"),
+                "proposal_version": cur_ver,
                 "status": "REJECTED",
             }
 

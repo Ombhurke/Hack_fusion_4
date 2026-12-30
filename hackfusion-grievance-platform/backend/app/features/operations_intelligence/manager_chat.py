@@ -1411,10 +1411,9 @@ def _execute_tool(
         taluka_clean = (a.taluka_name or "").strip()
         if not taluka_clean:
             review_talukas = sorted(r.taluka_name for r in matching_rules if r.require_review)
+            master_requires_review = master_sens or master_id_hide or (not master_auto)
             # SAFETY: Missing jurisdiction NEVER silently removes local review requirements.
-            eff_requires_review = (
-                master_sens or master_id_hide or (not master_auto) or bool(review_talukas)
-            )
+            eff_requires_review = master_requires_review or bool(review_talukas)
             return (
                 "SUCCEEDED",
                 {
@@ -1424,9 +1423,16 @@ def _execute_tool(
                     "taluka_name": None,
                     "jurisdiction_status": "missing_taluka_conservative_review_kept",
                     "base_department": base_dept.source_department_id if base_dept else None,
+                    "base_department_name": base_dept.department_name if base_dept else None,
+                    "master_department": base_dept.source_department_id if base_dept else None,
+                    "master_department_name": base_dept.department_name if base_dept else None,
                     "master_sla_days": cat_detail.sla_days if cat_detail else bundle.sla_days_by_category.get(cid),
+                    "master_auto_resolution_allowed": master_auto,
+                    "master_requires_human_review": master_requires_review,
+                    "effective_department": None,
+                    "effective_sla_days": None,
                     "inherited_required_fields": list(cat_detail.required_fields) if cat_detail else [],
-                    "inherited_evidence_mode": cat_detail.evidence_mode if cat_detail else "officer_note",
+                    "inherited_evidence_mode": cat_detail.evidence_mode if cat_detail else None,
                     "sensitive": master_sens,
                     "identity_hiding": master_id_hide,
                     "auto_resolution_allowed": not eff_requires_review,
@@ -1455,8 +1461,10 @@ def _execute_tool(
             None,
         )
         eff_dept = dept_by_id.get(lr.department_id) if lr else base_dept
-        eff_sla = lr.sla_days if lr else (cat_detail.sla_days if cat_detail else bundle.sla_days_by_category.get(cid))
+        master_sla_val = cat_detail.sla_days if cat_detail else bundle.sla_days_by_category.get(cid)
+        eff_sla = lr.sla_days if lr else master_sla_val
         local_req_rev = bool(lr.require_review) if lr else False
+        master_requires_review = master_sens or master_id_hide or (not master_auto)
         eff_auto = master_auto and not master_sens and not master_id_hide and not local_req_rev
         return (
             "SUCCEEDED",
@@ -1468,12 +1476,19 @@ def _execute_tool(
                 "taluka_name": taluka_clean,
                 "local_rule_applied": lr is not None,
                 "local_rule_require_review": local_req_rev,
+                "base_department": base_dept.source_department_id if base_dept else None,
+                "base_department_name": base_dept.department_name if base_dept else None,
+                "master_department": base_dept.source_department_id if base_dept else None,
+                "master_department_name": base_dept.department_name if base_dept else None,
+                "master_sla_days": master_sla_val,
+                "master_auto_resolution_allowed": master_auto,
+                "master_requires_human_review": master_requires_review,
                 "effective_department": eff_dept.source_department_id if eff_dept else None,
                 "effective_department_name": eff_dept.department_name if eff_dept else None,
                 "effective_sla_days": eff_sla,
                 "default_priority": cat_detail.default_priority if cat_detail else "MEDIUM",
                 "inherited_required_fields": list(cat_detail.required_fields) if cat_detail else [],
-                "inherited_evidence_mode": cat_detail.evidence_mode if cat_detail else "officer_note",
+                "inherited_evidence_mode": cat_detail.evidence_mode if cat_detail else None,
                 "sensitive": master_sens,
                 "identity_hiding": master_id_hide,
                 "auto_resolution_allowed": eff_auto,
@@ -1708,13 +1723,18 @@ def get_chat_session_detail(
     _require_platform_admin(actor, settings)
     with open_backend_service_transaction(settings) as conn:
         sess = _require_owned_session(conn, actor, session_id)
+        prop_rows = repo.load_manager_events(conn, onboarding.ONBOARDING_EVENT_FAMILY)
+    live_proposals = onboarding._fold_onboarding_proposals(prop_rows)
+    reconciled_messages = ui_blocks.reconcile_session_config_diff_cards(
+        sess["messages"], live_proposals
+    )
     return {
         "session_id": sess["session_id"],
         "title": sess["title"],
         "selected_department_id": sess["selected_department_id"],
         "created_at": sess["created_at"],
         "updated_at": sess["updated_at"],
-        "messages": sess["messages"],
+        "messages": reconciled_messages,
         "tool_calls": sess["tool_calls"][-60:],
         "referenced_proposal_ids": sess["referenced_proposal_ids"],
     }

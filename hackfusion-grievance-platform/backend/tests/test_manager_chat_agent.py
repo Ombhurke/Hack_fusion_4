@@ -639,3 +639,159 @@ def test_typed_ui_blocks_single_field_multiline_empty_chart_error_and_registry_v
     assert cmp_block["left_label"] == "V1"
     assert cmp_block["right_label"] == "V4"
     assert any(r["attribute"] == "Local rules" and r["changed"] is True for r in cmp_block["rows"])
+
+
+def test_policy_master_vs_effective_separation_card_dedupe_and_fenced_reject(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.features.operations_intelligence import manager_ui_blocks as ub
+
+    # 1. Policy C001@Mudkhed & C001@Degloor separate master (D021/3d/No) from effective (D001/2d/Yes|No).
+    h = _make_harness(monkeypatch)
+    sid_pol = uuid.UUID(manager_chat.create_chat_session(h["admin"], h["settings"])["session_id"])
+    tx_pol = _ScriptedTransport(
+        [
+            ModelTurnResponse(
+                text=None,
+                tool_calls=[
+                    ModelToolCall(call_id="m1", tool_name="policy.explain_effective", arguments={"category_id": "C001", "taluka_name": "Mudkhed"}),
+                    ModelToolCall(call_id="d1", tool_name="policy.explain_effective", arguments={"category_id": "C001", "taluka_name": "Degloor"}),
+                ],
+            ),
+            ModelTurnResponse(text="Compared Mudkhed and Degloor C001 policies.", tool_calls=[]),
+        ]
+    )
+    res_pol = manager_chat.send_chat_message(
+        h["admin"], h["settings"], sid_pol, content="Explain C001 in Mudkhed and Degloor", transport=tx_pol
+    )
+    pol_cards = [b for b in res_pol["ui_blocks"] if b["type"] == "policy_comparison"]
+    assert len(pol_cards) == 2
+
+    mudkhed_rows = {r["attribute"]: r for r in pol_cards[0]["rows"]}
+    assert mudkhed_rows["Department"]["left_value"] == "D021"
+    assert mudkhed_rows["Department"]["right_value"] == "D001"
+    assert mudkhed_rows["Department"]["changed"] is True
+    assert mudkhed_rows["SLA days"]["left_value"] == "3"
+    assert mudkhed_rows["SLA days"]["right_value"] == "2"
+    assert mudkhed_rows["Requires human review"]["left_value"] == "No"
+    assert mudkhed_rows["Requires human review"]["right_value"] == "Yes"
+    assert mudkhed_rows["Requires human review"]["changed"] is True
+
+    degloor_rows = {r["attribute"]: r for r in pol_cards[1]["rows"]}
+    assert degloor_rows["Department"]["left_value"] == "D021"
+    assert degloor_rows["Department"]["right_value"] == "D001"
+    assert degloor_rows["SLA days"]["left_value"] == "3"
+    assert degloor_rows["SLA days"]["right_value"] == "2"
+    assert degloor_rows["Requires human review"]["left_value"] == "No"
+    assert degloor_rows["Requires human review"]["right_value"] == "No"
+    assert degloor_rows["Requires human review"]["changed"] is False
+
+    # Card builder NEVER copies effective values into master column when master is missing.
+    no_master_blocks = ub.build_ui_blocks_for_tool(
+        tool_name="policy.explain_effective",
+        outcome="SUCCEEDED",
+        result_payload={
+            "category_id": "C001",
+            "taluka_name": "Mudkhed",
+            "effective_department": "D001",
+            "effective_sla_days": 2,
+            "requires_human_review": True,
+        },
+        duration_ms=1,
+        source_refs=[],
+    )
+    nm_rows = {r["attribute"]: r for r in no_master_blocks[0]["rows"]}
+    assert nm_rows["Department"]["left_value"] == "unknown"
+    assert nm_rows["SLA days"]["left_value"] == "unknown"
+    assert nm_rows["Requires human review"]["left_value"] == "unknown"
+
+    # 2. Reject/cancel MUST require exact version + SHA fence (stale cancellation rejected!).
+    d002_id = str(h["d002_state"].department_id)
+    sid = uuid.UUID(manager_chat.create_chat_session(h["admin"], h["settings"], selected_department_id=d002_id)["session_id"])
+    tx_e = _ScriptedTransport(
+        [
+            ModelTurnResponse(
+                text=None,
+                tool_calls=[
+                    ModelToolCall(
+                        call_id="ed1",
+                        tool_name="employees.edit_proposal",
+                        arguments={"department": "D002", "edit_note": "Timeout 120", "timeout_seconds": 120},
+                    ),
+                ],
+            ),
+            ModelTurnResponse(text="Updated v2.", tool_calls=[]),
+        ]
+    )
+    res_e = manager_chat.send_chat_message(h["admin"], h["settings"], sid, content="Set timeout 120", transport=tx_e)
+    pid = uuid.UUID(res_e["referenced_proposal_ids"][0])
+    detail = onboarding.get_onboarding_proposal_detail(h["admin"], h["settings"], pid)
+    assert "config_diff_card" in detail
+    assert detail["config_diff_card"]["proposal_version"] == detail["proposal_version"]
+
+    # Missing fence on reject -> 422.
+    with pytest.raises(HTTPException) as exc_miss:
+        onboarding.decide_onboarding_proposal(
+            h["admin"], h["settings"], object(), pid, decision="reject", reason="No fence"  # type: ignore[arg-type]
+        )
+    assert exc_miss.value.status_code == 422
+
+    # Stale version on reject -> 409 (MUST NOT reject newer draft!).
+    with pytest.raises(HTTPException) as exc_stale_ver:
+        onboarding.decide_onboarding_proposal(
+            h["admin"],
+            h["settings"],
+            object(),  # type: ignore[arg-type]
+            pid,
+            decision="reject",
+            reason="Stale cancel",
+            expected_proposal_version=1,
+            expected_content_sha256=detail["content_sha256"],
+        )
+    assert exc_stale_ver.value.status_code == 409
+
+    # Stale SHA on reject -> 409.
+    with pytest.raises(HTTPException) as exc_stale_sha:
+        onboarding.decide_onboarding_proposal(
+            h["admin"],
+            h["settings"],
+            object(),  # type: ignore[arg-type]
+            pid,
+            decision="reject",
+            reason="Stale SHA cancel",
+            expected_proposal_version=detail["proposal_version"],
+            expected_content_sha256="deadbeef0000",
+        )
+    assert exc_stale_sha.value.status_code == 409
+
+    # Confirm proposal is STILL PENDING!
+    still_pending = onboarding.get_onboarding_proposal_detail(h["admin"], h["settings"], pid)
+    assert still_pending["status"] == "PENDING"
+
+    # 3. Card deduplication & historical/read-only marking.
+    fake_msgs = [
+        {
+            "role": "assistant",
+            "ui_blocks": [
+                {"type": "config_diff_card", "proposal_id": str(pid), "proposal_version": 1, "content_sha256": "oldsha", "status": "PENDING"},
+            ],
+        },
+        {
+            "role": "assistant",
+            "ui_blocks": [
+                {"type": "config_diff_card", "proposal_id": str(pid), "proposal_version": 2, "content_sha256": detail["content_sha256"], "status": "PENDING"},
+                {"type": "config_diff_card", "proposal_id": str(pid), "proposal_version": 2, "content_sha256": detail["content_sha256"], "status": "PENDING"},
+            ],
+        },
+    ]
+    reconciled = ub.reconcile_session_config_diff_cards(
+        fake_msgs,
+        {str(pid): {"proposal_version": detail["proposal_version"], "content_sha256": detail["content_sha256"], "status": "PENDING"}},
+    )
+    assert len(reconciled[0]["ui_blocks"]) == 1
+    assert reconciled[0]["ui_blocks"][0]["historical_only"] is True
+    assert reconciled[0]["ui_blocks"][0]["is_latest"] is False
+    # Duplicate v2 card deduplicated to 1 card!
+    assert len(reconciled[1]["ui_blocks"]) == 1
+    assert reconciled[1]["ui_blocks"][0]["is_latest"] is True
+    assert reconciled[1]["ui_blocks"][0]["historical_only"] is False

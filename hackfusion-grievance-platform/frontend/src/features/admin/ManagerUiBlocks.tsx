@@ -33,6 +33,9 @@ export interface ConfigDiffCardData {
   manual_edited: boolean
   preserved_fields_count: number
   live_employee_untouched: boolean
+  is_latest?: boolean
+  historical_only?: boolean
+  superseded_by_version?: number | null
   changes: ConfigFieldChangeItem[]
 }
 
@@ -176,58 +179,22 @@ const ConfigDiffCardComponent: React.FC<{
         return
       }
       const detail = (await res.json()) as {
-        proposal_version?: number
-        content_sha256?: string
-        status?: ConfigDiffCardData['status']
-        previous_revision?: number | null
-        base_draft_version?: number | null
-        manual_edited?: boolean
-        validation?: {
-          valid?: boolean
-          errors?: Array<{ message?: string }>
-          warnings?: Array<{ message?: string }>
-        }
-        live_diff_fields?: string[]
-        draft?: Record<string, unknown>
-        current_employee_snapshot?: Record<string, unknown> | null
+        config_diff_card?: ConfigDiffCardData
       }
-      setCard((prev) => {
-        const nextVer = Number(detail.proposal_version ?? prev.proposal_version)
-        const nextSha = String(detail.content_sha256 ?? prev.content_sha256)
-        const curSnap = (detail.current_employee_snapshot ?? {}) as Record<string, unknown>
-        const nextDraft = (detail.draft ?? {}) as Record<string, unknown>
-        const nextChanges = prev.changes.map((ch) => {
-          if (ch.field.startsWith('operational_limits.')) {
-            const k = ch.field.split('.')[1]
-            const cLim = (curSnap.operational_limits ?? {}) as Record<string, unknown>
-            const pLim = (nextDraft.operational_limits ?? {}) as Record<string, unknown>
-            return {
-              ...ch,
-              current: cLim[k] !== undefined ? String(cLim[k]) : ch.current,
-              proposed: pLim[k] !== undefined ? String(pLim[k]) : ch.proposed,
-            }
-          }
-          if (ch.field in nextDraft) {
-            return {
-              ...ch,
-              proposed: String(nextDraft[ch.field] ?? ch.proposed),
-            }
-          }
-          return ch
+      if (!detail.config_diff_card) {
+        setFeedback({
+          tone: 'danger',
+          text: 'Server did not return a rebuilt diff card. Open Edit to review full latest state.',
         })
-        return {
-          ...prev,
-          proposal_version: nextVer,
-          content_sha256: nextSha,
-          status: detail.status ?? prev.status,
-          current_published_revision: detail.previous_revision ?? prev.current_published_revision,
-          base_draft_version: detail.base_draft_version ?? prev.base_draft_version,
-          manual_edited: Boolean(detail.manual_edited ?? prev.manual_edited),
-          validation_valid: Boolean(detail.validation?.valid ?? prev.validation_valid),
-          validation_errors: (detail.validation?.errors ?? []).map((e) => String(e.message ?? e)),
-          validation_warnings: (detail.validation?.warnings ?? []).map((w) => String(w.message ?? w)),
-          changes: nextChanges,
-        }
+        return
+      }
+      // Replace the ENTIRE card strictly with the server-rebuilt diff (added/removed fields + multiline lines).
+      setCard({
+        ...detail.config_diff_card,
+        is_latest:
+          detail.config_diff_card.status === 'PENDING' || detail.config_diff_card.status === 'FAILED',
+        historical_only:
+          detail.config_diff_card.status !== 'PENDING' && detail.config_diff_card.status !== 'FAILED',
       })
       setReviewAcknowledged(false)
       onProposalsChanged()
@@ -303,15 +270,43 @@ const ConfigDiffCardComponent: React.FC<{
           method: 'POST',
           body: JSON.stringify({
             decision: 'reject',
-            reason: 'Cancelled from Manager chat preview card.',
+            reason: `Cancelled preview v${card.proposal_version} from Manager chat.`,
+            expected_proposal_version: card.proposal_version,
+            expected_content_sha256: card.content_sha256,
           }),
         },
       )
-      if (!res.ok) {
-        setFeedback({ tone: 'danger', text: `Cancel failed (HTTP ${res.status}).` })
+      if (res.status === 409) {
+        let detailText = 'This preview is stale because the proposal changed before cancellation.'
+        try {
+          const body = (await res.json()) as { detail?: unknown }
+          if (typeof body.detail === 'string') detailText = body.detail
+        } catch {
+          // keep fallback
+        }
+        setStaleWarning(`${detailText} Refreshed latest version below — review again before cancelling or approving.`)
+        await refreshFromServer()
         return
       }
-      setCard((prev) => ({ ...prev, status: 'REJECTED', live_employee_untouched: true }))
+      if (!res.ok) {
+        let detailText = `Cancel failed (HTTP ${res.status}).`
+        try {
+          const body = (await res.json()) as { detail?: unknown }
+          if (typeof body.detail === 'string') detailText = body.detail
+        } catch {
+          // keep fallback
+        }
+        setFeedback({ tone: 'danger', text: detailText })
+        return
+      }
+      setStaleWarning(null)
+      setCard((prev) => ({
+        ...prev,
+        status: 'REJECTED',
+        is_latest: false,
+        historical_only: true,
+        live_employee_untouched: true,
+      }))
       setFeedback({
         tone: 'info',
         text: 'Proposal cancelled. Live employee configuration remains unchanged.',
@@ -322,7 +317,12 @@ const ConfigDiffCardComponent: React.FC<{
     }
   }
 
-  const canAct = card.status === 'PENDING' || card.status === 'FAILED'
+  const isHistorical =
+    Boolean(data.historical_only) ||
+    data.is_latest === false ||
+    Boolean(card.historical_only) ||
+    card.is_latest === false
+  const canAct = !isHistorical && (card.status === 'PENDING' || card.status === 'FAILED')
 
   return (
     <div
@@ -350,15 +350,25 @@ const ConfigDiffCardComponent: React.FC<{
           </div>
         </div>
         <StatusBadge
-          label={card.status}
+          label={
+            isHistorical
+              ? card.superseded_by_version
+                ? `Historical (v${card.superseded_by_version} newer)`
+                : card.status === 'PENDING'
+                  ? 'Historical (read-only)'
+                  : card.status
+              : card.status
+          }
           tone={
-            card.status === 'APPROVED'
-              ? 'success'
-              : card.status === 'FAILED'
-                ? 'danger'
-                : card.status === 'REJECTED'
-                  ? 'neutral'
-                  : 'warning'
+            isHistorical
+              ? 'neutral'
+              : card.status === 'APPROVED'
+                ? 'success'
+                : card.status === 'FAILED'
+                  ? 'danger'
+                  : card.status === 'REJECTED'
+                    ? 'neutral'
+                    : 'warning'
           }
         />
       </div>
@@ -449,7 +459,7 @@ const ConfigDiffCardComponent: React.FC<{
             <Button
               variant="secondary"
               size="sm"
-              disabled={busy !== null}
+              disabled={busy !== null || !reviewAcknowledged}
               onClick={() => void handleCancel()}
             >
               Cancel

@@ -63,6 +63,9 @@ class ConfigDiffCardBlock(BaseModel):
     manual_edited: bool = False
     preserved_fields_count: int = 0
     live_employee_untouched: bool = True
+    is_latest: bool = True
+    historical_only: bool = False
+    superseded_by_version: int | None = None
     changes: list[ConfigFieldChange] = Field(default_factory=list, max_length=30)
 
 
@@ -687,24 +690,41 @@ def build_ui_blocks_for_tool(
         esc = dict(result_payload.get("post_trigger_escalation_hours") or {})
         esc_str = f"{esc.get('supervisor', 24)}h supervisor / {esc.get('senior', 12)}h senior (post-trigger)"
         taluka = result_payload.get("taluka_name")
+
+        # NEVER fall back to effective values for master columns — show "unknown" if absent.
+        master_dept = result_payload.get("base_department")
+        eff_dept = result_payload.get("effective_department")
+        master_dept_str = str(master_dept) if master_dept else "unknown"
+        eff_dept_str = str(eff_dept) if eff_dept else (master_dept_str if not taluka else "unknown")
+
+        master_sla = result_payload.get("master_sla_days")
+        eff_sla = result_payload.get("effective_sla_days")
+        master_sla_str = str(master_sla) if master_sla is not None else "unknown"
+        eff_sla_str = str(eff_sla) if eff_sla is not None else (master_sla_str if not taluka else "unknown")
+
+        master_rev = result_payload.get("master_requires_human_review")
+        master_rev_str = "Yes" if master_rev is True else ("No" if master_rev is False else "unknown")
+        eff_rev = result_payload.get("requires_human_review")
+        eff_rev_str = "Yes" if eff_rev is True else ("No" if eff_rev is False else "unknown")
+
         rows = [
             PolicyComparisonRow(
                 attribute="Department",
-                left_value=str(result_payload.get("base_department") or result_payload.get("effective_department") or "unknown"),
-                right_value=str(result_payload.get("effective_department") or result_payload.get("base_department") or "unknown"),
-                changed=bool(result_payload.get("local_rule_applied")),
+                left_value=master_dept_str,
+                right_value=eff_dept_str,
+                changed=(master_dept_str != eff_dept_str),
             ),
             PolicyComparisonRow(
                 attribute="SLA days",
-                left_value=str(result_payload.get("master_sla_days") or result_payload.get("effective_sla_days") or "unknown"),
-                right_value=str(result_payload.get("effective_sla_days") or result_payload.get("master_sla_days") or "unknown"),
-                changed=bool(result_payload.get("local_rule_applied")),
+                left_value=master_sla_str,
+                right_value=eff_sla_str,
+                changed=(master_sla_str != eff_sla_str),
             ),
             PolicyComparisonRow(
                 attribute="Requires human review",
-                left_value="inherited",
-                right_value="Yes" if result_payload.get("requires_human_review") else "No",
-                changed=bool(result_payload.get("requires_human_review")),
+                left_value=master_rev_str,
+                right_value=eff_rev_str,
+                changed=(master_rev_str != eff_rev_str),
             ),
             PolicyComparisonRow(
                 attribute="Required fields",
@@ -714,8 +734,8 @@ def build_ui_blocks_for_tool(
             ),
             PolicyComparisonRow(
                 attribute="Evidence mode",
-                left_value=str(result_payload.get("inherited_evidence_mode") or "officer_note"),
-                right_value=str(result_payload.get("inherited_evidence_mode") or "officer_note"),
+                left_value=str(result_payload.get("inherited_evidence_mode") or "unknown"),
+                right_value=str(result_payload.get("inherited_evidence_mode") or "unknown"),
                 changed=False,
             ),
             PolicyComparisonRow(
@@ -754,3 +774,75 @@ def build_ui_blocks_for_tool(
         )
     )
     return validate_ui_blocks([b.model_dump(mode="json") for b in blocks])
+
+
+def reconcile_session_config_diff_cards(
+    messages: list[dict[str, Any]],
+    live_proposals: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Deduplicate `config_diff_card` blocks and mark only the latest live pending card actionable.
+
+    Older versions, duplicate cards for the same `(proposal_id, version, hash)`, and cards whose
+    proposal is no longer PENDING/FAILED or whose hash no longer matches live state are marked
+    `historical_only=True`, `is_latest=False`. Zero stored history is mutated or deleted.
+    """
+    # Pass 1: find the last occurrence index of each (proposal_id, proposal_version, content_sha256)
+    # and the highest proposal_version seen per proposal_id.
+    latest_occ: dict[tuple[str, int, str], tuple[int, int]] = {}
+    highest_ver_by_pid: dict[str, int] = {}
+    for m_idx, msg in enumerate(messages):
+        for b_idx, blk in enumerate(msg.get("ui_blocks") or []):
+            if not isinstance(blk, dict) or blk.get("type") != "config_diff_card":
+                continue
+            pid = str(blk.get("proposal_id") or "")
+            ver = int(blk.get("proposal_version") or 1)
+            sha = str(blk.get("content_sha256") or "")
+            latest_occ[(pid, ver, sha)] = (m_idx, b_idx)
+            highest_ver_by_pid[pid] = max(highest_ver_by_pid.get(pid, 0), ver)
+            live = live_proposals.get(pid)
+            if live is not None:
+                highest_ver_by_pid[pid] = max(
+                    highest_ver_by_pid[pid], int(live.get("proposal_version") or 1)
+                )
+
+    reconciled: list[dict[str, Any]] = []
+    for m_idx, msg in enumerate(messages):
+        raw_blocks = list(msg.get("ui_blocks") or [])
+        if not raw_blocks:
+            reconciled.append(msg)
+            continue
+        next_blocks: list[dict[str, Any]] = []
+        for b_idx, blk in enumerate(raw_blocks):
+            if not isinstance(blk, dict) or blk.get("type") != "config_diff_card":
+                next_blocks.append(blk)
+                continue
+            pid = str(blk.get("proposal_id") or "")
+            ver = int(blk.get("proposal_version") or 1)
+            sha = str(blk.get("content_sha256") or "")
+            # Deduplicate identical (proposal_id, version, hash) cards — keep only the latest copy.
+            if latest_occ.get((pid, ver, sha)) != (m_idx, b_idx):
+                continue
+            live = live_proposals.get(pid)
+            live_ver = int(live.get("proposal_version") or ver) if live else ver
+            live_sha = str(live.get("content_sha256") or sha) if live else sha
+            live_status = str(live.get("status") or blk.get("status") or "PENDING") if live else str(blk.get("status") or "PENDING")
+            max_ver = highest_ver_by_pid.get(pid, live_ver)
+
+            is_exact_latest = (
+                ver == max_ver
+                and ver == live_ver
+                and sha == live_sha
+                and live_status in {"PENDING", "FAILED"}
+            )
+            superseded_by = max_ver if ver < max_ver else None
+            updated_blk = {
+                **blk,
+                "status": live_status if (ver == live_ver and sha == live_sha) else blk.get("status", "PENDING"),
+                "is_latest": is_exact_latest,
+                "historical_only": not is_exact_latest,
+                "superseded_by_version": superseded_by,
+                "live_employee_untouched": live_status != "APPROVED",
+            }
+            next_blocks.append(updated_blk)
+        reconciled.append({**msg, "ui_blocks": next_blocks})
+    return reconciled

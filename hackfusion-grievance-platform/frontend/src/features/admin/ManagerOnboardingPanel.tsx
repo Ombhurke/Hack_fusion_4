@@ -190,17 +190,26 @@ export const ManagerOnboardingPanel: React.FC = () => {
     }
   }
 
-  const handleDecision = async (proposalId: string, decision: 'reject') => {
-    setBusy(proposalId)
+  const handleDecision = async (proposal: OnboardingProposal, decision: 'reject') => {
+    if (!proposal.proposal_version || !proposal.content_sha256) {
+      setNotice({
+        tone: 'warning',
+        text: 'Open Review & Edit to review the exact proposal version and hash before rejecting.',
+      })
+      return
+    }
+    setBusy(proposal.proposal_id)
     setNotice(null)
     try {
       await managerFetch<{ status: string }>(
-        `/officer/operations/manager/onboarding/proposals/${proposalId}/decision`,
+        `/officer/operations/manager/onboarding/proposals/${proposal.proposal_id}/decision`,
         {
           method: 'POST',
           body: JSON.stringify({
             decision,
             reason: 'Rejected after review in Batch admin.',
+            expected_proposal_version: proposal.proposal_version,
+            expected_content_sha256: proposal.content_sha256,
           }),
         },
       )
@@ -460,7 +469,7 @@ export const ManagerOnboardingPanel: React.FC = () => {
                                 <Button variant="primary" size="sm" disabled={busy !== null} onClick={() => setReviewProposalId(p.proposal_id)}>
                                   Review &amp; Edit
                                 </Button>
-                                <Button variant="secondary" size="sm" disabled={busy !== null} onClick={() => void handleDecision(p.proposal_id, 'reject')}>
+                                <Button variant="secondary" size="sm" disabled={busy !== null} onClick={() => void handleDecision(p, 'reject')}>
                                   Reject
                                 </Button>
                               </>

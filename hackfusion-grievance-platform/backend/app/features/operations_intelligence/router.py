@@ -210,14 +210,12 @@ class _OnboardingDecisionBody(BaseModel):
     expected_content_sha256: str | None = Field(default=None, min_length=8, max_length=128)
 
     def require_approval_fences(self) -> None:
-        if self.decision == "approve" and (
-            self.expected_proposal_version is None or not (self.expected_content_sha256 or "").strip()
-        ):
+        if self.expected_proposal_version is None or not (self.expected_content_sha256 or "").strip():
             raise HTTPException(
                 status_code=422,
                 detail=(
-                    "APPROVAL_FENCE_REQUIRED: Both expected_proposal_version and "
-                    "expected_content_sha256 are required to approve a proposal."
+                    "DECISION_FENCE_REQUIRED: Both expected_proposal_version and "
+                    "expected_content_sha256 are required to approve or reject a proposal."
                 ),
             )
 

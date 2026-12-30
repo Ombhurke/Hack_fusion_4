@@ -460,10 +460,68 @@ export const ManagerChatWorkspace: React.FC<ManagerChatWorkspaceProps> = ({
   const hasRelevantPreview = previewProposals.length > 0 || recoveryProposals.length > 0
   const showRightPanel = hasRelevantPreview && !previewDismissed
 
-  // Inline blocks displayed in chat — omit redundant `tool_sources` blocks since
-  // every message already hides detailed tools/logs behind a single expandable summary.
-  const filterDisplayBlocks = (raw?: Array<Record<string, unknown>>) =>
-    (raw ?? []).filter((b) => b?.type !== 'tool_sources')
+  // Deduplicate identical (proposal_id, version, hash) cards and mark only the highest
+  // live pending version/hash actionable — older cards become historical/read-only immediately.
+  const latestCardStateByPid = useMemo(() => {
+    const maxSeen: Record<string, number> = {}
+    for (const p of proposals) {
+      maxSeen[p.proposal_id] = Math.max(maxSeen[p.proposal_id] ?? 0, p.proposal_version ?? 1)
+    }
+    for (const m of messages) {
+      for (const blk of m.ui_blocks ?? []) {
+        if (blk?.type === 'config_diff_card') {
+          const pid = String(blk.proposal_id ?? '')
+          const ver = Number(blk.proposal_version ?? 1)
+          maxSeen[pid] = Math.max(maxSeen[pid] ?? 0, ver)
+        }
+      }
+    }
+    return maxSeen
+  }, [messages, proposals])
+
+  const liveProposalById = useMemo(() => {
+    const map: Record<string, ChatProposalSummary> = {}
+    for (const p of proposals) map[p.proposal_id] = p
+    return map
+  }, [proposals])
+
+  const filterDisplayBlocks = (raw?: Array<Record<string, unknown>>) => {
+    const seenKeys = new Set<string>()
+    const out: Array<Record<string, unknown>> = []
+    for (const blk of raw ?? []) {
+      if (!blk || blk.type === 'tool_sources') continue
+      if (blk.type === 'config_diff_card') {
+        const pid = String(blk.proposal_id ?? '')
+        const ver = Number(blk.proposal_version ?? 1)
+        const sha = String(blk.content_sha256 ?? '')
+        const dedupKey = `${pid}:${ver}:${sha}`
+        if (seenKeys.has(dedupKey)) continue
+        seenKeys.add(dedupKey)
+        const live = liveProposalById[pid]
+        const maxVer = latestCardStateByPid[pid] ?? ver
+        const liveVer = live?.proposal_version ?? ver
+        const liveSha = live?.content_sha256 ?? sha
+        const liveStatus = live?.status ?? String(blk.status ?? 'PENDING')
+        const isActionableLatest =
+          !blk.historical_only &&
+          blk.is_latest !== false &&
+          ver === maxVer &&
+          ver === liveVer &&
+          sha === liveSha &&
+          (liveStatus === 'PENDING' || liveStatus === 'FAILED')
+        out.push({
+          ...blk,
+          status: ver === liveVer && sha === liveSha ? liveStatus : blk.status,
+          is_latest: isActionableLatest,
+          historical_only: !isActionableLatest,
+          superseded_by_version: ver < maxVer ? maxVer : (blk.superseded_by_version ?? null),
+        })
+        continue
+      }
+      out.push(blk)
+    }
+    return out
+  }
 
   return (
     <div

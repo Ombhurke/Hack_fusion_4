@@ -305,6 +305,8 @@ export const ManagerProposalDrawer: React.FC<ManagerProposalDrawerProps> = ({
         body: JSON.stringify({
           decision: 'reject',
           reason: decisionNote.trim() || 'Rejected after review in Manager drawer.',
+          expected_proposal_version: detail.proposal_version,
+          expected_content_sha256: detail.content_sha256,
         }),
       })
       onChanged(`${detail.source_department_id}: proposal rejected. Live configuration unchanged.`, 'info')
