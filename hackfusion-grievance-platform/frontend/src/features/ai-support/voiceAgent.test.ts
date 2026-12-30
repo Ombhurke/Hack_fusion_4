@@ -120,7 +120,7 @@ describe('createHandsFreeVoiceAgent', () => {
     vi.restoreAllMocks()
   })
 
-  it('configures hardware DSP and 140-4500 Hz vocal bandpass filter', async () => {
+  it('configures hardware DSP and 180-3800 Hz vocal bandpass filter', async () => {
     const handle = await createHandsFreeVoiceAgent({ onUserUtterance: vi.fn() })
     expect(env.getUserMedia).toHaveBeenCalledWith({
       audio: {
@@ -133,8 +133,8 @@ describe('createHandsFreeVoiceAgent', () => {
     })
     const highPass = env.biquads.find((b) => b.type === 'highpass')
     const lowPass = env.biquads.find((b) => b.type === 'lowpass')
-    expect(highPass?.frequency.value).toBe(140)
-    expect(lowPass?.frequency.value).toBe(4500)
+    expect(highPass?.frequency.value).toBe(180)
+    expect(lowPass?.frequency.value).toBe(3800)
     await handle.destroy()
   })
 
@@ -233,6 +233,24 @@ describe('createHandsFreeVoiceAgent', () => {
     env.pushRms(0.12, 18)
     env.pushRms(0.002, 24)
     expect(onUserUtterance).toHaveBeenCalledTimes(1)
+  })
+
+  it('finalizes promptly after ~650ms silence even with isolated single-frame noise spikes', async () => {
+    const onUserUtterance = vi.fn()
+    const handle = await createHandsFreeVoiceAgent({ onUserUtterance })
+
+    env.pushRms(0.005, 10)
+    // Spoken utterance (~760ms)
+    env.pushRms(0.12, 18)
+    // Trailing silence interrupted by isolated single-frame clicks/bumps
+    env.pushRms(0.002, 5)
+    env.pushRms(0.09, 1)
+    env.pushRms(0.002, 5)
+    env.pushRms(0.09, 1)
+    env.pushRms(0.002, 5) // Total elapsed since last real voiced frame > 650ms
+
+    expect(onUserUtterance).toHaveBeenCalledTimes(1)
+    await handle.destroy()
   })
 
   it('propagates microphone permission denial cleanly', async () => {
