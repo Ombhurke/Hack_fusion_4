@@ -1,8 +1,9 @@
-"""Single-command Python launcher for the entire LokSuno platform (Backend + Frontend).
+"""Single-command Python launcher for the entire LokSuno platform (Backend + Frontend + optional Cloudflare Tunnel).
 
 Usage:
     python run_project.py
     python run_project.py --free-ports
+    python run_project.py --free-ports --tunnel
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -30,6 +32,49 @@ BACKEND_HOST = "127.0.0.1"
 BACKEND_PORT = 8000
 FRONTEND_HOST = "127.0.0.1"
 FRONTEND_PORT = 5173
+_CLOUDFLARE_URL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com", re.IGNORECASE)
+
+
+def _find_cloudflared() -> str | None:
+    found = shutil.which("cloudflared") or shutil.which("cloudflared.exe")
+    if found:
+        return found
+    candidates = [
+        Path(r"C:\Program Files (x86)\cloudflared\cloudflared.exe"),
+        Path(r"C:\Program Files\cloudflared\cloudflared.exe"),
+        Path(os.environ.get("LOCALAPPDATA", "")) / "cloudflared" / "cloudflared.exe",
+    ]
+    for path in candidates:
+        if path.exists():
+            return str(path)
+    return None
+
+
+def _stream_cloudflared_output(proc: subprocess.Popen[str]) -> None:
+    if proc.stdout is None:
+        return
+    announced = False
+    try:
+        for line in proc.stdout:
+            sys.stdout.write(f"[TUNNEL] {line}")
+            sys.stdout.flush()
+            if not announced:
+                match = _CLOUDFLARE_URL_RE.search(line)
+                if match:
+                    announced = True
+                    public_url = match.group(0).rstrip("/")
+                    print("=" * 64)
+                    print("[TUNNEL] Cloudflare Tunnel is LIVE!")
+                    print(f"  Public API Base     : {public_url}")
+                    print(f"  Meta WhatsApp Hook  : {public_url}/api/v1/whatsapp/webhooks/meta")
+                    print(f"  Voice Callback Hook : {public_url}/api/v1/voice/webhooks/callback")
+                    print(f"  Twilio WA Inbound   : {public_url}/api/v1/whatsapp/webhooks/inbound")
+                    print(f"  Twilio WA Status    : {public_url}/api/v1/whatsapp/webhooks/status")
+                    print("  Tip: Copy the webhook URL(s) into Meta / Voice dashboard.")
+                    print("=" * 64)
+                    sys.stdout.flush()
+    except ValueError:
+        pass
 
 
 def _find_venv_python() -> Path:
@@ -163,12 +208,17 @@ def _probe_extension_api(timeout_seconds: int = 30) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Run LokSuno backend and frontend together with extension API checks."
+        description="Run LokSuno backend and frontend together with extension API checks and optional Cloudflare tunnel."
     )
     parser.add_argument(
         "--free-ports",
         action="store_true",
         help="Stop any existing processes listening on ports 8000/5173 before starting.",
+    )
+    parser.add_argument(
+        "--tunnel",
+        action="store_true",
+        help="Start a Cloudflare Quick Tunnel (cloudflared) to expose port 8000 for WhatsApp and Voice webhooks.",
     )
     args = parser.parse_args()
 
@@ -195,6 +245,7 @@ def main() -> int:
         print("Warning: .env not found in repo root. Auth/DB endpoints may return 503.")
 
     ext_ok, ext_info = _inspect_extension_manifest()
+    cloudflared_bin = _find_cloudflared() if args.tunnel else None
 
     print("=" * 64)
     print("Starting LokSuno Full Platform (Backend + Frontend + Extension)")
@@ -203,6 +254,14 @@ def main() -> int:
     print(f"  Ext API     : http://{BACKEND_HOST}:{BACKEND_PORT}/api/v1/extension/health")
     print(f"  Extension   : {'OK - ' + ext_info if ext_ok else 'MISSING - ' + ext_info}")
     print(f"  Load Chrome : chrome://extensions -> Load unpacked -> {EXTENSION_DIR}")
+    if args.tunnel:
+        if cloudflared_bin:
+            print(f"  Tunnel      : Starting Cloudflare Quick Tunnel ({cloudflared_bin})")
+        else:
+            print("  Tunnel      : cloudflared NOT found. Install with:")
+            print("                winget install --id Cloudflare.cloudflared")
+    else:
+        print("  Tunnel      : Off (add --tunnel to expose WhatsApp/Voice webhooks)")
     print("Press Ctrl+C to stop servers.")
     print("=" * 64)
 
@@ -249,6 +308,27 @@ def main() -> int:
     for proc, name in ((backend_proc, "BACKEND"), (frontend_proc, "FRONTEND")):
         threading.Thread(target=_stream_output, args=(proc, name), daemon=True).start()
 
+    tunnel_proc: subprocess.Popen[str] | None = None
+    if args.tunnel and cloudflared_bin:
+        tunnel_cmd = [
+            cloudflared_bin,
+            "tunnel",
+            "--no-autoupdate",
+            "--url",
+            f"http://{BACKEND_HOST}:{BACKEND_PORT}",
+        ]
+        tunnel_proc = subprocess.Popen(
+            tunnel_cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        threading.Thread(
+            target=_stream_cloudflared_output, args=(tunnel_proc,), daemon=True
+        ).start()
+
     if ext_ok:
         threading.Thread(target=_probe_extension_api, daemon=True).start()
 
@@ -274,7 +354,9 @@ def main() -> int:
     except KeyboardInterrupt:
         pass
     finally:
-        print("\n[LAUNCHER] Stopping backend and frontend...")
+        print("\n[LAUNCHER] Stopping backend, frontend, and tunnel...")
+        if tunnel_proc is not None:
+            _terminate_process(tunnel_proc)
         _terminate_process(backend_proc)
         _terminate_process(frontend_proc)
         print("[LAUNCHER] Stopped.")
