@@ -239,6 +239,7 @@ class _EmailOutboundMixin:
         )
         try:
             raw_b64 = build_rfc2822_raw_email(
+                inspection=not mark_approval or record.idempotency_key.startswith("v4-coord-"),
                 from_email=mailbox.email_address,
                 to_email=routing.actual_to,
                 subject=effective_subject,

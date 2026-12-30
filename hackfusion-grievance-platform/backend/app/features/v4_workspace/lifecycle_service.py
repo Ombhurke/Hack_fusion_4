@@ -44,6 +44,7 @@ from app.features.department_ai.fieldwork_contacts import (
 from app.features.department_ai.gmail_client import generate_rfc822_message_id
 from app.features.status_transitions.schemas import TransitionRequest
 from app.features.status_transitions.service import transition_grievance_status
+from app.features.v4_investigation.field_dispatch import ServicePin, service_pin
 from app.features.v4_workspace.reply_lifecycle import (
     extract_grounded_eta_hint,
     resolve_reply_badge,
@@ -875,6 +876,15 @@ def rank_directory_contacts(
     )
 
 
+def _check_message_pin(text: str | None, pin: ServicePin | None) -> None:
+    for url in re.findall(r"https://www\.google\.com/maps/search/\?api=1&query=[^\s]+", text or ""):
+        if not pin or url != pin.url:
+            raise HTTPException(
+                status_code=409,
+                detail="Service location has changed. Refresh the draft before sending.",
+            )
+
+
 def compose_coordination_draft(
     *,
     tracking_ref: str,
@@ -889,10 +899,12 @@ def compose_coordination_draft(
     work_order_task_id: str | None,
     citizen_attachments: list[CoordinationAttachmentView],
     ack_due_hours: int = 24,
+    pin: ServicePin | None = None,
 ) -> tuple[str, str]:
     """Compose a formal, PII-free, case-specific coordination email draft."""
     loc_parts = [p.strip() for p in (locality, taluka) if p and p.strip()]
     location_label = ", ".join(loc_parts) if loc_parts else "Area as recorded in department queue"
+    location_label += "\n" + (pin.label if pin else "Confirm the site before travel.")
     sla_label = (
         sla_due_at.astimezone(UTC).strftime("%d %b %Y, %H:%M UTC")
         if sla_due_at is not None
@@ -1047,7 +1059,7 @@ class PostgresV4LifecycleCoordinator:
         """Build the single typed case-grounded `WorkOrderMessageContent` shared across channels."""
         from app.features.whatsapp.templates import build_work_order_content
 
-        return build_work_order_content(
+        content = build_work_order_content(
             tracking_ref=g["tracking_ref"],
             work_order_id=work_order_task_id,
             department_code=g["department_code"],
@@ -1064,6 +1076,11 @@ class PostgresV4LifecycleCoordinator:
             is_sensitive=bool(g.get("is_sensitive", False)),
             identity_hiding=bool(g.get("identity_hiding", False)),
         )
+
+        pin = g.get("service_pin")
+        if pin and not (content.is_sensitive or content.identity_hiding):
+            return content.model_copy(update={"allowed_location": content.allowed_location + "\n" + pin.label})
+        return content
 
     def _mailbox_health(self, conn: Any, department_id: str) -> CoordinationMailboxHealthView:
         mode = (getattr(self._settings, "email_delivery_mode", "disabled") or "disabled").lower()
@@ -1179,6 +1196,7 @@ class PostgresV4LifecycleCoordinator:
                 """,
                 (gid,),
             ).fetchone()
+            g["service_pin"] = service_pin(conn, gid)
             selected_contact_id = str(wo_row[3]) if (wo_row and wo_row[3]) else None
 
             raw_contacts = self._load_active_contacts(conn, dept_id)
@@ -1940,6 +1958,7 @@ class PostgresV4LifecycleCoordinator:
             ]
 
             default_subj, default_body = compose_coordination_draft(
+                pin=service_pin(conn, gid),
                 tracking_ref=g["tracking_ref"],
                 title=g["title"],
                 summary=g["public_summary"],
@@ -2696,12 +2715,11 @@ class PostgresV4LifecycleCoordinator:
                 detail="WhatsApp sending is currently disabled.",
             )
         from app.features.operations_intelligence.controls import is_channel_blocked
+        from app.features.whatsapp.service import is_whatsapp_allowlisted_override_active
         from app.features.work_orders.policy_incident_adapter import (
             resolve_server_lab_mock_mode,
             verify_policy_version_against_active_pointer,
         )
-
-        from app.features.whatsapp.service import is_whatsapp_allowlisted_override_active
 
         if resolve_server_lab_mock_mode(self._settings) and not is_whatsapp_allowlisted_override_active(self._settings):
             raise HTTPException(
@@ -2877,6 +2895,7 @@ class PostgresV4LifecycleCoordinator:
                 "SELECT title FROM app.v4_work_order_tasks WHERE id = %s::uuid",
                 (wo_pk,),
             ).fetchone()
+            pin = g["service_pin"] = service_pin(conn, gid)
             wo_content = self._build_shared_work_order_content(
                 g,
                 work_order_task_id=wo_task_id,
@@ -2884,6 +2903,7 @@ class PostgresV4LifecycleCoordinator:
                 evidence_required=wo_pol.missing_proof_guidance,
             )
             approved_override = (req.whatsappBodyText or req.bodyText or "").strip() or None
+            _check_message_pin(approved_override, pin)
             wa_status, wa_result = enqueue_contractor_whatsapp_if_enabled_in_tx(
                 conn,
                 self._settings,
@@ -2897,6 +2917,7 @@ class PostgresV4LifecycleCoordinator:
                 summary=g["title"],
                 proof_required_label=wo_pol.missing_proof_guidance,
                 work_order_content=wo_content,
+                site_coordinates=pin.coordinates if pin else None,
                 approved_body_override=approved_override,
             )
             if wa_status not in {"reserved", "duplicate"}:
@@ -3243,6 +3264,7 @@ class PostgresV4LifecycleCoordinator:
                     contact_row_number=contact_row_num,
                     contact_id_hint=contact_id_hint,
                 )
+                _check_message_pin(final_body, service_pin(conn, gid))
                 # Persist edits & explicitly mark APPROVED if previously PENDING_APPROVAL.
                 next_pre_status = "APPROVED" if cur_status == "PENDING_APPROVAL" else cur_status
                 conn.execute(
@@ -3442,6 +3464,8 @@ class PostgresV4LifecycleCoordinator:
                         "SELECT title FROM app.v4_work_order_tasks WHERE case_id = %s ORDER BY updated_at DESC LIMIT 1",
                         (gid,),
                     ).fetchone()
+                    pin = g["service_pin"] = service_pin(wa_conn, gid)
+                    _check_message_pin(req.whatsappBodyText, pin)
                     wo_content = self._build_shared_work_order_content(
                         g,
                         work_order_task_id=dual_wo_task_id,
@@ -3461,6 +3485,7 @@ class PostgresV4LifecycleCoordinator:
                         summary=g["title"],
                         proof_required_label=wo_pol.missing_proof_guidance,
                         work_order_content=wo_content,
+                        site_coordinates=pin.coordinates if pin else None,
                         approved_body_override=(req.whatsappBodyText or "").strip() or None,
                     )
                     if wa_disp_status in {"reserved", "duplicate"}:

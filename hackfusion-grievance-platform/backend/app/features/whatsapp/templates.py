@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ConfigDict
 
 from app.features.ai_case.guardrails import redact_secrets
+from app.features.grievance_messages import citizen_message
 from app.features.whatsapp.schemas import MilestoneEventKind, SupportedLang
 
 # Exact utility template keys (actual Meta/Twilio Content SIDs live strictly in runtime env).
@@ -352,10 +353,8 @@ def build_milestone_message(
     if sla_due_at is not None:
         meta_lines.append(f"{lbl['sla']}: {format_sla_deadline_ist(sla_due_at)}")
     blocks = [f"*{hdr}*", "\n".join(meta_lines), line]
-    if portal_url and portal_url.strip():
-        view_lbl = "पोर्टल लिंक" if lang in {"hi", "mr"} else "View details"
-        blocks.append(f"{view_lbl}: {portal_url.strip()}")
-    return redact_secrets("\n\n".join(blocks))[:_MAX_WA_BODY_CHARS]
+    body = redact_secrets("\n\n".join(blocks))
+    return citizen_message(body, portal_url, lang) if portal_url else body
 
 
 def build_verification_message(
@@ -363,13 +362,14 @@ def build_verification_message(
     tracking_ref: str,
     issue_short: str,
     deadline_label: str,
+    portal_url: str | None = None,
     lang: SupportedLang = "en",
 ) -> str:
     """Build a structured localized citizen YES/NO verification request with exact deadline."""
     clean_issue = redact_secrets(" ".join((issue_short or "").split()))[:120]
     clean_deadline = format_sla_deadline_ist(deadline_label)
     if lang == "mr":
-        return (
+        body = (
             f"*लोकसुनो पडताळणी विनंती*\n\n"
             f"प्रकरण: {tracking_ref.strip()}\n"
             f"विषय: {clean_issue}\n\n"
@@ -378,8 +378,8 @@ def build_verification_message(
             f"उत्तर देण्याची मुदत: {clean_deadline}\n"
             f"टीप: केवळ तुमच्या उत्तराने प्रकरण आपोआप बंद होणार नाही; अधिकारी पडताळणी करतील."
         )
-    if lang == "hi":
-        return (
+    elif lang == "hi":
+        body = (
             f"*लोकसुनो सत्यापन अनुरोध*\n\n"
             f"प्रकरण: {tracking_ref.strip()}\n"
             f"विषय: {clean_issue}\n\n"
@@ -388,15 +388,17 @@ def build_verification_message(
             f"जवाब की अंतिम तिथि: {clean_deadline}\n"
             f"नोट: केवल आपके उत्तर से मामला अपने-आप बंद नहीं होगा; अधिकारी अंतिम समीक्षा करेंगे।"
         )
-    return (
-        f"*LokSuno Verification Request*\n\n"
-        f"Case: {tracking_ref.strip()}\n"
-        f"Issue: {clean_issue}\n\n"
-        f"Has this issue been fully resolved?\n"
-        f"Please reply *YES* (resolved) or *NO* (still open).\n\n"
-        f"Response deadline: {clean_deadline}\n"
-        f"Note: Your reply helps officer verification; it does not auto-close the case."
-    )
+    else:
+        body = (
+            f"*LokSuno Verification Request*\n\n"
+            f"Case: {tracking_ref.strip()}\n"
+            f"Issue: {clean_issue}\n\n"
+            f"Has this issue been fully resolved?\n"
+            f"Please reply *YES* (resolved) or *NO* (still open).\n\n"
+            f"Response deadline: {clean_deadline}\n"
+            f"Note: Your reply helps officer verification; it does not auto-close the case."
+        )
+    return citizen_message(body, portal_url, lang) if portal_url else body
 
 
 def build_contractor_assignment_message(

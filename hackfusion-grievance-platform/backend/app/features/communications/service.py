@@ -205,6 +205,12 @@ class CommunicationOrchestrationService:
             )
 
         action_links: dict[str, str] = {}
+        if decision.allowed and decision.audience == "citizen" and decision.tracking_ref:
+            from app.features.grievance_messages import grievance_url
+
+            action_links["grievance"] = grievance_url(
+                self._settings.public_app_base_url, decision.tracking_ref
+            )
         if (
             decision.allowed
             and decision.audience == "contractor"
@@ -215,6 +221,14 @@ class CommunicationOrchestrationService:
                 assignment_id=decision.assignment_id,
                 worker_id=decision.recipient_id,
             )
+
+        if (
+            decision.allowed
+            and decision.audience in {"contractor", "field_delegate"}
+            and not (decision.is_sensitive or decision.identity_hiding)
+            and decision.site_url
+        ):
+            action_links["map"] = decision.site_url
 
         return ResolveDispatchResponse(
             allowed=decision.allowed,

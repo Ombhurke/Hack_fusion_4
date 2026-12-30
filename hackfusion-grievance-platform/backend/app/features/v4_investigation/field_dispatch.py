@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
+from app.features.grievance_messages import map_url
 from app.features.work_orders.schemas import ContractorDirectoryRecord
 from app.features.work_orders.service import _haversine_km
 
@@ -20,10 +21,7 @@ class ServicePin:
 
     @property
     def url(self) -> str:
-        return (
-            f"https://www.openstreetmap.org/?mlat={self.lat:.6f}&mlon={self.lon:.6f}"
-            f"#map=17/{self.lat:.6f}/{self.lon:.6f}"
-        )
+        return map_url(self.lat, self.lon)
 
     @property
     def label(self) -> str:

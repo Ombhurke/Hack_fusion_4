@@ -735,14 +735,20 @@ class MultiChannelDispatcher:
             )
 
         try:
+            from app.features.grievance_messages import render_email
+
+            link = None
+            if idempotency_key.startswith("citizen:"):
+                _, marker, url = body_text.rpartition("\nView your grievance\n")
+                if marker and url.startswith(s.public_app_base_url.rstrip("/") + "/portal/grievances/"):
+                    link = url
             transport = SmtpNotificationTransport(s)
             transport.send_email(
                 recipient_email=routing.actual_to,
                 subject=subject,
                 body_text=body_text,
-                body_html=(
-                    "<pre style='font-family:sans-serif;white-space:pre-wrap'>"
-                    f"{body_text}</pre>"
+                body_html=render_email(
+                    subject, body_text, citizen_link=link, contractor_base=s.contractor_portal_base_url
                 ),
                 idempotency_key=idempotency_key,
             )

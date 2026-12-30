@@ -231,7 +231,7 @@ def test_dispatch_only_uses_reliable_site_pin(source, accuracy, consent, expecte
     pin = service_pin(conn, str(uuid4()))
     assert (pin is not None) == expected
     if pin:
-        assert "mlat=19.150000&mlon=77.320000" in pin.url
+        assert pin.url == "https://www.google.com/maps/search/?api=1&query=19.150000%2C77.320000"
 
 
 def test_worker_selection_honors_radius_load_and_distance():

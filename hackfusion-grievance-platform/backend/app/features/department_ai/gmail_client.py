@@ -257,6 +257,7 @@ def inspect_sender_authentication(
 
 def build_rfc2822_raw_email(
     *,
+    inspection: bool = False,
     from_email: str,
     to_email: str,
     subject: str,
@@ -284,6 +285,11 @@ def build_rfc2822_raw_email(
     if references_header:
         msg["References"] = safe_header_value(references_header, max_len=500)
     msg.set_content((body_text or "").strip()[:MAX_TEXT_CHARS])
+
+    if inspection:
+        from app.features.grievance_messages import render_email
+
+        msg.add_alternative(render_email(msg["Subject"], body_text.strip()[:MAX_TEXT_CHARS]), subtype="html")
 
     raw_bytes = msg.as_bytes()
     if len(raw_bytes) > max_bytes:

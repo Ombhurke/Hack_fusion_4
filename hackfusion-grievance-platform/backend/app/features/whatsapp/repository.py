@@ -34,6 +34,7 @@ from urllib.parse import urlparse
 from app.core.config import Settings
 from app.core.database import open_backend_service_transaction
 from app.features.ai_case.guardrails import redact_secrets
+from app.features.grievance_messages import grievance_url, map_url, template_detail
 from app.features.whatsapp.correlation import (
     TRACKING_REF_RE,
     OpenContractorDispatch,
@@ -485,8 +486,13 @@ def enqueue_contractor_whatsapp_if_enabled_in_tx(
     proof_slot = proof_required_label[:80]
     if work_order_content and not (work_order_content.is_sensitive or work_order_content.identity_hiding):
         area = work_order_content.allowed_location.splitlines()[0][:55]
-        site = site_coordinates or "Confirm site before travel"
-        proof_slot = f"{proof_slot} | {area} | {site}"[:180]
+        if site_coordinates:
+            lat, lon = site_coordinates.split(",")
+            proof_slot = template_detail(
+                f"{proof_required_label[:54]} | {site_coordinates} | {area}", map_url(float(lat), float(lon))
+            )
+        else:
+            proof_slot = template_detail(f"{proof_slot} | {area} | Confirm site before travel", None)
     return reserve_outbound_whatsapp_in_tx(
         conn,
         settings,
@@ -561,7 +567,9 @@ def enqueue_citizen_verification_whatsapp_if_enabled_in_tx(
         recipient_e164=str(wa_e164),
         template_key="citizen_verification",
     )
+    portal_url = grievance_url(settings.public_app_base_url, tracking_ref)
     body = build_verification_message(
+        portal_url=portal_url,
         tracking_ref=tracking_ref,
         issue_short=issue_short,
         deadline_label=deadline_label,
@@ -583,7 +591,7 @@ def enqueue_citizen_verification_whatsapp_if_enabled_in_tx(
         template_language=lang,
         template_variables={
             "1": tracking_ref,
-            "2": issue_short[:80],
+            "2": template_detail(issue_short[:80], portal_url),
             "3": deadline_label,
             "4": cycle_id,
         },
@@ -661,11 +669,7 @@ def enqueue_milestone_whatsapp_if_enabled_in_tx(
         return ("skipped", "CITIZEN_NOT_OPTED_IN_OR_UNVERIFIED")
 
     lang: SupportedLang = lang_raw if lang_raw in {"en", "hi", "mr"} else "en"  # type: ignore[assignment]
-    portal_url = (
-        f"{portal_base_url.rstrip('/')}/portal/grievances/{tracking_ref}"
-        if portal_base_url
-        else None
-    )
+    portal_url = grievance_url(portal_base_url or settings.public_app_base_url, tracking_ref)
     ep_row = conn.execute(
         """
         SELECT COALESCE(epoch, 1)
@@ -705,7 +709,7 @@ def enqueue_milestone_whatsapp_if_enabled_in_tx(
         template_sid=settings.twilio_whatsapp_template_status_sid,
         template_name=settings.meta_whatsapp_template_status_name,
         template_language=lang,
-        template_variables={"1": tracking_ref, "2": milestone},
+        template_variables={"1": tracking_ref, "2": template_detail(milestone, portal_url)},
         tracking_ref=tracking_ref,
         workflow_epoch=case_epoch,
         case_version=case_version,
@@ -2437,12 +2441,11 @@ def dispatch_queued_whatsapp_outbox(
        acceptance, the row stays `SENDING`/`UNKNOWN` and can NEVER be blindly re-sent in a loop.
     """
     from app.features.operations_intelligence.controls import is_channel_blocked
+    from app.features.whatsapp.service import is_whatsapp_allowlisted_override_active
     from app.features.work_orders.policy_incident_adapter import (
         load_active_policy_pointer_safely,
         resolve_server_lab_mock_mode,
     )
-
-    from app.features.whatsapp.service import is_whatsapp_allowlisted_override_active
 
     if resolve_server_lab_mock_mode(settings) and not is_whatsapp_allowlisted_override_active(settings):
         return 0

@@ -343,8 +343,9 @@ def test_routine_water_grievance():
                 message, variables = c.execute(
                     "SELECT body_text, template_variables_json FROM app.whatsapp_dispatches"
                 ).fetchone()
-                assert "19.150000, 77.320000" in message and "openstreetmap.org" in message
+                assert "19.150000, 77.320000" in message and "google.com/maps/search/?api=1&query=19.150000%2C77.320000" in message
                 assert "19.150000, 77.320000" in variables["3"]
+                assert variables["3"].endswith("google.com/maps/search/?api=1&query=19.150000%2C77.320000")
                 assert c.execute("""SELECT w.status, w.work_order_id, d.task_id
                     FROM app.whatsapp_dispatches w JOIN app.v4_dispatch_records d
                     ON d.whatsapp_dispatch_id=w.id
@@ -365,7 +366,7 @@ def test_routine_water_grievance():
             assert res.executed
             assert str(res.selected_contact_id) == fc
             message = c.execute("SELECT body_text FROM app.department_email_outbound").fetchone()[0]
-            assert "19.150000, 77.320000" in message and "openstreetmap.org" in message
+            assert "19.150000, 77.320000" in message and "google.com/maps/search/?api=1&query=19.150000%2C77.320000" in message
             cp = dict(autonomous_policy_version="V4", dispatch_id=res.dispatch_id)
             with patch(
                 "app.features.v4_runtime.store.open_backend_service_transaction",

@@ -46,12 +46,14 @@ from app.features.contractor_automation.transports import (
     queue_meta_whatsapp,
     uses_meta_whatsapp,
 )
+from app.features.grievance_messages import citizen_message, grievance_url, template_detail
 from app.features.notifications.service import emit_operational_notification_in_tx
 from app.features.officer_dashboard.service import (
     _lookup_grievance_filter,
     pick_primary_role,
     resolve_staff_scopes,
 )
+from app.features.v4_investigation.field_dispatch import ServicePin, service_pin
 from app.services.evidence_service import (
     create_signed_url_server_side,
     upload_storage_object_server_side,
@@ -176,9 +178,12 @@ def _send_whatsapp(
     return dispatcher.send_whatsapp(to_phone=to_phone, body_text=body_text)
 
 
-def _assignment_template_variables(tracking_ref: Any, assignment_id: uuid.UUID) -> dict[str, str]:
+def _assignment_template_variables(
+    tracking_ref: Any, assignment_id: uuid.UUID, pin: ServicePin | None = None
+) -> dict[str, str]:
     """Body fields of the approved contractor template, as documented in `.env.example`."""
-    return {"1": str(tracking_ref), "2": str(assignment_id), "3": "Completion photos"}
+    proof = template_detail("Completion photos", pin.url if pin else None)
+    return {"1": str(tracking_ref), "2": str(assignment_id), "3": proof}
 
 
 # A queued message is sent later by the worker, so read its latest result from the shared queue.
@@ -256,6 +261,7 @@ def _dispatch_citizen_stage_notifications(
     body_text: str,
 ) -> None:
     """Send idempotent Email & WhatsApp milestone notifications to citizen when configured."""
+    body_text = citizen_message(body_text, grievance_url(settings.public_app_base_url, tracking_ref))
     c_email, c_wa = _lookup_citizen_contacts(settings, citizen_user_id)
 
     if c_email:
@@ -836,10 +842,12 @@ def create_contractor_assignment(
         win_start = payload.visit_window_start.strftime("%H:%M")
         win_end = payload.visit_window_end.strftime("%H:%M")
         win_str = f"{win_start} - {win_end}"
+        pin = service_pin(conn, str(g_id))
+        site = pin.label if pin else "Confirm the site with the department before travel."
         contractor_msg = (
             f"LokSuno Task [{tracking_ref}]\n"
             f"Issue: {g_title}\n"
-            f"Location: {loc_label}\n"
+            f"Location: {loc_label}\n{site}\n"
             f"Instructions: {payload.work_instructions.strip()}\n"
             f"Visit: {payload.visit_date.isoformat()} ({win_str})\n"
             f"Confirm by: {conf_dl.strftime('%Y-%m-%d %H:%M UTC')}\n"
@@ -883,7 +891,7 @@ def create_contractor_assignment(
             grievance_id=g_id,
             tracking_ref=str(tracking_ref),
             idempotency_key=f"assign:{assignment_id}:contractor:whatsapp",
-            template_variables=_assignment_template_variables(tracking_ref, assignment_id),
+            template_variables=_assignment_template_variables(tracking_ref, assignment_id, pin),
             approved_by_user_id=actor.user_id,
         )
         _record_comm_log(
@@ -1532,10 +1540,12 @@ def reassign_contractor(
         base_portal = (settings.contractor_portal_base_url or "http://127.0.0.1:5173").rstrip("/")
         confirm_url = f"{base_portal}/contractor/respond?assignment={new_aid}&token={raw_token}"
         win_str = f"{ws.strftime('%H:%M')} - {we.strftime('%H:%M')}"
+        pin = service_pin(conn, str(g_id))
+        site = pin.label if pin else "Confirm the site with the department before travel."
         contractor_msg = (
             f"LokSuno Reassigned Task [{tracking_ref}]\n"
             f"Issue: {g_title}\n"
-            f"Location: {loc_label}\n"
+            f"Location: {loc_label}\n{site}\n"
             f"Instructions: {work_inst}\n"
             f"Visit: {v_date.isoformat()} ({win_str})\n"
             f"Confirm by: {conf_dl.strftime('%Y-%m-%d %H:%M UTC')}\n\n"
@@ -1573,7 +1583,7 @@ def reassign_contractor(
             grievance_id=g_id,
             tracking_ref=str(tracking_ref),
             idempotency_key=f"assign:{new_aid}:contractor:whatsapp",
-            template_variables=_assignment_template_variables(tracking_ref, new_aid),
+            template_variables=_assignment_template_variables(tracking_ref, new_aid, pin),
             approved_by_user_id=actor.user_id,
         )
         _record_comm_log(
@@ -1958,10 +1968,10 @@ def verify_completion_evidence(
             cur_g_status,
             citizen_uid,
             dept_name,
-            orig_name,
-            gps_lat,
-            gps_lon,
-            gps_src,
+            _orig_name,
+            _gps_lat,
+            _gps_lon,
+            _gps_src,
             sched_id,
             con_email,
             con_phone,
@@ -2028,21 +2038,10 @@ def verify_completion_evidence(
                     (sched_id,),
                 )
 
-            gps_note = (
-                f"GPS ({gps_lat}, {gps_lon} via {gps_src})"
-                if gps_lat is not None and gps_lon is not None
-                else "GPS unavailable"
-            )
-            receipt_url_line = ""
-            try:
-                rlink = issue_citizen_receipt_link(settings, tracking_ref=str(tracking_ref))
-                receipt_url_line = f" View verified receipt, confirm resolution, and rate the work: {rlink}"
-            except Exception:
-                receipt_url_line = ""
             citizen_done_msg = (
                 f"LokSuno Grievance {tracking_ref} ({dept_name}) is now {target_status}. "
-                f"Completion evidence photo ({orig_name}, {gps_note}) has been verified "
-                f"and approved by the reviewing officer.{receipt_url_line}"
+                "An officer has verified the completion evidence. "
+                "Open your grievance to review the result and share feedback."
             )
             _dispatch_citizen_stage_notifications(
                 conn=conn,
@@ -2117,9 +2116,11 @@ def verify_completion_evidence(
                     (g_id, cur_g_status, actor.user_id, actor_role, reason),
                 )
 
+            pin = service_pin(conn, str(g_id))
+            site = pin.label if pin else "Confirm the site with the department before travel."
             rework_msg = (
                 f"LokSuno Evidence Rejected [{tracking_ref}]: Officer requested rework ({reason}). "
-                "Please remediate and upload revised completion photographs."
+                f"Please remediate and upload revised completion photographs.\n\n{site}"
             )
             if con_email:
                 e_out = dispatcher.send_email(

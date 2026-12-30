@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LokSuno • Message previews</title>
+<style>
+*{box-sizing:border-box}body{background:#f7f9fb;color:#173749;margin:0;font:15px/1.5 "Segoe UI",Arial,sans-serif}
+header{background:#102e41;color:white}header div,main{max-width:1190px;margin:auto;padding:18px 26px}
+header div,.bar,.labels,.chatHead{display:flex;align-items:center;gap:12px}
+header b{font-size:21px;letter-spacing:-.6px}header span{color:#b3c7d5;border-left:1px solid #537180;padding-left:14px}
+header small{margin-left:auto;color:#b1ede1;font-weight:600}
+.bar{justify-content:space-between;flex-wrap:wrap;margin:10px 0}
+h1{margin:0;font-size:27px;letter-spacing:-.65px}p{margin:6px 0 20px;color:#486071}
+select,button{font:inherit;background:white;color:#14394c;border:1px solid #b8c9d2;padding:9px 13px;border-radius:8px;cursor:pointer}
+select{width:292px;max-width:100%}button{font-size:13px;font-weight:600}
+#grid{display:grid;grid-template-columns:minmax(0,1.44fr) minmax(0,1fr);gap:26px;align-items:start}
+article{border:1px solid #cfdae2;border-radius:15px;overflow:hidden;background:white;box-shadow:0 5px 16px #19374b08;min-width:0}
+.labels{padding:14px 18px;font-weight:600;justify-content:space-between}
+#subject{padding:0 18px 16px;font-size:14px;color:#4c6171;overflow-wrap:anywhere}
+#email{background:#edf2f6}pre{padding:16px;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.6 "Segoe UI",sans-serif}
+.chatHead{background:#07594f;padding:16px 18px;color:white}.avatar{background:#d1f1e7;color:#126458;border-radius:50%;padding:8px 11px;font-weight:700}
+.chatHead small{display:block;color:#caf0e8}.chat{padding:16px;background:#efe9df}
+#bubble{background:white;border-radius:0 13px 13px 13px;max-width:95%;padding:14px;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.4 Arial,sans-serif;color:#1b292a;box-shadow:0 1px 2px #26383126}
+#bubble a{color:#006caa}#buttons{max-width:95%}#buttons div{text-align:center;border-radius:9px;background:white;margin-top:3px;padding:10px;color:#086857;font-weight:600}
+details{padding:14px 18px;color:#385764;font-size:14px}summary{cursor:pointer;font-weight:600}details div{overflow-wrap:anywhere;margin:10px 0;background:#f1f6f8;padding:9px}
+footer{color:#4b6272;font-size:13px;margin:20px 0}#grid.single{display:block;max-width:480px;margin:auto}
+[hidden]{display:none!important}a{color:#086a64}#email a[href*="example.org"]{cursor:default}
+@media(max-width:780px){#grid{display:block}article{margin-bottom:20px}header div,main{padding:14px}header span{display:none}select{width:100%}.bar{display:grid;grid-template-columns:100%}h1{font-size:24px}}
+</style>
+<header><div><b>LokSuno</b><span>Message previews</span><small>DEMO &nbsp; / &nbsp; NO DELIVERY</small></div></header>
+<main>
+<div class="bar"><h1 id="heading"></h1><select id="choose" aria-label="Message format"></select></div>
+<p id="note"></p>
+<section id="grid">
+<article id="mail"><div class="labels">Email <button id="toggle">Show plain text</button></div>
+<div id="subject"></div><div id="email"></div><pre id="plain" hidden></pre></article>
+<article id="phone"><div class="chatHead"><div class="avatar">LS</div><div><strong>LokSuno</strong><small>WhatsApp preview</small></div></div>
+<div class="chat"><div id="bubble"></div><div id="buttons"></div></div>
+<details id="short"><summary>Template fields</summary><p>These are the values supplied to the provider. The approved template determines the final wording. Delivery is subject to consent and service-window rules.</p><section id="slots"></section></details>
+</article>
+</section>
+<footer>Fictional case LS-2026-1042 &nbsp;•&nbsp; Example portal links and quick replies are inactive. The sample Google Maps link opens a public demonstration pin. Layout varies by device and client.</footer>
+</main>
+<script>
+const messages=/*EXAMPLES*/[];
+const el=id=>document.getElementById(id);
+const groups=new Map();
+messages.forEach(({group,name},i)=>{
+ if(!groups.has(group)){
+  const g=document.createElement('optgroup');g.label=group;el('choose').append(g);groups.set(group,g)
+ }
+ groups.get(group).append(new Option(group+' · '+name,i))
+});
+function show(){
+ const m=messages[Number(el('choose').value)];
+ el('heading').textContent=m.group+' / '+m.name;
+ el('note').textContent=m.note||'Sample wording for this stage. Availability depends on the configured channel.';
+ el('mail').hidden=!m.text;el('phone').hidden=!m.wa;
+ el('grid').className=(!m.text||!m.wa)?'single':'';
+ el('grid').style.maxWidth=!m.wa?'660px':'';
+ el('subject').textContent=m.subject;el('plain').textContent=m.text;
+ const email=new DOMParser().parseFromString(m.html,'text/html');
+ el('email').replaceChildren(...email.body.childNodes);
+ el('email').hidden=false;el('plain').hidden=true;el('toggle').textContent='Show plain text';
+ const b=el('bubble');b.replaceChildren();
+ for(const token of m.wa.split(/(https?:\/\/[^\s]+|\*[^*\n]+\*)/g)){
+  if(token.startsWith('https://')){const a=document.createElement('a');a.href=token;a.textContent=token;b.append(a)}
+  else if(token.startsWith('*')){const strong=document.createElement('strong');strong.textContent=token.slice(1,-1);b.append(strong)}
+  else b.append(token);
+ }
+ document.querySelectorAll('a').forEach(a=>{if(a.hostname==='www.google.com'){a.target='_blank';a.rel='noreferrer'}else {a.removeAttribute('href');a.title='Inactive example link'}});
+ el('buttons').innerHTML=m.buttons?'<div>Yes, resolved</div><div>No, still open</div>':'';
+ el('short').hidden=!m.slots;el('short').open=false;el('slots').replaceChildren();
+ (m.slots||[]).forEach((v,i)=>{const d=document.createElement('div');d.textContent='{{'+(i+1)+'}}   '+v;el('slots').append(d)})
+}
+el('toggle').onclick=()=>{const plain=el('plain').hidden;el('plain').hidden=!plain;el('email').hidden=plain;el('toggle').textContent=plain?'Show HTML':'Show plain text'};
+el('choose').onchange=show;show()
+</script>
+</html>

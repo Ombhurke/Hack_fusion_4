@@ -2,12 +2,28 @@
 
 Open `/services` for four examples. For a routine case choose **Irregular water supply in Nanded** (C004, D002). A citizen with a complete verified profile can sign in and submit an actual service report separately. The examples do not create cases.
 
+## Preview email and WhatsApp
+
+Run these commands from the project root in PowerShell with the project virtual environment and Node on the machine.
+
+```powershell
+Set-Location backend
+$env:PYTHONPATH = "..;."
+.\.venv\Scripts\python.exe -m scripts.preview_messages ..\message-preview.html
+```
+
+Open the generated HTML file locally. Choose a case stage in the menu. The samples use a fictional Nanded case and include plain text, email tables, WhatsApp body text, feedback buttons and template variables. The preview runs local formatting code only. It does not check whether a recipient is eligible for delivery, exercise a provider, or activate n8n. The scheduled visit examples use representative values. A provider-approved template controls the final wording outside a chat window. The existing Meta queue only allows the configured contractor template outside the window.
+
+Set PUBLIC_APP_BASE_URL to the public HTTPS **frontend** origin before sending to real phones. The localhost default is for development on the same computer. Citizen links use /portal/grievances/{trackingRef} and require sign-in. Workers with a confirmed, permitted pin receive the [Google Maps coordinate search URL](https://developers.google.com/maps/documentation/urls/get-started). Scheduled assignments retain the separate response and proof form. Officer-edited bodies are preserved.
+
+For the optional n8n path, update the recipient resolver and import workflows 02, 03, 10 and 11 together. The citizen template requires the authorized grievance link supplied by the resolver. Changing the files alone does not update a running n8n instance.
+
 ## Who does what
 
 1. Intake pins the active category policy and applies the local rule. Nanded routes C004 to D002. Kinwat and Mukhed route to D022. Kinwat also requires early review.
 2. The department worker can assign an accountable officer and coordinate an inspection without waiting for approval. A published employee, active policy, verified in-scope contact and eligible officer are prerequisites. Critical, sensitive, identity-protected or locally restricted cases go to staff. A contact listing cannot authorize a contract award.
 3. The worker must match the jurisdiction, category and department. Selection considers active work orders, assignments and open V4 inspections. Among workers with equal utilization the agent uses distance when the directory has base coordinates, then specialization and a stable ID. A configured service radius must be verifiable. The worker must have an eligible communication channel.
-4. The email and full WhatsApp message show the confirmed service pin and an OpenStreetMap link. A browser GPS reading must have consent and accuracy within 150 metres. An explicitly confirmed map or search pin is also supported. With only a locality, the message asks the worker to confirm the site before travelling. Outside a WhatsApp service window the existing template carries the pin in its third variable.
+4. The email and full WhatsApp message show the confirmed service pin and a Google Maps link. A browser GPS reading must have consent and accuracy within 150 metres. An explicitly confirmed map or search pin is also supported. With only a locality, the message asks the worker to confirm the site before travelling. Outside a WhatsApp service window the existing template carries the pin in its third variable.
 5. Check the work order and dispatch ID in the workflow. A queued message awaits provider acceptance. The recipient, task, dispatch and current workflow epoch must match the completion report. An unanswered call, a provider receipt or a field claim alone cannot resolve a grievance.
 6. A qualifying completion report opens a seven-day feedback request in the citizen inbox. For opted-in users the worker can also queue a WhatsApp request. The citizen sees a completion claim. Private field files stay private.
 7. The officer reviews the current verification cycle and evidence. Check the grievance history for the reason for each status change. An automated assignment requires a feedback cycle even when evidence has already been verified.

@@ -92,6 +92,16 @@ class ResolvedDispatchDecision:
     department_name: str | None = None
     visit_window: str | None = None
     deadline_at: datetime | None = None
+    site_url: str | None = None
+
+
+def _field_site_url(conn: Any, gid: uuid.UUID, channel: str) -> str | None:
+    from app.features.v4_investigation.field_dispatch import service_pin
+
+    if channel != "email":
+        return None
+    pin = service_pin(conn, str(gid))
+    return pin.url if pin else None
 
 
 class RecipientResolverPort(Protocol):
@@ -717,6 +727,7 @@ class PostgresRecipientResolver:
                 ),
                 department_name=str(dept_name),
                 deadline_at=sla_snap,
+                site_url=_field_site_url(conn, gid, channel) if ok and not (is_sens or hide_id) else None,
             )
 
     def resolve_contractor(
@@ -913,5 +924,6 @@ class PostgresRecipientResolver:
                 safe_summary=safe_summary,
                 department_name=str(dept_name),
                 visit_window=visit_window,
+                site_url=_field_site_url(conn, gid, channel) if not (is_sens or hide_id) else None,
                 deadline_at=res_due if isinstance(res_due, datetime) else datetime.now(UTC),
             )

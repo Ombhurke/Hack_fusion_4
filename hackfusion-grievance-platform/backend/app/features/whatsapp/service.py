@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.core.config import Settings
+from app.features.grievance_messages import grievance_url, template_detail
 from app.features.whatsapp.schemas import (
     ChannelPreference,
     MilestoneEventKind,
@@ -314,7 +315,9 @@ class WhatsAppCoordinationService:
                 delivery_status="QUEUED",
                 error_code="DUPLICATE_VERIFICATION_SUPPRESSED",
             )
+        url = grievance_url(self._settings.public_app_base_url, tracking_ref)
         body = build_verification_message(
+            portal_url=url,
             tracking_ref=tracking_ref,
             issue_short=issue_short,
             deadline_label=deadline_label,
@@ -331,7 +334,7 @@ class WhatsAppCoordinationService:
                 template_language=lang or self._settings.meta_whatsapp_template_language,
                 template_variables={
                     "1": tracking_ref,
-                    "2": issue_short[:80],
+                    "2": template_detail(issue_short[:80], url),
                     "3": deadline_label,
                     "4": cycle_id,
                 },
@@ -389,6 +392,8 @@ class WhatsAppCoordinationService:
                 delivery_status="QUEUED",
                 error_code="DUPLICATE_NOTIFICATION_SUPPRESSED",
             )
+        # Keep the compatibility argument, but only use the configured case URL.
+        portal_url = grievance_url(self._settings.public_app_base_url, tracking_ref)
         body = build_milestone_message(
             tracking_ref=tracking_ref,
             event_kind=event_kind,
@@ -404,7 +409,7 @@ class WhatsAppCoordinationService:
                 template_sid=self._settings.twilio_whatsapp_template_status_sid,
                 template_name=self._settings.meta_whatsapp_template_status_name,
                 template_language=lang or self._settings.meta_whatsapp_template_language,
-                template_variables={"1": tracking_ref, "2": event_kind},
+                template_variables={"1": tracking_ref, "2": template_detail(event_kind, portal_url)},
                 within_24h_window=within_24h_window,
                 status_callback_url=self._status_callback_url(),
                 tracking_ref=tracking_ref,

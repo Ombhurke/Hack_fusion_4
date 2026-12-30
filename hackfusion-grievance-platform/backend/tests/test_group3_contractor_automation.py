@@ -266,6 +266,7 @@ def test_group3_duplicate_assignment_prevented_and_citizen_milestone_order() -> 
                 (sched_id,),  # schedule insert
                 (),  # schedule history insert
                 (aid,),  # assignment insert
+                None,  # no confirmed service pin
                 None,  # SELECT 1 idempotency check in _dispatch_citizen_stage_notifications
                 (uuid.uuid4(),),  # append_audit_event
                 [
@@ -831,6 +832,7 @@ def test_group3_regression_tx_open_hydration_system_audit_and_migration() -> Non
             (sched_id,),
             (),
             (aid,),
+            None,  # no confirmed service pin
             _comm_row(aid, "EMAIL"),
             _comm_row(aid, "WHATSAPP"),
             _comm_row(aid, "EMAIL"),
@@ -904,6 +906,7 @@ def test_group3_regression_tx_open_hydration_system_audit_and_migration() -> Non
             (sched2_id,),
             (),
             (aid2,),
+            None,  # no confirmed service pin
             _comm_row(aid2, "EMAIL"),
             _comm_row(aid2, "WHATSAPP"),
             _comm_row(aid2, "EMAIL"),
