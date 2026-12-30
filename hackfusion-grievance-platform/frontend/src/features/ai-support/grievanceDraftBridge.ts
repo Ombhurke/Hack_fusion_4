@@ -85,6 +85,7 @@ export interface AgentGpsPayload {
   accuracyMetres: number | null
   capturedAt: string
   displayAddress?: string | null
+  locationSource?: 'BROWSER_GPS_CONFIRMED' | 'GEOCODED_SEARCH_CONFIRMED'
 }
 
 export interface SerializedAgentAttachment {

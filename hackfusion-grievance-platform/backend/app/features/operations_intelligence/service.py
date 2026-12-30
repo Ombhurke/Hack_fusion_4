@@ -1285,9 +1285,18 @@ def _city_case(
             resolution_deadline=row["resolution_deadline"],
         )
     from app.features.versioned_policy.evaluator import get_authoritative_protected_category_ids
+    from app.services.policy_update_service import OPERATIONAL_CATEGORY_POLICY_OVERRIDES
 
     cat_id_upper = str(row.get("category_id") or "").strip().upper()
-    policy_protected = cat_id_upper in get_authoritative_protected_category_ids("V4")
+    _override = OPERATIONAL_CATEGORY_POLICY_OVERRIDES.get(cat_id_upper)
+    _is_operational_unlocked = bool(
+        _override and _override.get("sensitive") is False and _override.get("identity_hiding") is False
+    )
+    policy_protected = (
+        False
+        if _is_operational_unlocked
+        else cat_id_upper in get_authoritative_protected_category_ids("V4")
+    )
     protected = bool(row.get("is_sensitive") or row.get("identity_hiding") or policy_protected)
     worst = max(incidents, key=lambda i: _SEVERITY_SCORE[i.severity], default=None)
     return sc.CityGrievance(
