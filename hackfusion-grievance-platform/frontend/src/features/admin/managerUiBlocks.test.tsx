@@ -208,4 +208,154 @@ describe('ManagerUiBlocks', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('PROVIDER_TIMEOUT')
     expect(screen.getByRole('alert')).toHaveTextContent('Timed out safely.')
   })
+
+  it('renders workforce_table, case_timeline, and blocked/fenced recovery_proposal_card cleanly', async () => {
+    const onInspectDepartment = vi.fn()
+    const onProposalsChanged = vi.fn()
+    mockFetch.mockImplementationOnce(
+      async () =>
+        new Response(
+          JSON.stringify({ detail: 'STALE_TARGET: Case version changed (2 -> 3).' }),
+          { status: 409 },
+        ),
+    )
+
+    render(
+      <ManagerUiBlocks
+        blocks={[
+          {
+            type: 'workforce_table',
+            title: 'Department AI workforce',
+            total: 2,
+            active_leases: 0,
+            heartbeat_status: 'missing',
+            latest_heartbeat_at: null,
+            rows: [
+              {
+                department_id: 'dept-d002',
+                source_department_id: 'D002',
+                department_name: 'Water Supply',
+                employee_status: 'active',
+                published_revision: 1,
+                workforce_state: 'waiting',
+                open_grievances: 6,
+                resolved_or_closed_grievances: 0,
+                completed_jobs: 16,
+                pending_jobs: 0,
+                failed_jobs: 0,
+                dead_letter_jobs: 0,
+                waiting_threads: 6,
+                pending_approvals: 0,
+                open_work_orders: 0,
+                error_codes: [],
+                completed_jobs_with_open_cases: true,
+              },
+              {
+                department_id: 'dept-d022',
+                source_department_id: 'D022',
+                department_name: 'Public Health',
+                employee_status: 'unconfigured',
+                workforce_state: 'failed',
+                open_grievances: 1,
+                resolved_or_closed_grievances: 0,
+                completed_jobs: 1,
+                pending_jobs: 0,
+                failed_jobs: 0,
+                dead_letter_jobs: 1,
+                waiting_threads: 0,
+                pending_approvals: 0,
+                open_work_orders: 0,
+                error_codes: ['V4_EMPLOYEE_NOT_PUBLISHED'],
+                completed_jobs_with_open_cases: false,
+              },
+            ],
+          },
+          {
+            type: 'case_timeline',
+            tracking_ref: 'LS-2026-5683925B',
+            department_code: 'D022',
+            case_status: 'TRIAGE_PENDING',
+            case_version: 2,
+            priority: 'HIGH',
+            thread_status: 'DEAD_LETTER',
+            epoch: 1,
+            checkpoint_cursor: 'intake_submitted',
+            active_leases: 0,
+            heartbeat_status: 'missing',
+            blocker_code: 'V4_EMPLOYEE_NOT_PUBLISHED',
+            blocker_detail: 'D022 has no published AI employee.',
+            next_permitted_action: 'Review and publish D022 AI employee first.',
+            waits: [
+              {
+                wait_kind: 'EVENT',
+                resume_event_kind: 'OFFICER_WORK_ORDER_APPROVAL',
+                status: 'WAITING',
+              },
+            ],
+            tool_steps: [
+              { tool_name: 'a03_sla_check', status: 'SUCCEEDED', duration_ms: 42 },
+            ],
+            source_refs: ['app.v4_workflow_threads:t-1'],
+          },
+          {
+            type: 'recovery_proposal_card',
+            proposal_id: 'rec-blocked',
+            operation: 'RETRY_JOB',
+            status: 'BLOCKED',
+            content_sha256: 'hash-blocked-111',
+            permissible: false,
+            blocked_reason: 'EMPLOYEE_STILL_UNPUBLISHED',
+            target_label: 'LS-2026-5683925B (job j-1)',
+            case_version: 2,
+            impact_summary: 'Blocked until D022 is published.',
+            reason: 'Retry D022',
+            approval_endpoint: '/officer/operations/manager/recovery-proposals/rec-blocked/decision',
+            executed: false,
+            worker_started: false,
+          },
+          {
+            type: 'recovery_proposal_card',
+            proposal_id: 'rec-pending',
+            operation: 'RETRY_JOB',
+            status: 'PENDING',
+            content_sha256: 'hash-pending-222',
+            permissible: true,
+            target_label: 'LS-2026-2E923ED8 (job j-2)',
+            case_version: 2,
+            impact_summary: 'Queues retry; worker remains stopped.',
+            reason: 'Transient retry',
+            approval_endpoint: '/officer/operations/manager/recovery-proposals/rec-pending/decision',
+            executed: false,
+            worker_started: false,
+          },
+        ]}
+        onOpenProposal={vi.fn()}
+        onProposalsChanged={onProposalsChanged}
+        onInspectDepartment={onInspectDepartment}
+      />,
+    )
+
+    expect(screen.getByTestId('workforce-table')).toHaveTextContent('Worker heartbeat is not fresh')
+    expect(screen.getByTestId('workforce-table')).toHaveTextContent('Not resolved')
+    expect(screen.getByTestId('workforce-table')).toHaveTextContent('V4_EMPLOYEE_NOT_PUBLISHED')
+
+    expect(screen.getByTestId('case-timeline')).toHaveTextContent('LS-2026-5683925B')
+    expect(screen.getByTestId('case-timeline')).toHaveTextContent('Epoch 1')
+    expect(screen.getByTestId('case-timeline')).toHaveTextContent('OFFICER_WORK_ORDER_APPROVAL')
+    fireEvent.click(screen.getByRole('button', { name: /Tool steps \(1\)/ }))
+    expect(screen.getByTestId('case-timeline')).toHaveTextContent('a03_sla_check')
+
+    // Blocked recovery proposal disables Approve & Execute and displays reason.
+    const approveButtons = screen.getAllByRole('button', { name: 'Approve & Execute' })
+    expect(approveButtons[0]).toBeDisabled()
+    expect(screen.getByText(/EMPLOYEE_STILL_UNPUBLISHED/)).toBeInTheDocument()
+
+    // Stale 409 locks buttons and displays honest conflict notice (no false success).
+    expect(approveButtons[1]).not.toBeDisabled()
+    fireEvent.click(approveButtons[1])
+    await waitFor(() => {
+      expect(screen.getByText(/STALE_TARGET/)).toBeInTheDocument()
+    })
+    expect(approveButtons[1]).toBeDisabled()
+  })
 })

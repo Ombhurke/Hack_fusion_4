@@ -183,6 +183,110 @@ class ErrorReportBlock(BaseModel):
     suggested_action: str | None = Field(default=None, max_length=240)
 
 
+class WorkforceTableRow(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    department_id: str
+    source_department_id: str
+    department_name: str
+    employee_status: str
+    published_revision: int | None = None
+    workforce_state: Literal[
+        "unconfigured",
+        "unpublished",
+        "paused",
+        "failed",
+        "active",
+        "waiting",
+        "stale_unknown",
+        "idle",
+    ]
+    open_grievances: int = 0
+    resolved_or_closed_grievances: int = 0
+    completed_jobs: int = 0
+    pending_jobs: int = 0
+    failed_jobs: int = 0
+    dead_letter_jobs: int = 0
+    waiting_threads: int = 0
+    pending_approvals: int = 0
+    open_work_orders: int = 0
+    error_codes: list[str] = Field(default_factory=list, max_length=10)
+    completed_jobs_with_open_cases: bool = False
+
+
+class WorkforceTableBlock(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["workforce_table"] = "workforce_table"
+    title: str
+    total: int = 0
+    active_leases: int = 0
+    heartbeat_status: Literal["fresh", "stale", "missing"] = "missing"
+    latest_heartbeat_at: str | None = None
+    rows: list[WorkforceTableRow] = Field(default_factory=list, max_length=28)
+    note: str | None = None
+
+
+class CaseWaitItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    wait_kind: str
+    resume_event_kind: str | None = None
+    status: str
+    wake_at: str | None = None
+
+
+class CaseToolStepItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    tool_name: str
+    status: str
+    duration_ms: int | None = None
+    error_code: str | None = None
+    created_at: str | None = None
+
+
+class CaseTimelineBlock(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["case_timeline"] = "case_timeline"
+    tracking_ref: str
+    department_code: str
+    case_status: str
+    case_version: int = 1
+    priority: str = "MEDIUM"
+    thread_status: str | None = None
+    epoch: int | None = None
+    checkpoint_cursor: str | None = None
+    active_leases: int = 0
+    heartbeat_status: Literal["fresh", "stale", "missing"] = "missing"
+    blocker_code: str
+    blocker_detail: str
+    next_permitted_action: str
+    waits: list[CaseWaitItem] = Field(default_factory=list, max_length=10)
+    tool_steps: list[CaseToolStepItem] = Field(default_factory=list, max_length=20)
+    source_refs: list[str] = Field(default_factory=list, max_length=10)
+
+
+class RecoveryProposalCardBlock(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["recovery_proposal_card"] = "recovery_proposal_card"
+    proposal_id: str
+    operation: str
+    status: Literal["PENDING", "BLOCKED", "APPROVED", "REJECTED", "FAILED"] = "PENDING"
+    content_sha256: str
+    permissible: bool = True
+    blocked_reason: str | None = None
+    target_label: str
+    case_version: int | None = None
+    impact_summary: str
+    reason: str
+    approval_endpoint: str
+    executed: bool = False
+    worker_started: bool = False
+
+
 class ToolSourcesBlock(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -202,6 +306,9 @@ ManagerUiBlock = Annotated[
     | BarChartBlock
     | PolicyComparisonBlock
     | ErrorReportBlock
+    | WorkforceTableBlock
+    | CaseTimelineBlock
+    | RecoveryProposalCardBlock
     | ToolSourcesBlock,
     Field(discriminator="type"),
 ]
@@ -551,6 +658,23 @@ def build_ui_blocks_for_tool(
                     ],
                 )
             )
+        if result_payload.get("worker_liveness"):
+            wl = dict(result_payload["worker_liveness"])
+            hb = str(wl.get("heartbeat_status") or "missing")
+            if hb != "fresh":
+                blocks.append(
+                    ErrorReportBlock(
+                        error_code=f"WORKER_HEARTBEAT_{hb.upper()}",
+                        title="Worker heartbeat not fresh",
+                        detail=(
+                            f"Active leases: {wl.get('active_leases', 0)} · "
+                            f"latest heartbeat: {wl.get('latest_heartbeat_at') or 'missing'}. "
+                            "Do not assume background jobs are executing."
+                        ),
+                        source="app.workflow_jobs",
+                        recoverable=True,
+                    )
+                )
         unavail = list(result_payload.get("unavailable_sources") or [])
         if unavail:
             blocks.append(
@@ -569,11 +693,14 @@ def build_ui_blocks_for_tool(
         for m in raw_metrics[:12]:
             if isinstance(m, dict) and isinstance(m.get("value"), (int, float)) and m["value"] > 0:
                 series.append(BarChartPoint(label=str(m.get("label") or m.get("key") or "metric")[:40], value=float(m["value"])))
+        cost_scope = str(result_payload.get("cost_scope") or "global_unattributed")
+        dept_lbl = result_payload.get("department_filter") or "All departments"
         blocks.append(
             BarChartBlock(
                 title=f"Operations metrics ({result_payload.get('period_days', 30)}d)",
+                subtitle=f"Scope: {dept_lbl} · costs: {cost_scope}",
                 series=series,
-                empty_reason="No non-zero metrics returned for this period." if not series else None,
+                empty_reason="No non-zero metrics returned for this scope/period." if not series else None,
             )
         )
 
@@ -583,6 +710,7 @@ def build_ui_blocks_for_tool(
         wa = dict(result_payload.get("whatsapp") or {})
         otp = dict(result_payload.get("phone_otp") or {})
         olostep = dict(result_payload.get("olostep") or {})
+        voice = dict(result_payload.get("voice") or {})
         blocks.append(
             KpiRowBlock(
                 title="Channel & provider readiness",
@@ -603,6 +731,20 @@ def build_ui_blocks_for_tool(
                         label="WhatsApp",
                         value="Sending" if wa.get("send_enabled") else ("Paused" if wa.get("enabled") else "Disabled"),
                         tone="success" if wa.get("send_enabled") else "neutral",
+                    ),
+                    KpiMetric(
+                        label="Voice",
+                        value=(
+                            "Live"
+                            if voice.get("live_calls_enabled")
+                            else ("Ready (sends off)" if voice.get("elevenlabs_configured") else "Disabled")
+                        ),
+                        detail=(
+                            f"DB unavailable"
+                            if not voice.get("db_available")
+                            else f"{sum((voice.get('call_counts_by_state') or {}).values())} calls logged"
+                        ),
+                        tone="neutral",
                     ),
                     KpiMetric(
                         label="Phone OTP / Olostep",
@@ -627,6 +769,110 @@ def build_ui_blocks_for_tool(
                 unit="events",
                 series=err_series,
                 empty_reason="No delivery errors recorded in the loaded window." if not err_series else None,
+            )
+        )
+
+    elif tool_name in {"workforce.list_workload", "workforce.compare_departments"}:
+        wl = dict(result_payload.get("worker_liveness") or {})
+        w_rows = [
+            WorkforceTableRow(
+                department_id=str(d["department_id"]),
+                source_department_id=str(d["source_department_id"]),
+                department_name=str(d["department_name"]),
+                employee_status=str(d.get("employee_status") or "unconfigured"),
+                published_revision=d.get("published_revision"),
+                workforce_state=d.get("workforce_state", "unconfigured"),
+                open_grievances=int(d.get("open_grievances") or 0),
+                resolved_or_closed_grievances=int(d.get("resolved_or_closed_grievances") or 0),
+                completed_jobs=int(d.get("completed_jobs") or 0),
+                pending_jobs=int(d.get("pending_jobs") or 0),
+                failed_jobs=int(d.get("failed_jobs") or 0),
+                dead_letter_jobs=int(d.get("dead_letter_jobs") or 0),
+                waiting_threads=int(d.get("waiting_threads") or 0),
+                pending_approvals=int(d.get("pending_approvals") or 0),
+                open_work_orders=int(d.get("open_work_orders") or 0),
+                error_codes=list(d.get("error_codes") or [])[:10],
+                completed_jobs_with_open_cases=bool(d.get("completed_jobs_with_open_cases")),
+            )
+            for d in (result_payload.get("departments") or [])[:28]
+        ]
+        blocks.append(
+            WorkforceTableBlock(
+                title="Department comparison" if tool_name == "workforce.compare_departments" else "Workforce workload",
+                total=int(result_payload.get("total") or len(w_rows)),
+                active_leases=int(wl.get("active_leases") or 0),
+                heartbeat_status=wl.get("heartbeat_status", "missing"),
+                latest_heartbeat_at=wl.get("latest_heartbeat_at"),
+                rows=w_rows,
+                note="COMPLETED workflow job does not imply a resolved grievance.",
+            )
+        )
+
+    elif tool_name == "workforce.inspect_case" and result_payload.get("status") == "found":
+        c = dict(result_payload.get("case") or {})
+        th = dict(result_payload.get("thread") or {})
+        wl = dict(result_payload.get("worker_liveness") or {})
+        bl = dict(result_payload.get("blocker") or {})
+        blocks.append(
+            CaseTimelineBlock(
+                tracking_ref=str(c.get("tracking_ref") or ""),
+                department_code=str(c.get("source_department_id") or ""),
+                case_status=str(c.get("status") or ""),
+                case_version=int(c.get("version") or 1),
+                priority=str(c.get("priority") or "MEDIUM"),
+                thread_status=th.get("status"),
+                epoch=th.get("epoch"),
+                checkpoint_cursor=th.get("checkpoint_cursor"),
+                active_leases=int(wl.get("active_leases") or 0),
+                heartbeat_status=wl.get("heartbeat_status", "missing"),
+                blocker_code=str(bl.get("code") or "NONE_DETECTED"),
+                blocker_detail=str(bl.get("detail") or ""),
+                next_permitted_action=str(bl.get("next_permitted_action") or ""),
+                waits=[
+                    CaseWaitItem(
+                        wait_kind=str(w.get("wait_kind") or "EVENT"),
+                        resume_event_kind=w.get("resume_event_kind"),
+                        status=str(w.get("status") or ""),
+                        wake_at=w.get("wake_at"),
+                    )
+                    for w in (result_payload.get("waits") or [])[:10]
+                ],
+                tool_steps=[
+                    CaseToolStepItem(
+                        tool_name=str(tl.get("tool_name") or ""),
+                        status=str(tl.get("status") or ""),
+                        duration_ms=tl.get("duration_ms"),
+                        error_code=tl.get("error_code"),
+                        created_at=tl.get("created_at"),
+                    )
+                    for tl in (result_payload.get("tool_timeline") or [])[:20]
+                ],
+                source_refs=list(result_payload.get("source_refs") or [])[:10],
+            )
+        )
+
+    elif tool_name == "operations.propose_recovery" and result_payload.get("proposal_id"):
+        snap = dict(result_payload.get("target_snapshot") or {})
+        label = (
+            str(snap.get("tracking_ref") or "")
+            or str(snap.get("source_department_id") or "")
+            or str(result_payload.get("target_id") or result_payload.get("case_ref") or "AI_JOBS")
+        )
+        blocks.append(
+            RecoveryProposalCardBlock(
+                proposal_id=str(result_payload["proposal_id"]),
+                operation=str(result_payload.get("operation") or ""),
+                status=result_payload.get("status", "PENDING"),
+                content_sha256=str(result_payload.get("content_sha256") or ""),
+                permissible=bool(result_payload.get("permissible", True)),
+                blocked_reason=result_payload.get("blocked_reason"),
+                target_label=label,
+                case_version=snap.get("case_version"),
+                impact_summary=str(result_payload.get("impact_summary") or ""),
+                reason=str(result_payload.get("reason") or ""),
+                approval_endpoint=str(result_payload.get("approval_endpoint") or ""),
+                executed=bool(result_payload.get("executed", False)),
+                worker_started=bool(result_payload.get("worker_started", False)),
             )
         )
 

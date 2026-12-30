@@ -58,8 +58,9 @@ from app.features.department_ai.schemas import (
 from app.features.operations_intelligence import employee_onboarding as onboarding
 from app.features.operations_intelligence import manager_agent
 from app.features.operations_intelligence import manager_ui_blocks as ui_blocks
+from app.features.operations_intelligence import manager_workforce as workforce
 from app.features.operations_intelligence import repository as repo
-from app.features.operations_intelligence.detection import detect
+from app.features.operations_intelligence.detection import aware, detect
 from app.features.operations_intelligence.metrics import compute_metrics
 from app.features.versioned_policy.evaluator import (
     evaluate_effective_policy,
@@ -175,17 +176,37 @@ class _OpsOverviewArgs(BaseModel):
 class _OpsMetricsArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     period_days: int = Field(default=30, ge=1, le=365)
+    department: str | None = Field(default=None, max_length=120)
+
+
+class _WorkforceListArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    department: str | None = Field(default=None, max_length=120)
+    departments: list[str] | None = Field(default=None, max_length=28)
+    all_departments: bool = False
+
+
+class _InspectCaseArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reference: str = Field(min_length=2, max_length=80)
+
+
+class _CompareDeptsArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    departments: list[str] = Field(min_length=2, max_length=6)
 
 
 class _ProposeRecoveryArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     incident_id: str | None = Field(default=None, max_length=80)
+    case_ref: str | None = Field(default=None, max_length=80)
     operation: Literal[
         "RETRY_JOB",
         "STOP_JOB",
         "PAUSE_CHANNEL",
         "LOWER_CONCURRENCY",
         "ESCALATE",
+        "RECOVER_BLOCKED_CASES",
     ]
     target_id: str | None = Field(default=None, max_length=120)
     reason: str = Field(min_length=3, max_length=240)
@@ -384,18 +405,58 @@ REGISTERED_TOOLS: tuple[RegisteredTool, ...] = (
         parameters_schema={"type": "object", "properties": {}},
     ),
     RegisteredTool(
+        name="workforce.list_workload",
+        group="operations",
+        mode="read_only",
+        description="List real employee workload by department (unconfigured/unpublished, idle, active, waiting, stale_unknown, failed), completed jobs vs open grievances, waiting threads, dead-letter jobs, and global worker lease/heartbeat freshness.",
+        args_model=_WorkforceListArgs,
+        parameters_schema={
+            "type": "object",
+            "properties": {
+                "department": {"type": "string"},
+                "departments": {"type": "array", "items": {"type": "string"}},
+                "all_departments": {"type": "boolean"},
+            },
+        },
+    ),
+    RegisteredTool(
+        name="workforce.compare_departments",
+        group="operations",
+        mode="read_only",
+        description="Compare 2 to 6 departments side-by-side (publish state, open grievances, completed vs dead-letter jobs, waiting threads, pending approvals, errors).",
+        args_model=_CompareDeptsArgs,
+        parameters_schema={
+            "type": "object",
+            "properties": {"departments": {"type": "array", "items": {"type": "string"}}},
+            "required": ["departments"],
+        },
+    ),
+    RegisteredTool(
+        name="workforce.inspect_case",
+        group="operations",
+        mode="read_only",
+        description="Inspect one grievance's V4 workflow thread, epoch, checkpoint cursor, active lease & heartbeat freshness, queued jobs, durable waits, pending approvals, work orders, communication results, tool timeline, actual blocker, and next permitted action.",
+        args_model=_InspectCaseArgs,
+        parameters_schema={
+            "type": "object",
+            "properties": {"reference": {"type": "string", "description": "Tracking ref (e.g. LS-2026-...) or UUID."}},
+            "required": ["reference"],
+        },
+    ),
+    RegisteredTool(
         name="operations.propose_recovery",
         group="operations",
         mode="proposal_only",
-        description="Prepare a reviewable recovery/control proposal (RETRY_JOB, STOP_JOB, PAUSE_CHANNEL, LOWER_CONCURRENCY, ESCALATE). Requires explicit admin approval; NEVER executes or starts worker.",
+        description="Validate target against live DB and persist a reviewable, hash-fenced recovery proposal (RETRY_JOB, STOP_JOB, PAUSE_CHANNEL, LOWER_CONCURRENCY, ESCALATE, RECOVER_BLOCKED_CASES). NEVER executes automatically or starts the worker.",
         args_model=_ProposeRecoveryArgs,
         parameters_schema={
             "type": "object",
             "properties": {
                 "incident_id": {"type": "string"},
+                "case_ref": {"type": "string"},
                 "operation": {
                     "type": "string",
-                    "enum": ["RETRY_JOB", "STOP_JOB", "PAUSE_CHANNEL", "LOWER_CONCURRENCY", "ESCALATE"],
+                    "enum": ["RETRY_JOB", "STOP_JOB", "PAUSE_CHANNEL", "LOWER_CONCURRENCY", "ESCALATE", "RECOVER_BLOCKED_CASES"],
                 },
                 "target_id": {"type": "string"},
                 "reason": {"type": "string"},
@@ -1167,7 +1228,15 @@ def _execute_tool(
         jobs = snapshot.jobs
         if dept_filter_id:
             jobs = [j for j in jobs if str(j.get("department_id")) == dept_filter_id]
-        escalated = [i for i in held.values() if i.status == "ESCALATED"]
+        escalated = [
+            i
+            for i in held.values()
+            if i.status == "ESCALATED"
+            and (
+                not dept_filter_id
+                or str((i.finding or {}).get("department_id") or "") == dept_filter_id
+            )
+        ]
         job_counts: dict[str, int] = {}
         for j in jobs:
             st = str(j.get("status") or "UNKNOWN")
@@ -1175,17 +1244,44 @@ def _execute_tool(
         cat_counts: dict[str, int] = {}
         for f in findings:
             cat_counts[f.category] = cat_counts.get(f.category, 0) + 1
+        g_scoped = [
+            g for g in snapshot.grievances
+            if not dept_filter_id or str(g.get("department_id")) == dept_filter_id
+        ]
+        open_g_count = sum(1 for g in g_scoped if g.get("status") not in {"RESOLVED", "CLOSED"})
+        active_leases = sum(
+            1
+            for j in jobs
+            if j.get("status") == "LEASED"
+            and (
+                j.get("lease_until") is None
+                or (aware(j.get("lease_until")) is not None and aware(j.get("lease_until")) > now)  # type: ignore[operator]
+            )
+        )
+        hb_vals = [aware(j.get("heartbeat_at")) for j in jobs if j.get("heartbeat_at") is not None]
+        hb_vals_clean = [h for h in hb_vals if h is not None]
+        latest_hb = max(hb_vals_clean) if hb_vals_clean else None
+        hb_status = workforce._classify_heartbeat(
+            active_leases=active_leases, latest_heartbeat=latest_hb, now=now
+        )
         return (
             "SUCCEEDED",
             {
                 "generated_at": now.isoformat(),
                 "department_filter": a.department,
                 "job_status_counts": job_counts,
+                "completed_jobs_count": job_counts.get("COMPLETED", 0),
+                "open_grievances_count": open_g_count,
                 "dead_letter_count": job_counts.get("DEAD_LETTER", 0),
                 "failed_count": job_counts.get("FAILED", 0),
                 "active_findings_total": len(findings),
                 "findings_by_category": cat_counts,
                 "escalated_incidents_count": len(escalated),
+                "worker_liveness": {
+                    "active_leases": active_leases,
+                    "latest_heartbeat_at": workforce._iso(latest_hb),
+                    "heartbeat_status": hb_status,
+                },
                 "top_findings": [
                     {
                         "incident_id": str(f.incident_id),
@@ -1221,6 +1317,10 @@ def _execute_tool(
                 comm_errors[key] = comm_errors.get(key, 0) + 1
         provider, model_name = resolve_runtime_provider_and_model(s)
         llm_configured = provider == "local_vllm" or bool(_resolve_provider_api_key(s, provider))
+        voice_info = workforce.read_voice_bridge_readiness(s)
+        unavail = list(loaded.unavailable)
+        if not voice_info.get("db_available") and voice_info.get("unavailable_reason"):
+            unavail.append(str(voice_info["unavailable_reason"]))
         return (
             "SUCCEEDED",
             {
@@ -1239,6 +1339,7 @@ def _execute_tool(
                     "send_enabled": bool(s.whatsapp_send_enabled),
                     "provider": s.whatsapp_provider,
                 },
+                "voice": voice_info,
                 "phone_otp": {
                     "provider": s.phone_otp_provider,
                     "enabled": bool(s.phone_otp_enabled),
@@ -1249,9 +1350,9 @@ def _execute_tool(
                     "configured": bool((ai_cfg.olostep_api_key or "").strip()),
                 },
                 "recent_delivery_errors": comm_errors,
-                "unavailable_sources": loaded.unavailable,
+                "unavailable_sources": unavail,
             },
-            ["runtime_settings", "app.department_mailbox_connections", "app.contractor_communication_logs"],
+            ["runtime_settings", "app.department_mailbox_connections", "app.contractor_communication_logs", "voice_bridge.calls.sqlite3"],
         )
 
     if tool.name == "operations.department_metrics":
@@ -1263,15 +1364,55 @@ def _execute_tool(
             snapshot, loaded = repo.load_snapshot(conn, scope)
             held = repo.load_ledger(conn, scope)
             cost_loaded = repo.load_costs(conn, start)
+            bundle = ctx.get_bundle(conn)
+        dept_filter_id: str | None = None
+        dept_label: str | None = None
+        if a.department:
+            dept, candidates = _resolve_department(bundle, a.department)
+            if dept is None:
+                return (
+                    "SUCCEEDED",
+                    {"status": "ambiguous" if candidates else "not_found", "candidates": candidates},
+                    ["app.departments"],
+                )
+            dept_filter_id = str(dept.id)
+            dept_label = dept.source_department_id
+            ctx.selected_department_id = dept_filter_id
+
+        def _f_dept(rows: list[dict[str, Any]], key: str = "department_id") -> list[dict[str, Any]]:
+            if not dept_filter_id:
+                return rows
+            return [r for r in rows if str(r.get(key) or "") == dept_filter_id]
+
+        g_scoped = _f_dept(snapshot.grievances)
+        g_ids = {str(g.get("id")) for g in g_scoped if g.get("id")}
+        j_scoped = [
+            j for j in snapshot.jobs
+            if not dept_filter_id
+            or str(j.get("department_id") or "") == dept_filter_id
+            or str(j.get("grievance_id") or "") in g_ids
+        ]
+        wf_scoped = [
+            w for w in loaded.rows.get("workflows", [])
+            if not dept_filter_id or str(w.get("grievance_id") or "") in g_ids
+        ]
+        a_scoped = _f_dept(snapshot.assignments)
+        wo_scoped = _f_dept(snapshot.work_orders)
+        c_scoped = _f_dept(snapshot.communications)
+        ev_scoped = _f_dept(snapshot.evidence)
+        inc_scoped = [
+            i for i in held.values()
+            if not dept_filter_id or str((i.finding or {}).get("department_id") or "") == dept_filter_id
+        ]
         metrics = compute_metrics(
-            workflows=loaded.rows.get("workflows", []),
-            jobs=snapshot.jobs,
-            grievances=snapshot.grievances,
-            assignments=snapshot.assignments,
-            work_orders=snapshot.work_orders,
-            communications=snapshot.communications,
-            evidence=snapshot.evidence,
-            incidents=held.values(),
+            workflows=wf_scoped,
+            jobs=j_scoped,
+            grievances=g_scoped,
+            assignments=a_scoped,
+            work_orders=wo_scoped,
+            communications=c_scoped,
+            evidence=ev_scoped,
+            incidents=inc_scoped,
             start=start,
             end=now,
         )
@@ -1279,12 +1420,76 @@ def _execute_tool(
             "SUCCEEDED",
             {
                 "period_days": a.period_days,
+                "department_filter": dept_label,
                 "metrics": _redact_obj(metrics),
                 "costs": _redact_obj(cost_loaded.rows),
+                "cost_scope": "global_unattributed" if dept_filter_id else "global",
+                "cost_note": (
+                    "Provider and WhatsApp cost tables are global and not attributed per department."
+                    if dept_filter_id
+                    else "Global ledger totals."
+                ),
                 "unavailable_sources": sorted(set([*loaded.unavailable, *cost_loaded.unavailable])),
             },
             ["app.grievances", "app.work_orders", "app.provider_budget_windows"],
         )
+
+    if tool.name == "workforce.list_workload":
+        a = args  # type: ignore[assignment]
+        with open_backend_service_transaction(ctx.settings) as conn:
+            bundle = ctx.get_bundle(conn)
+            codes: list[str] | None = None
+            if a.departments:
+                codes = list(a.departments)
+            elif a.department:
+                dept, candidates = _resolve_department(bundle, a.department)
+                if dept is None:
+                    return (
+                        "SUCCEEDED",
+                        {"status": "ambiguous" if candidates else "not_found", "candidates": candidates},
+                        ["app.departments"],
+                    )
+                codes = [dept.source_department_id]
+                ctx.selected_department_id = str(dept.id)
+            elif not a.all_departments and ctx.selected_department_id:
+                codes = [ctx.selected_department_id]
+            res = workforce.list_workforce_workload(
+                conn, bundle, department_codes=codes, all_departments=a.all_departments
+            )
+        return (
+            "SUCCEEDED",
+            res,
+            ["app.department_agents", "app.workflow_jobs", "app.v4_workflow_threads", "app.grievances"],
+        )
+
+    if tool.name == "workforce.compare_departments":
+        a = args  # type: ignore[assignment]
+        with open_backend_service_transaction(ctx.settings) as conn:
+            bundle = ctx.get_bundle(conn)
+            resolved_codes: list[str] = []
+            for q in a.departments:
+                dept, candidates = _resolve_department(bundle, q)
+                if dept is None:
+                    return (
+                        "SUCCEEDED",
+                        {"status": "ambiguous" if candidates else "not_found", "query": q, "candidates": candidates},
+                        ["app.departments"],
+                    )
+                resolved_codes.append(dept.source_department_id)
+            res = workforce.list_workforce_workload(conn, bundle, department_codes=resolved_codes)
+        return (
+            "SUCCEEDED",
+            res,
+            ["app.department_agents", "app.workflow_jobs", "app.v4_workflow_threads", "app.grievances"],
+        )
+
+    if tool.name == "workforce.inspect_case":
+        a = args  # type: ignore[assignment]
+        with open_backend_service_transaction(ctx.settings) as conn:
+            res = workforce.inspect_case_deep(conn, ctx.settings, a.reference)
+        if res.get("status") == "found" and (res.get("case") or {}).get("department_id"):
+            ctx.selected_department_id = str(res["case"]["department_id"])
+        return "SUCCEEDED", res, list(res.get("source_refs") or ["app.grievances"])
 
     if tool.name == "operations.diagnose_incidents":
         now = datetime.now(UTC)
@@ -1315,27 +1520,25 @@ def _execute_tool(
 
     if tool.name == "operations.propose_recovery":
         a = args  # type: ignore[assignment]
-        proposal = {
-            "proposal_kind": "recovery_review",
-            "proposal_id": str(uuid.uuid4()),
-            "operation": a.operation,
-            "incident_id": a.incident_id,
-            "target_id": a.target_id,
-            "reason": redact_text(a.reason, max_len=240),
-            "executed": False,
-            "worker_started": False,
-            "requires_admin_approval": True,
-            "approval_endpoint": (
-                f"/api/v1/officer/operations/incidents/{a.incident_id}/actions"
-                if a.incident_id
-                else "/api/v1/officer/operations/controls"
-            ),
-        }
+        proposal = workforce.create_recovery_proposal(
+            ctx.actor,
+            ctx.settings,
+            operation=a.operation,
+            reason=a.reason,
+            incident_id=a.incident_id,
+            target_id=a.target_id,
+            case_ref=a.case_ref,
+        )
         ctx.pending_recovery_proposals.append(proposal)
+        refs = [f"recovery_proposal:{proposal['proposal_id']}"]
+        if a.case_ref:
+            refs.append(f"app.grievances:{a.case_ref}")
+        if a.incident_id:
+            refs.append(f"incident:{a.incident_id}")
         return (
-            "SUCCEEDED",
+            "SUCCEEDED" if proposal.get("permissible") else "BLOCKED",
             proposal,
-            [f"incident:{a.incident_id}"] if a.incident_id else ["operations.controls"],
+            refs,
         )
 
     if tool.name == "policy.get_active_snapshot":
@@ -1565,13 +1768,31 @@ def _execute_tool(
     if tool.name == "policy.research_source":
         a = args  # type: ignore[assignment]
         if not a.explicit_confirm:
+            from app.features.ai_support.config import get_ai_support_settings
+
+            ai_cfg = get_ai_support_settings()
+            with open_backend_service_transaction(ctx.settings) as conn:
+                bundle = ctx.get_bundle(conn)
             return (
                 "BLOCKED",
                 {
                     "error_code": "EXPLICIT_CONFIRM_REQUIRED",
-                    "detail": "External Olostep policy research runs only when explicit_confirm=true.",
+                    "detail": (
+                        "External Olostep policy research runs only when explicit_confirm=true. "
+                        "DB-first snapshot readiness is included below; active policy is untouched."
+                    ),
+                    "mode": "db_first_readiness_only",
+                    "olostep_enabled": bool(ai_cfg.policy_olostep_enabled),
+                    "olostep_configured": bool((ai_cfg.olostep_api_key or "").strip()),
+                    "active_policy_version": bundle.policy_version,
+                    "active_snapshot_counts": {
+                        "departments": len(bundle.departments),
+                        "categories": len(bundle.categories),
+                        "local_rules": len(bundle.local_rules),
+                    },
+                    "auto_activated": False,
                 },
-                [],
+                [f"app.policy_snapshots:{bundle.policy_snapshot_id}"],
             )
         res = manager_agent.run_manager_task(
             ctx.actor,
@@ -1801,9 +2022,14 @@ def _build_system_prompt(
     return (
         "You are LokSuno's bounded Manager Agent inside Admin -> Operations -> Manager Agent.\n"
         f"Active PostgreSQL policy snapshot: {policy_version}. Currently selected employee/department: {sel}.\n"
-        "You have registered typed tools for Employee Management, Operations Management, and Policy Management.\n"
+        "You have registered typed tools for Employee Management, Operations & Workforce Monitoring, and Policy Management.\n"
+        "Workforce & recovery tools:\n"
+        "- workforce.list_workload: inspect live department employee workload, open grievances vs completed jobs, waiting/dead-letter threads, and worker heartbeat freshness.\n"
+        "- workforce.compare_departments: compare all 28 departments side-by-side when asked for a full-district or cross-department summary.\n"
+        "- workforce.inspect_case: inspect one case deeply (tracking ref or UUID) across thread/epoch/cursor, lease/heartbeat, waits, jobs, approvals, work orders, comms, tool timeline, blocker, and next permitted action.\n"
+        "- operations.propose_recovery: create a persisted, hash-fenced recovery proposal after live target validation (RETRY_JOB is blocked when V4_EMPLOYEE_NOT_PUBLISHED and the employee is still unpublished; never starts the worker or auto-retries).\n"
         "Rules:\n"
-        "1. Always inspect live database state via tools before stating counts, configurations, policies, or errors.\n"
+        "1. Always inspect live database state via tools before stating counts, configurations, policies, heartbeats, or errors. A COMPLETED workflow job NEVER means a resolved grievance.\n"
         "2. When the admin refers to 'this employee' or 'selected department', use the currently selected department.\n"
         "3. When a department name is ambiguous or matches multiple departments, ask a concise clarifying question.\n"
         "4. For a single-employee request, NEVER pass all_departments=true to employees.propose_onboarding.\n"

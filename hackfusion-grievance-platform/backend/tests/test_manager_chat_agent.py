@@ -156,8 +156,12 @@ def _make_harness(monkeypatch: pytest.MonkeyPatch):
             and (correlation_id is None or e["correlation_id"] == str(correlation_id))
         ]
 
+    from app.features.operations_intelligence import manager_workforce as workforce
+
     monkeypatch.setattr(manager_chat, "open_backend_service_transaction", _fake_tx)
     monkeypatch.setattr(onboarding, "open_backend_service_transaction", _fake_tx)
+    monkeypatch.setattr(workforce, "open_backend_service_transaction", _fake_tx)
+    monkeypatch.setattr(workforce, "_safe_query", lambda _c, _sql, _p=(): ([], None))
     monkeypatch.setattr(repo, "resolve_scope", _fake_scope)
     monkeypatch.setattr(repo, "lock_ledger", lambda _conn: None)
     monkeypatch.setattr(repo, "append_manager_event", _fake_append)
@@ -199,11 +203,14 @@ def _make_harness(monkeypatch: pytest.MonkeyPatch):
 def test_registered_tool_catalog_has_no_raw_sql_shell_or_auto_publish() -> None:
     tools = manager_chat.list_registered_tools_metadata()
     names = {t["name"] for t in tools}
-    assert len(tools) == 17
+    assert len(tools) == 20
     assert {t["group"] for t in tools} == {"employee", "operations", "policy"}
     assert "employees.edit_proposal" in names
     assert "operations.propose_recovery" in names
     assert "policy.explain_effective" in names
+    assert "workforce.list_workload" in names
+    assert "workforce.compare_departments" in names
+    assert "workforce.inspect_case" in names
     # Strictly forbid raw SQL/shell/publish/activate tools.
     for forbidden in ("sql.exec", "shell.run", "employees.publish", "policy.activate"):
         assert forbidden not in names
@@ -389,6 +396,7 @@ def test_ambiguity_mass_generation_guard_policy_missing_taluka_and_recovery(
     assert by_tool["operations.channel_readiness:ops2"]["result_preview"]["whatsapp"]["send_enabled"] is False
     assert by_tool["operations.propose_recovery:ops3"]["result_preview"]["executed"] is False
     assert by_tool["operations.propose_recovery:ops3"]["result_preview"]["requires_admin_approval"] is True
+    assert by_tool["operations.propose_recovery:ops3"]["result_preview"]["worker_started"] is False
 
 
 def test_mocked_olostep_requires_explicit_confirm_and_never_auto_activates(

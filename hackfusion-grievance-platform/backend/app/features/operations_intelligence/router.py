@@ -23,6 +23,7 @@ from app.features.operations_intelligence import (
     employee_onboarding,
     manager_agent,
     manager_chat,
+    manager_workforce,
     service,
 )
 from app.features.operations_intelligence import schemas as sc
@@ -471,3 +472,34 @@ def manager_chat_cancel_turn(
     settings: Config,
 ) -> dict:
     return manager_chat.cancel_chat_turn(actor, settings, session_id, turn_id)
+
+
+class _RecoveryDecisionBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: str = Field(pattern="^(approve|reject)$")
+    reason: str = Field(min_length=3, max_length=240)
+    expected_content_sha256: str = Field(min_length=8, max_length=128)
+
+
+@operations_router.get("/manager/recovery-proposals")
+def manager_list_recovery_proposals(actor: Actor, settings: Config) -> dict:
+    return manager_workforce.list_recovery_proposals(actor, settings)
+
+
+@operations_router.post("/manager/recovery-proposals/{proposal_id}/decision")
+def manager_decide_recovery_proposal(
+    proposal_id: uuid.UUID,
+    payload: _RecoveryDecisionBody,
+    actor: Actor,
+    settings: Config,
+    operations: Annotated[DepartmentOperationsService, Depends(get_department_operations_service)],
+) -> dict:
+    return manager_workforce.decide_recovery_proposal(
+        actor,
+        settings,
+        proposal_id,
+        decision=payload.decision,
+        reason=payload.reason,
+        expected_content_sha256=payload.expected_content_sha256,
+        operations=operations,
+    )
