@@ -641,6 +641,7 @@ def _execute_tool(
         latest_prop = actionable[0] if actionable else None
         if latest_prop:
             ctx.referenced_proposal_ids.append(latest_prop["proposal_id"])
+        ctx.selected_department_id = str(dept.id)
         emp = bundle.existing_employees.get(dept.id)
         readiness = bundle.bindings_by_dept.get(dept.id, onboarding.DepartmentBindingReadiness())
         override_rules = [r for r in bundle.local_rules if r.department_id == dept.id]
@@ -819,6 +820,8 @@ def _execute_tool(
         )
         for item in (*res.get("created", []), *res.get("refreshed", [])):
             ctx.referenced_proposal_ids.append(str(item["proposal_id"]))
+        if target_ids and len(target_ids) == 1:
+            ctx.selected_department_id = target_ids[0]
         ctx.bundle_cache = None
         return (
             "SUCCEEDED",
@@ -1073,6 +1076,7 @@ def _execute_tool(
             edit_note=a.edit_note,
         )
         ctx.referenced_proposal_ids.append(str(updated["proposal_id"]))
+        ctx.selected_department_id = str(dept.id)
         ctx.bundle_cache = None
         return (
             "SUCCEEDED",
@@ -2235,6 +2239,17 @@ def send_chat_message(
         )
 
     unique_pids = list(dict.fromkeys(tool_ctx.referenced_proposal_ids))
+    if tool_ctx.selected_department_id != eff_selected_id and tool_ctx.selected_department_id:
+        eff_selected_id = tool_ctx.selected_department_id
+        with open_backend_service_transaction(settings, actor_user_id=actor.user_id) as conn:
+            repo.append_manager_event(
+                conn,
+                CHAT_CONTEXT_UPDATED,
+                session_id,
+                {"selected_department_id": eff_selected_id},
+                actor_kind="agent",
+                actor_id="manager_agent",
+            )
     if ambiguous_candidates and turn_status == "completed":
         turn_status = "needs_clarification"
     validated_blocks = ui_blocks.validate_ui_blocks(turn_ui_blocks)
