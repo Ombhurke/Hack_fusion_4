@@ -126,8 +126,16 @@ def normalize_email_address(value: str) -> str:
 
 
 def normalize_e164_phone(raw_phone: str) -> str:
+    cleaned_raw = re.sub(r"[\s\-\(\)\.]+", "", (raw_phone or "").strip())
+    # Accept common Indian domestic formats: 0XXXXXXXXXX (11 digits) and 91XXXXXXXXXX (12 digits).
+    if re.fullmatch(r"0[6-9][0-9]{9}", cleaned_raw):
+        cleaned_raw = f"+91{cleaned_raw[1:]}"
+    elif re.fullmatch(r"91[6-9][0-9]{9}", cleaned_raw):
+        cleaned_raw = f"+{cleaned_raw}"
+    elif re.fullmatch(r"[6-9][0-9]{9}", cleaned_raw):
+        cleaned_raw = f"+91{cleaned_raw}"
     try:
-        normalized = normalize_contact_phone(raw_phone)
+        normalized = normalize_contact_phone(cleaned_raw)
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -143,6 +151,48 @@ def normalize_e164_phone(raw_phone: str) -> str:
             return f"+91{normalized}"
         return f"+{normalized}"
     return normalized
+
+
+def _sanitize_twilio_dispatch_error(resp: httpx.Response) -> tuple[str, str]:
+    """Extract a safe, user-actionable message from a Twilio Verify error response."""
+    code: int | None = None
+    try:
+        body = resp.json()
+        if isinstance(body, dict) and isinstance(body.get("code"), int):
+            code = body["code"]
+    except ValueError:
+        code = None
+
+    if code == 21608:
+        return (
+            "OTP_TRIAL_UNVERIFIED_NUMBER",
+            "This Twilio trial account can only send SMS to Verified Caller IDs. Verify this number in Twilio Console first.",
+        )
+    if code == 21211 or code == 60200:
+        return (
+            "OTP_INVALID_PHONE_NUMBER",
+            "SMS provider rejected this mobile number format. Check the country code and digits.",
+        )
+    if code == 60203:
+        return (
+            "OTP_PROVIDER_MAX_ATTEMPTS",
+            "Maximum SMS send attempts reached for this number at the provider. Please wait before trying again.",
+        )
+    if code == 60410:
+        return (
+            "OTP_PROVIDER_BLOCKED",
+            "SMS delivery to this number is temporarily blocked by carrier/provider protection.",
+        )
+    if code == 20003:
+        return (
+            "OTP_PROVIDER_AUTH_FAILED",
+            "SMS provider credentials were rejected. Contact the platform administrator.",
+        )
+    suffix = f" (provider code {code})" if code is not None else ""
+    return (
+        "OTP_DISPATCH_FAILED",
+        f"SMS verification service rejected the OTP request{suffix}. Please verify your mobile number and try again.",
+    )
 
 
 def mask_contact_value(channel: str, normalized: str) -> str:
@@ -296,13 +346,16 @@ def _dispatch_provider_otp(
             ) from exc
         if resp.status_code not in {200, 201}:
             definitely_not_sent = 400 <= resp.status_code < 500
+            err_code, err_msg = _sanitize_twilio_dispatch_error(resp)
+            logger.warning(
+                "Twilio Verify dispatch failed http=%s code=%s",
+                resp.status_code,
+                err_code,
+            )
             raise _OtpDispatchError(
                 http_status=status.HTTP_502_BAD_GATEWAY,
-                code="OTP_DISPATCH_FAILED",
-                message=(
-                    "SMS verification service rejected the OTP request. "
-                    "Please verify your mobile number and try again."
-                ),
+                code=err_code,
+                message=err_msg,
                 definitely_not_sent=definitely_not_sent,
                 provider_status=resp.status_code,
             )
@@ -386,7 +439,13 @@ def _check_provider_otp(
                 },
             ) from exc
         if resp.status_code == 404:
-            return False
+            raise HTTPException(
+                status_code=status.HTTP_410_GONE,
+                detail={
+                    "code": "OTP_EXPIRED",
+                    "message": "This verification code expired or was cancelled at the SMS provider. Please request a new code.",
+                },
+            )
         if resp.status_code != 200:
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
@@ -405,7 +464,24 @@ def _check_provider_otp(
                     "message": "SMS verification service returned an unexpected response.",
                 },
             ) from exc
-        return body.get("status") == "approved" and body.get("valid") is True
+        tw_status = str(body.get("status") or "").lower()
+        if tw_status in {"expired", "canceled"}:
+            raise HTTPException(
+                status_code=status.HTTP_410_GONE,
+                detail={
+                    "code": "OTP_EXPIRED",
+                    "message": "This verification code has expired. Please request a new code.",
+                },
+            )
+        if tw_status == "max_attempts_reached":
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail={
+                    "code": "OTP_ATTEMPTS_EXCEEDED",
+                    "message": "Maximum verification attempts reached. Please request a new code.",
+                },
+            )
+        return tw_status == "approved" and body.get("valid") is True
 
     if provider_name == "supabase_auth":
         base_url = (settings.supabase_url or "").rstrip("/")
@@ -524,6 +600,27 @@ def request_contact_verification(
                 normalized_phone=normalized_phone,
             )
 
+            own_verified = conn.execute(
+                """
+                SELECT phone_verified, verified_phone_e164
+                FROM app.user_profiles
+                WHERE id = %s;
+                """,
+                (citizen.user_id,),
+            ).fetchone()
+            if (
+                own_verified is not None
+                and bool(own_verified[0])
+                and str(own_verified[1] or "") == normalized_phone
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail={
+                        "code": "PHONE_ALREADY_VERIFIED",
+                        "message": "This mobile number is already verified on your account.",
+                    },
+                )
+
             conflict = conn.execute(
                 """
                 SELECT id FROM app.user_profiles
@@ -567,7 +664,8 @@ def request_contact_verification(
                 SELECT count(*) FROM app.citizen_contact_verifications
                 WHERE channel = 'phone'
                   AND target_value_normalized = %s
-                  AND created_at >= %s;
+                  AND created_at >= %s
+                  AND COALESCE(provider_ref, '') NOT LIKE 'DISPATCH_REJECTED%%';
                 """,
                 (normalized_phone, now_utc - timedelta(hours=1)),
             ).fetchone()
@@ -896,12 +994,26 @@ def confirm_contact_verification(
                 },
             )
 
-        approved = _check_provider_otp(
-            normalized_phone=str(target_norm),
-            code=cleaned_code,
-            provider_name=str(provider_name or settings.phone_otp_provider),
-            settings=settings,
-        )
+        try:
+            approved = _check_provider_otp(
+                normalized_phone=str(target_norm),
+                code=cleaned_code,
+                provider_name=str(provider_name or settings.phone_otp_provider),
+                settings=settings,
+            )
+        except HTTPException as exc:
+            det = exc.detail if isinstance(exc.detail, dict) else {}
+            if det.get("code") == "OTP_EXPIRED":
+                conn.execute(
+                    "UPDATE app.citizen_contact_verifications SET status = 'EXPIRED', updated_at = now() WHERE id = %s;",
+                    (ch_id,),
+                )
+            elif det.get("code") == "OTP_ATTEMPTS_EXCEEDED":
+                conn.execute(
+                    "UPDATE app.citizen_contact_verifications SET status = 'LOCKED', updated_at = now() WHERE id = %s;",
+                    (ch_id,),
+                )
+            raise
         if not approved:
             next_attempts = int(attempts) + 1
             next_status = "LOCKED" if next_attempts >= int(max_attempts) else "PENDING"
