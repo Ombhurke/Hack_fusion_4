@@ -10,7 +10,7 @@ import { mapOfficerAiTab } from '../../routes/routeRegistry'
 import { getCurrentCitizenSession, signOutAndRedirectToLogin } from '../../services/authService'
 import { StaffScopeContext } from '../../services/staffScopeContext'
 import { navigateSpa } from '../ai-support/tourEngine'
-import { getOfficerNavItems } from '../officer-portal/officerNav'
+import { getAgenticNavItems, getOfficerUserMenuItems } from '../officer-portal/officerNav'
 import {
   createOfficerAiThread,
   fetchOfficerAiCapabilities,
@@ -411,10 +411,11 @@ export function OfficerAiCapabilitiesPage() {
 
   return (
     <WorkspaceShell
-      workspaceLabel="OFFICER WORKSPACE"
+      workspaceLabel="AGENTIC OPERATIONS"
       title="AI Employee"
       subtitle="Department-scoped review workspace for case analysis, approvals, policy checks, and outreach drafts."
-      navItems={getOfficerNavItems('/officer/ai', { isAdmin })}
+      navItems={getAgenticNavItems('/officer/ai', { isAdmin })}
+      userMenuItems={getOfficerUserMenuItems()}
       userLabel={userEmail}
       onSignOut={() => void signOutAndRedirectToLogin()}
     >
