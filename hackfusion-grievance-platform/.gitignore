@@ -42,7 +42,6 @@ logs/
 *.db
 
 # Generated data and evaluation artefacts
-/data/processed/*
 !/data/processed/.gitkeep
 /data/generated/*
 !/data/generated/.gitkeep
