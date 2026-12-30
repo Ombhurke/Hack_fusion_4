@@ -21,6 +21,9 @@ export const ContractorPortalPage: React.FC = () => {
     typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams()
   const assignmentId = params.get('assignment') || ''
   const token = params.get('token') || ''
+  const requestedVerifyStep =
+    params.get('step') === 'verify' ||
+    (typeof window !== 'undefined' && window.location.hash === '#verify-work')
 
   const [assignment, setAssignment] = useState<ContractorPortalAssignmentView | null>(null)
   const [loading, setLoading] = useState(Boolean(assignmentId && token))
@@ -83,6 +86,18 @@ export const ContractorPortalPage: React.FC = () => {
       if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl)
     }
   }, [photoPreviewUrl])
+
+  useEffect(() => {
+    if (!assignment || !requestedVerifyStep) return
+    const hasBefore = (assignment.evidence || []).some(
+      (ev) => (ev.evidence_role || '').toUpperCase() === 'BEFORE',
+    )
+    if (hasBefore) setEvidenceRole('AFTER')
+    const el = document.getElementById('verify-work')
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+  }, [assignment, requestedVerifyStep])
 
   const captureBrowserGps = () => {
     setGpsError(null)
@@ -371,7 +386,10 @@ export const ContractorPortalPage: React.FC = () => {
 
             {/* Step 2: Start Work */}
             {assignment.assignment_status === 'ACCEPTED' ? (
-              <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--ls-divider)] p-4 text-xs">
+              <section
+                id="start-work"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--ls-divider)] p-4 text-xs"
+              >
                 <p className="text-sm font-medium text-[var(--ls-ink)]">2. Start field work</p>
                 <button
                   type="button"
@@ -387,8 +405,13 @@ export const ContractorPortalPage: React.FC = () => {
             {/* Step 3: Submit Completion Proof */}
             {['ACCEPTED', 'IN_PROGRESS', 'COMPLETED'].includes(assignment.assignment_status) ? (
               <form
+                id="verify-work"
                 onSubmit={(e) => void handleUploadEvidence(e)}
-                className="space-y-4 rounded-xl border border-[var(--ls-divider)] p-4 text-xs"
+                className={`space-y-4 rounded-xl border p-4 text-xs ${
+                  requestedVerifyStep
+                    ? 'border-[var(--ls-brand)] ring-2 ring-[var(--ls-brand)]/20'
+                    : 'border-[var(--ls-divider)]'
+                }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>

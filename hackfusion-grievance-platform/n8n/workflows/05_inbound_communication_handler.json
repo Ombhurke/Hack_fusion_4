@@ -11,12 +11,12 @@
     "errorMessage": null
   },
   "isArchived": false,
-  "versionId": "e38aad28-da3f-4c4c-9ec0-95d267205a4e",
+  "versionId": "c967050e-e8fd-46ca-ba62-0f14a8c9dd6e",
   "activeVersionId": null,
   "triggerCount": 0,
-  "nodeCount": 15,
+  "nodeCount": 21,
   "createdAt": "2026-12-29T14:09:05.630Z",
-  "updatedAt": "2026-12-30T18:16:17.087Z",
+  "updatedAt": "2026-12-30T22:13:09.313Z",
   "settings": {
     "executionOrder": "v1",
     "timezone": "Asia/Kolkata",
@@ -28,7 +28,7 @@
   },
   "tags": [],
   "parentFolderId": null,
-  "description": "Handles all 5 inbound callbacks (signed email action, Twilio WA/status, ElevenLabs decision/post-call). Rejects unsigned callbacks and forwards raw bodies+signatures to FastAPI.",
+  "description": "Handles signed email action, Meta WhatsApp Cloud verify/inbound (X-Hub-Signature-256), Twilio WA/status, and ElevenLabs decision/post-call callbacks. Rejects unsigned callbacks and forwards raw bodies+signatures to FastAPI.",
   "canExecute": true,
   "connections": {
     "Signed Email Action Webhook": {
@@ -145,6 +145,57 @@
         [
           {
             "node": "Forward ElevenLabs Post-Call With HMAC",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject Missing Provider Signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Meta WhatsApp Verify Webhook": {
+      "main": [
+        [
+          {
+            "node": "Forward Meta Verify To Backend",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Forward Meta Verify To Backend": {
+      "main": [
+        [
+          {
+            "node": "Respond Meta Challenge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Meta WhatsApp Inbound Webhook": {
+      "main": [
+        [
+          {
+            "node": "Has Meta Hub Signature?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Meta Hub Signature?": {
+      "main": [
+        [
+          {
+            "node": "Forward Meta WA With Signature",
             "type": "main",
             "index": 0
           }
@@ -522,6 +573,143 @@
             {
               "name": "ElevenLabs-Signature",
               "value": "={{ $json.headers['elevenlabs-signature'] || '' }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.rawBody || JSON.stringify($json.body || {}) }}",
+        "options": {
+          "timeout": 10000
+        }
+      }
+    },
+    {
+      "id": "4baa564b-3514-5eda-a14a-be8700f3e5f0",
+      "name": "Meta WhatsApp Verify Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        1280
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "loksuno-meta-whatsapp",
+        "responseMode": "responseNode"
+      },
+      "webhookId": "f05c6c89-7cec-45e6-a8d9-aa15556aa808"
+    },
+    {
+      "id": "2afc7585-dfb8-582f-961a-b2790f3ad374",
+      "name": "Forward Meta Verify To Backend",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        224,
+        1280
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://REPLACE_WITH_PUBLIC_API_BASE_URL/api/v1/whatsapp/webhooks/meta?hub.mode=' + encodeURIComponent(($json.query && $json.query['hub.mode']) || '') + '&hub.verify_token=' + encodeURIComponent(($json.query && $json.query['hub.verify_token']) || '') + '&hub.challenge=' + encodeURIComponent(($json.query && $json.query['hub.challenge']) || '') }}",
+        "options": {
+          "timeout": 10000,
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "b2b3c567-fb55-56a8-b5cd-75cb12bbf19b",
+      "name": "Respond Meta Challenge",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        448,
+        1280
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.data || '' }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "cbd6e31b-4880-5b91-9a7e-62d0ab495a0e",
+      "name": "Meta WhatsApp Inbound Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        1504
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "loksuno-meta-whatsapp",
+        "responseMode": "lastNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "webhookId": "64344d5e-84fd-4829-b98c-faedf85225fe"
+    },
+    {
+      "id": "fdb696aa-72c3-5446-8e7e-5db43456da8c",
+      "name": "Has Meta Hub Signature?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        224,
+        1504
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ ($json.headers && $json.headers['x-hub-signature-256']) || '' }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "d044febe-6465-5f45-8f8b-b5a8ee1c5cd3",
+      "name": "Forward Meta WA With Signature",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        448,
+        1504
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://REPLACE_WITH_PUBLIC_API_BASE_URL/api/v1/whatsapp/webhooks/meta",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Hub-Signature-256",
+              "value": "={{ $json.headers['x-hub-signature-256'] || '' }}"
             },
             {
               "name": "Content-Type",

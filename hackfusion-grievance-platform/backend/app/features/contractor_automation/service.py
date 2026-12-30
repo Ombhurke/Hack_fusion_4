@@ -757,6 +757,152 @@ def resolve_department_workers(
     ]
 
 
+def ensure_department_worker_assignment_in_tx(
+    conn: Connection[Any],
+    *,
+    settings: Settings,
+    grievance_id: uuid.UUID,
+    department_id: uuid.UUID,
+    worker_id: uuid.UUID,
+    officer_user_id: uuid.UUID,
+    work_instructions: str,
+    sla_due_at: datetime | None = None,
+) -> tuple[uuid.UUID, uuid.UUID, bool]:
+    """Ensure a real active `app.contractor_assignments` row exists for auto-dispatched work.
+
+    Respects `uq_contractor_assignment_active_grievance` (one active row per grievance):
+    - If an active assignment already exists (`PENDING_CONFIRMATION`, `ACCEPTED`, `IN_PROGRESS`),
+      reuses and returns `(assignment_id, contractor_contact_id, False)`.
+    - Otherwise inserts a linked `app.field_visit_schedules` row + `PENDING_CONFIRMATION`
+      assignment row with a 2-hour confirmation deadline and returns `(id, worker_id, True)`.
+    """
+    existing = conn.execute(
+        """
+        SELECT id, contractor_contact_id
+        FROM app.contractor_assignments
+        WHERE grievance_id = %s
+          AND assignment_status IN ('PENDING_CONFIRMATION', 'ACCEPTED', 'IN_PROGRESS')
+        ORDER BY created_at DESC
+        LIMIT 1;
+        """,
+        (grievance_id,),
+    ).fetchone()
+    if existing is not None:
+        return existing[0], existing[1], False
+
+    now = datetime.now(UTC)
+    visit_date = (now + timedelta(days=1)).date()
+    win_start = datetime.strptime("10:00", "%H:%M").time()
+    win_end = datetime.strptime("12:00", "%H:%M").time()
+    conf_hours = max(1, int(getattr(settings, "contractor_confirmation_timeout_hours", 2)))
+    conf_dl = now + timedelta(hours=conf_hours)
+    res_dl = sla_due_at if (sla_due_at is not None and sla_due_at > now) else now + timedelta(days=2)
+    clean_instructions = (work_instructions or "Inspect and resolve assigned grievance.").strip()
+    token_hash = _hash_token(secrets.token_urlsafe(32))
+    idem_key = f"auto-assign:{grievance_id}:{worker_id}"
+
+    conn.execute("SAVEPOINT sp_ensure_auto_assign")
+    try:
+        sched_row = conn.execute(
+            """
+            INSERT INTO app.field_visit_schedules (
+                grievance_id, department_id, scheduled_date, time_window_start,
+                time_window_end, assigned_officer_id, contractor_contact_id,
+                schedule_status, notes, created_by_user_id, updated_by_user_id
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, 'SCHEDULED', %s, %s, %s)
+            RETURNING id;
+            """,
+            (
+                grievance_id,
+                department_id,
+                visit_date,
+                win_start,
+                win_end,
+                officer_user_id,
+                worker_id,
+                clean_instructions,
+                officer_user_id,
+                officer_user_id,
+            ),
+        ).fetchone()
+        assert sched_row is not None
+        schedule_id = sched_row[0]
+
+        conn.execute(
+            """
+            INSERT INTO app.field_visit_schedule_history (
+                schedule_id, grievance_id, action, new_date, new_window_start,
+                new_window_end, reason, changed_by_user_id, actor_role
+            )
+            VALUES (%s, %s, 'SCHEDULED', %s, %s, %s, %s, %s, 'officer');
+            """,
+            (
+                schedule_id,
+                grievance_id,
+                visit_date,
+                win_start,
+                win_end,
+                "Auto-created on officer acceptance for department field worker",
+                officer_user_id,
+            ),
+        )
+
+        a_row = conn.execute(
+            """
+            INSERT INTO app.contractor_assignments (
+                grievance_id, department_id, contractor_contact_id,
+                field_visit_schedule_id, assigned_by_officer_id,
+                assignment_status, work_instructions, visit_date,
+                visit_window_start, visit_window_end,
+                resolution_deadline, confirmation_deadline,
+                confirmation_token_hash, phone_fallback_max_attempts,
+                idempotency_key
+            )
+            VALUES (
+                %s, %s, %s, %s, %s, 'PENDING_CONFIRMATION', %s, %s, %s, %s,
+                %s, %s, %s, %s, %s
+            )
+            RETURNING id;
+            """,
+            (
+                grievance_id,
+                department_id,
+                worker_id,
+                schedule_id,
+                officer_user_id,
+                clean_instructions,
+                visit_date,
+                win_start,
+                win_end,
+                res_dl,
+                conf_dl,
+                token_hash,
+                max(1, int(getattr(settings, "contractor_call_max_retries", 2))),
+                idem_key,
+            ),
+        ).fetchone()
+        assert a_row is not None
+        conn.execute("RELEASE SAVEPOINT sp_ensure_auto_assign")
+        return a_row[0], worker_id, True
+    except errors.UniqueViolation:
+        conn.execute("ROLLBACK TO SAVEPOINT sp_ensure_auto_assign")
+        fallback = conn.execute(
+            """
+            SELECT id, contractor_contact_id
+            FROM app.contractor_assignments
+            WHERE grievance_id = %s
+              AND assignment_status IN ('PENDING_CONFIRMATION', 'ACCEPTED', 'IN_PROGRESS')
+            ORDER BY created_at DESC
+            LIMIT 1;
+            """,
+            (grievance_id,),
+        ).fetchone()
+        if fallback is not None:
+            return fallback[0], fallback[1], False
+        raise
+
+
 def notify_officer_no_worker_in_tx(
     conn: Connection[Any],
     *,
@@ -1288,7 +1434,7 @@ def _apply_contractor_decision_in_tx(
         )
         win_str = f"{ws.strftime('%H:%M')} - {we.strftime('%H:%M')}"
         citizen_msg = (
-            f"LokSuno Confirmation [{tracking_ref}]: Contractor ({con_name or dept_name}) "
+            f"LokSuno Confirmation [{tracking_ref}]: The {dept_name} field team "
             f"has accepted your municipal work assignment. Scheduled visit: "
             f"{visit_date.isoformat()} ({win_str}). Expected resolution deadline: "
             f"{res_dl.strftime('%Y-%m-%d %H:%M UTC')}."
@@ -1491,7 +1637,7 @@ def respond_with_token_or_staff(
                 candidate_token=payload.token,
             ):
                 raise HTTPException(status_code=403, detail="Invalid confirmation token.")
-            return _apply_contractor_decision_in_tx(
+            item = _apply_contractor_decision_in_tx(
                 conn,
                 settings=settings,
                 assignment_id=assignment_id,
@@ -1501,6 +1647,13 @@ def respond_with_token_or_staff(
                 actor_kind="system",
                 source_channel="contractor_portal",
             )
+        if payload.decision == "ACCEPT":
+            from app.features.communications.live_local_dispatch import (
+                schedule_worker_accepted_confirmation,
+            )
+
+            schedule_worker_accepted_confirmation(settings, assignment_id=assignment_id)
+        return item
 
     with open_rls_transaction(actor.user_id, settings=settings) as conn:
         a_row = conn.execute(
@@ -1515,7 +1668,7 @@ def respond_with_token_or_staff(
         if a_row is None:
             raise HTTPException(status_code=404, detail="Assignment not found.")
         role = _authorize_dept_jurisdiction(conn, actor.user_id, a_row[0], a_row[1])
-        return _apply_contractor_decision_in_tx(
+        item = _apply_contractor_decision_in_tx(
             conn,
             settings=settings,
             assignment_id=assignment_id,
@@ -1525,6 +1678,13 @@ def respond_with_token_or_staff(
             actor_kind="admin" if role == "admin" else "officer",
             source_channel="officer_console",
         )
+    if payload.decision == "ACCEPT":
+        from app.features.communications.live_local_dispatch import (
+            schedule_worker_accepted_confirmation,
+        )
+
+        schedule_worker_accepted_confirmation(settings, assignment_id=assignment_id)
+    return item
 
 
 def get_contractor_portal_assignment(
@@ -1939,10 +2099,10 @@ def reassign_contractor(
         # Citizen reassignment update
         citizen_msg = (
             f"Update on LokSuno Grievance {tracking_ref} ({dept_name}): "
-            f"Work assignment has been reassigned to {new_con_name or 'another field contractor'} "
+            f"Work assignment has been reassigned to another authorized {dept_name} field team member "
             f"(visit planned for {v_date.isoformat()} {win_str}, "
             f"expected resolution: {res_dl.strftime('%Y-%m-%d %H:%M UTC')}). "
-            "Awaiting contractor confirmation."
+            "Awaiting confirmation."
         )
         _dispatch_citizen_stage_notifications(
             conn=conn,
@@ -2385,21 +2545,19 @@ def verify_completion_evidence(
                     (sched_id,),
                 )
 
-            gps_note = (
-                f"GPS ({gps_lat}, {gps_lon} via {gps_src})"
-                if gps_lat is not None and gps_lon is not None
-                else "GPS unavailable"
-            )
             receipt_url_line = ""
             try:
                 rlink = issue_citizen_receipt_link(settings, tracking_ref=str(tracking_ref))
-                receipt_url_line = f" View verified receipt, confirm resolution, and rate the work: {rlink}"
+                if rlink:
+                    receipt_url_line = (
+                        f" View verified receipt, confirm resolution, and rate the work: {rlink}"
+                    )
             except Exception:
                 receipt_url_line = ""
             citizen_done_msg = (
                 f"LokSuno Grievance {tracking_ref} ({dept_name}) is now {target_status}. "
-                f"Completion evidence photo ({orig_name}, {gps_note}) has been verified "
-                f"and approved by the reviewing officer.{receipt_url_line}"
+                f"Completion evidence has been verified and approved by the reviewing officer."
+                f"{receipt_url_line}"
             )
             _dispatch_citizen_stage_notifications(
                 conn=conn,
@@ -3231,15 +3389,23 @@ def handle_inbound_whatsapp_reply(
         ).fetchone()
         if match is None:
             return {"processed": False, "reason": "no_matching_active_assignment"}
-        return record_whatsapp_reply_in_tx(
+        matched_aid = match[0]
+        res = record_whatsapp_reply_in_tx(
             conn,
             settings=settings,
-            assignment_id=match[0],
+            assignment_id=matched_aid,
             from_e164=from_e164,
             body_text=body_text,
             message_sid=message_sid,
             provider_name="twilio_whatsapp",
         )
+    if res.get("decision") == "ACCEPT":
+        from app.features.communications.live_local_dispatch import (
+            schedule_worker_accepted_confirmation,
+        )
+
+        schedule_worker_accepted_confirmation(settings, assignment_id=matched_aid)
+    return res
 
 
 def notify_citizen_grievance_forwarded_best_effort(
@@ -3362,6 +3528,132 @@ def issue_contractor_portal_link(
         ttl_seconds=ttl_seconds,
     )
     return f"{base}/contractor/respond?assignment={aid_str}&token={tok}"
+
+
+def issue_citizen_track_link(
+    settings: Settings,
+    *,
+    tracking_ref: str,
+    epoch: int = 1,
+    ttl_seconds: int = 86_400 * 30,
+) -> str | None:
+    """Issue a signed citizen status-tracking URL (`/track?ref=...&token=...`).
+
+    Never emits localhost/127.0.0.1 links in production or staging environments.
+    """
+    base = (
+        getattr(settings, "frontend_base_url", None)
+        or getattr(settings, "public_app_base_url", None)
+        or getattr(settings, "contractor_portal_base_url", None)
+        or "http://127.0.0.1:5173"
+    ).strip().rstrip("/")
+    env_name = (getattr(settings, "app_env", None) or "").strip().lower()
+    if env_name in {"production", "staging"} and any(
+        h in base.lower() for h in ("127.0.0.1", "localhost", "0.0.0.0")
+    ):
+        return None
+    from app.features.contractor_automation.safety_helpers import build_signed_action_token
+
+    ref_clean = str(tracking_ref or "").strip().upper()
+    if not ref_clean:
+        return None
+    tok = build_signed_action_token(
+        secret=_receipt_signing_secret(settings),
+        purpose="citizen_track",
+        target_id=ref_clean,
+        epoch=epoch,
+        ttl_seconds=ttl_seconds,
+    )
+    return f"{base}/track?ref={ref_clean}&token={tok}"
+
+
+def get_citizen_track_status(
+    *,
+    tracking_ref: str,
+    token: str,
+    settings: Settings,
+) -> dict[str, Any]:
+    """Read privacy-safe live grievance status & timeline via signed `citizen_track` token."""
+    from app.features.contractor_automation.safety_helpers import verify_signed_action_token
+    from app.schemas.citizen import CANONICAL_STATUS_LABELS
+
+    ref = (tracking_ref or "").strip().upper()
+    if not token or not token.strip():
+        raise HTTPException(status_code=401, detail="Signed tracking token required.")
+    ok, err = verify_signed_action_token(
+        secret=_receipt_signing_secret(settings),
+        token=token.strip(),
+        expected_purpose="citizen_track",
+        expected_target_id=ref,
+    )
+    if not ok:
+        raise HTTPException(status_code=403, detail=f"Invalid tracking link ({err}).")
+
+    with open_backend_service_transaction(settings) as conn:
+        row = conn.execute(
+            """
+            SELECT g.id, g.tracking_ref, g.title, g.public_summary, g.status::text,
+                   g.broad_taluka, g.created_at, g.updated_at, g.sla_due_at, g.resolved_at,
+                   d.department_name,
+                   COALESCE(g.is_sensitive, false) OR COALESCE(c.sensitive, false) AS is_sens,
+                   COALESCE(g.identity_hiding, false) OR COALESCE(c.identity_hiding, false) AS id_hide
+            FROM app.grievances g
+            LEFT JOIN app.departments d ON d.id = g.department_id
+            LEFT JOIN app.category_master c ON c.category_id = g.category_id
+            WHERE upper(g.tracking_ref) = %s
+            LIMIT 1;
+            """,
+            (ref,),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Grievance not found.")
+        gid = row[0]
+        protected = bool(row[11] or row[12])
+        cur_status = str(row[4] or "SUBMITTED").upper()
+        hist_rows = conn.execute(
+            """
+            SELECT to_status::text, safe_note, created_at
+            FROM app.grievance_status_history
+            WHERE grievance_id = %s
+            ORDER BY created_at ASC
+            LIMIT 40;
+            """,
+            (gid,),
+        ).fetchall()
+
+    timeline = [
+        {
+            "status": str(h[0] or "").upper(),
+            "status_label": CANONICAL_STATUS_LABELS.get(str(h[0] or "").upper(), str(h[0] or "")),
+            "note": (
+                "Status updated. Sign in to LokSuno for protected case details."
+                if protected
+                else str(h[1] or "")[:240]
+            ),
+            "changed_at": h[2].isoformat() if h[2] else None,
+        }
+        for h in hist_rows
+    ]
+    return {
+        "public_reference": str(row[1]),
+        "title": f"Grievance {row[1]}" if protected else str(row[2] or f"Grievance {row[1]}"),
+        "public_summary": (
+            "Protected grievance update. Sign in to LokSuno for full details."
+            if protected
+            else str(row[3] or "")[:400]
+        ),
+        "department_name": str(row[10] or "Concerned Department"),
+        "broad_taluka": None if protected else (str(row[5]) if row[5] else None),
+        "canonical_status": cur_status,
+        "status_label": CANONICAL_STATUS_LABELS.get(cur_status, cur_status),
+        "created_at": row[6].isoformat() if row[6] else None,
+        "updated_at": row[7].isoformat() if row[7] else None,
+        "sla_due_at": row[8].isoformat() if row[8] else None,
+        "resolved_at": row[9].isoformat() if row[9] else None,
+        "protected": protected,
+        "receipt_available": cur_status in {"RESOLVED", "CLOSED"},
+        "timeline": timeline,
+    }
 
 
 def issue_citizen_receipt_link(

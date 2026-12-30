@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import { InlineNotice } from '../../components/ui'
 import { ErrorStateCard, LoadingStateCard } from '../../components/SystemStates'
 import { PublicLayout } from '../../layouts/PublicLayout'
@@ -7,61 +7,67 @@ import { buildLoginUrlWithReturn } from '../../routes/routeRegistry'
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() ?? ''
 const SAFE_TRACKING_REF_PATTERN = /^[A-Za-z0-9_-]{3,40}$/
 
+interface TrackTimelineItem {
+  status: string
+  status_label: string
+  note?: string
+  changed_at?: string | null
+}
+
 interface PublicTrackResult {
   public_reference: string
   title?: string
+  public_title?: string
   public_summary?: string
   department_name?: string
   broad_taluka?: string | null
   canonical_status?: string
-  created_at?: string
+  status_label?: string
+  created_at?: string | null
+  updated_at?: string | null
+  filed_month?: string | null
+  sla_due_at?: string | null
+  resolved_at?: string | null
+  protected?: boolean
+  timeline?: TrackTimelineItem[]
+}
+
+function readWindowParam(key: string): string {
+  if (typeof window === 'undefined') return ''
+  return (new URLSearchParams(window.location.search).get(key) ?? '').trim()
 }
 
 function readPrefilledRefFromWindow(): string {
-  if (typeof window === 'undefined') return ''
-  const params = new URLSearchParams(window.location.search)
-  const candidate = (params.get('ref') ?? params.get('trackingRef') ?? '').trim()
+  const candidate = readWindowParam('ref') || readWindowParam('trackingRef')
   return SAFE_TRACKING_REF_PATTERN.test(candidate) ? candidate : ''
 }
 
 export const PublicTrackPage: React.FC = () => {
   const [reference, setReference] = useState(() => readPrefilledRefFromWindow())
+  const [signedToken, setSignedToken] = useState(() => readWindowParam('token'))
   const [loading, setLoading] = useState(false)
   const [result, setResult] = useState<PublicTrackResult | null>(null)
-  const [errorCode, setErrorCode] = useState<404 | 429 | 503 | 500 | null>(null)
+  const [errorCode, setErrorCode] = useState<403 | 404 | 429 | 503 | 500 | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
-  useEffect(() => {
-    const syncRef = () => {
-      const next = readPrefilledRefFromWindow()
-      if (next) setReference(next)
-    }
-    window.addEventListener('popstate', syncRef)
-    return () => window.removeEventListener('popstate', syncRef)
-  }, [])
-
-  const signInToTrackHref = buildLoginUrlWithReturn('/portal/grievances')
-
-  const handleTrack = async (e: React.FormEvent) => {
-    e.preventDefault()
-    const trimmed = reference.trim()
-    if (!trimmed || !SAFE_TRACKING_REF_PATTERN.test(trimmed)) {
-      setErrorMessage('Please enter a valid grievance tracking reference (e.g. LS-2026-1042).')
-      return
-    }
+  const performLookup = useCallback(async (trimmed: string, tokenVal: string) => {
     setLoading(true)
     setErrorCode(null)
     setErrorMessage(null)
     setResult(null)
     try {
-      const resp = await fetch(
-        `${API_BASE_URL}/api/v1/public/grievances/${encodeURIComponent(trimmed)}`,
-      )
+      const url = tokenVal
+        ? `${API_BASE_URL}/api/v1/citizen-track/${encodeURIComponent(trimmed)}?token=${encodeURIComponent(tokenVal)}`
+        : `${API_BASE_URL}/api/v1/public/grievances/${encodeURIComponent(trimmed)}`
+      const resp = await fetch(url)
       if (!resp.ok) {
-        if (resp.status === 404) {
+        if (resp.status === 403) {
+          setErrorCode(403)
+          setErrorMessage('This tracking link is invalid or expired. Sign in to view your grievance.')
+        } else if (resp.status === 404) {
           setErrorCode(404)
           setErrorMessage(
-            'No public record matched that reference, or the case is restricted to authenticated participants.',
+            'No record matched that reference, or the case is restricted to authenticated participants.',
           )
         } else if (resp.status === 429) {
           setErrorCode(429)
@@ -85,11 +91,47 @@ export const PublicTrackPage: React.FC = () => {
       setResult(data)
     } catch {
       setErrorCode(503)
-      setErrorMessage('Unable to reach the public tracking service.')
+      setErrorMessage('Unable to reach the tracking service right now.')
     } finally {
       setLoading(false)
     }
+  }, [])
+
+  useEffect(() => {
+    const preRef = readPrefilledRefFromWindow()
+    const preTok = readWindowParam('token')
+    if (preRef && preTok) {
+      void performLookup(preRef, preTok)
+    }
+    const syncRef = () => {
+      const next = readPrefilledRefFromWindow()
+      const nextTok = readWindowParam('token')
+      if (next) setReference(next)
+      setSignedToken(nextTok)
+      if (next && nextTok) void performLookup(next, nextTok)
+    }
+    window.addEventListener('popstate', syncRef)
+    return () => window.removeEventListener('popstate', syncRef)
+  }, [performLookup])
+
+  const signInToTrackHref = buildLoginUrlWithReturn('/portal/grievances')
+
+  const handleTrack = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const trimmed = reference.trim()
+    if (!trimmed || !SAFE_TRACKING_REF_PATTERN.test(trimmed)) {
+      setErrorMessage('Please enter a valid grievance tracking reference (e.g. LS-2026-1042).')
+      return
+    }
+    const useTok = trimmed.toUpperCase() === readPrefilledRefFromWindow().toUpperCase() ? signedToken : ''
+    await performLookup(trimmed, useTok)
   }
+
+  const displayTitle = result?.title || result?.public_title || ''
+  const displayStatus = result?.status_label || result?.canonical_status || ''
+  const displaySubmitted = result?.created_at
+    ? new Date(result.created_at).toLocaleString('en-IN')
+    : result?.filed_month || ''
 
   return (
     <PublicLayout activePath="/track">
@@ -181,15 +223,15 @@ export const PublicTrackPage: React.FC = () => {
                   <span className="rounded bg-[var(--ls-state-info-bg)] px-2.5 py-1 font-mono text-xs font-semibold ls-tabular text-[var(--ls-state-info-fg)]">
                     {result.public_reference}
                   </span>
-                  {result.canonical_status && (
+                  {displayStatus && (
                     <span className="rounded-full bg-[var(--ls-state-success-bg)] px-3 py-0.5 text-xs font-medium text-[var(--ls-state-success-fg)]">
-                      {result.canonical_status}
+                      {displayStatus}
                     </span>
                   )}
                 </div>
 
-                {result.title && (
-                  <h2 className="text-xl font-semibold text-[var(--ls-ink)]">{result.title}</h2>
+                {displayTitle && (
+                  <h2 className="text-xl font-semibold text-[var(--ls-ink)]">{displayTitle}</h2>
                 )}
                 {result.public_summary && (
                   <p className="text-sm text-[var(--ls-muted)]">{result.public_summary}</p>
@@ -212,15 +254,58 @@ export const PublicTrackPage: React.FC = () => {
                       </dd>
                     </div>
                   )}
-                  {result.created_at && (
+                  {displaySubmitted && (
                     <div>
                       <dt className="font-medium text-[var(--ls-muted)]">Submitted on</dt>
                       <dd className="mt-1 text-sm font-medium ls-tabular text-[var(--ls-ink)]">
-                        {new Date(result.created_at).toLocaleDateString('en-IN')}
+                        {displaySubmitted}
+                      </dd>
+                    </div>
+                  )}
+                  {result.updated_at && (
+                    <div>
+                      <dt className="font-medium text-[var(--ls-muted)]">Last updated</dt>
+                      <dd className="mt-1 text-sm font-medium ls-tabular text-[var(--ls-ink)]">
+                        {new Date(result.updated_at).toLocaleString('en-IN')}
+                      </dd>
+                    </div>
+                  )}
+                  {result.sla_due_at && (
+                    <div>
+                      <dt className="font-medium text-[var(--ls-muted)]">Target SLA</dt>
+                      <dd className="mt-1 text-sm font-medium ls-tabular text-[var(--ls-ink)]">
+                        {new Date(result.sla_due_at).toLocaleString('en-IN')}
                       </dd>
                     </div>
                   )}
                 </dl>
+
+                {result.timeline && result.timeline.length > 0 && (
+                  <div className="space-y-3">
+                    <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
+                      Progress Timeline
+                    </h3>
+                    <ol className="space-y-2 border-l-2 border-[var(--ls-divider)] pl-4">
+                      {result.timeline.map((step, idx) => (
+                        <li key={`${step.status}-${idx}`} className="space-y-0.5 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-semibold text-[var(--ls-ink)]">
+                              {step.status_label || step.status}
+                            </span>
+                            {step.changed_at && (
+                              <span className="font-mono text-[11px] ls-tabular text-[var(--ls-muted)]">
+                                {new Date(step.changed_at).toLocaleString('en-IN')}
+                              </span>
+                            )}
+                          </div>
+                          {step.note && (
+                            <p className="text-[var(--ls-muted)]">{step.note}</p>
+                          )}
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+                )}
 
                 <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
                   <a
@@ -230,8 +315,7 @@ export const PublicTrackPage: React.FC = () => {
                     Sign in for full details →
                   </a>
                   <span className="text-[var(--ls-muted)]">
-                    Sign in to view detailed updates, timeline messages, or provide follow-up
-                    information.
+                    Sign in to view detailed messages or provide follow-up information.
                   </span>
                 </div>
               </section>

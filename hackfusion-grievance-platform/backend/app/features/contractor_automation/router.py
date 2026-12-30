@@ -259,7 +259,21 @@ async def twilio_whatsapp_inbound_webhook(
     )
 
 
-# === Citizen Completion Receipt, Explicit YES/NO Confirmation & Separate Rating ===
+# === Citizen Live Status Tracking & Completion Receipt ===
+
+
+@router.get("/citizen-track/{tracking_ref}")
+def read_citizen_track_status_route(
+    tracking_ref: str,
+    token: str = Query(..., min_length=16, max_length=512),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    """Read privacy-safe live grievance status & timeline via signed `citizen_track` token."""
+    return service.get_citizen_track_status(
+        tracking_ref=tracking_ref,
+        token=token,
+        settings=settings,
+    )
 
 
 @router.get("/citizen-receipt/{tracking_ref}")

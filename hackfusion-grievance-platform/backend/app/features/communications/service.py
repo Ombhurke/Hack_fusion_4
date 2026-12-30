@@ -861,6 +861,15 @@ class CommunicationOrchestrationService:
                 created_at=now,
             )
         )
+        if payload.decision in {"ACCEPTED", "DECLINED"}:
+            self._sync_contractor_assignment_decision_best_effort(
+                assignment_id=assignment_id,
+                decision=payload.decision,
+                note=payload.clarification_note
+                or payload.transcript_summary
+                or f"{payload.decision} via {payload.channel}",
+                source_channel=payload.decision_source or payload.channel,
+            )
         return RecordWorkerAckResponse(
             assignment_id=assignment_id,
             acknowledgement_status=st.acknowledgement_status,
@@ -872,6 +881,60 @@ class CommunicationOrchestrationService:
             version=st.version,
             detail=detail,
         )
+
+    def _sync_contractor_assignment_decision_best_effort(
+        self,
+        *,
+        assignment_id: str,
+        decision: WorkerAckState,
+        note: str,
+        source_channel: str,
+    ) -> None:
+        """Mirror terminal comms ACCEPT/DECLINE into `app.contractor_assignments` when present."""
+        if not self._settings.database_url:
+            return
+        try:
+            aid_uuid = uuid.UUID(str(assignment_id))
+        except (TypeError, ValueError):
+            return
+        mapped = "ACCEPT" if decision == "ACCEPTED" else "REJECT"
+        did_accept = False
+        try:
+            from app.core.database import open_backend_service_transaction
+            from app.features.contractor_automation.service import (
+                _apply_contractor_decision_in_tx,
+            )
+
+            with open_backend_service_transaction(self._settings) as conn:
+                row = conn.execute(
+                    "SELECT assignment_status FROM app.contractor_assignments "
+                    "WHERE id = %s FOR UPDATE;",
+                    (aid_uuid,),
+                ).fetchone()
+                if row is None or str(row[0]) != "PENDING_CONFIRMATION":
+                    return
+                _apply_contractor_decision_in_tx(
+                    conn,
+                    settings=self._settings,
+                    assignment_id=aid_uuid,
+                    decision=mapped,
+                    note=note,
+                    actor_user_id=None,
+                    actor_kind="system",
+                    source_channel=source_channel,
+                )
+                did_accept = mapped == "ACCEPT"
+        except Exception as exc:
+            logger.warning(
+                "sync_contractor_assignment_decision_failed err=%s", type(exc).__name__
+            )
+            return
+        if did_accept:
+            from app.features.communications.live_local_dispatch import (
+                schedule_worker_accepted_confirmation,
+            )
+
+            schedule_worker_accepted_confirmation(self._settings, assignment_id=aid_uuid)
 
     def handle_signed_worker_action(self, token: str) -> RecordWorkerAckResponse:
         """Process ACCEPT/DECLINE/CLARIFY click from an expiring HMAC-signed email link."""

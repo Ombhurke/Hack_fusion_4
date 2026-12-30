@@ -1532,6 +1532,7 @@ def process_inbound_whatsapp_job(
     wa_transport = transport or build_whatsapp_transport(settings)
     post_commit_consultation_args: dict[str, Any] | None = None
     post_commit_outreach_args: dict[str, Any] | None = None
+    post_commit_accepted_assignment_id: uuid.UUID | None = None
     result: dict[str, Any] = {"message_sid": message_sid}
 
     with open_backend_service_transaction(settings) as conn:
@@ -1943,6 +1944,8 @@ def process_inbound_whatsapp_job(
                         ),
                     )
                     result["assignment_decision"] = reply.get("decision")
+                    if reply.get("decision") == "ACCEPT":
+                        post_commit_accepted_assignment_id = explicit_ca_uuid
                 elif _maybe_uuid(match.work_order_task_id) is not None and explicit_ca_uuid is None:
                     # Preserve audit reason without mutating any contractor assignment.
                     pj["assignment_link_status"] = "not_inferred_from_task_id"
@@ -2371,6 +2374,16 @@ def process_inbound_whatsapp_job(
             )
         except Exception:
             result["unified_outreach_updates"] = []
+
+    if post_commit_accepted_assignment_id is not None:
+        from app.features.communications.live_local_dispatch import (
+            schedule_worker_accepted_confirmation,
+        )
+
+        schedule_worker_accepted_confirmation(
+            settings,
+            assignment_id=post_commit_accepted_assignment_id,
+        )
 
     return result
 
