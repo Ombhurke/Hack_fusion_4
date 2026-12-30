@@ -237,3 +237,25 @@ class OfficerVoiceCommandRequest(BaseModel):
     message: str = Field(min_length=3, max_length=600)
     attached_case_ref: str | None = Field(default=None, max_length=64)
     auto_create_suggestion: bool = True
+
+
+class UnifiedOutreachPreviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    objective_type: Literal["clarification", "status_update", "resolution_feedback"]
+    channel: Literal["whatsapp", "voice", "both"] | None = None
+    recipient_e164: str | None = Field(default=None, max_length=24)
+    whatsapp_opt_in: bool = False
+    voice_consent_confirmed: bool = False
+    meaningful_update: bool = False
+    citizen_requested_voice: bool = False
+    cycle_id: str | None = Field(default=None, max_length=120)
+    deadline_hours: int = Field(default=24, ge=1, le=168)
+    missing_fields: list[str] = Field(default_factory=list, max_length=8)
+    idempotency_key: str = Field(min_length=8, max_length=120)
+
+
+class UnifiedOutreachApproveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    fresh_call_consent_confirmed: bool = False

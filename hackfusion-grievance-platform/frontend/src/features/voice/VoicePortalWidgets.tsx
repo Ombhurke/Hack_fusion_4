@@ -6,15 +6,20 @@ import {
   type BrowserVoiceSnapshot,
 } from './browserVoiceClient'
 import {
+  approveUnifiedCitizenOutreach,
   bindVoiceSessionConversation,
+  cancelUnifiedCitizenOutreach,
   createCitizenVoiceSession,
   decideOfficerVoiceSuggestion,
   endVoiceSession,
   evaluateOfficerVoiceFollowup,
   fetchAdminVoiceOperations,
   fetchOfficerVoiceOverview,
+  fetchUnifiedCitizenOutreach,
   fetchVoiceReadiness,
+  previewUnifiedCitizenOutreach,
   sendOfficerVoiceCommand,
+  type UnifiedOutreachRequestDto,
   type VoiceAdminOperationsDto,
   type VoiceCaseOverviewDto,
   type VoiceReadinessDto,
@@ -259,6 +264,13 @@ export const OfficerVoiceFollowUpPanel: React.FC<OfficerVoiceFollowUpPanelProps>
   const [commandInput, setCommandInput] = useState('')
   const [commandNotice, setCommandNotice] = useState<string | null>(null)
   const [evaluating, setEvaluating] = useState(false)
+  const [outreachList, setOutreachList] = useState<UnifiedOutreachRequestDto[]>([])
+  const [showOutreachForm, setShowOutreachForm] = useState(false)
+  const [outreachObjective, setOutreachObjective] = useState<'clarification' | 'status_update' | 'resolution_feedback'>('clarification')
+  const [outreachChannel, setOutreachChannel] = useState<'whatsapp' | 'voice' | 'both'>('whatsapp')
+  const [outreachPhone, setOutreachPhone] = useState('')
+  const [outreachWaOptIn, setOutreachWaOptIn] = useState(true)
+  const [outreachFreshConsent, setOutreachFreshConsent] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -270,8 +282,12 @@ export const OfficerVoiceFollowUpPanel: React.FC<OfficerVoiceFollowUpPanelProps>
         setOverview(null)
         return
       }
-      const data = await fetchOfficerVoiceOverview(caseRef, departmentId)
+      const [data, outreach] = await Promise.all([
+        fetchOfficerVoiceOverview(caseRef, departmentId),
+        fetchUnifiedCitizenOutreach(caseRef, departmentId).catch(() => [] as UnifiedOutreachRequestDto[]),
+      ])
       setOverview(data)
+      setOutreachList(outreach)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load voice follow-up.')
     } finally {
@@ -405,6 +421,172 @@ export const OfficerVoiceFollowUpPanel: React.FC<OfficerVoiceFollowUpPanelProps>
         <p className="rounded border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-700">
           {commandNotice}
         </p>
+      ) : null}
+
+      {readiness?.integration_enabled ? (
+        <div className="space-y-2 border-t border-slate-100 pt-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-slate-700">Unified citizen outreach (WhatsApp + voice)</span>
+            <button
+              type="button"
+              onClick={() => setShowOutreachForm((v) => !v)}
+              className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-800"
+            >
+              {showOutreachForm ? 'Close' : 'Request feedback / info'}
+            </button>
+          </div>
+          {showOutreachForm ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                if (!outreachPhone.trim()) return
+                setEvaluating(true)
+                setError(null)
+                void previewUnifiedCitizenOutreach(
+                  caseRef,
+                  {
+                    objective_type: outreachObjective,
+                    channel: outreachChannel,
+                    recipient_e164: outreachPhone.trim(),
+                    whatsapp_opt_in: outreachWaOptIn,
+                    voice_consent_confirmed: outreachFreshConsent,
+                    idempotency_key: `ucr-ui-${caseRef}-${outreachObjective}-${outreachChannel}-${Date.now()}`,
+                  },
+                  departmentId,
+                )
+                  .then(() => {
+                    setCommandNotice('Shared preview created. Review channel blocks and confirm consent before arming (no live send/call executed).')
+                    setShowOutreachForm(false)
+                    return load()
+                  })
+                  .catch((err) => setError(err instanceof Error ? err.message : 'Unable to create outreach preview.'))
+                  .finally(() => setEvaluating(false))
+              }}
+              className="space-y-2 rounded border border-slate-200 bg-slate-50 p-2.5 text-xs"
+            >
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <select
+                  aria-label="Outreach objective"
+                  value={outreachObjective}
+                  onChange={(e) => setOutreachObjective(e.target.value as 'clarification' | 'status_update' | 'resolution_feedback')}
+                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                >
+                  <option value="clarification">Request information</option>
+                  <option value="status_update">Status update</option>
+                  <option value="resolution_feedback">Request feedback</option>
+                </select>
+                <select
+                  aria-label="Outreach channel"
+                  value={outreachChannel}
+                  onChange={(e) => setOutreachChannel(e.target.value as 'whatsapp' | 'voice' | 'both')}
+                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                >
+                  <option value="whatsapp">WhatsApp</option>
+                  <option value="voice">Voice call</option>
+                  <option value="both">WhatsApp + Voice</option>
+                </select>
+                <input
+                  type="tel"
+                  value={outreachPhone}
+                  onChange={(e) => setOutreachPhone(e.target.value)}
+                  placeholder="+91XXXXXXXXXX"
+                  aria-label="Verified recipient phone (E.164)"
+                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-700">
+                <label className="flex items-center gap-1.5">
+                  <input type="checkbox" checked={outreachWaOptIn} onChange={(e) => setOutreachWaOptIn(e.target.checked)} />
+                  <span>WhatsApp opt-in verified</span>
+                </label>
+                <label className="flex items-center gap-1.5">
+                  <input type="checkbox" checked={outreachFreshConsent} onChange={(e) => setOutreachFreshConsent(e.target.checked)} />
+                  <span>Fresh voice consent confirmed</span>
+                </label>
+                <button
+                  type="submit"
+                  disabled={evaluating || !outreachPhone.trim()}
+                  className="ml-auto rounded bg-[#24586D] px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-50"
+                >
+                  Preview outreach
+                </button>
+              </div>
+            </form>
+          ) : null}
+          {outreachList.length > 0 ? (
+            <ul className="space-y-1.5">
+              {outreachList.map((req) => (
+                <li key={req.request_id} className="space-y-1.5 rounded border border-slate-200 bg-slate-50 p-2 text-[11px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono font-medium text-slate-900">
+                      {req.request_id} · {req.objective_type}
+                    </span>
+                    <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-800">
+                      {req.status}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-3 text-[10px] text-slate-600">
+                    <span>WA: {req.whatsapp_reminder_state}</span>
+                    <span>Voice: {req.voice_call_state}</span>
+                    {req.accepted_channel ? <span>Accepted via {req.accepted_channel} ({req.accepted_outcome})</span> : null}
+                  </div>
+                  {req.preview.preview_message_whatsapp ? (
+                    <pre className="whitespace-pre-wrap rounded border border-slate-200 bg-white p-1.5 text-[10px] text-slate-700">
+                      {req.preview.preview_message_whatsapp}
+                    </pre>
+                  ) : null}
+                  {req.status === 'PREVIEW_PENDING_APPROVAL' ? (
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={busyId === req.request_id}
+                        onClick={() => {
+                          setBusyId(req.request_id)
+                          void approveUnifiedCitizenOutreach(req.request_id, outreachFreshConsent, departmentId)
+                            .then(() => load())
+                            .catch((err) => setError(err instanceof Error ? err.message : 'Unable to arm outreach.'))
+                            .finally(() => setBusyId(null))
+                        }}
+                        className="rounded bg-[#24586D] px-2 py-0.5 text-[10px] font-medium text-white disabled:opacity-50"
+                      >
+                        Arm shared wait
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyId === req.request_id}
+                        onClick={() => {
+                          setBusyId(req.request_id)
+                          void cancelUnifiedCitizenOutreach(req.request_id, departmentId)
+                            .then(() => load())
+                            .catch((err) => setError(err instanceof Error ? err.message : 'Unable to cancel.'))
+                            .finally(() => setBusyId(null))
+                        }}
+                        className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-700 disabled:opacity-50"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : req.status === 'AWAITING_RESPONSE' ? (
+                    <button
+                      type="button"
+                      disabled={busyId === req.request_id}
+                      onClick={() => {
+                        setBusyId(req.request_id)
+                        void cancelUnifiedCitizenOutreach(req.request_id, departmentId)
+                          .then(() => load())
+                          .catch((err) => setError(err instanceof Error ? err.message : 'Unable to cancel.'))
+                          .finally(() => setBusyId(null))
+                      }}
+                      className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-700 disabled:opacity-50"
+                    >
+                      Cancel pending outreach
+                    </button>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
       ) : null}
 
       {error ? (

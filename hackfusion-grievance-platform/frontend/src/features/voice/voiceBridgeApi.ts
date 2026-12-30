@@ -314,3 +314,116 @@ export async function sendOfficerVoiceCommand(payload: {
     live_call_dispatched: boolean
   }
 }
+
+export interface UnifiedOutreachRequestDto {
+  request_id: string
+  case_ref: string
+  case_version: number
+  objective_type: 'clarification' | 'status_update' | 'resolution_feedback'
+  cycle_id: string | null
+  selected_channels: string[]
+  status: string
+  deadline_at: string
+  accepted_channel: string | null
+  accepted_outcome: string | null
+  accepted_summary: string | null
+  whatsapp_reminder_state: string
+  voice_call_state: string
+  fresh_call_consent_confirmed: boolean
+  preview: {
+    reason_summary?: string
+    blocked_channels?: Record<string, string>
+    preview_message_whatsapp?: string | null
+    preview_questions_voice?: string[]
+    requires_fresh_call_consent?: boolean
+  }
+  responses: Array<{
+    response_id: string
+    channel: string
+    raw_outcome: string | null
+    classification: string
+    effective: number
+    received_at: string
+  }>
+}
+
+export async function fetchUnifiedCitizenOutreach(
+  caseRef: string,
+  departmentId?: string | null,
+): Promise<UnifiedOutreachRequestDto[]> {
+  const qs = departmentId ? `?department_id=${encodeURIComponent(departmentId)}` : ''
+  const res = await featureAuthFetch(`/voice/officer/cases/${encodeURIComponent(caseRef)}/outreach${qs}`)
+  if (!res.ok) {
+    throw new Error(await readErrorDetail(res, 'Unable to load unified outreach requests.'))
+  }
+  const data = (await res.json()) as { requests?: UnifiedOutreachRequestDto[] }
+  return data.requests ?? []
+}
+
+export async function previewUnifiedCitizenOutreach(
+  caseRef: string,
+  payload: {
+    objective_type: 'clarification' | 'status_update' | 'resolution_feedback'
+    channel: 'whatsapp' | 'voice' | 'both' | null
+    recipient_e164: string
+    whatsapp_opt_in: boolean
+    voice_consent_confirmed: boolean
+    meaningful_update?: boolean
+    citizen_requested_voice?: boolean
+    deadline_hours?: number
+    idempotency_key: string
+  },
+  departmentId?: string | null,
+): Promise<UnifiedOutreachRequestDto> {
+  const qs = departmentId ? `?department_id=${encodeURIComponent(departmentId)}` : ''
+  const res = await featureAuthFetch(
+    `/voice/officer/cases/${encodeURIComponent(caseRef)}/outreach/preview${qs}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+  )
+  if (!res.ok) {
+    throw new Error(await readErrorDetail(res, 'Unable to prepare unified outreach preview.'))
+  }
+  const data = (await res.json()) as { request: UnifiedOutreachRequestDto }
+  return data.request
+}
+
+export async function approveUnifiedCitizenOutreach(
+  requestId: string,
+  freshCallConsentConfirmed: boolean,
+  departmentId?: string | null,
+): Promise<UnifiedOutreachRequestDto> {
+  const qs = departmentId ? `?department_id=${encodeURIComponent(departmentId)}` : ''
+  const res = await featureAuthFetch(
+    `/voice/officer/outreach/${encodeURIComponent(requestId)}/approve${qs}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fresh_call_consent_confirmed: freshCallConsentConfirmed }),
+    },
+  )
+  if (!res.ok) {
+    throw new Error(await readErrorDetail(res, 'Unable to arm unified outreach request.'))
+  }
+  const data = (await res.json()) as { request: UnifiedOutreachRequestDto }
+  return data.request
+}
+
+export async function cancelUnifiedCitizenOutreach(
+  requestId: string,
+  departmentId?: string | null,
+): Promise<UnifiedOutreachRequestDto> {
+  const qs = departmentId ? `?department_id=${encodeURIComponent(departmentId)}` : ''
+  const res = await featureAuthFetch(
+    `/voice/officer/outreach/${encodeURIComponent(requestId)}/cancel${qs}`,
+    { method: 'POST' },
+  )
+  if (!res.ok) {
+    throw new Error(await readErrorDetail(res, 'Unable to cancel unified outreach request.'))
+  }
+  const data = (await res.json()) as { request: UnifiedOutreachRequestDto }
+  return data.request
+}

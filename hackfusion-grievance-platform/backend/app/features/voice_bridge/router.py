@@ -31,6 +31,8 @@ from app.features.voice_bridge.contracts import (
     OfficerSuggestionDecisionRequest,
     OfficerVoiceCommandRequest,
     OfficerVoiceSessionRequest,
+    UnifiedOutreachApproveRequest,
+    UnifiedOutreachPreviewRequest,
     VoiceAdminOperationsResponse,
     VoiceCallSuggestionRequest,
     VoiceCaseOverviewResponse,
@@ -46,7 +48,11 @@ from app.features.voice_bridge.contracts import (
     VoiceVerificationResultInput,
 )
 from app.features.voice_bridge.service import VoiceIntegrationService
-from app.features.voice_bridge.store import create_default_voice_store
+from app.features.voice_bridge.store import DEFAULT_VOICE_BRIDGE_DB, create_default_voice_store
+from app.features.voice_bridge.unified_outreach import (
+    UnifiedCitizenOutreachStore,
+    decide_citizen_outreach_plan,
+)
 from app.services import admin_service, officer_queue_service
 
 router = APIRouter(prefix="/voice", tags=["voice-bridge"])
@@ -272,6 +278,132 @@ def handle_officer_voice_command(
         allowed_department_ids=allowed,
         auto_create_suggestion=payload.auto_create_suggestion,
     )
+
+
+def _get_outreach_store(svc: VoiceIntegrationService) -> UnifiedCitizenOutreachStore:
+    db_path = getattr(svc.store, "db_path", DEFAULT_VOICE_BRIDGE_DB)
+    return UnifiedCitizenOutreachStore(db_path)
+
+
+@router.get("/officer/cases/{case_ref}/outreach")
+def list_unified_citizen_outreach(
+    case_ref: str,
+    department_id: str | None = Query(default=None),
+    officer_scope: tuple[AuthenticatedCitizen, set[str]] = Depends(get_officer_department_scope),
+    svc: VoiceIntegrationService = Depends(get_voice_integration_service),
+) -> dict:
+    _officer, allowed = officer_scope
+    verified_dept = _validate_requested_dept(department_id, allowed)
+    svc.get_officer_case_overview(case_ref, officer_department_id=verified_dept, allowed_department_ids=allowed)
+    store = _get_outreach_store(svc)
+    return {"case_ref": case_ref, "requests": store.list_requests_for_case(case_ref)}
+
+
+@router.post("/officer/cases/{case_ref}/outreach/preview")
+def create_unified_citizen_outreach_preview(
+    case_ref: str,
+    payload: UnifiedOutreachPreviewRequest,
+    department_id: str | None = Query(default=None),
+    officer_scope: tuple[AuthenticatedCitizen, set[str]] = Depends(get_officer_department_scope),
+    settings: Settings = Depends(get_settings),
+    svc: VoiceIntegrationService = Depends(get_voice_integration_service),
+) -> dict:
+    svc.assert_enabled(settings)
+    _officer, allowed = officer_scope
+    verified_dept = _validate_requested_dept(department_id, allowed)
+    snap = svc.case_reader.get_case_snapshot(case_ref) if svc.case_reader else None
+    if snap is None:
+        raise HTTPException(status_code=404, detail="Case not found.")
+    svc._assert_department_scope(snap, verified_dept, allowed)
+    cycle_id = payload.cycle_id or snap.get("cycle_id")
+    if payload.objective_type == "resolution_feedback" and not cycle_id:
+        raise HTTPException(status_code=409, detail="Active verification cycle required for resolution feedback.")
+    # Server enforces consent from canonical consent_records OR explicit preview verification only —
+    # never bypasses opt-out.
+    db_voice_consent = bool(snap.get("voice_consent_active", False))
+    effective_voice_consent = db_voice_consent and bool(payload.voice_consent_confirmed or db_voice_consent)
+    plan = decide_citizen_outreach_plan(
+        case_ref=case_ref,
+        case_version=int(snap.get("version") or snap.get("case_version") or 1),
+        objective_type=payload.objective_type,
+        requested_channel=payload.channel,
+        recipient_e164=payload.recipient_e164,
+        whatsapp_opt_in=bool(payload.whatsapp_opt_in),
+        voice_consent_active=effective_voice_consent,
+        voice_opted_out=bool(snap.get("voice_opted_out", False)),
+        meaningful_update=payload.meaningful_update,
+        citizen_requested_voice=payload.citizen_requested_voice,
+        summary=str(snap.get("summary") or ""),
+        language=str(snap.get("preferred_language") or "en"),
+        deadline_hours=payload.deadline_hours,
+        cycle_id=cycle_id,
+        missing_fields=payload.missing_fields or list(snap.get("missing_fields") or []),
+    )
+    store = _get_outreach_store(svc)
+    req = store.create_preview_request(
+        idempotency_key=payload.idempotency_key,
+        department_id=snap.get("department_id"),
+        citizen_user_id=snap.get("owner_user_id"),
+        plan=plan,
+    )
+    return {"request": req, "live_whatsapp_enabled": bool(settings.whatsapp_send_enabled), "live_pstn_enabled": bool(settings.voice_live_calls_enabled)}
+
+
+@router.post("/officer/outreach/{request_id}/approve")
+def approve_unified_citizen_outreach(
+    request_id: str,
+    payload: UnifiedOutreachApproveRequest,
+    department_id: str | None = Query(default=None),
+    officer_scope: tuple[AuthenticatedCitizen, set[str]] = Depends(get_officer_department_scope),
+    settings: Settings = Depends(get_settings),
+    svc: VoiceIntegrationService = Depends(get_voice_integration_service),
+) -> dict:
+    svc.assert_enabled(settings)
+    officer, allowed = officer_scope
+    verified_dept = _validate_requested_dept(department_id, allowed)
+    store = _get_outreach_store(svc)
+    existing = store.get_request(request_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Unified outreach request not found.")
+    item_dept = existing.get("department_id")
+    if item_dept and item_dept not in allowed:
+        raise HTTPException(status_code=403, detail="Cross-department access denied.")
+    if verified_dept and item_dept and verified_dept != item_dept:
+        raise HTTPException(status_code=403, detail="Cross-department access denied.")
+    # Live external sends/calls stay strictly gated by server flags!
+    updated = store.approve_and_arm_request(
+        request_id,
+        approved_by_user_id=str(officer.user_id),
+        fresh_call_consent_confirmed=payload.fresh_call_consent_confirmed,
+        live_whatsapp_allowed=False,
+        live_voice_allowed=False,
+    )
+    return {
+        "request": updated,
+        "live_send_executed": False,
+        "notice": "Shared durable wait armed. No real WhatsApp message or paid call dispatched until explicitly authorized.",
+    }
+
+
+@router.post("/officer/outreach/{request_id}/cancel")
+def cancel_unified_citizen_outreach(
+    request_id: str,
+    department_id: str | None = Query(default=None),
+    officer_scope: tuple[AuthenticatedCitizen, set[str]] = Depends(get_officer_department_scope),
+    svc: VoiceIntegrationService = Depends(get_voice_integration_service),
+) -> dict:
+    _officer, allowed = officer_scope
+    verified_dept = _validate_requested_dept(department_id, allowed)
+    store = _get_outreach_store(svc)
+    existing = store.get_request(request_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Unified outreach request not found.")
+    item_dept = existing.get("department_id")
+    if item_dept and item_dept not in allowed:
+        raise HTTPException(status_code=403, detail="Cross-department access denied.")
+    if verified_dept and item_dept and verified_dept != item_dept:
+        raise HTTPException(status_code=403, detail="Cross-department access denied.")
+    return {"request": store.cancel_request(request_id)}
 
 
 @router.post("/officer/suggestions/{suggestion_id}/decision")
