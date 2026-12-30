@@ -788,6 +788,40 @@ def eligible_coordination_contacts_in_tx(
     )
 
 
+def verified_contract_providers_in_tx(
+    conn: Connection[Any], *, department_code: str
+) -> list[tuple[Any, ...]]:
+    """Contractors with an approved, active contract: id, contact version, directory version.
+
+    The registry tables are optional. Without them nobody has verified contract authority, so the
+    caller uses approved coordination contacts, exactly as with an empty registry.
+    """
+    registry = conn.execute(
+        """
+        SELECT to_regclass('app.v4_contractor_providers') IS NOT NULL
+           AND to_regclass('app.v4_contractor_contracts') IS NOT NULL
+        """
+    ).fetchone()
+    if registry is None or not registry[0]:
+        return []
+    return conn.execute(
+        """
+        SELECT cp.contractor_id, cp.contact_version, cp.directory_version
+        FROM app.v4_contractor_providers cp
+        JOIN app.v4_contractor_contracts cc ON cc.provider_pk = cp.id
+        WHERE cp.department_id = %s
+          AND cp.contact_revoked = false
+          AND cp.approval_status = 'APPROVED'
+          AND cc.contract_status = 'ACTIVE'
+          AND (cc.valid_to IS NULL OR cc.valid_to >= CURRENT_DATE)
+          AND cc.active_jobs < cc.max_jobs
+        ORDER BY cp.contractor_id
+        LIMIT 10
+        """,
+        (department_code,),
+    ).fetchall()
+
+
 def list_contractor_directory(
     actor: AuthenticatedCitizen,
     settings: Settings,

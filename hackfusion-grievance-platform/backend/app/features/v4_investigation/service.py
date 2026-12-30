@@ -1453,26 +1453,12 @@ def register_default_v4_a04_a05_plan_handler(
             )
 
             # A05: Verify active unexpired contractor providers + contracts (never invent matches).
-            c_rows = conn.execute(
-                """
-                SELECT cp.contractor_id, cp.contact_version, cp.directory_version,
-                       cc.contract_id, cc.work_code, cc.zone_or_ward
-                FROM app.v4_contractor_providers cp
-                JOIN app.v4_contractor_contracts cc ON cc.provider_pk = cp.id
-                WHERE cp.department_id = %s
-                  AND cp.contact_revoked = false
-                  AND cp.approval_status = 'APPROVED'
-                  AND cc.contract_status = 'ACTIVE'
-                  AND (cc.valid_to IS NULL OR cc.valid_to >= CURRENT_DATE)
-                  AND cc.active_jobs < cc.max_jobs
-                ORDER BY cp.contractor_id
-                LIMIT 10
-                """,
-                (dept_code,),
-            ).fetchall()
+            from app.features.work_orders.service import (
+                eligible_coordination_contacts_in_tx,
+                verified_contract_providers_in_tx,
+            )
 
-            from app.features.work_orders.service import eligible_coordination_contacts_in_tx
-
+            c_rows = verified_contract_providers_in_tx(conn, department_code=dept_code)
             coordination_contacts = eligible_coordination_contacts_in_tx(
                 conn, department_id=dept_uuid, jurisdiction_id=jur_uuid, category_id=cat_id
             )
@@ -2124,7 +2110,7 @@ def register_default_v4_a07_dispatch_prep_handler(
                 wo_rev = int(wo_row[4]) if (wo_row and wo_row[4] is not None) else None
 
                 ptr, _ = load_active_policy_pointer_safely(conn)
-                policy_ver = str(ptr.policy_version) if ptr is not None else ""
+                policy_ver = str(ptr.version_tag) if ptr is not None else ""
                 email_ready = mb_status == "connected" and (
                     str(getattr(settings, "email_delivery_mode", "disabled") or "disabled").strip().lower()
                     in {"sandbox", "live"}

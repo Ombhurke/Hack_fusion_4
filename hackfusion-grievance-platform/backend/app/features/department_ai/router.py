@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Query, status
 
 from app.core.auth import AuthenticatedCitizen, get_current_citizen
 from app.features.department_ai.agent_ops_routes import agent_ops_router
+from app.features.department_ai.approval_service import AiApprovalService
 from app.features.department_ai.classification_schemas import (
     ConfirmOrCorrectRoutingRequest,
     ConfirmOrCorrectRoutingResponse,
@@ -18,6 +19,7 @@ from app.features.department_ai.classification_schemas import (
 from app.features.department_ai.classification_service import GrievanceClassificationService
 from app.features.department_ai.conversation_service import DepartmentAiConversationService
 from app.features.department_ai.dependencies import (
+    get_ai_approval_service,
     get_ai_approval_service,
     get_department_ai_conversation_service,
     get_department_ai_service,
@@ -35,6 +37,9 @@ from app.features.department_ai.knowledge_incident_routes import ki_router
 from app.features.department_ai.live_office_routes import live_office_router
 from app.features.department_ai.operations_routes import ops_router
 from app.features.department_ai.phase4_schemas import (
+    AiActionApprovalRecord,
+    ApprovalDecisionRequest,
+    ApprovalDecisionResponse,
     DepartmentWorkExecutionRecord,
     ExecuteWorkItemRequest,
     PaginatedWorkItemsResponse,
@@ -390,6 +395,32 @@ def list_department_work_items_paged(
         limit=limit,
         offset=offset,
     )
+
+
+@router.get("/officer/ai/approvals", response_model=list[AiActionApprovalRecord])
+def list_ai_action_approvals(
+    status_filter: str = Query(default="all", max_length=24),
+    grievance_ref_or_id: str | None = Query(default=None, max_length=64),
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    service: AiApprovalService = Depends(get_ai_approval_service),
+) -> list[AiActionApprovalRecord]:
+    """Proposals of the AI employees that wait for, or had, an officer or admin decision."""
+    return service.list_approvals(
+        actor, status_filter=status_filter, grievance_ref_or_id=grievance_ref_or_id
+    )
+
+
+@router.post(
+    "/officer/ai/approvals/{approval_id}/decide",
+    response_model=ApprovalDecisionResponse,
+)
+def decide_ai_action_approval(
+    approval_id: UUID,
+    payload: ApprovalDecisionRequest,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    service: AiApprovalService = Depends(get_ai_approval_service),
+) -> ApprovalDecisionResponse:
+    return service.decide_approval(actor, approval_id, payload)
 
 
 @router.post(

@@ -16,6 +16,7 @@ import signal
 import socket
 import threading
 import time
+import traceback
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -1703,6 +1704,12 @@ class PostgresWorkflowWorker:
                 retryable=exc.retryable,
             )
         except Exception as exc:
+            # The place of the crash, not its message: a message can hold complaint text.
+            at = traceback.extract_tb(exc.__traceback__)[-1]
+            logger.error(
+                "Job %s (%s) crashed with %s at %s:%s in %s",
+                job.id, job.job_type, type(exc).__name__, at.filename, at.lineno, at.name,
+            )
             return self._fail_job(
                 job,
                 error_code=type(exc).__name__[:80],

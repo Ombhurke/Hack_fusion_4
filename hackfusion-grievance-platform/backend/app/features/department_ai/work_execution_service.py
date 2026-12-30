@@ -500,7 +500,7 @@ class DepartmentWorkExecutionService:
         with open_backend_service_transaction(self._settings) as conn:
             ptr, _ = load_active_policy_pointer_safely(conn)
             if ptr is not None:
-                policy_ver = str(ptr.policy_version)
+                policy_ver = str(ptr.version_tag)
             t_row = conn.execute(
                 """
                 SELECT epoch FROM app.v4_workflow_threads

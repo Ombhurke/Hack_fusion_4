@@ -1,9 +1,12 @@
-"""Single-command Python launcher for the entire LokSuno platform (Backend + Frontend + optional Cloudflare Tunnel).
+"""Single-command Python launcher for the entire LokSuno platform (Backend + Worker + Frontend + optional tunnel).
+
+The worker processes every new grievance. Without it nothing moves after submission.
 
 Usage:
     python run_project.py
     python run_project.py --free-ports
     python run_project.py --free-ports --tunnel
+    python run_project.py --no-worker      (another computer already runs the worker)
 """
 
 from __future__ import annotations
@@ -152,6 +155,17 @@ def _stream_output(proc: subprocess.Popen[str], prefix: str) -> None:
         pass
 
 
+def _backend_code_version() -> tuple[int, int]:
+    """Number of backend source files and the newest change, to notice an edit or a git pull."""
+    stamps = []
+    for path in (BACKEND_DIR / "app").rglob("*.py"):
+        try:
+            stamps.append(path.stat().st_mtime_ns)
+        except FileNotFoundError:  # removed between listing and reading, for example by git
+            continue
+    return len(stamps), max(stamps, default=0)
+
+
 def _terminate_process(proc: subprocess.Popen[str]) -> None:
     if proc.poll() is not None:
         return
@@ -220,6 +234,11 @@ def main() -> int:
         action="store_true",
         help="Start a Cloudflare Quick Tunnel (cloudflared) to expose port 8000 for WhatsApp and Voice webhooks.",
     )
+    parser.add_argument(
+        "--no-worker",
+        action="store_true",
+        help="Do not start the background worker (use when another computer runs it on the same database).",
+    )
     args = parser.parse_args()
 
     venv_python = _find_venv_python()
@@ -248,9 +267,10 @@ def main() -> int:
     cloudflared_bin = _find_cloudflared() if args.tunnel else None
 
     print("=" * 64)
-    print("Starting LokSuno Full Platform (Backend + Frontend + Extension)")
+    print("Starting LokSuno Full Platform (Backend + Worker + Frontend + Extension)")
     print(f"  Backend API : http://{BACKEND_HOST}:{BACKEND_PORT} (docs: http://{BACKEND_HOST}:{BACKEND_PORT}/docs)")
     print(f"  Frontend UI : http://{FRONTEND_HOST}:{FRONTEND_PORT}")
+    print(f"  Worker      : {'Off (--no-worker)' if args.no_worker else 'On - processes grievances and messages'}")
     print(f"  Ext API     : http://{BACKEND_HOST}:{BACKEND_PORT}/api/v1/extension/health")
     print(f"  Extension   : {'OK - ' + ext_info if ext_ok else 'MISSING - ' + ext_info}")
     print(f"  Load Chrome : chrome://extensions -> Load unpacked -> {EXTENSION_DIR}")
@@ -270,7 +290,6 @@ def main() -> int:
         "-m",
         "uvicorn",
         "app.main:app",
-        "--reload",
         "--host",
         BACKEND_HOST,
         "--port",
@@ -285,16 +304,28 @@ def main() -> int:
         str(FRONTEND_PORT),
     ]
 
-    backend_proc = subprocess.Popen(
-        backend_cmd,
-        cwd=str(BACKEND_DIR),
-        env=backend_env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
+    def _start_python(cmd: list[str], name: str) -> subprocess.Popen[str]:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(BACKEND_DIR),
+            env=backend_env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        threading.Thread(target=_stream_output, args=(proc, name), daemon=True).start()
+        return proc
+
+    def _start_worker() -> subprocess.Popen[str] | None:
+        if args.no_worker:
+            return None
+        return _start_python([str(venv_python), "-m", "app.jobs.workflow_worker"], "WORKER")
+
+    code_version = _backend_code_version()
+    backend_proc = _start_python(backend_cmd, "BACKEND")
+    worker_proc = _start_worker()
     frontend_proc = subprocess.Popen(
         frontend_cmd,
         cwd=str(FRONTEND_DIR),
@@ -305,8 +336,7 @@ def main() -> int:
         errors="replace",
     )
 
-    for proc, name in ((backend_proc, "BACKEND"), (frontend_proc, "FRONTEND")):
-        threading.Thread(target=_stream_output, args=(proc, name), daemon=True).start()
+    threading.Thread(target=_stream_output, args=(frontend_proc, "FRONTEND"), daemon=True).start()
 
     tunnel_proc: subprocess.Popen[str] | None = None
     if args.tunnel and cloudflared_bin:
@@ -350,11 +380,28 @@ def main() -> int:
             if frontend_proc.poll() is not None:
                 print(f"[LAUNCHER] Frontend exited with code {frontend_proc.returncode}.")
                 break
-            time.sleep(0.4)
+            if worker_proc is not None and worker_proc.poll() is not None:
+                print(f"[LAUNCHER] Worker exited with code {worker_proc.returncode}. Starting it again in 5 s.")
+                time.sleep(5)
+                worker_proc = _start_worker()
+            # uvicorn's own reload hangs on Windows and never covers the worker, so both restart here.
+            latest = _backend_code_version()
+            if latest != code_version:
+                time.sleep(1)  # an editor or git may still be writing
+                code_version = _backend_code_version()
+                print("[LAUNCHER] Backend code changed. Restarting backend and worker...")
+                _terminate_process(backend_proc)
+                if worker_proc is not None:
+                    _terminate_process(worker_proc)
+                backend_proc = _start_python(backend_cmd, "BACKEND")
+                worker_proc = _start_worker()
+            time.sleep(1)
     except KeyboardInterrupt:
         pass
     finally:
-        print("\n[LAUNCHER] Stopping backend, frontend, and tunnel...")
+        print("\n[LAUNCHER] Stopping worker, backend, frontend, and tunnel...")
+        if worker_proc is not None:
+            _terminate_process(worker_proc)
         if tunnel_proc is not None:
             _terminate_process(tunnel_proc)
         _terminate_process(backend_proc)
