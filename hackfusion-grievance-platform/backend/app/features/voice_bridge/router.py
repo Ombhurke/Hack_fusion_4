@@ -26,6 +26,8 @@ from app.features.voice_bridge.adapters import (
     PostgresStatusReader,
 )
 from app.features.voice_bridge.contracts import (
+    CitizenPredefinedCallRequest,
+    CitizenPredefinedCallResponse,
     CitizenVoiceSessionRequest,
     ConfirmVoiceDraftSubmitRequest,
     OfficerSuggestionDecisionRequest,
@@ -124,6 +126,22 @@ def get_voice_readiness(
     svc: VoiceIntegrationService = Depends(get_voice_integration_service),
 ) -> VoiceReadinessResponse:
     return VoiceReadinessResponse(**svc.get_readiness(settings))
+
+
+@router.post("/citizen/call-me", response_model=CitizenPredefinedCallResponse)
+def call_predefined_citizen_number(
+    payload: CitizenPredefinedCallRequest,
+    citizen: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+    svc: VoiceIntegrationService = Depends(get_voice_integration_service),
+) -> dict:
+    return svc.place_predefined_citizen_call(
+        settings,
+        actor_user_id=citizen.user_id,
+        consent_confirmed=payload.consent_confirmed,
+        language=payload.language,
+        case_ref=payload.case_ref,
+    )
 
 
 @router.post("/citizen/session", response_model=VoiceSessionTokenResponse)

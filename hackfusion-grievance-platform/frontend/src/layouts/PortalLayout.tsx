@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { AgentCallButton } from '../components/AgentCallButton'
 import { EmergencyCallButton } from '../components/EmergencyCallButton'
 import { LanguageSelector } from '../components/LanguageSelector'
 import { LokSunoLogo } from '../components/LokSunoLogo'
@@ -179,6 +180,7 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
           </div>
 
           <div className="flex min-w-0 items-center justify-end gap-2">
+            <AgentCallButton />
             <div className="hidden sm:block">
               <EmergencyCallButton size="sm" variant="outline" label="112" />
             </div>

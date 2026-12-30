@@ -131,6 +131,9 @@ class Settings(BaseSettings):
     voice_webhook_secret: str | None = None
     voice_elevenlabs_api_key: str | None = None
     voice_elevenlabs_agent_id: str | None = None
+    voice_elevenlabs_phone_number_id: str | None = None
+    # Single predefined E.164 destination allowed for the citizen portal "Call me" control.
+    voice_predefined_call_number: str = ""
     voice_token_ttl_seconds: int = 900
     voice_bridge_store_backend: Literal["sqlite", "postgres"] = "sqlite"
     voice_bridge_db_path: str = ""

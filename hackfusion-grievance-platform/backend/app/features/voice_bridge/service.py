@@ -248,6 +248,18 @@ class VoiceIntegrationService:
     def get_readiness(self, settings: Settings) -> dict[str, Any]:
         snap = self.store.get_budget_snapshot(daily_cap=settings.voice_daily_call_cap)
         provider_ok = bool(settings.voice_elevenlabs_api_key and settings.voice_elevenlabs_agent_id)
+        predef_raw = (settings.voice_predefined_call_number or "").strip()
+        predef_valid = bool(re.fullmatch(r"\+[1-9]\d{7,14}", predef_raw))
+        predef_ok = bool(
+            provider_ok
+            and (settings.voice_elevenlabs_phone_number_id or "").strip()
+            and predef_valid
+        )
+        predef_masked = (
+            f"{predef_raw[:3]} {'•' * max(2, len(predef_raw) - 7)}{predef_raw[-4:]}"
+            if predef_valid
+            else None
+        )
         browser_ok = bool(
             settings.voice_integration_enabled
             and (settings.voice_browser_enabled or settings.voice_live_calls_enabled)
@@ -268,6 +280,188 @@ class VoiceIntegrationService:
             "budget_remaining_today": int(snap["remaining_today"]),
             "active_sessions": int(snap["active_sessions"]),
             "unknown_blocked": int(snap["unknown_blocked"]),
+            "predefined_call_configured": predef_ok,
+            "predefined_call_number_masked": predef_masked,
+        }
+
+    def place_predefined_citizen_call(
+        self,
+        settings: Settings,
+        *,
+        actor_user_id: uuid.UUID,
+        consent_confirmed: bool,
+        language: str = "en",
+        case_ref: str | None = None,
+        http_transport: httpx.BaseTransport | None = None,
+    ) -> dict[str, Any]:
+        """Place one consented outbound AI voice call strictly to the configured predefined number."""
+        self.assert_enabled(settings)
+        if not consent_confirmed:
+            raise HTTPException(
+                status_code=400,
+                detail="Explicit consent is required before placing an automated voice call.",
+            )
+        if not settings.voice_live_calls_enabled:
+            raise HTTPException(
+                status_code=403,
+                detail="Outbound phone calling is disabled (VOICE_LIVE_CALLS_ENABLED=false).",
+            )
+        api_key = (settings.voice_elevenlabs_api_key or "").strip()
+        agent_id = (settings.voice_elevenlabs_agent_id or "").strip()
+        phone_id = (settings.voice_elevenlabs_phone_number_id or "").strip()
+        to_number = (settings.voice_predefined_call_number or "").strip()
+        if not (api_key and agent_id and phone_id and re.fullmatch(r"\+[1-9]\d{7,14}", to_number)):
+            raise HTTPException(
+                status_code=503,
+                detail="Predefined calling agent is not fully configured on the server.",
+            )
+        masked = f"{to_number[:3]} {'•' * max(2, len(to_number) - 7)}{to_number[-4:]}"
+
+        cleaned_ref = (case_ref or "").strip().upper() or None
+        case_summary = ""
+        case_version: int | None = None
+        if cleaned_ref:
+            if not self.case_reader:
+                raise HTTPException(status_code=503, detail="Case lookup is unavailable.")
+            case_obj = self.case_reader.get_case_snapshot(cleaned_ref)
+            if case_obj is None or str(case_obj.get("citizen_user_id") or "") != str(actor_user_id):
+                raise HTTPException(status_code=404, detail="Grievance not found for this account.")
+            case_version = int(case_obj.get("case_version") or 1)
+            case_summary = scrub_text(str(case_obj.get("public_summary") or case_obj.get("summary") or ""), limit=240) or ""
+
+        session_id = f"vs_{secrets.token_hex(12)}"
+        raw_cap = f"vcap_{secrets.token_urlsafe(24)}"
+        cap_hash = hashlib.sha256(raw_cap.encode("utf-8")).hexdigest()
+        ttl = max(300, int(settings.voice_token_ttl_seconds))
+        expires_at = (datetime.now(tz=UTC) + timedelta(seconds=ttl)).isoformat()
+
+        try:
+            reservation_id = self.store.reserve_slot(
+                reservation_id=session_id,
+                actor_key=str(actor_user_id),
+                case_ref=cleaned_ref,
+                transport="pstn_phone",
+                daily_cap=int(settings.voice_daily_call_cap),
+                cooldown_seconds=int(settings.voice_cooldown_seconds),
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=429, detail=str(exc) or "Call limit or cooldown active.") from exc
+
+        objective_type = "status_enquiry" if cleaned_ref else "inbound_intake"
+        self.store.save_session(
+            {
+                "session_id": session_id,
+                "cap_hash": cap_hash,
+                "actor_user_id": str(actor_user_id),
+                "actor_role": "citizen",
+                "transport": "pstn_phone",
+                "department_id": None,
+                "objective_type": objective_type,
+                "case_ref": cleaned_ref,
+                "case_version": case_version,
+                "cycle_id": None,
+                "conversation_id": None,
+                "language": language if language in ("en", "hi", "mr") else "en",
+                "consent_confirmed": True,
+                "identity_verified": True,
+                "reservation_id": reservation_id,
+                "expires_at": expires_at,
+                "consumed": False,
+                "revoked": False,
+            }
+        )
+
+        dyn_vars = build_shared_dynamic_variables(
+            session_id=session_id,
+            objective_type=objective_type,
+            transport="pstn_phone",
+            language=language if language in ("en", "hi", "mr") else "en",
+            case_ref=cleaned_ref,
+            case_version=case_version,
+            cycle_id=None,
+            consent_confirmed=True,
+            identity_verified=True,
+            summary=case_summary,
+            missing_fields=[],
+            tool_cap=raw_cap,
+        )
+        payload = {
+            "agent_id": agent_id,
+            "agent_phone_number_id": phone_id,
+            "to_number": to_number,
+            "record": False,
+            "conversation_initiation_client_data": {"dynamic_variables": dyn_vars},
+        }
+        try:
+            with httpx.Client(timeout=15.0, transport=http_transport, trust_env=False) as client:
+                resp = client.post(
+                    "https://api.elevenlabs.io/v1/convai/twilio/outbound-call",
+                    headers={"xi-api-key": api_key, "Content-Type": "application/json"},
+                    json=payload,
+                )
+        except httpx.HTTPError:
+            self.store.finish_reservation(reservation_id, "unknown")
+            self._record_event(
+                case_ref=cleaned_ref,
+                department_id=None,
+                kind="predefined_call_uncertain",
+                outcome="unknown_transport",
+                detail=f"session={session_id}",
+            )
+            raise HTTPException(
+                status_code=502,
+                detail="Call request outcome is uncertain due to a network error; do not retry blindly.",
+            ) from None
+
+        if resp.status_code in (400, 401, 403, 404, 422, 429):
+            self.store.finish_reservation(reservation_id, "released")
+            self.store.end_session(session_id)
+            err_msg = f"ElevenLabs rejected the outbound call (HTTP {resp.status_code})."
+            try:
+                detail = resp.json().get("detail")
+                if isinstance(detail, dict) and detail.get("message"):
+                    err_msg = scrub_text(str(detail["message"]), limit=200) or err_msg
+                elif isinstance(detail, str) and detail.strip():
+                    err_msg = scrub_text(detail, limit=200) or err_msg
+            except ValueError:
+                pass
+            self._record_event(
+                case_ref=cleaned_ref,
+                department_id=None,
+                kind="predefined_call_rejected",
+                outcome=f"http_{resp.status_code}",
+                detail=f"session={session_id}",
+            )
+            raise HTTPException(status_code=502, detail=err_msg)
+
+        if resp.status_code >= 300:
+            self.store.finish_reservation(reservation_id, "unknown")
+            raise HTTPException(
+                status_code=502,
+                detail=f"ElevenLabs returned unexpected status HTTP {resp.status_code}; reconcile before retrying.",
+            )
+
+        body = resp.json() if resp.content else {}
+        conv_id = str(body.get("conversation_id") or "").strip() or None
+        call_sid = str(body.get("callSid") or body.get("call_sid") or "").strip() or None
+        if conv_id:
+            self.store.bind_session_conversation(session_id, conv_id)
+        self._record_event(
+            case_ref=cleaned_ref,
+            department_id=None,
+            kind="predefined_call_initiated",
+            outcome="initiated",
+            detail=f"session={session_id} conv={conv_id or 'pending'}",
+        )
+        snap = self.store.get_budget_snapshot(daily_cap=int(settings.voice_daily_call_cap))
+        return {
+            "session_id": session_id,
+            "conversation_id": conv_id,
+            "call_sid": call_sid,
+            "destination_masked": masked,
+            "status": "initiated",
+            "budget_remaining_today": int(snap["remaining_today"]),
+            "note": f"Call initiated to {masked}. Your phone should ring shortly; outcome updates arrive via signed webhook.",
         }
 
     # ---- Scoped session creation, binding & lifecycle ----

@@ -48,6 +48,28 @@ class VoiceReadinessResponse(BaseModel):
     budget_remaining_today: int = 3
     active_sessions: int = 0
     unknown_blocked: int = 0
+    predefined_call_configured: bool = False
+    predefined_call_number_masked: str | None = None
+
+
+class CitizenPredefinedCallRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    consent_confirmed: bool = False
+    language: Literal["en", "hi", "mr"] = "en"
+    case_ref: str | None = None
+
+
+class CitizenPredefinedCallResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    session_id: str
+    conversation_id: str | None = None
+    call_sid: str | None = None
+    destination_masked: str
+    status: Literal["initiated"]
+    budget_remaining_today: int
+    note: str
 
 
 class CitizenVoiceSessionRequest(BaseModel):

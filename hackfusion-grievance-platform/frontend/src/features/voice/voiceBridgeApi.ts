@@ -15,6 +15,18 @@ export interface VoiceReadinessDto {
   budget_remaining_today: number
   active_sessions: number
   unknown_blocked: number
+  predefined_call_configured?: boolean
+  predefined_call_number_masked?: string | null
+}
+
+export interface CitizenPredefinedCallResultDto {
+  session_id: string
+  conversation_id: string | null
+  call_sid: string | null
+  destination_masked: string
+  status: 'initiated'
+  budget_remaining_today: number
+  note: string
 }
 
 export interface VoiceSessionTokenDto {
@@ -142,6 +154,22 @@ export async function fetchVoiceReadiness(): Promise<VoiceReadinessDto> {
     throw new Error(await readErrorDetail(res, 'Could not load voice integration status.'))
   }
   return (await res.json()) as VoiceReadinessDto
+}
+
+export async function requestPredefinedCitizenCall(payload: {
+  consent_confirmed: boolean
+  language?: 'en' | 'hi' | 'mr'
+  case_ref?: string | null
+}): Promise<CitizenPredefinedCallResultDto> {
+  const res = await featureAuthFetch('/voice/citizen/call-me', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) {
+    throw new Error(await readErrorDetail(res, 'Could not place the voice call.'))
+  }
+  return (await res.json()) as CitizenPredefinedCallResultDto
 }
 
 export async function createCitizenVoiceSession(payload: {
