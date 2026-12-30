@@ -98,7 +98,7 @@ export const DraftReviewSubmitCard: React.FC<DraftReviewSubmitCardProps> = ({
           ...(flow.gpsLocation
             ? {
                 location: {
-                  location_source: 'BROWSER_GPS_CONFIRMED' as const,
+                  location_source: flow.gpsLocation.locationSource ?? ('BROWSER_GPS_CONFIRMED' as const),
                   latitude: flow.gpsLocation.latitude,
                   longitude: flow.gpsLocation.longitude,
                   accuracy_metres: flow.gpsLocation.accuracyMetres,

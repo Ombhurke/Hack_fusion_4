@@ -11,7 +11,11 @@ import {
   getCurrentAccessToken,
   getCurrentCitizenSession,
 } from '../../services/authService'
-import { fetchCategoryCatalog, fetchJurisdictionCatalog } from '../../services/loksunoApi'
+import {
+  fetchCategoryCatalog,
+  fetchJurisdictionCatalog,
+  forwardGeocodeAddress,
+} from '../../services/loksunoApi'
 import type {
   CategoryMasterItem,
   IncidentDurationCode,
@@ -1266,7 +1270,14 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
 
   const buildClientSupportContext = (): ClientSupportContext => {
     const memory = savedAddressDeclinedRef.current ? null : loadCitizenDraftMemory(activeUserId)
-    const activeGps = gpsRejectedRef.current ? null : (latestGpsRef.current ?? draftFlow.gpsLocation)
+    const currentManualGeo =
+      (latestGpsRef.current?.locationSource === 'GEOCODED_SEARCH_CONFIRMED'
+        ? latestGpsRef.current
+        : null) ??
+      (draftFlow.gpsLocation?.locationSource === 'GEOCODED_SEARCH_CONFIRMED'
+        ? draftFlow.gpsLocation
+        : null)
+    const activeGps = currentManualGeo ?? (gpsRejectedRef.current ? null : (latestGpsRef.current ?? draftFlow.gpsLocation))
     const savedLoc = memory ? sanitizeLocalityText(memory.locality) || null : null
     const hasSuggestion = Boolean(memory?.talukaName || savedLoc)
     return {
@@ -1324,14 +1335,19 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     const session = activeUserId ? null : await getCurrentCitizenSession().catch(() => null)
     const effectiveUserId = activeUserId ?? session?.userId ?? null
     const memory = savedAddressDeclinedRef.current ? null : loadCitizenDraftMemory(effectiveUserId)
+    const manualGeo =
+      (latestGpsRef.current?.locationSource === 'GEOCODED_SEARCH_CONFIRMED'
+        ? latestGpsRef.current
+        : null) ??
+      (draftFlow.gpsLocation?.locationSource === 'GEOCODED_SEARCH_CONFIRMED'
+        ? draftFlow.gpsLocation
+        : null)
     const allowStoredGps =
       !gpsRejectedRef.current && draft.location_source === 'live_gps_confirmed'
     const activeGps =
       gpsOverride !== undefined
         ? gpsOverride
-        : allowStoredGps
-          ? (latestGpsRef.current ?? draftFlow.gpsLocation)
-          : null
+        : manualGeo ?? (allowStoredGps ? (latestGpsRef.current ?? draftFlow.gpsLocation) : null)
     const draftLocationIsConfirmedSuggestion =
       !savedAddressDeclinedRef.current &&
       draft.location_confirmed === true &&
@@ -1468,10 +1484,39 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     gpsRejectedRef.current = true
     savedAddressDeclinedRef.current = true
     latestGpsRef.current = null
+
+    let geocodedPin: AgentGpsPayload | null = null
+    try {
+      const geo = await forwardGeocodeAddress({
+        query: clean,
+        language: locale,
+        limit: 1,
+      })
+      const match = geo.results?.[0]
+      if (
+        match &&
+        Number.isFinite(match.latitude) &&
+        Number.isFinite(match.longitude)
+      ) {
+        geocodedPin = {
+          latitude: match.latitude,
+          longitude: match.longitude,
+          accuracyMetres: null,
+          capturedAt: new Date().toISOString(),
+          displayAddress: match.display_address || clean,
+          locationSource: 'GEOCODED_SEARCH_CONFIRMED',
+        }
+        latestGpsRef.current = geocodedPin
+      }
+    } catch {
+      // Keep manual text gracefully if geocoding is unavailable or returns no match.
+      geocodedPin = null
+    }
+
     setDraftFlow((prev) => ({
       ...prev,
       locality: clean,
-      gpsLocation: null,
+      gpsLocation: geocodedPin,
     }))
     await handleSend(`The issue is located at: ${clean}`)
   }
