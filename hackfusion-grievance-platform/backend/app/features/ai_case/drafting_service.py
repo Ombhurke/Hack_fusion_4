@@ -955,6 +955,18 @@ def submit_draft_with_explicit_confirmation(
         if current is not None:
             _DRAFT_STORE[draft_id] = current.model_copy(update={"is_submitted": True})
 
+    from app.features.communications.live_local_dispatch import (
+        schedule_citizen_lifecycle_notification,
+    )
+
+    schedule_citizen_lifecycle_notification(
+        settings,
+        grievance_id=created.grievance_id,
+        status_label="REPORTED",
+        event_type="grievance.submitted",
+        note=f"Registered under {created.department_name} in {created.taluka_name}.",
+    )
+
     return DraftSubmitResponse(
         draft_id=draft_id,
         grievance_id=created.grievance_id,

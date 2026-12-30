@@ -611,10 +611,22 @@ def apply_status_transition_in_tx(
 
     try:
         with conn.cursor() as cur:
+            assign_officer = (
+                actor_user_id
+                if (
+                    actor_user_id is not None
+                    and (
+                        reason_code == "OFFICER_ACCEPTED_FOR_PROCESSING"
+                        or payload.to_status in {"ASSIGNED", "IN_PROGRESS"}
+                    )
+                )
+                else None
+            )
             cur.execute(
                 """
                 UPDATE app.grievances
                 SET status = %s,
+                    assigned_officer_id = COALESCE(assigned_officer_id, %s),
                     resolved_at = %s,
                     closed_at = %s,
                     updated_at = %s
@@ -623,6 +635,7 @@ def apply_status_transition_in_tx(
                 """,
                 (
                     payload.to_status,
+                    assign_officer,
                     next_resolved_at,
                     next_closed_at,
                     now,
@@ -632,6 +645,37 @@ def apply_status_transition_in_tx(
             upd_row = cur.fetchone()
             next_version = int(upd_row[0]) if upd_row else current_version
             updated_at = upd_row[1] if upd_row else now
+
+            # Advance V4 workflow thread past A06 officer-approval gate once accepted.
+            if (
+                reason_code == "OFFICER_ACCEPTED_FOR_PROCESSING"
+                or payload.to_status == "ASSIGNED"
+            ):
+                try:
+                    cur.execute("SAVEPOINT sp_advance_v4_on_accept")
+                    cur.execute(
+                        """
+                        UPDATE app.v4_workflow_threads
+                        SET checkpoint_cursor = 'a07:AWAITING_FIELD_RESPONSE',
+                            checkpoint_payload = jsonb_set(
+                                COALESCE(checkpoint_payload, '{}'::jsonb),
+                                '{work_order_status}',
+                                '"APPROVED"'::jsonb,
+                                true
+                            ),
+                            updated_at = %s
+                        WHERE grievance_id = %s
+                          AND checkpoint_cursor = 'a06:AWAITING_OFFICER_APPROVAL'
+                        """,
+                        (now, grievance_id),
+                    )
+                    cur.execute("RELEASE SAVEPOINT sp_advance_v4_on_accept")
+                except (
+                    errors.UndefinedTable,
+                    errors.UndefinedColumn,
+                    errors.InsufficientPrivilege,
+                ):
+                    cur.execute("ROLLBACK TO SAVEPOINT sp_advance_v4_on_accept")
 
             cur.execute(
                 """
@@ -792,7 +836,7 @@ def transition_grievance_status(
     where_clause, lookup_val = _lookup_where(ref_or_id)
     with open_rls_transaction(actor.user_id, settings=settings) as conn:
         assignments = _fetch_actor_assignments(conn, actor.user_id)
-        return apply_status_transition_in_tx(
+        resp = apply_status_transition_in_tx(
             conn,
             grievance_lookup_sql=where_clause,
             grievance_lookup_val=lookup_val,
@@ -801,3 +845,34 @@ def transition_grievance_status(
             payload=payload,
             settings=settings,
         )
+
+    from app.features.communications.live_local_dispatch import (
+        schedule_citizen_lifecycle_notification,
+        schedule_department_worker_dispatch,
+    )
+
+    evt_type = (
+        "grievance.resolved"
+        if resp.to_status in {"RESOLVED", "CLOSED"}
+        else ("grievance.assigned" if resp.to_status == "ASSIGNED" else "grievance.status_changed")
+    )
+    schedule_citizen_lifecycle_notification(
+        settings,
+        grievance_id=resp.grievance_id,
+        status_label=str(resp.to_status),
+        event_type=evt_type,
+        note=payload.safe_note,
+        dedupe_key=f"cit:{evt_type}:{resp.grievance_id}:v{resp.version}",
+    )
+    if resp.to_status == "ASSIGNED" or (
+        payload.reason_code == "OFFICER_ACCEPTED_FOR_PROCESSING"
+        and resp.from_status != "ASSIGNED"
+    ):
+        schedule_department_worker_dispatch(
+            settings,
+            grievance_id=resp.grievance_id,
+            officer_user_id=actor.user_id,
+            note=payload.safe_note,
+            dedupe_key=f"wrk:assign:{resp.grievance_id}:v{resp.version}",
+        )
+    return resp
