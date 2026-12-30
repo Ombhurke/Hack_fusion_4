@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import { LanguageSelector } from '../../components/LanguageSelector'
 import { StatusBadge } from '../../components/ui'
 import {
   fetchContractorPortalAssignment,
@@ -166,13 +167,16 @@ export const ContractorPortalPage: React.FC = () => {
   return (
     <main className="min-h-screen bg-[var(--ls-canvas)] px-4 py-8 text-[var(--ls-ink)]">
       <div className="mx-auto max-w-xl space-y-5 rounded-2xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-5 shadow-xs sm:p-6">
-        <header className="border-b border-[var(--ls-divider)] pb-4">
-          <p className="text-xs font-semibold uppercase tracking-wide text-[var(--ls-brand)]">
-            LokSuno Field Task
-          </p>
-          <h1 className="mt-1 text-xl font-semibold text-[var(--ls-ink)]">
-            Task Response &amp; Proof Form
-          </h1>
+        <header className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--ls-divider)] pb-4">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wide text-[var(--ls-brand)]">
+              LokSuno Field Task
+            </p>
+            <h1 className="mt-1 text-xl font-semibold text-[var(--ls-ink)]">
+              Task Response &amp; Proof Form
+            </h1>
+          </div>
+          <LanguageSelector compact />
         </header>
 
         {!assignmentId || !token ? (

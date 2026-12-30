@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { LanguageSelector } from '../../components/LanguageSelector'
 import type { SanitizedTraceEvent } from './types'
 
 interface PublicExecutionTracePayload {
@@ -72,7 +73,7 @@ export const PublicTraceViewerPage: React.FC<PublicTraceViewerPageProps> = ({ sh
   return (
     <main className="min-h-screen bg-[var(--ls-canvas)] px-4 py-8 text-[var(--ls-ink)]">
       <div className="mx-auto max-w-4xl space-y-6">
-        <header className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--ls-border)] pb-4">
+        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ls-border)] pb-4">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-[var(--ls-brand)]">
               LokSuno · Redacted Execution Trace
@@ -81,11 +82,14 @@ export const PublicTraceViewerPage: React.FC<PublicTraceViewerPageProps> = ({ sh
               {data?.title || 'AI Execution Trace'}
             </h1>
           </div>
-          {data?.department_name ? (
-            <span className="rounded border border-[var(--ls-border-strong)] bg-white px-2.5 py-1 text-xs font-medium">
-              {data.department_name}
-            </span>
-          ) : null}
+          <div className="flex items-center gap-2">
+            {data?.department_name ? (
+              <span className="rounded border border-[var(--ls-border-strong)] bg-white px-2.5 py-1 text-xs font-medium">
+                {data.department_name}
+              </span>
+            ) : null}
+            <LanguageSelector compact />
+          </div>
         </header>
 
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
