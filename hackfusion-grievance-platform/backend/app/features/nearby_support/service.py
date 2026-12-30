@@ -239,6 +239,9 @@ def list_nearby_grievances(
     if basis == "none":
         return NearbyGrievancesResponse(radius_meters=safe_radius, location_basis="none", items=[])
 
+    from app.features.versioned_policy.evaluator import get_authoritative_protected_category_ids
+
+    protected_ids = sorted(get_authoritative_protected_category_ids("V4"))
     with open_backend_service_transaction(settings) as conn:
         rows = conn.execute(
             """
@@ -267,10 +270,12 @@ def list_nearby_grievances(
               AND COALESCE(g.identity_hiding, false) = false
               AND COALESCE(cm.sensitive, false) = false
               AND COALESCE(cm.identity_hiding, false) = false
+              AND NOT (UPPER(COALESCE(g.category_id, '')) = ANY(%s))
               AND g.status NOT IN ('CLOSED', 'REJECTED', 'DRAFT', 'WITHDRAWN')
             ORDER BY g.created_at DESC
             LIMIT 250;
-            """
+            """,
+            (protected_ids,),
         ).fetchall()
 
         matched: list[tuple[tuple[Any, ...], int | None]] = []
@@ -354,12 +359,16 @@ def _lookup_grievance_row(conn: Any, ref_or_id: str) -> tuple[Any, ...] | None:
         cond, val = "g.id = %s", gid
     except ValueError:
         cond, val = "UPPER(g.tracking_ref) = UPPER(%s)", cleaned
+    from app.features.versioned_policy.evaluator import get_authoritative_protected_category_ids
+
+    protected_ids = sorted(get_authoritative_protected_category_ids("V4"))
     return conn.execute(
         f"""
         SELECT
             g.id, g.tracking_ref, g.citizen_user_id,
             (COALESCE(g.is_sensitive, false) OR COALESCE(g.identity_hiding, false)) AS is_sensitive,
-            (COALESCE(cm.sensitive, false) OR COALESCE(cm.identity_hiding, false)) AS cat_sensitive,
+            (COALESCE(cm.sensitive, false) OR COALESCE(cm.identity_hiding, false)
+             OR UPPER(COALESCE(g.category_id, '')) = ANY(%s)) AS cat_sensitive,
             g.broad_locality, g.broad_taluka, g.priority, cm.sla_days,
             g.status, ST_Y(gl.exact_point::geometry), ST_X(gl.exact_point::geometry)
         FROM app.grievances g
@@ -367,7 +376,7 @@ def _lookup_grievance_row(conn: Any, ref_or_id: str) -> tuple[Any, ...] | None:
         LEFT JOIN app.grievance_locations gl ON gl.grievance_id = g.id
         WHERE {cond};
         """,
-        (val,),
+        (protected_ids, val),
     ).fetchone()
 
 

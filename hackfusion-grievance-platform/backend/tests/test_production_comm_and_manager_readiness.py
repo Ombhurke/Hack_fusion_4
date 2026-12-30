@@ -320,9 +320,10 @@ def test_default_email_gateway_sends_once_and_wakes_real_v4_wait(monkeypatch: py
     res = dict(dec.approval.execution_result or {})
     assert dec.execution_performed is True
     assert dec.approval.status == "EXECUTED"
-    assert res["delivery_state"] == "DELIVERED"
-    assert res["delivered"] is True
-    assert res["delivered_channels"] == ["email"]
+    assert res["delivery_state"] == "ACCEPTED_BY_PROVIDER_NOT_CONFIRMED_DELIVERED"
+    assert res["delivered"] is False
+    assert res["provider_accepted_channels"] == ["email"]
+    assert res["delivered_channels"] == []
     assert res["resume_emitted"] is True
     assert res["woken_wait_id"] == db.wait_id
     assert db.waits[0]["status"] == "WOKEN_BY_EVENT"
@@ -334,6 +335,82 @@ def test_default_email_gateway_sends_once_and_wakes_real_v4_wait(monkeypatch: py
     assert drafts_created[0]["subject"] == "Valve inspection request"
     assert drafts_created[0]["body_text"] == "Inspect Main Market valve and submit photo proof."
     assert len(sent_ids) == 1
+
+    # Verify canonical V4 handler consumes COMMUNICATION_DISPATCH_RESULT once without
+    # rerunning A07 prep or creating a second approval!
+    from app.features.v4_investigation.service import register_default_v4_a07_dispatch_prep_handler
+    from app.features.v4_runtime import DurableExecutionContext, DurableJobRecord, WorkflowThreadState, get_v4_worker_handler
+
+    persisted_second: list[Any] = []
+    consumed_ids: list[str] = []
+
+    class _ResumeConn:
+        def execute(self, sql: str, params: tuple[Any, ...] = ()):
+            if "UPDATE app.v4_event_inbox" in sql:
+                consumed_ids.append(str(params[0]))
+            return _CursorResult(None)
+
+    @contextmanager
+    def _resume_tx():
+        yield _ResumeConn()
+
+    rev_resume = "v4-a07-dispatch-resume-check"
+    register_default_v4_a07_dispatch_prep_handler(
+        _settings(email_delivery_mode="disabled"),
+        graph_revision=rev_resume,
+        force_replace=True,
+        tx_factory=_resume_tx,
+        comm_approval_persister=lambda *_a, **_kw: persisted_second.append(1) or uuid.uuid4(),
+    )
+    now = datetime.now(UTC)
+    r_thread = WorkflowThreadState(
+        thread_id=UUID(db.thread_id),
+        case_id=str(gid),
+        grievance_id=gid,
+        incident_id=None,
+        department_code="D002",
+        epoch=1,
+        revision=2,
+        pinned_graph_revision=rev_resume,
+        authority_version=1,
+        checkpoint_cursor="a07:COMMUNICATION_DISPATCH_RESULT",
+        checkpoint_payload={"communication_approval_id": str(ap.id)},
+        active_lease_owner="other-worker",
+        active_lease_epoch=1,
+        lease_until=now + timedelta(minutes=5),
+        status="READY",
+        created_at=now,
+        updated_at=now,
+    )
+    r_job = DurableJobRecord(
+        job_id=uuid.uuid4(),
+        job_type="v4_durable_workflow_step",
+        case_id=str(gid),
+        thread_id=r_thread.thread_id,
+        incident_id=None,
+        department_code="D002",
+        provider_name="deterministic",
+        workflow_epoch=1,
+        pinned_graph_revision=rev_resume,
+        checkpoint_cursor="a07:COMMUNICATION_DISPATCH_RESULT",
+        idempotency_key=f"v4:resume:{ap.id}",
+        payload={"woke_by_event_id": res["resume_event_id"], "resume_event_kind": "FIELD_PROOF_OR_DISPATCH_RESULT"},
+        status="LEASED",
+        attempt_count=1,
+        max_attempts=3,
+        lease_owner="worker-test",
+        lease_until=now + timedelta(minutes=5),
+        heartbeat_at=now,
+        wake_at=None,
+        next_retry_at=now,
+    )
+    r_out = get_v4_worker_handler(rev_resume)(  # type: ignore[misc]
+        DurableExecutionContext(store=None, adapters=None, job=r_job, thread=r_thread, worker_id="worker-test", lease_seconds=300)  # type: ignore[arg-type]
+    )
+    assert r_out.next_cursor == "a07:AWAITING_FIELD_PROOF_OR_REPLY"
+    assert r_out.checkpoint_payload["a07_prep_rerun"] is False
+    assert consumed_ids == [res["resume_event_id"]]
+    assert len(persisted_second) == 0  # ZERO second approval created!
 
     # Replay must be strictly idempotent (zero duplicate email drafts, sends, or V4 jobs!)
     dec2 = svc.decide_approval(actor, ap.id, ApprovalDecisionRequest(decision="approve", decision_note="Replay check"))
@@ -612,3 +689,119 @@ def test_manager_inspect_case_deep_reports_email_escalations_and_tool_receipts(
     assert out["escalations"][0]["escalation_tier"] == "supervisor"
     assert out["tool_receipts"]["total"] == 2
     assert out["tool_receipts"]["failed"] == 1
+
+
+def test_active_v4_policy_protects_c005_even_on_both_db_flags_drift_and_pgvector_sql() -> None:
+    from app.features.department_ai.historical_case_retrieval import search_pgvector_top_k_embeddings
+    from app.features.versioned_policy.evaluator import get_authoritative_protected_category_ids
+
+    protected = get_authoritative_protected_category_ids("V4")
+    assert "C005" in protected
+    assert len(protected) >= 20
+
+    # Verify real SQL pgvector `<=>` cosine ordering, department isolation & V4 protected exclusion
+    captured: list[tuple[str, tuple[Any, ...]]] = []
+
+    class _FakePgConn:
+        def execute(self, sql: str, params: tuple[Any, ...] = ()):
+            captured.append((sql, params))
+            return SimpleNamespace(
+                fetchall=lambda: [
+                    ("HG-100", "D002", "C004", "Nanded", "Shivaji Nagar", "Resolved", "Fixed valve", 2, 0.91)
+                ]
+            )
+
+    rows = search_pgvector_top_k_embeddings(
+        _FakePgConn(),
+        query_vector=[0.1, 0.2, 0.3],
+        model_name="gemini-embedding-001",
+        department_code="D002",
+        top_k=5,
+    )
+    assert len(rows) == 1
+    assert rows[0]["retrieval_mode"] == "pgvector_cosine_sql"
+    assert rows[0]["cosine_score"] == 0.91
+    select_sql, select_params = next((s, p) for s, p in captured if "FROM app.historical_embeddings" in s)
+    assert "<=>" in select_sql
+    assert "ORDER BY e.embedding <=>" in select_sql
+    assert "UPPER(COALESCE(h.source_department_id, '')) = %s" in select_sql
+    assert "C005" in select_params[1]
+    assert "D002" in select_params
+
+    # Confirm 3D CityGrievance masks C005 even when BOTH row flags are False/False
+    from app.features.operations_intelligence.service import _city_case as _build_city_case
+
+    now = datetime.now(UTC)
+    drifted_row = {
+        "id": uuid.uuid4(),
+        "tracking_ref": "LS-2026-C005DRIFT",
+        "title": "Water contamination complaint",
+        "category_id": "C005",
+        "category_name": "Water quality concern",
+        "department_id": uuid.uuid4(),
+        "department_name": "Water Supply",
+        "priority": "HIGH",
+        "status": "IN_PROGRESS",
+        "is_sensitive": False,
+        "identity_hiding": False,
+        "broad_locality": "Sensitive Locality",
+        "broad_taluka": "Nanded",
+        "policy_version": "V4",
+        "shared_incident_id": "inc-secret",
+        "sla_due_at": now + timedelta(days=2),
+        "created_at": now,
+        "updated_at": now,
+        "work_order_id": None,
+        "work_order_number": None,
+        "work_order_status": None,
+        "visit_date": None,
+        "resolution_deadline": None,
+        "assignment_status": None,
+        "contractor_name": None,
+        "organization_name": None,
+        "citizen_attachments": 0,
+        "items": 0,
+        "pending": 0,
+        "approved": 0,
+        "rejected": 0,
+        "last_submitted_at": None,
+        "pending_approvals": 0,
+    }
+    city_case = _build_city_case(drifted_row, [], [], None)
+    assert city_case.is_sensitive is True
+    assert city_case.title == "Sensitive grievance"
+    assert city_case.area_label is None
+    assert city_case.taluka is None
+    assert city_case.shared_incident_id is None
+    assert city_case.position is None
+
+
+def test_queued_voice_intent_progresses_and_recovers_safely_offline(tmp_path: Path) -> None:
+    from app.features.voice_bridge.store import SqliteVoiceBridgeStore
+
+    store = SqliteVoiceBridgeStore(tmp_path / "voice.sqlite3", daily_cap=3, cooldown_seconds=60)
+    res = store.enqueue_and_optionally_approve_intent(
+        case_ref="LS-2026-VINT1",
+        case_version=1,
+        event_kind="resolution_verification",
+        cycle_id="cyc-1",
+        authorized_phone="+919665486040",
+        consent_active=True,
+        opted_out=False,
+        declined_before=False,
+        already_answered=False,
+        case_status="active",
+        deadline_epoch=None,
+        high_risk_or_sensitive=False,
+        summary="Verify water valve repair",
+        approve=True,
+    )
+    assert res["intent_id"].startswith("pln_")
+    assert res["status"] == "scheduled"
+    # Confirm safe recovery & progression/cancellation without real calls
+    rec = store.planner.recover_expired_leases()
+    assert isinstance(rec, dict)
+    prog = store.planner.execute_next_due_offline()
+    assert isinstance(prog, dict)
+    cur = store.planner.cancel_intent(res["intent_id"], reason="pilot_test_cleanup")
+    assert cur["status"] in {"cancelled", "cancelled_by_officer", "completed_offline", "expired"}

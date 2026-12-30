@@ -833,6 +833,9 @@ def load_city(conn: psycopg.Connection[Any], scope: Scope, limit: int) -> tuple[
         {**scope.params, "limit": limit},
     )
     # A source of its own, so a database without map support still shows every case.
+    from app.features.versioned_policy.evaluator import get_authoritative_protected_category_ids
+
+    _protected_cats = sorted(get_authoritative_protected_category_ids("V4"))
     _query(
         conn,
         loaded,
@@ -850,8 +853,12 @@ def load_city(conn: psycopg.Connection[Any], scope: Scope, limit: int) -> tuple[
           AND NOT COALESCE(g.is_sensitive, false)
           AND NOT COALESCE(g.identity_hiding, false)
           AND NOT COALESCE(c.sensitive, false)
-          AND NOT COALESCE(c.identity_hiding, false)""",
-        {"shown": [str(r["id"]) for r in loaded.rows["cases"]]},
+          AND NOT COALESCE(c.identity_hiding, false)
+          AND NOT (UPPER(COALESCE(g.category_id, '')) = ANY(%(protected_cats)s))""",
+        {
+            "shown": [str(r["id"]) for r in loaded.rows["cases"]],
+            "protected_cats": _protected_cats,
+        },
     )
     return int(total[0]) if total else 0, loaded
 

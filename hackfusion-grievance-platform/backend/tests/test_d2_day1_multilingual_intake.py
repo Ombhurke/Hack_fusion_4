@@ -335,12 +335,15 @@ def test_d2_day1_sanitized_confirmed_payload_and_ticket_creation() -> None:
                         "Street Lighting and Electricity",
                         "Exposed wire / electrical hazard",
                         dept_id,
+                        "D004",
                         "Electricity Distribution Department",
                         True,
                         1,
                         True,
                         True,
                         "CRITICAL",
+                        False,
+                        "Authoritative policy note",
                         False,
                     )
                 )

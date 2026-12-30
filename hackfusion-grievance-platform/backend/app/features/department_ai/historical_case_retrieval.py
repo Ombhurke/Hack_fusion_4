@@ -260,6 +260,102 @@ def save_historical_embedding_index(
     return target
 
 
+def search_pgvector_top_k_embeddings(
+    conn: Any,
+    *,
+    query_vector: list[float],
+    model_name: str,
+    model_version: str | None = None,
+    department_code: str | None = None,
+    top_k: int = 5,
+    min_score: float = 0.0,
+    include_open_for_classification: bool = False,
+) -> list[dict[str, Any]]:
+    """Dense top-k retrieval using real PostgreSQL pgvector cosine distance (`<=>`).
+
+    Strictly isolates department (when supplied) and excludes sensitive/identity-hiding
+    rows under BOTH DB flags and active V4 policy snapshot (including C005 even on drift).
+    """
+    from app.features.versioned_policy.evaluator import get_authoritative_protected_category_ids
+
+    if not query_vector or top_k <= 0:
+        return []
+    safe_k = max(1, min(int(top_k), 50))
+    vec_literal = "[" + ",".join(f"{float(v):.8f}" for v in query_vector) + "]"
+    protected_ids = sorted(get_authoritative_protected_category_ids("V4"))
+
+    clauses = [
+        "COALESCE(h.sensitive, false) = false",
+        "COALESCE(h.identity_hiding, false) = false",
+        "NOT EXISTS (SELECT 1 FROM app.category_master cm WHERE cm.category_id = h.category_id AND (COALESCE(cm.sensitive, false) = true OR COALESCE(cm.identity_hiding, false) = true))",
+        "NOT (UPPER(COALESCE(h.category_id, '')) = ANY(%s))",
+        "e.model_name = %s",
+    ]
+    params: list[Any] = [vec_literal, protected_ids, model_name]
+    if model_version:
+        clauses.append("e.model_version = %s")
+        params.append(model_version)
+    if department_code:
+        clauses.append("UPPER(COALESCE(h.source_department_id, '')) = %s")
+        params.append(department_code.strip().upper())
+    if not include_open_for_classification:
+        clauses.append("h.status IN ('Resolved', 'Closed')")
+    where_sql = " AND ".join(clauses)
+    params.extend([vec_literal, safe_k])
+
+    try:
+        conn.execute("SAVEPOINT sp_pgvec_topk")
+        rows = conn.execute(
+            f"""
+            SELECT
+                e.historical_grievance_id,
+                COALESCE(h.source_department_id, ''),
+                COALESCE(h.category_id, ''),
+                COALESCE(h.broad_location_taluka, ''),
+                COALESCE(h.broad_location_locality, ''),
+                COALESCE(h.status, ''),
+                COALESCE(h.resolution_text, ''),
+                h.sla_days,
+                (1.0 - (e.embedding <=> %s::vector))::float8 AS cosine_score
+            FROM app.historical_embeddings e
+            JOIN app.historical_grievances h
+              ON h.grievance_id = e.historical_grievance_id
+            WHERE {where_sql}
+            ORDER BY e.embedding <=> %s::vector ASC
+            LIMIT %s
+            """,
+            tuple(params),
+        ).fetchall()
+        conn.execute("RELEASE SAVEPOINT sp_pgvec_topk")
+    except Exception:
+        try:
+            conn.execute("ROLLBACK TO SAVEPOINT sp_pgvec_topk")
+        except Exception:
+            pass
+        return []
+
+    results: list[dict[str, Any]] = []
+    for r in rows:
+        score = float(r[8]) if r[8] is not None else 0.0
+        if score < min_score:
+            continue
+        results.append(
+            {
+                "historical_grievance_id": str(r[0]),
+                "source_department_id": str(r[1]),
+                "category_id": str(r[2]),
+                "broad_taluka": str(r[3]),
+                "broad_locality": str(r[4]),
+                "status": str(r[5]),
+                "resolution_text": str(r[6]),
+                "sla_days": int(r[7]) if r[7] is not None else None,
+                "cosine_score": round(score, 6),
+                "retrieval_mode": "pgvector_cosine_sql",
+            }
+        )
+    return results
+
+
 def load_pgvector_historical_embeddings(
     conn: Any,
     *,
@@ -272,15 +368,19 @@ def load_pgvector_historical_embeddings(
 
     Returns [] cleanly if table is empty or restricted; never leaks sensitive/identity-hiding rows.
     """
-    # Enforce BOTH historical row flags AND authoritative category_master protection flags
-    # (catches V2-V4 protected categories such as C005 even when V1 historical CSV rows are false).
+    # Enforce historical row flags, authoritative category_master flags, AND active V4 policy
+    # snapshot (catches C005 and V2-V4 protected categories even when BOTH DB flags drift).
+    from app.features.versioned_policy.evaluator import get_authoritative_protected_category_ids
+
+    protected_ids = sorted(get_authoritative_protected_category_ids("V4"))
     clauses = [
         "COALESCE(h.sensitive, false) = false",
         "COALESCE(h.identity_hiding, false) = false",
         "NOT EXISTS (SELECT 1 FROM app.category_master cm WHERE cm.category_id = h.category_id AND (COALESCE(cm.sensitive, false) = true OR COALESCE(cm.identity_hiding, false) = true))",
+        "NOT (UPPER(COALESCE(h.category_id, '')) = ANY(%s))",
         "e.model_name = %s",
     ]
-    params: list[Any] = [model_name]
+    params: list[Any] = [protected_ids, model_name]
     if model_version:
         clauses.append("e.model_version = %s")
         params.append(model_version)

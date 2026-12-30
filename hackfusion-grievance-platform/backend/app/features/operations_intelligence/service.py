@@ -1284,7 +1284,11 @@ def _city_case(
             visit_date=visit.isoformat() if visit else None,
             resolution_deadline=row["resolution_deadline"],
         )
-    protected = bool(row.get("is_sensitive") or row.get("identity_hiding"))
+    from app.features.versioned_policy.evaluator import get_authoritative_protected_category_ids
+
+    cat_id_upper = str(row.get("category_id") or "").strip().upper()
+    policy_protected = cat_id_upper in get_authoritative_protected_category_ids("V4")
+    protected = bool(row.get("is_sensitive") or row.get("identity_hiding") or policy_protected)
     worst = max(incidents, key=lambda i: _SEVERITY_SCORE[i.severity], default=None)
     return sc.CityGrievance(
         grievance_id=str(row["id"]),

@@ -873,10 +873,12 @@ def default_email_gateway(
 
     st = str(getattr(out, "send_status", "") or "").upper()
     if st in {"SENT", "RECONCILED_ALREADY_SENT"}:
+        # Provider acceptance (Gmail send_message HTTP 200) is NOT proof of recipient delivery!
         return {
             "status": "SENT",
-            "delivered": True,
-            "delivery_state": "DELIVERED",
+            "delivered": False,
+            "provider_accepted": True,
+            "delivery_state": "ACCEPTED_BY_PROVIDER_NOT_CONFIRMED_DELIVERED",
             "outbound_id": str(out.id),
             "provider_id": getattr(out, "provider_message_id", None),
         }
@@ -941,6 +943,12 @@ def default_voice_gateway(
         if str(objective or "").strip().lower() == "resolution_verification"
         else "missing_essential_info"
     )
+    raw_case_status = str(live.get("status") or "active").strip().upper()
+    planner_case_status = (
+        "active"
+        if raw_case_status not in {"CLOSED", "REJECTED", "WITHDRAWN", "DRAFT"}
+        else raw_case_status.lower()
+    )
     planned = store.enqueue_and_optionally_approve_intent(
         case_ref=str(live["tracking_ref"]),
         case_version=int(live["case_version"]),
@@ -951,7 +959,7 @@ def default_voice_gateway(
         opted_out=False,
         declined_before=False,
         already_answered=False,
-        case_status=str(live.get("status") or "active"),
+        case_status=planner_case_status,
         deadline_epoch=None,
         high_risk_or_sensitive=bool(live.get("is_sensitive") or live.get("identity_hiding")),
         summary=f"Approved voice intent {approval.id} ({objective or event_kind})"[:240],
@@ -976,10 +984,13 @@ def default_voice_gateway(
         daily_cap=int(settings.voice_daily_call_cap),
         cooldown_seconds=int(settings.voice_cooldown_seconds),
     )
+    planner_status = str((planned or {}).get("status") or "scheduled")
     return {
         "status": "QUEUED",
         "delivered": False,
+        "provider_accepted": False,
         "delivery_state": "QUEUED_NOT_DELIVERED",
+        "planner_status": planner_status,
         "live_call_dispatched": False,
         "intent_id": intent_id,
         "provider_id": idempotency_key,
@@ -1145,13 +1156,21 @@ def _default_emit_v4_resume_event(
             f"v4:comm-resume:{resume_event_id}",
         ),
     ).fetchone()
+    # Preserve unrelated active leases! Only transition status='READY' and bump revision
+    # without wiping active_lease_owner/lease_until belonging to another worker.
     conn.execute(
         """
         UPDATE app.v4_workflow_threads
         SET status = 'READY',
             revision = revision + 1,
-            active_lease_owner = NULL,
-            lease_until = NULL,
+            active_lease_owner = CASE
+                WHEN lease_until IS NULL OR lease_until <= now() THEN NULL
+                ELSE active_lease_owner
+            END,
+            lease_until = CASE
+                WHEN lease_until IS NULL OR lease_until <= now() THEN NULL
+                ELSE lease_until
+            END,
             updated_at = now()
         WHERE id = %s::uuid
         """,
@@ -1528,12 +1547,20 @@ def execute_approved_communication_proposal(
                 "idempotency_key": ch_idem,
             }
 
-    delivered_channels = [
-        ch for ch, r in channel_receipts.items() if r.get("status") in {"SENT", "DELIVERED"}
+    confirmed_delivered_channels = [
+        ch
+        for ch, r in channel_receipts.items()
+        if r.get("status") == "DELIVERED" or bool(r.get("delivered"))
+    ]
+    provider_accepted_channels = [
+        ch
+        for ch, r in channel_receipts.items()
+        if r.get("status") == "SENT" and ch not in confirmed_delivered_channels
     ]
     queued_channels = [
         ch for ch, r in channel_receipts.items() if r.get("status") == "QUEUED"
     ]
+    delivered_channels = [*confirmed_delivered_channels, *provider_accepted_channels]
     succeeded = [*delivered_channels, *queued_channels]
     failed_or_blocked = [ch for ch in pinned_channels if ch not in succeeded]
     partial_failure = bool(succeeded and (failed_or_blocked or blockers_list))
@@ -1543,10 +1570,14 @@ def execute_approved_communication_proposal(
         final_approval_status = "FAILED"
         final_state = "UNKNOWN"
         delivery_state = "UNKNOWN"
-    elif delivered_channels and not queued_channels and not failed_or_blocked:
+    elif confirmed_delivered_channels and not provider_accepted_channels and not queued_channels and not failed_or_blocked:
         final_approval_status = "EXECUTED"
         final_state = "EXECUTED"
         delivery_state = "DELIVERED"
+    elif provider_accepted_channels and not queued_channels and not failed_or_blocked:
+        final_approval_status = "EXECUTED"
+        final_state = "EXECUTED"
+        delivery_state = "ACCEPTED_BY_PROVIDER_NOT_CONFIRMED_DELIVERED"
     elif queued_channels and not delivered_channels and not failed_or_blocked:
         final_approval_status = "EXECUTED"
         final_state = "QUEUED"
@@ -1555,7 +1586,8 @@ def execute_approved_communication_proposal(
         final_approval_status = "EXECUTED"
         final_state = "PARTIAL"
         delivery_state = (
-            "PARTIAL_DELIVERY" if delivered_channels else "QUEUED_NOT_DELIVERED"
+            "PARTIAL_DELIVERY" if confirmed_delivered_channels
+            else ("ACCEPTED_BY_PROVIDER_NOT_CONFIRMED_DELIVERED" if provider_accepted_channels else "QUEUED_NOT_DELIVERED")
         )
     else:
         final_approval_status = "FAILED"
@@ -1565,7 +1597,7 @@ def execute_approved_communication_proposal(
     final_result: dict[str, Any] = {
         "status": final_state,
         "delivery_state": delivery_state,
-        "delivered": bool(delivered_channels and not failed_or_blocked),
+        "delivered": bool(confirmed_delivered_channels and not failed_or_blocked),
         "claim_state": "UNKNOWN" if ambiguous_error else ("EXECUTED" if succeeded else "FAILED"),
         "claim_token": claim_token,
         "idempotency_key": idempotency_key,
@@ -1573,7 +1605,8 @@ def execute_approved_communication_proposal(
         "dispatched": bool(succeeded),
         "partial_failure": partial_failure,
         "succeeded_channels": succeeded,
-        "delivered_channels": delivered_channels,
+        "delivered_channels": confirmed_delivered_channels,
+        "provider_accepted_channels": provider_accepted_channels,
         "queued_channels": queued_channels,
         "failed_or_blocked_channels": failed_or_blocked,
         "channel_receipts": list(channel_receipts.values()),

@@ -558,6 +558,11 @@ def register_default_v4_a03_postgres_handler(
                 from `resolution_date - submission_date` (NEVER `sla_days`), and ranks cited
                 resolved precedents using `app.historical_embeddings` (`pgvector`) when populated.
                 """
+                from app.features.versioned_policy.evaluator import (
+                    get_authoritative_protected_category_ids as _get_v4_protected_ids,
+                )
+
+                _hist_protected = sorted(_get_v4_protected_ids("V4"))
                 hist_rows = _run_with_savepoint(
                     "sp_a03_history",
                     lambda: conn.execute(
@@ -579,10 +584,11 @@ def register_default_v4_a03_postgres_handler(
                               WHERE cm.category_id = h.category_id
                                 AND (COALESCE(cm.sensitive, false) = true OR COALESCE(cm.identity_hiding, false) = true)
                           )
+                          AND NOT (UPPER(COALESCE(h.category_id, '')) = ANY(%s))
                         ORDER BY h.resolution_date DESC, h.grievance_id ASC
                         LIMIT 50
                         """,
-                        (inp.department_code, inp.category_id),
+                        (inp.department_code, inp.category_id, _hist_protected),
                     ).fetchall(),
                 )
                 durations = [float(r[1]) for r in hist_rows if r[1] is not None]
@@ -1750,6 +1756,48 @@ def register_default_v4_a07_dispatch_prep_handler(
     open_tx = tx_factory or (lambda: open_backend_service_transaction(settings))  # type: ignore[arg-type]
 
     def _prep_handler(ctx: DurableExecutionContext) -> StepOutcome:
+        # Canonical resume after approved communication dispatch: consume the inbox event
+        # EXACTLY ONCE without rerunning A07 preparation or creating another approval!
+        resume_cursor = str(ctx.job.checkpoint_cursor or ctx.thread.checkpoint_cursor or "")
+        job_payload = dict(ctx.job.payload or {})
+        prev_resume_cp = dict(ctx.thread.checkpoint_payload or {})
+        if resume_cursor == "a07:COMMUNICATION_DISPATCH_RESULT" or (
+            job_payload.get("resume_event_kind") == "FIELD_PROOF_OR_DISPATCH_RESULT"
+            and prev_resume_cp.get("communication_approval_id")
+        ):
+            resume_event_id = str(
+                job_payload.get("woke_by_event_id")
+                or prev_resume_cp.get("last_dispatch_resume_event_id")
+                or ""
+            )
+            with open_tx() as rconn:  # type: ignore[operator]
+                if resume_event_id:
+                    rconn.execute(
+                        """
+                        UPDATE app.v4_event_inbox
+                        SET processing_status = 'CONSUMED',
+                            consumed_at = COALESCE(consumed_at, now())
+                        WHERE event_id = %s
+                          AND processing_status <> 'CONSUMED'
+                        """,
+                        (resume_event_id,),
+                    )
+            prev_resume_cp.update(
+                {
+                    "dispatch_state": "AWAITING_FIELD_PROOF_OR_REPLY",
+                    "last_dispatch_resume_event_id": resume_event_id or None,
+                    "a07_prep_rerun": False,
+                    "next_permitted_action": "AWAIT_REPLY_OR_FIELD_PROOF",
+                }
+            )
+            return StepOutcome(
+                outcome_kind="WAIT",
+                wait_kind="EVENT",
+                resume_event_kind="contractor.reply_correlated",
+                next_cursor="a07:AWAITING_FIELD_PROOF_OR_REPLY",
+                checkpoint_payload=prev_resume_cp,
+            )
+
         case_key = ctx.thread.grievance_id or ctx.thread.case_id
         with open_tx() as conn:  # type: ignore[operator]
             if callable(comm_context_loader):
