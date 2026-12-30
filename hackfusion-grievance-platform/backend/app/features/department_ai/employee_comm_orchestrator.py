@@ -1143,6 +1143,8 @@ def _default_emit_v4_resume_event(
     preserved_wake_at = woken_row[2] if len(woken_row) > 2 else None
     bound_task_id = str(woken_row[3]) if (len(woken_row) > 3 and woken_row[3]) else live.get("work_order_task_id")
 
+    # Dispatch resume job MUST execute immediately (wake_at = NULL); keep the durable
+    # reply deadline on the canonical EVENT_OR_TIMER wait / checkpoint_payload instead!
     j_row = conn.execute(
         """
         INSERT INTO app.workflow_jobs (
@@ -1153,7 +1155,7 @@ def _default_emit_v4_resume_event(
         VALUES (
             'v4_durable_workflow_step', %s::uuid, %s::uuid, %s::uuid,
             %s, %s, 'a07:COMMUNICATION_DISPATCH_RESULT',
-            %s, 'PENDING', 0, %s
+            %s, 'PENDING', 0, NULL
         )
         ON CONFLICT (idempotency_key) DO NOTHING
         RETURNING id::text
@@ -1165,7 +1167,6 @@ def _default_emit_v4_resume_event(
             epoch,
             graph_rev,
             f"v4:comm-resume:{resume_event_id}",
-            preserved_wake_at,
         ),
     ).fetchone()
     resume_cp_patch = {

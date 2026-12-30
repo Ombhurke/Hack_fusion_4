@@ -1308,6 +1308,7 @@ def register_default_v4_a04_a05_plan_handler(
     """
     import hashlib
     import json as _json
+    from uuid import UUID as _UUID
 
     from app.core.database import open_backend_service_transaction
     from app.features.v4_runtime import (
@@ -1329,7 +1330,8 @@ def register_default_v4_a04_a05_plan_handler(
                        d.source_department_id, g.department_id::text,
                        j.jurisdiction_code, g.broad_locality,
                        g.sla_due_at, g.assigned_officer_id::text,
-                       g.is_sensitive, g.identity_hiding, g.jurisdiction_id::text
+                       g.is_sensitive, g.identity_hiding, g.jurisdiction_id::text,
+                       g.version
                 FROM app.grievances g
                 JOIN app.departments d ON d.id = g.department_id
                 LEFT JOIN app.jurisdictions j ON j.id = g.jurisdiction_id
@@ -1359,6 +1361,7 @@ def register_default_v4_a04_a05_plan_handler(
             is_sensitive = bool(g_row[10])
             identity_hiding = bool(g_row[11])
             jur_uuid = str(g_row[12]) if g_row[12] is not None else None
+            case_version = int(g_row[13]) if (len(g_row) > 13 and g_row[13] is not None) else 1
 
             inv_row = conn.execute(
                 """
@@ -1484,6 +1487,9 @@ def register_default_v4_a04_a05_plan_handler(
             if int(att_cnt or 0) == 0:
                 exclusions.append("NO_CITIZEN_PHOTO_AT_INTAKE")
 
+            # Hosted app.user_profiles has no is_active column; enforce canonical
+            # app.staff_assignments eligibility (active, unexpired, available, role).
+            # Never broaden eligibility to single-taluka officers if case jurisdiction is NULL!
             officer_pool_rows = conn.execute(
                 """
                 SELECT
@@ -1491,7 +1497,7 @@ def register_default_v4_a04_a05_plan_handler(
                     sa.role,
                     sa.is_active,
                     (sa.expires_at IS NOT NULL AND sa.expires_at <= now()) AS is_expired,
-                    COALESCE(up.is_active, true) AS profile_active,
+                    COALESCE(sa.availability_status, 'AVAILABLE') AS availability_status,
                     (
                         SELECT count(*)::int
                         FROM app.grievances og
@@ -1500,22 +1506,21 @@ def register_default_v4_a04_a05_plan_handler(
                           AND og.status NOT IN ('RESOLVED', 'CLOSED', 'REJECTED', 'WITHDRAWN')
                     ) AS open_workload
                 FROM app.staff_assignments sa
-                LEFT JOIN app.user_profiles up ON up.id = sa.user_id
                 WHERE sa.department_id = %s::uuid
                   AND sa.is_active = true
                   AND sa.role IN ('officer', 'admin')
                   AND (sa.expires_at IS NULL OR sa.expires_at > now())
+                  AND COALESCE(sa.availability_status, 'AVAILABLE') = 'AVAILABLE'
                   AND (
-                      %s::uuid IS NULL
-                      OR sa.jurisdiction_id IS NULL
-                      OR sa.jurisdiction_id = %s::uuid
+                      (%s::uuid IS NULL AND sa.jurisdiction_id IS NULL)
+                      OR (%s::uuid IS NOT NULL AND (sa.jurisdiction_id = %s::uuid OR sa.jurisdiction_id IS NULL))
                   )
                 ORDER BY open_workload ASC, sa.user_id ASC
                 LIMIT 25
                 """,
-                (dept_uuid, dept_uuid, jur_uuid, jur_uuid),
+                (dept_uuid, dept_uuid, jur_uuid, jur_uuid, jur_uuid),
             ).fetchall()
-            officer_pool = [(r[0],) for r in officer_pool_rows if bool(r[4])]
+            officer_pool = [(r[0],) for r in officer_pool_rows]
 
             # Reuse A09 deterministic workload/eligibility policy for officer selection!
             from app.features.reassignment.v4_policy import (
@@ -1530,7 +1535,7 @@ def register_default_v4_a04_a05_plan_handler(
                     department_id=str(dept_uuid),
                     area_id=area_key,
                     role=str(r[1] or "officer"),
-                    is_active=bool(r[2]) and bool(r[4]),
+                    is_active=bool(r[2]) and str(r[4]).upper() == "AVAILABLE",
                     expired=bool(r[3]),
                     conflicted=False,
                     open_workload=max(0, int(r[5] or 0)),
@@ -1548,7 +1553,7 @@ def register_default_v4_a04_a05_plan_handler(
                     "ALREADY_ASSIGNED"
                     if assigned_officer_id
                     else (
-                        "PROPOSAL_QUEUED"
+                        "PROPOSAL_PENDING_PERSIST"
                         if officer_selection.selected_owner_id
                         else "NO_ELIGIBLE_OFFICER_AVAILABLE"
                     )
@@ -1557,12 +1562,17 @@ def register_default_v4_a04_a05_plan_handler(
                 "policy_outcome_code": officer_selection.outcome_code,
                 "rationale": officer_selection.rationale,
                 "eligible_count": sum(1 for c in roster_candidates if c.is_active and not c.expired),
+                "expected_case_version": case_version,
                 "proposal_approval_id": None,
+                "proposal_error": None,
             }
-            # Queue ONE scoped PROPOSE_ASSIGNMENT approval when unassigned & eligible officer found.
-            # Never silently auto-assign sensitive/identity-hiding cases or hardcode an officer.
+            # Queue ONE version-fenced PROPOSE_ASSIGNMENT approval when unassigned & eligible.
+            # Savepoint wraps ALL potentially failing ops; NEVER report queued if persist fails!
             if not assigned_officer_id and officer_selection.selected_owner_id and dept_uuid:
+                savepoint_open = False
                 try:
+                    conn.execute("SAVEPOINT v4_a05_assign_sp;")
+                    savepoint_open = True
                     from app.features.department_ai.action_policy_and_execution import (
                         APPROVAL_TTL_MINUTES as _AP_TTL,
                         compute_action_digest as _ap_digest,
@@ -1573,6 +1583,7 @@ def register_default_v4_a04_a05_plan_handler(
                         "target_officer_id": officer_selection.selected_owner_id,
                         "department_id": str(dept_uuid),
                         "jurisdiction_id": str(jur_uuid) if jur_uuid else None,
+                        "expected_case_version": case_version,
                         "rationale": officer_selection.rationale[:400],
                         "selection_policy": "v4_workload_and_scope",
                     }
@@ -1583,7 +1594,6 @@ def register_default_v4_a04_a05_plan_handler(
                         action_payload=_assign_payload,
                         department_id=_UUID(str(dept_uuid)),
                     )
-                    conn.execute("SAVEPOINT v4_a05_assign_sp;")
                     _ap_row = conn.execute(
                         """
                         INSERT INTO app.ai_action_approvals (
@@ -1611,7 +1621,7 @@ def register_default_v4_a04_a05_plan_handler(
                             gid,
                             _json.dumps(_assign_payload),
                             _dig,
-                            int(g_row[4]) if 'g_row' in locals() and g_row else 1,
+                            case_version,
                             _json.dumps({"department_id": str(dept_uuid), "source": "v4_a05"}),
                             officer_selection.rationale[:400],
                             int(_AP_TTL),
@@ -1619,13 +1629,21 @@ def register_default_v4_a04_a05_plan_handler(
                         ),
                     ).fetchone()
                     conn.execute("RELEASE SAVEPOINT v4_a05_assign_sp;")
+                    savepoint_open = False
                     if _ap_row is not None:
+                        officer_assignment_decision["outcome"] = "PROPOSAL_QUEUED"
                         officer_assignment_decision["proposal_approval_id"] = str(_ap_row[0])
-                except Exception:
-                    try:
-                        conn.execute("ROLLBACK TO SAVEPOINT v4_a05_assign_sp;")
-                    except Exception:
-                        pass
+                    else:
+                        officer_assignment_decision["outcome"] = "PROPOSAL_PERSIST_FAILED"
+                        officer_assignment_decision["proposal_error"] = "NO_ROW_RETURNED"
+                except Exception as _assign_exc:
+                    if savepoint_open:
+                        try:
+                            conn.execute("ROLLBACK TO SAVEPOINT v4_a05_assign_sp;")
+                        except Exception:
+                            pass
+                    officer_assignment_decision["outcome"] = "PROPOSAL_PERSIST_FAILED"
+                    officer_assignment_decision["proposal_error"] = type(_assign_exc).__name__
 
             elig_outcome = (
                 "ELIGIBLE"
