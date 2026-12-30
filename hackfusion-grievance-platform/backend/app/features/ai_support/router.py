@@ -179,13 +179,34 @@ def list_my_support_sessions(
             else None
         )
         version = active_draft.version if active_draft is not None else None
+        generic_titles = {
+            "",
+            "new grievance draft",
+            "untitled grievance",
+            "grievance draft",
+            "civic grievance draft",
+            "new grievance",
+            "civic grievance",
+            "grievance",
+        }
         title = "Conversation"
-        if active_draft is not None and active_draft.label.strip():
+        draft_title = (
+            str(active_draft.known_facts.get("title") or "").strip()
+            if active_draft is not None
+            else ""
+        )
+        if draft_title and draft_title.lower() not in generic_titles:
+            title = draft_title[:60]
+        elif active_draft is not None and active_draft.label.strip().lower() not in generic_titles:
             title = active_draft.label.strip()[:60]
-        elif summaries:
+        elif summaries and summaries[0].label.strip().lower() not in generic_titles:
             title = summaries[0].label[:60]
         elif rec.messages:
-            first_text = rec.messages[0].content.replace("\n", " ").strip()
+            first_citizen = next(
+                (m.content.replace("\n", " ").strip() for m in rec.messages if m.role == "citizen" and m.content.strip()),
+                "",
+            )
+            first_text = first_citizen or rec.messages[0].content.replace("\n", " ").strip()
             if first_text:
                 title = first_text[:52] + ("…" if len(first_text) > 52 else "")
         items.append(

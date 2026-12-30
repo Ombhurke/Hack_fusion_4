@@ -1,4 +1,5 @@
 import type { ChatEntry } from './supportCompanionTypes'
+import { isGenericPlaceholderTitle } from './agentDraftEngine'
 
 export interface SavedSahayakConversation {
   id: string
@@ -71,7 +72,7 @@ export function deriveConversationTitle(messages: ChatEntry[]): string {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const draft = messages[i]?.grievanceDraft
     const draftTitle = draft?.title?.trim()
-    if (draftTitle && draftTitle.toLowerCase() !== 'untitled grievance') {
+    if (draftTitle && !isGenericPlaceholderTitle(draftTitle)) {
       return draftTitle.length > 52 ? `${draftTitle.slice(0, 52)}…` : draftTitle
     }
     const category = (draft?.category_name || draft?.category_hint || '').trim()
@@ -99,6 +100,50 @@ export function deriveConversationTitle(messages: ChatEntry[]): string {
   return 'New conversation'
 }
 
+function pickRicherConversation(
+  a: SavedSahayakConversation,
+  b: SavedSahayakConversation,
+): SavedSahayakConversation {
+  const newest = a.updatedAt >= b.updatedAt ? a : b
+  const older = newest === a ? b : a
+  const mergedMessages =
+    newest.messages.length >= older.messages.length ? newest.messages : older.messages
+  const mergedTitle =
+    newest.title && !isGenericPlaceholderTitle(newest.title) && newest.title !== 'Conversation'
+      ? newest.title
+      : older.title && !isGenericPlaceholderTitle(older.title)
+        ? older.title
+        : newest.title || older.title || 'Conversation'
+  return {
+    ...newest,
+    id: newest.sessionId ? `srv-${newest.sessionId}` : newest.id,
+    title: mergedTitle,
+    activeDraftId: newest.activeDraftId ?? older.activeDraftId ?? null,
+    draftVersion: newest.draftVersion ?? older.draftVersion ?? null,
+    messageCount: Math.max(
+      newest.messageCount ?? newest.messages.length,
+      older.messageCount ?? older.messages.length,
+      mergedMessages.length,
+    ),
+    messages: mergedMessages,
+    expiresAt: Math.max(newest.expiresAt, older.expiresAt),
+  }
+}
+
+export function dedupeSavedConversations(
+  items: SavedSahayakConversation[],
+): SavedSahayakConversation[] {
+  const byKey = new Map<string, SavedSahayakConversation>()
+  for (const item of items) {
+    const key = item.sessionId ? `session:${item.sessionId}` : `id:${item.id}`
+    const prev = byKey.get(key)
+    byKey.set(key, prev ? pickRicherConversation(prev, item) : item)
+  }
+  return Array.from(byKey.values())
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, MAX_SAVED_CONVERSATIONS)
+}
+
 export function loadSavedConversations(userId?: string | null): SavedSahayakConversation[] {
   if (typeof window === 'undefined') return []
   try {
@@ -122,10 +167,11 @@ export function loadSavedConversations(userId?: string | null): SavedSahayakConv
             (item as SavedSahayakConversation).expiresAt > now,
         ),
     )
-    if (valid.length !== parsed.length) {
-      window.localStorage.setItem(getKey(userId), JSON.stringify(valid))
+    const deduped = dedupeSavedConversations(valid)
+    if (deduped.length !== parsed.length) {
+      window.localStorage.setItem(getKey(userId), JSON.stringify(deduped))
     }
-    return valid
+    return deduped
   } catch {
     return []
   }
@@ -146,10 +192,12 @@ export function upsertSavedConversation(
     return loadSavedConversations(userId)
   }
   const existing = loadSavedConversations(userId)
+  const cleanSessionId = entry.sessionId?.trim() || null
+  const canonicalId = cleanSessionId ? `srv-${cleanSessionId}` : entry.id
   const now = Date.now()
   const record: SavedSahayakConversation = {
-    id: entry.id,
-    sessionId: entry.sessionId,
+    id: canonicalId,
+    sessionId: cleanSessionId,
     title: entry.titleOverride?.trim() || deriveConversationTitle(entry.messages),
     activeDraftId: entry.activeDraftId ?? null,
     draftVersion: entry.draftVersion ?? null,
@@ -158,10 +206,13 @@ export function upsertSavedConversation(
     updatedAt: now,
     expiresAt: now + CHAT_CACHE_TTL_MS,
   }
-  const next = [record, ...existing.filter((item) => item.id !== entry.id)].slice(
-    0,
-    MAX_SAVED_CONVERSATIONS,
+  const filtered = existing.filter(
+    (item) =>
+      item.id !== entry.id &&
+      item.id !== canonicalId &&
+      (!cleanSessionId || item.sessionId !== cleanSessionId),
   )
+  const next = dedupeSavedConversations([record, ...filtered])
   try {
     window.localStorage.setItem(getKey(userId), JSON.stringify(next))
   } catch {
@@ -173,8 +224,13 @@ export function upsertSavedConversation(
 export function deleteSavedConversation(
   userId: string | null | undefined,
   conversationId: string,
+  sessionId?: string | null,
 ): SavedSahayakConversation[] {
-  const next = loadSavedConversations(userId).filter((item) => item.id !== conversationId)
+  const cleanSessionId = sessionId?.trim() || null
+  const next = loadSavedConversations(userId).filter(
+    (item) =>
+      item.id !== conversationId && (!cleanSessionId || item.sessionId !== cleanSessionId),
+  )
   if (typeof window !== 'undefined') {
     try {
       window.localStorage.setItem(getKey(userId), JSON.stringify(next))

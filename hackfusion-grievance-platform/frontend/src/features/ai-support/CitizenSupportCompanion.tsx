@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  dedupeSavedConversations,
   deleteSavedConversation,
   loadSavedConversations,
   purgeUserChatHistory,
@@ -27,6 +28,7 @@ import {
   extractAiDraftFromMessages,
   extractCitizenIssueText,
   generateStructuredDraftText,
+  isGenericPlaceholderTitle,
   isBoilerplateDraftDescription,
   looksLikeCivicProblem,
   looksLikeDraftOfferReply,
@@ -538,12 +540,16 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           grievanceDraft:
             attachActiveCard && activeDraftState.stage === 'ready_to_prefill'
               ? {
-                  title:
-                    activeDraftState.known_facts?.title ||
-                    activeDraftState.label ||
-                    'Grievance draft',
+                  title: !isGenericPlaceholderTitle(activeDraftState.known_facts?.title)
+                    ? (activeDraftState.known_facts?.title as string).trim()
+                    : !isGenericPlaceholderTitle(activeDraftState.label)
+                      ? (activeDraftState.label ?? '').trim()
+                      : '',
                   description:
-                    activeDraftState.known_facts?.description || m.content,
+                    activeDraftState.known_facts?.description &&
+                    !isBoilerplateDraftDescription(activeDraftState.known_facts.description)
+                      ? activeDraftState.known_facts.description.trim()
+                      : '',
                   category_id: activeDraftState.category_id || undefined,
                   category_name: activeDraftState.category_name || undefined,
                   category_hint: activeDraftState.category_name || undefined,
@@ -593,6 +599,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         try {
           const res = await resumeSupportSession(saved.sessionId, jwt, saved.anonToken)
           if (cancelled || reqSeq !== resumeReqSeqRef.current) return
+          currentHistoryIdRef.current = `srv-${res.session_id}`
           applyAuthoritativeSession(res, saved.anonToken ?? null)
         } catch {
           if (!cancelled && reqSeq === resumeReqSeqRef.current) {
@@ -2293,6 +2300,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       id: nextId('u'),
       role: 'citizen',
       content: displayMessage,
+      draftId: activeDraftIdRef.current,
       attachments:
         filesToSend.length > 0
           ? filesToSend.map((file) => ({
@@ -2549,9 +2557,20 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
 
       // Reconcile authoritative draft metadata across ALL responses (including stale_ignored),
       // while strictly discarding late responses after a newer local draft/session transition.
+      const prevActiveDraftId = activeDraftIdRef.current
       const reconciled = applyAuthoritativeDraftResponse(resp, requestEpoch, activeSid)
       if (!reconciled.applied) {
         return
+      }
+      // If the backend forked/switched to a brand-new draft, clear any stale inline review card
+      // and photo decision so the previous completed draft never leaks into the new issue.
+      if (
+        prevActiveDraftId &&
+        resp.active_draft_id &&
+        resp.active_draft_id !== prevActiveDraftId
+      ) {
+        setDraftFlow(INITIAL_DRAFT_FLOW)
+        evidenceDecisionRef.current = 'pending'
       }
       if (resp.stale_ignored) {
         setMessages((prev) => [
@@ -2610,8 +2629,11 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           looksLikeDraftOfferReply(resp.reply) ||
           looksLikeCivicProblem(trimmed))
       const entryId = resp.message_id
-      const citizenHistoryText = `${trimmed} ${messages
+      const currentDraftIdForTurn = resp.active_draft_id ?? activeDraftIdRef.current ?? null
+      const draftCitizenMessages = messages
         .filter((m) => m.role === 'citizen')
+        .filter((m) => !currentDraftIdForTurn || !m.draftId || m.draftId === currentDraftIdForTurn)
+      const citizenHistoryText = `${trimmed} ${draftCitizenMessages
         .map((m) => m.content)
         .join(' ')}`
       const hasDurationAnswer =
@@ -2644,6 +2666,8 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           tourId: detectedTour,
           canDraftGrievance: canOfferDraft,
           draftActiveQa: draftNeedsDurationFirst ? true : isActiveQa,
+          draftId: currentDraftIdForTurn,
+          draftVersion: resp.draft_state?.version ?? null,
           draftOfferLiveLocation: draftNeedsDurationFirst ? false : offersLocation,
           attachmentWarning:
             failedAttachmentNotices.length > 0
@@ -2716,30 +2740,21 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         const serverSessions = await listSupportSessions(jwt, 20)
         if (!active || !Array.isArray(serverSessions)) return
         setSavedChats((localList) => {
-          const bySession = new Map<string, SavedSahayakConversation>()
-          for (const loc of localList) {
-            if (loc.sessionId) bySession.set(loc.sessionId, loc)
-          }
           const merged: SavedSahayakConversation[] = []
           for (const s of serverSessions) {
-            const existing = bySession.get(s.session_id)
             merged.push({
-              id: existing?.id ?? `srv-${s.session_id}`,
+              id: `srv-${s.session_id}`,
               sessionId: s.session_id,
-              title: s.title || existing?.title || 'Conversation',
-              activeDraftId: s.active_draft_id ?? existing?.activeDraftId ?? null,
-              draftVersion: s.draft_version ?? existing?.draftVersion ?? null,
+              title: s.title || 'Conversation',
+              activeDraftId: s.active_draft_id ?? null,
+              draftVersion: s.draft_version ?? null,
               messageCount: s.message_count,
-              messages: existing?.messages ?? [],
+              messages: [],
               updatedAt: new Date(s.last_activity_at).getTime() || Date.now(),
               expiresAt: new Date(s.expires_at).getTime() || Date.now() + 86_400_000,
             })
-            bySession.delete(s.session_id)
           }
-          for (const remaining of bySession.values()) {
-            merged.push(remaining)
-          }
-          return merged.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 20)
+          return dedupeSavedConversations([...merged, ...localList])
         })
       } catch {
         // Offline or unauthenticated; keep expiring local cache only
@@ -2752,6 +2767,9 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
 
   useEffect(() => {
     if (messages.length === 0) return
+    if (sessionId) {
+      currentHistoryIdRef.current = `srv-${sessionId}`
+    }
     const updated = upsertSavedConversation(activeUserId, {
       id: currentHistoryIdRef.current,
       sessionId: sessionId,
@@ -2775,6 +2793,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         const jwt = await resolveActiveAuthToken()
         const res = await resumeSupportSession(conv.sessionId, jwt, null)
         if (reqSeq !== resumeReqSeqRef.current) return
+        currentHistoryIdRef.current = `srv-${res.session_id}`
         applyAuthoritativeSession(res, null)
         return
       } catch {
@@ -3755,7 +3774,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                             type="button"
                             aria-label="Delete saved conversation"
                             onClick={() =>
-                              setSavedChats(deleteSavedConversation(activeUserId, conv.id))
+                              setSavedChats(deleteSavedConversation(activeUserId, conv.id, conv.sessionId))
                             }
                             className="rounded px-1.5 py-0.5 text-[11px] text-[var(--ls-muted)] opacity-70 hover:bg-red-50 hover:text-red-700 group-hover:opacity-100"
                           >

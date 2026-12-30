@@ -403,7 +403,7 @@
         },
         "taluka_boundaries": {
           "name": "Taluka boundaries",
-          "description": "Verified administrative boundary polygons from the jurisdictions database (currently Nanded talukas; statewide expansion in progress)."
+          "description": "Verified administrative boundary polygons for Nanded district and its 16 talukas."
         },
         "department_service_areas": {
           "name": "Department service areas",

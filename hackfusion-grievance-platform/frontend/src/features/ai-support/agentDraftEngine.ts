@@ -57,9 +57,18 @@ const META_CHAT_PATTERNS = [
 const GENERIC_PLACEHOLDER_TITLES = new Set([
   'civic grievance draft',
   'grievance draft',
+  'new grievance draft',
+  'untitled grievance',
   'civic service request',
+  'civic grievance',
   'new grievance',
+  'grievance',
 ])
+
+export function isGenericPlaceholderTitle(text: string | null | undefined): boolean {
+  const clean = (text ?? '').trim().toLowerCase()
+  return !clean || GENERIC_PLACEHOLDER_TITLES.has(clean)
+}
 
 const META_PREFIX_REGEX =
   /^(?:please\s+)?(?:draft|fill)(?:\s+(?:a|the))?\s+grievance(?:\s+(?:for\s+me|for\s+this\s+issue))?\s*[:,-]?\s*/i
@@ -98,7 +107,9 @@ export function isBoilerplateDraftDescription(text: string | null | undefined): 
   if (!clean) return false
   return (
     /^civic grievance reported\b/i.test(clean) ||
-    /this issue is causing significant inconvenience and concern for local residents/i.test(clean)
+    /this issue is causing significant inconvenience and concern for local residents/i.test(clean) ||
+    /^your grievance regarding\b.*\bhas been (?:fully )?prepared\b/i.test(clean) ||
+    /\bhas been (?:fully )?prepared and is ready (?:for you )?to (?:review and )?submit\b/i.test(clean)
   )
 }
 

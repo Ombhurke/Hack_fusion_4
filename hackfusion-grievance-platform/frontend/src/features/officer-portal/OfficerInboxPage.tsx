@@ -382,7 +382,10 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
             kindLabel: 'Workflow Job',
             tone: j.status === 'DEAD_LETTER' ? ('danger' as const) : ('warning' as const),
             reference: j.tracking_ref || j.id.slice(0, 8),
-            title: j.job_type,
+            title:
+              j.last_error_code === 'V4_EMPLOYEE_NOT_PUBLISHED'
+                ? 'Department AI employee not published yet (Admin → AI Studio)'
+                : j.plain_cause || j.job_type,
             detail: j.last_error_code ? `Error: ${j.last_error_code}` : `${j.attempt_count} attempts`,
             statusLabel: j.status,
             timestamp: j.updated_at,

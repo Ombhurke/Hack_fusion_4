@@ -29,6 +29,8 @@ export interface ChatEntry {
   providerLabel?: string
   canDraftGrievance?: boolean
   draftActiveQa?: boolean
+  draftId?: string | null
+  draftVersion?: number | null
   draftOfferLiveLocation?: boolean
   draftPromptKind?: 'taluka' | 'address' | 'photo_choice' | 'upload_photo' | 'review_draft'
 }
