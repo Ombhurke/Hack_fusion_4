@@ -461,6 +461,8 @@ class _Phase4ApprovalRepoMixin:
                         executed = True
 
                     elif action_type == "PROPOSE_ASSIGNMENT":
+                        from app.features.assignments.service import validate_target_officer_in_tx
+
                         raw_officer = action_payload.get("target_officer_id")
                         if not raw_officer:
                             raise HTTPException(
@@ -468,24 +470,6 @@ class _Phase4ApprovalRepoMixin:
                                 detail="PROPOSE_ASSIGNMENT requires a target_officer_id.",
                             )
                         target_officer_uuid = UUID(str(raw_officer))
-                        off_row = conn.execute(
-                            """
-                            SELECT sa.user_id, up.is_active
-                            FROM app.staff_assignments sa
-                            JOIN app.user_profiles up ON up.id = sa.user_id
-                            WHERE sa.user_id = %s
-                              AND sa.department_id = %s
-                              AND sa.is_active = true
-                              AND sa.role IN ('officer', 'admin')
-                            LIMIT 1
-                            """,
-                            (str(target_officer_uuid), str(dept_id)),
-                        ).fetchone()
-                        if off_row is None or not bool(off_row[1]):
-                            raise HTTPException(
-                                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                                detail="Target officer is inactive or outside this department.",
-                            )
                         g_cur = conn.execute(
                             "SELECT status, version, jurisdiction_id FROM app.grievances WHERE id "
                             "= %s FOR UPDATE",
@@ -493,6 +477,25 @@ class _Phase4ApprovalRepoMixin:
                         ).fetchone()
                         assert g_cur is not None
                         cur_status, cur_ver, g_jur_id = str(g_cur[0]), int(g_cur[1]), g_cur[2]
+                        if cur_status in {"CLOSED", "REJECTED", "WITHDRAWN"}:
+                            raise HTTPException(
+                                status_code=status.HTTP_409_CONFLICT,
+                                detail=f"Cannot assign officer to terminal grievance status '{cur_status}'.",
+                            )
+                        elig = validate_target_officer_in_tx(
+                            conn,
+                            target_officer_id=target_officer_uuid,
+                            department_id=dept_id,
+                            jurisdiction_id=g_jur_id,
+                        )
+                        if not elig.eligible:
+                            raise HTTPException(
+                                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                                detail=(
+                                    f"Target officer ineligible ({elig.reason_code or 'INELIGIBLE'}): "
+                                    "must be active, unexpired, available, and within department/jurisdiction scope."
+                                ),
+                            )
                         conn.execute(
                             """
                             UPDATE app.grievance_assignments

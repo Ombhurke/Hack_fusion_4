@@ -1484,23 +1484,148 @@ def register_default_v4_a04_a05_plan_handler(
             if int(att_cnt or 0) == 0:
                 exclusions.append("NO_CITIZEN_PHOTO_AT_INTAKE")
 
-            officer_pool = conn.execute(
+            officer_pool_rows = conn.execute(
                 """
-                SELECT sa.user_id::text
+                SELECT
+                    sa.user_id::text,
+                    sa.role,
+                    sa.is_active,
+                    (sa.expires_at IS NOT NULL AND sa.expires_at <= now()) AS is_expired,
+                    COALESCE(up.is_active, true) AS profile_active,
+                    (
+                        SELECT count(*)::int
+                        FROM app.grievances og
+                        WHERE og.assigned_officer_id = sa.user_id
+                          AND og.department_id = %s::uuid
+                          AND og.status NOT IN ('RESOLVED', 'CLOSED', 'REJECTED', 'WITHDRAWN')
+                    ) AS open_workload
                 FROM app.staff_assignments sa
+                LEFT JOIN app.user_profiles up ON up.id = sa.user_id
                 WHERE sa.department_id = %s::uuid
                   AND sa.is_active = true
+                  AND sa.role IN ('officer', 'admin')
                   AND (sa.expires_at IS NULL OR sa.expires_at > now())
                   AND (
                       %s::uuid IS NULL
                       OR sa.jurisdiction_id IS NULL
                       OR sa.jurisdiction_id = %s::uuid
                   )
-                ORDER BY sa.user_id
-                LIMIT 5
+                ORDER BY open_workload ASC, sa.user_id ASC
+                LIMIT 25
                 """,
-                (dept_uuid, jur_uuid, jur_uuid),
+                (dept_uuid, dept_uuid, jur_uuid, jur_uuid),
             ).fetchall()
+            officer_pool = [(r[0],) for r in officer_pool_rows if bool(r[4])]
+
+            # Reuse A09 deterministic workload/eligibility policy for officer selection!
+            from app.features.reassignment.v4_policy import (
+                RosterOfficerCandidate,
+                select_reassignment_target,
+            )
+
+            area_key = str(jur_uuid or dept_uuid)
+            roster_candidates = [
+                RosterOfficerCandidate(
+                    officer_id=str(r[0]),
+                    department_id=str(dept_uuid),
+                    area_id=area_key,
+                    role=str(r[1] or "officer"),
+                    is_active=bool(r[2]) and bool(r[4]),
+                    expired=bool(r[3]),
+                    conflicted=False,
+                    open_workload=max(0, int(r[5] or 0)),
+                )
+                for r in officer_pool_rows
+            ]
+            officer_selection = select_reassignment_target(
+                prior_owner_id=assigned_officer_id or None,
+                department_id=str(dept_uuid),
+                area_id=area_key,
+                candidates=roster_candidates,
+            )
+            officer_assignment_decision: dict[str, Any] = {
+                "outcome": (
+                    "ALREADY_ASSIGNED"
+                    if assigned_officer_id
+                    else (
+                        "PROPOSAL_QUEUED"
+                        if officer_selection.selected_owner_id
+                        else "NO_ELIGIBLE_OFFICER_AVAILABLE"
+                    )
+                ),
+                "selected_officer_id": assigned_officer_id or officer_selection.selected_owner_id,
+                "policy_outcome_code": officer_selection.outcome_code,
+                "rationale": officer_selection.rationale,
+                "eligible_count": sum(1 for c in roster_candidates if c.is_active and not c.expired),
+                "proposal_approval_id": None,
+            }
+            # Queue ONE scoped PROPOSE_ASSIGNMENT approval when unassigned & eligible officer found.
+            # Never silently auto-assign sensitive/identity-hiding cases or hardcode an officer.
+            if not assigned_officer_id and officer_selection.selected_owner_id and dept_uuid:
+                try:
+                    from app.features.department_ai.action_policy_and_execution import (
+                        APPROVAL_TTL_MINUTES as _AP_TTL,
+                        compute_action_digest as _ap_digest,
+                    )
+
+                    _assign_payload = {
+                        "ref_or_id": gid,
+                        "target_officer_id": officer_selection.selected_owner_id,
+                        "department_id": str(dept_uuid),
+                        "jurisdiction_id": str(jur_uuid) if jur_uuid else None,
+                        "rationale": officer_selection.rationale[:400],
+                        "selection_policy": "v4_workload_and_scope",
+                    }
+                    _ap_key = f"v4-a05-assign:{gid}:e{ctx.thread.epoch}"
+                    _dig = _ap_digest(
+                        action_type="PROPOSE_ASSIGNMENT",
+                        target_id=gid,
+                        action_payload=_assign_payload,
+                        department_id=_UUID(str(dept_uuid)),
+                    )
+                    conn.execute("SAVEPOINT v4_a05_assign_sp;")
+                    _ap_row = conn.execute(
+                        """
+                        INSERT INTO app.ai_action_approvals (
+                            grievance_id, department_id, jurisdiction_id,
+                            tool_name, action_type, target_table, target_id,
+                            action_payload, action_digest, expected_case_version,
+                            scope_snapshot, rationale, status, expires_at,
+                            execution_idempotency_key
+                        )
+                        VALUES (
+                            %s::uuid, %s::uuid, %s::uuid,
+                            'assignment.propose', 'PROPOSE_ASSIGNMENT', 'app.grievances', %s,
+                            %s::jsonb, %s, %s,
+                            %s::jsonb, %s, 'PENDING', now() + make_interval(mins => %s),
+                            %s
+                        )
+                        ON CONFLICT (execution_idempotency_key) DO UPDATE
+                            SET updated_at = app.ai_action_approvals.updated_at
+                        RETURNING id::text
+                        """,
+                        (
+                            gid,
+                            str(dept_uuid),
+                            jur_uuid,
+                            gid,
+                            _json.dumps(_assign_payload),
+                            _dig,
+                            int(g_row[4]) if 'g_row' in locals() and g_row else 1,
+                            _json.dumps({"department_id": str(dept_uuid), "source": "v4_a05"}),
+                            officer_selection.rationale[:400],
+                            int(_AP_TTL),
+                            _ap_key,
+                        ),
+                    ).fetchone()
+                    conn.execute("RELEASE SAVEPOINT v4_a05_assign_sp;")
+                    if _ap_row is not None:
+                        officer_assignment_decision["proposal_approval_id"] = str(_ap_row[0])
+                except Exception:
+                    try:
+                        conn.execute("ROLLBACK TO SAVEPOINT v4_a05_assign_sp;")
+                    except Exception:
+                        pass
 
             elig_outcome = (
                 "ELIGIBLE"
@@ -1515,6 +1640,7 @@ def register_default_v4_a04_a05_plan_handler(
                     "jurisdiction_code": jur_code,
                     "assigned_officer_id": assigned_officer_id,
                     "eligible_officer_pool": [str(r[0]) for r in officer_pool],
+                    "officer_assignment_decision": officer_assignment_decision,
                     "reason_codes": exclusions,
                     "external_dispatch_allowed": False,
                 }
@@ -1765,27 +1891,71 @@ def register_default_v4_a07_dispatch_prep_handler(
             job_payload.get("resume_event_kind") == "FIELD_PROOF_OR_DISPATCH_RESULT"
             and prev_resume_cp.get("communication_approval_id")
         ):
+            case_id_str = str(ctx.thread.grievance_id or ctx.thread.case_id)
+            epoch = int(ctx.thread.epoch)
+            bound_task_id = prev_resume_cp.get("last_dispatch_task_id") or prev_resume_cp.get("work_order_task_id")
             resume_event_id = str(
                 job_payload.get("woke_by_event_id")
                 or prev_resume_cp.get("last_dispatch_resume_event_id")
                 or ""
             )
+            preserved_wake_at = prev_resume_cp.get("last_dispatch_reply_due_at")
             with open_tx() as rconn:  # type: ignore[operator]
+                # Fallback to canonical persisted wait record (real app.workflow_jobs has no payload col).
+                if not resume_event_id:
+                    wrow = rconn.execute(
+                        """
+                        SELECT woke_by_event_id, task_id, wake_at
+                        FROM app.v4_workflow_waits
+                        WHERE thread_id = %s::uuid
+                          AND pinned_epoch = %s
+                          AND status = 'WOKEN_BY_EVENT'
+                          AND resume_event_kind = 'FIELD_PROOF_OR_DISPATCH_RESULT'
+                        ORDER BY woken_at DESC NULLS LAST, created_at DESC
+                        LIMIT 1
+                        """,
+                        (str(ctx.thread.thread_id), epoch),
+                    ).fetchone()
+                    if wrow is not None:
+                        resume_event_id = str(wrow[0] or "")
+                        if not bound_task_id and wrow[1]:
+                            bound_task_id = str(wrow[1])
+                        if not preserved_wake_at and wrow[2] is not None:
+                            preserved_wake_at = (
+                                wrow[2].isoformat() if hasattr(wrow[2], "isoformat") else str(wrow[2])
+                            )
+                consumed_count = 0
                 if resume_event_id:
-                    rconn.execute(
+                    crow = rconn.execute(
                         """
                         UPDATE app.v4_event_inbox
                         SET processing_status = 'CONSUMED',
                             consumed_at = COALESCE(consumed_at, now())
                         WHERE event_id = %s
+                          AND case_id = %s
+                          AND epoch = %s
+                          AND (%s::text IS NULL OR task_id IS NULL OR task_id = %s::text)
                           AND processing_status <> 'CONSUMED'
+                        RETURNING event_id
                         """,
-                        (resume_event_id,),
-                    )
+                        (
+                            resume_event_id,
+                            case_id_str,
+                            epoch,
+                            bound_task_id,
+                            bound_task_id,
+                        ),
+                    ).fetchone()
+                    consumed_count = 1 if crow is not None else 0
             prev_resume_cp.update(
                 {
                     "dispatch_state": "AWAITING_FIELD_PROOF_OR_REPLY",
                     "last_dispatch_resume_event_id": resume_event_id or None,
+                    "last_dispatch_task_id": bound_task_id,
+                    "last_dispatch_reply_due_at": preserved_wake_at,
+                    "last_dispatch_event_consumed": bool(consumed_count),
+                    "authority_version": int(ctx.thread.authority_version),
+                    "thread_revision": int(ctx.thread.revision),
                     "a07_prep_rerun": False,
                     "next_permitted_action": "AWAIT_REPLY_OR_FIELD_PROOF",
                 }

@@ -896,14 +896,24 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
 
                 <section className="py-5">
                   <h2 className="text-sm font-semibold text-[var(--ls-ink)]">Responsible officer</h2>
-                  <p className="mt-1.5 text-sm text-[var(--ls-ink-secondary)]">{officerLabel}</p>
+                  <p className="mt-1.5 text-sm text-[var(--ls-ink-secondary)]">
+                    {item.assigned_officer_id
+                      ? officerLabel
+                      : 'Unassigned — AI employee checks eligibility and proposes assignment.'}
+                  </p>
+                  <p className="mt-1 text-xs text-[var(--ls-muted)]">
+                    Routine routing, officer selection, and status progression are owned by the AI
+                    Employee. Officers review, approve, and resolve exceptions.
+                  </p>
                   <button
                     type="button"
                     aria-expanded={showAssignmentPanel}
                     onClick={() => setShowAssignmentPanel((v) => !v)}
-                    className="mt-2.5 text-sm font-medium text-[var(--ls-brand)] hover:underline"
+                    className="mt-2.5 text-xs font-medium text-[var(--ls-muted)] hover:text-[var(--ls-ink)] hover:underline"
                   >
-                    {showAssignmentPanel ? 'Hide assignment controls' : 'Manage assignment'}
+                    {showAssignmentPanel
+                      ? 'Hide exception controls'
+                      : 'Exception / manual override'}
                   </button>
                 </section>
 
@@ -987,9 +997,17 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
 
             {showAssignmentPanel ? (
               <div className="space-y-4 border-t border-[var(--ls-divider)] pt-5">
+                <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-4 py-2.5 text-xs text-amber-900">
+                  <span className="font-semibold">Exception / manual override:</span> Routine officer
+                  assignment and status progression are managed by the department AI Employee. Use
+                  these controls only for verified exceptions or corrections — every action is
+                  permanently audited and version-fenced.
+                </div>
                 <div className="grid items-start gap-4 xl:grid-cols-2">
                   <div className="space-y-4 rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-canvas)] p-4">
-                    <h3 className="text-sm font-semibold text-[var(--ls-ink)]">Assign officer</h3>
+                    <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
+                      Manual assignment override
+                    </h3>
                     <AssignmentControlPanel
                       grievanceRefOrId={item.tracking_ref}
                       departmentId={item.department_id}
@@ -1004,7 +1022,9 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                     />
                   </div>
                   <div className="space-y-4 rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-canvas)] p-4">
-                    <h3 className="text-sm font-semibold text-[var(--ls-ink)]">Status transition</h3>
+                    <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
+                      Manual status correction
+                    </h3>
                     <StatusTransitionPanel
                       grievanceRefOrId={item.tracking_ref}
                       onTransitioned={handleMutated}

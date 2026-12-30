@@ -1005,7 +1005,8 @@ def _default_emit_v4_resume_event(
     resume_event_id: str,
     live: dict[str, Any],
     succeeded_channels: list[str],
-    delivered_channels: list[str],
+    confirmed_delivered_channels: list[str],
+    provider_accepted_channels: list[str],
     queued_channels: list[str],
     delivery_state: str,
     partial_failure: bool,
@@ -1025,7 +1026,8 @@ def _default_emit_v4_resume_event(
                 str(actor.user_id),
                 (
                     f"Approved communication {delivery_state} on {','.join(succeeded_channels)} "
-                    f"(delivered={','.join(delivered_channels) or 'none'}, "
+                    f"(confirmed_delivered={','.join(confirmed_delivered_channels) or 'none'}, "
+                    f"provider_accepted={','.join(provider_accepted_channels) or 'none'}, "
                     f"queued={','.join(queued_channels) or 'none'}, partial={partial_failure})."
                 ),
                 json.dumps(
@@ -1034,7 +1036,8 @@ def _default_emit_v4_resume_event(
                         "resume_event_id": resume_event_id,
                         "delivery_state": delivery_state,
                         "succeeded_channels": succeeded_channels,
-                        "delivered_channels": delivered_channels,
+                        "delivered_channels": confirmed_delivered_channels,
+                        "provider_accepted_channels": provider_accepted_channels,
                         "queued_channels": queued_channels,
                         "partial_failure": partial_failure,
                         "content_digest": content_digest,
@@ -1053,15 +1056,19 @@ def _default_emit_v4_resume_event(
             "resume_job_id": None,
         }
 
+    authority_version = int(live.get("authority_version") or 1)
     event_payload = {
         "approval_id": approval_id,
         "resume_event_id": resume_event_id,
         "delivery_state": delivery_state,
         "succeeded_channels": succeeded_channels,
-        "delivered_channels": delivered_channels,
+        "delivered_channels": confirmed_delivered_channels,
+        "provider_accepted_channels": provider_accepted_channels,
         "queued_channels": queued_channels,
         "partial_failure": partial_failure,
         "content_digest": content_digest,
+        "authority_version": authority_version,
+        "task_id": live.get("work_order_task_id"),
     }
     conn.execute(
         """
@@ -1113,7 +1120,7 @@ def _default_emit_v4_resume_event(
             woken_at = now()
         FROM target
         WHERE w.id = target.id
-        RETURNING w.id::text, w.pinned_graph_revision
+        RETURNING w.id::text, w.pinned_graph_revision, w.wake_at, w.task_id
         """,
         (
             str(thread_id),
@@ -1131,18 +1138,22 @@ def _default_emit_v4_resume_event(
             "resume_job_id": None,
         }
 
-    woken_wait_id, graph_rev = str(woken_row[0]), str(woken_row[1] or "v4-a07-dispatch-prep-v1")
+    woken_wait_id = str(woken_row[0])
+    graph_rev = str(woken_row[1] or "v4-a07-dispatch-prep-v1")
+    preserved_wake_at = woken_row[2] if len(woken_row) > 2 else None
+    bound_task_id = str(woken_row[3]) if (len(woken_row) > 3 and woken_row[3]) else live.get("work_order_task_id")
+
     j_row = conn.execute(
         """
         INSERT INTO app.workflow_jobs (
             job_type, grievance_id, department_id, workflow_thread_id,
             workflow_epoch, pinned_graph_revision, checkpoint_cursor,
-            idempotency_key, status, attempt_count
+            idempotency_key, status, attempt_count, wake_at
         )
         VALUES (
             'v4_durable_workflow_step', %s::uuid, %s::uuid, %s::uuid,
             %s, %s, 'a07:COMMUNICATION_DISPATCH_RESULT',
-            %s, 'PENDING', 0
+            %s, 'PENDING', 0, %s
         )
         ON CONFLICT (idempotency_key) DO NOTHING
         RETURNING id::text
@@ -1154,14 +1165,33 @@ def _default_emit_v4_resume_event(
             epoch,
             graph_rev,
             f"v4:comm-resume:{resume_event_id}",
+            preserved_wake_at,
         ),
     ).fetchone()
-    # Preserve unrelated active leases! Only transition status='READY' and bump revision
-    # without wiping active_lease_owner/lease_until belonging to another worker.
+    resume_cp_patch = {
+        "last_dispatch_resume_event_id": resume_event_id,
+        "last_dispatch_approval_id": approval_id,
+        "last_dispatch_task_id": bound_task_id,
+        "last_dispatch_reply_due_at": (
+            preserved_wake_at.isoformat()
+            if hasattr(preserved_wake_at, "isoformat")
+            else (str(preserved_wake_at) if preserved_wake_at else None)
+        ),
+        "last_dispatch_delivery_state": delivery_state,
+        "last_dispatch_delivered_channels": confirmed_delivered_channels,
+        "last_dispatch_provider_accepted_channels": provider_accepted_channels,
+        "last_dispatch_queued_channels": queued_channels,
+        "last_dispatch_case_version": int(live.get("case_version") or 1),
+        "last_dispatch_authority_version": authority_version,
+    }
+    # Preserve unrelated active leases! Persist event correlation in checkpoint_payload
+    # (real app.workflow_jobs has no JSON payload column) and transition READY.
     conn.execute(
         """
         UPDATE app.v4_workflow_threads
         SET status = 'READY',
+            checkpoint_cursor = 'a07:COMMUNICATION_DISPATCH_RESULT',
+            checkpoint_payload = COALESCE(checkpoint_payload, '{}'::jsonb) || %s::jsonb,
             revision = revision + 1,
             active_lease_owner = CASE
                 WHEN lease_until IS NULL OR lease_until <= now() THEN NULL
@@ -1174,13 +1204,14 @@ def _default_emit_v4_resume_event(
             updated_at = now()
         WHERE id = %s::uuid
         """,
-        (str(thread_id),),
+        (json.dumps(resume_cp_patch), str(thread_id)),
     )
     return {
         "resume_emitted": True,
         "resume_reason": "WOKEN_BY_EVENT",
         "woken_wait_id": woken_wait_id,
         "resume_job_id": str(j_row[0]) if j_row is not None else None,
+        "preserved_reply_due_at": resume_cp_patch["last_dispatch_reply_due_at"],
     }
 
 
@@ -1639,7 +1670,8 @@ def execute_approved_communication_proposal(
                     resume_event_id=resume_event_id,
                     live=live,
                     succeeded_channels=succeeded,
-                    delivered_channels=delivered_channels,
+                    confirmed_delivered_channels=confirmed_delivered_channels,
+                    provider_accepted_channels=provider_accepted_channels,
                     queued_channels=queued_channels,
                     delivery_state=delivery_state,
                     partial_failure=partial_failure,
