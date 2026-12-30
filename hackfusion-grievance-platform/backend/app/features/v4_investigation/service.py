@@ -1851,6 +1851,57 @@ def register_default_v4_a04_a05_plan_handler(
                     "citizen_response_due_at": None,
                 }
             )
+        # Check if this case is policy-authorized for autonomous routine execution
+        # (non-critical, non-sensitive, non-identity-hiding, no local require_review,
+        # verified officer + verified scoped Group 4 coordination contact + live channel).
+        should_attempt_auto = bool(
+            not is_sensitive
+            and not identity_hiding
+            and coordination_contacts
+            and (assigned_officer_id or officer_selection.selected_owner_id)
+            and jur_uuid is not None
+        )
+        if should_attempt_auto:
+            from app.features.v4_investigation.autonomous_execution import (
+                execute_policy_authorized_autonomous_flow,
+            )
+
+            try:
+                auto_res = execute_policy_authorized_autonomous_flow(
+                    settings,  # type: ignore[arg-type]
+                    grievance_id=gid,
+                    expected_case_version=case_version,
+                    expected_epoch=int(ctx.thread.epoch),
+                )
+            except Exception as _auto_exc:
+                auto_res = None
+                prev_payload["autonomous_error"] = type(_auto_exc).__name__
+            if auto_res is not None and auto_res.executed:
+                prev_payload.update(
+                    {
+                        "assigned_officer_id": auto_res.assigned_officer_id,
+                        "work_order_status": "DISPATCHED",
+                        "dispatch_state": "AWAITING_FIELD_RESPONSE",
+                        "dispatch_id": auto_res.dispatch_id,
+                        "dispatch_channel": auto_res.channel,
+                        "outbound_email_id": auto_res.outbound_email_id,
+                        "provider_message_id": auto_res.provider_message_id,
+                        "provider_thread_id": auto_res.provider_thread_id,
+                        "autonomous_authority_kind": auto_res.authority_kind,
+                        "contract_authority_verified": auto_res.contract_authority_verified,
+                        "external_dispatch_allowed": True,
+                        "blocker_summary": "",
+                        "next_permitted_action": "AWAIT_FIELD_REPLY_AND_EVIDENCE",
+                    }
+                )
+                return StepOutcome(
+                    outcome_kind="WAIT",
+                    wait_kind="EVENT_OR_TIMER",
+                    resume_event_kind="contractor.reply_correlated",
+                    next_cursor="a07:AWAITING_FIELD_RESPONSE",
+                    checkpoint_payload=prev_payload,
+                )
+
         # Durable WAIT releases worker lease cleanly until authenticated officer acts.
         return StepOutcome(
             outcome_kind="WAIT",

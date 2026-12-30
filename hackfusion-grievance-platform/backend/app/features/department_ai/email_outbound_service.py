@@ -104,6 +104,38 @@ class _EmailOutboundMixin:
         self, actor: AuthenticatedCitizen, outbound_id: UUID
     ) -> OutboundEmailView:
         record = self._repo.get_outbound_email(actor.user_id, outbound_id)
+        return self._execute_outbound_record_send(record, actor=actor, mark_approval=True)
+
+    def execute_policy_authorized_email_send(
+        self, outbound_id: UUID, *, policy_version: str
+    ) -> OutboundEmailView:
+        """Dispatch a pre-checked policy-authorized autonomous inspection email via Gmail OAuth.
+
+        Uses the exact same safety controls, delivery policy, RFC822 builder, atomic
+        `SENDING` row lock, and uncertain-send recovery as officer-approved email sends,
+        without fabricating an officer actor or approval record.
+        """
+        if not (policy_version or "").strip():
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Active policy version is required for autonomous email dispatch.",
+            )
+        record = self._repo.get_outbound_email_system(outbound_id)
+        if record.approval_id is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Officer-gated email drafts cannot bypass approval via autonomous dispatch.",
+            )
+        return self._execute_outbound_record_send(record, actor=None, mark_approval=False)
+
+    def _execute_outbound_record_send(
+        self,
+        record: OutboundEmailView,
+        *,
+        actor: AuthenticatedCitizen | None,
+        mark_approval: bool,
+    ) -> OutboundEmailView:
+        outbound_id = record.id
         if record.send_status in {"SENT", "RECONCILED_ALREADY_SENT"}:
             return record
         if record.send_status == "PENDING_APPROVAL":
@@ -117,6 +149,11 @@ class _EmailOutboundMixin:
                 detail="Rejected email draft cannot be sent.",
             )
         if record.send_status == "UNCERTAIN":
+            if actor is None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Previous autonomous send outcome is uncertain; reconcile before retrying.",
+                )
             reconciled = self.reconcile_uncertain_outbound(actor, outbound_id)
             if reconciled.send_status == "RECONCILED_ALREADY_SENT":
                 return reconciled
@@ -218,7 +255,7 @@ class _EmailOutboundMixin:
                 provider_message_id=sent.provider_message_id,
                 provider_thread_id=sent.provider_thread_id,
                 mark_sent=True,
-                mark_approval_status="EXECUTED" if record.approval_id else None,
+                mark_approval_status="EXECUTED" if (mark_approval and record.approval_id) else None,
             )
         except EmailError as exc:
             if exc.code == "send_uncertain":
@@ -228,7 +265,7 @@ class _EmailOutboundMixin:
                     new_status="UNCERTAIN",
                     error_code=exc.code,
                     error_detail=str(exc),
-                    mark_approval_status="FAILED" if record.approval_id else None,
+                    mark_approval_status="FAILED" if (mark_approval and record.approval_id) else None,
                 )
             self._handle_mailbox_email_error(mailbox.id, exc)
             return self._repo.transition_outbound_status(
@@ -237,7 +274,7 @@ class _EmailOutboundMixin:
                 new_status="FAILED",
                 error_code=exc.code,
                 error_detail=str(exc),
-                mark_approval_status="FAILED" if record.approval_id else None,
+                mark_approval_status="FAILED" if (mark_approval and record.approval_id) else None,
             )
 
     def execute_by_approval_id(
