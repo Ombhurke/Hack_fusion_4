@@ -22,6 +22,7 @@ from app.features.operations_intelligence import (
     controls,
     employee_onboarding,
     manager_agent,
+    manager_chat,
     service,
 )
 from app.features.operations_intelligence import schemas as sc
@@ -379,3 +380,96 @@ def manager_list_tasks(
     actor: Actor, settings: Config, limit: Annotated[int, Query(ge=1, le=200)] = 50
 ) -> dict:
     return manager_agent.list_manager_tasks_and_diagnoses(actor, settings, limit=limit)
+
+
+# --- Conversational Bounded Manager Agent Endpoints (Platform Admin Only) ---
+
+
+class _ChatSessionCreateBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str | None = Field(default=None, max_length=100)
+    selected_department_id: str | None = Field(default=None, max_length=80)
+
+
+class _ChatContextUpdateBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    selected_department_id: str | None = Field(default=None, max_length=80)
+
+
+class _ChatMessageBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    content: str = Field(min_length=1, max_length=4000)
+    selected_department_id: str | None = Field(default=None, max_length=80)
+    turn_id: uuid.UUID | None = None
+
+
+@operations_router.get("/manager/chat/tools")
+def manager_chat_tools(actor: Actor, settings: Config) -> dict:
+    manager_chat._require_platform_admin(actor, settings)
+    return {"tools": manager_chat.list_registered_tools_metadata()}
+
+
+@operations_router.get("/manager/chat/sessions")
+def manager_chat_list_sessions(actor: Actor, settings: Config) -> dict:
+    return manager_chat.list_chat_sessions(actor, settings)
+
+
+@operations_router.post("/manager/chat/sessions", status_code=201)
+def manager_chat_create_session(
+    payload: _ChatSessionCreateBody, actor: Actor, settings: Config
+) -> dict:
+    return manager_chat.create_chat_session(
+        actor,
+        settings,
+        title=payload.title,
+        selected_department_id=payload.selected_department_id,
+    )
+
+
+@operations_router.get("/manager/chat/sessions/{session_id}")
+def manager_chat_get_session(
+    session_id: uuid.UUID, actor: Actor, settings: Config
+) -> dict:
+    return manager_chat.get_chat_session_detail(actor, settings, session_id)
+
+
+@operations_router.patch("/manager/chat/sessions/{session_id}/context")
+def manager_chat_update_context(
+    session_id: uuid.UUID,
+    payload: _ChatContextUpdateBody,
+    actor: Actor,
+    settings: Config,
+) -> dict:
+    return manager_chat.update_chat_session_context(
+        actor,
+        settings,
+        session_id,
+        selected_department_id=payload.selected_department_id,
+    )
+
+
+@operations_router.post("/manager/chat/sessions/{session_id}/messages")
+def manager_chat_send_message(
+    session_id: uuid.UUID,
+    payload: _ChatMessageBody,
+    actor: Actor,
+    settings: Config,
+) -> dict:
+    return manager_chat.send_chat_message(
+        actor,
+        settings,
+        session_id,
+        content=payload.content,
+        selected_department_id=payload.selected_department_id,
+        turn_id=payload.turn_id,
+    )
+
+
+@operations_router.post("/manager/chat/sessions/{session_id}/turns/{turn_id}/cancel")
+def manager_chat_cancel_turn(
+    session_id: uuid.UUID,
+    turn_id: uuid.UUID,
+    actor: Actor,
+    settings: Config,
+) -> dict:
+    return manager_chat.cancel_chat_turn(actor, settings, session_id, turn_id)

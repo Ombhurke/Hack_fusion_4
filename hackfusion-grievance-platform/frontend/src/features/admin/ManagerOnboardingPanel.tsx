@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { Button, InlineNotice, StatusBadge } from '../../components/ui'
 import { featureAuthFetch } from '../sharedAuthFetch'
+import { ManagerChatWorkspace } from './ManagerChatWorkspace'
 import { ManagerProposalDrawer } from './ManagerProposalDrawer'
 
 async function managerFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -41,6 +42,21 @@ interface OnboardingPreviewEntry {
   base_category_ids: string[]
   local_rule_override_count: number
   taluka_scope_count: number
+  previous_revision?: number | null
+  knowledge_memory?: {
+    knowledge_status: string
+    knowledge_sources: string[]
+    memory_total: number
+    memory_approved: number
+    memory_pending: number
+  }
+  communication_bindings?: {
+    gmail_mailbox_status: string
+    field_contacts_status: string
+    field_contacts_count: number
+    whatsapp_channel_status: string
+    template_status: string
+  }
   sensitive_categories: string[]
   identity_hiding_categories: string[]
   validation_valid: boolean
@@ -105,6 +121,7 @@ export const ManagerOnboardingPanel: React.FC = () => {
   const [tasks, setTasks] = useState<ManagerTaskItem[]>([])
   const [diagnoses, setDiagnoses] = useState<ManagerDiagnosisItem[]>([])
   const [reviewProposalId, setReviewProposalId] = useState<string | null>(null)
+  const [panelTab, setPanelTab] = useState<'chat' | 'proposals'>('chat')
   const [useModelTailoring, setUseModelTailoring] = useState(false)
   const [policySourceId, setPolicySourceId] = useState('')
   const [loading, setLoading] = useState(false)
@@ -306,6 +323,22 @@ export const ManagerOnboardingPanel: React.FC = () => {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <div className="flex rounded border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setPanelTab('chat')}
+              className={`rounded px-2.5 py-1 transition-colors ${panelTab === 'chat' ? 'bg-[var(--ls-surface)] font-medium text-[var(--ls-ink)]' : 'text-[var(--ls-muted)]'}`}
+            >
+              Conversation
+            </button>
+            <button
+              type="button"
+              onClick={() => setPanelTab('proposals')}
+              className={`rounded px-2.5 py-1 transition-colors ${panelTab === 'proposals' ? 'bg-[var(--ls-surface)] font-medium text-[var(--ls-ink)]' : 'text-[var(--ls-muted)]'}`}
+            >
+              Proposals &amp; diagnostics ({proposals.length})
+            </button>
+          </div>
           <label className="flex items-center gap-1.5 rounded border border-[var(--ls-divider)] px-2 py-1 text-[11px] text-[var(--ls-ink-secondary)]">
             <input
               type="checkbox"
@@ -326,6 +359,18 @@ export const ManagerOnboardingPanel: React.FC = () => {
         </div>
       </div>
 
+      {panelTab === 'chat' && (
+        <ManagerChatWorkspace
+          departments={preview?.departments ?? []}
+          proposals={proposals}
+          policyVersion={preview?.policy_version ?? 'V4'}
+          onOpenProposal={(pid) => setReviewProposalId(pid)}
+          onProposalsChanged={() => void loadAll()}
+        />
+      )}
+
+      {panelTab === 'proposals' && (
+        <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-4 py-3 text-xs">
         <span className="font-medium text-[var(--ls-ink)]">Policy Research (DB-first):</span>
         <input
@@ -524,6 +569,8 @@ export const ManagerOnboardingPanel: React.FC = () => {
             ))}
           </ul>
         </section>
+      )}
+        </div>
       )}
 
       <ManagerProposalDrawer
