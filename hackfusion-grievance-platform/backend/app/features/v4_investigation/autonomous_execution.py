@@ -1045,23 +1045,35 @@ def execute_policy_authorized_autonomous_flow(
                 """,
                 (prepared["thread_id"],),
             )
-            conn.execute(
+            existing_wait = conn.execute(
                 """
-                INSERT INTO app.v4_workflow_waits (
-                    thread_id, case_id, incident_id, wait_kind,
-                    resume_event_kind, pinned_epoch, pinned_graph_revision,
-                    wake_at, status, task_id, dispatch_id
-                ) VALUES (
-                    %s::uuid, %s, %s, 'EVENT_OR_TIMER',
-                    'contractor.reply_correlated', %s, 'v4-a07-dispatch-prep-v1',
-                    %s, 'WAITING', %s, %s
-                )
+                SELECT id::text
+                FROM app.v4_workflow_waits
+                WHERE thread_id = %s::uuid
+                  AND status = 'WAITING'
+                  AND resume_event_kind = 'contractor.reply_correlated'
+                LIMIT 1
                 """,
-                (
-                    prepared["thread_id"], prepared["gid"], prepared["inc_id"],
-                    prepared["epoch"], ack_due_at, prepared["wo_task_id"], dispatch_id,
-                ),
-            )
+                (prepared["thread_id"],),
+            ).fetchone()
+            if existing_wait is None:
+                conn.execute(
+                    """
+                    INSERT INTO app.v4_workflow_waits (
+                        thread_id, case_id, incident_id, wait_kind,
+                        resume_event_kind, pinned_epoch, pinned_graph_revision,
+                        wake_at, status, task_id, dispatch_id
+                    ) VALUES (
+                        %s::uuid, %s, %s, 'EVENT_OR_TIMER',
+                        'contractor.reply_correlated', %s, 'v4-a07-dispatch-prep-v1',
+                        %s, 'WAITING', %s, %s
+                    )
+                    """,
+                    (
+                        prepared["thread_id"], prepared["gid"], prepared["inc_id"],
+                        prepared["epoch"], ack_due_at, prepared["wo_task_id"], dispatch_id,
+                    ),
+                )
             new_cp = dict(prepared["cp"])
             new_cp.update({
                 "dispatch_state": "AWAITING_FIELD_RESPONSE",

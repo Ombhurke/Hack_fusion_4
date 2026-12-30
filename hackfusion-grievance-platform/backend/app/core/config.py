@@ -266,6 +266,9 @@ class Settings(BaseSettings):
     # Development / Demo Outbound Email Delivery Override (disabled by default; fail-closed)
     email_delivery_mode: Literal["disabled", "sandbox", "live"] = "disabled"
     email_sandbox_allowlist: str = ""
+    # Explicit narrow opt-in permitting allowlisted SANDBOX Gmail delivery while keeping
+    # HACKFUSION_STRICT_PROFILE=true (16 Nanded talukas only, WhatsApp/Voice still blocked).
+    email_allow_sandbox_in_strict_profile: bool = False
 
     # Group 3: Twilio WhatsApp Business API & Programmable Voice Call Fallback
     twilio_provider_enabled: bool = False

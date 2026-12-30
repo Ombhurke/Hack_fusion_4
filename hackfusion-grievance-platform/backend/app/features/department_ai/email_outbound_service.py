@@ -176,11 +176,30 @@ class _EmailOutboundMixin:
         from app.features.operations_intelligence.controls import is_channel_blocked
         from app.features.work_orders.policy_incident_adapter import resolve_server_lab_mock_mode
 
+        from app.core.email_delivery_policy import (
+            EmailDeliveryBlockedError,
+            enforce_email_delivery_policy,
+            parse_sandbox_allowlist,
+        )
+
         if resolve_server_lab_mock_mode(self._settings):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Strict lab mode blocks real external email delivery.",
-            )
+            allow_sandbox_override = False
+            if (
+                bool(getattr(self._settings, "email_allow_sandbox_in_strict_profile", False))
+                and str(getattr(self._settings, "email_delivery_mode", "disabled") or "").strip().lower() == "sandbox"
+                and str(getattr(self._settings, "app_env", "") or "").strip().lower() != "production"
+            ):
+                try:
+                    allow_sandbox_override = bool(
+                        parse_sandbox_allowlist(getattr(self._settings, "email_sandbox_allowlist", ""))
+                    )
+                except EmailDeliveryBlockedError:
+                    allow_sandbox_override = False
+            if not allow_sandbox_override:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Strict lab mode blocks real external email delivery.",
+                )
 
         # The email stays approved, so it can be sent after the pause (or controls recover).
         email_blocked, block_code = is_channel_blocked(self._settings, "EMAIL")
@@ -194,11 +213,6 @@ class _EmailOutboundMixin:
                 status_code=status.HTTP_409_CONFLICT,
                 detail=detail,
             )
-
-        from app.core.email_delivery_policy import (
-            EmailDeliveryBlockedError,
-            enforce_email_delivery_policy,
-        )
 
         try:
             routing = enforce_email_delivery_policy(
