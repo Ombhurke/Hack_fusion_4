@@ -111,6 +111,9 @@ class Settings(BaseSettings):
     whatsapp_max_total_outbound_messages: int | None = None
     # Optional comma-separated exact E.164 recipient allowlist (fail-closed when non-empty).
     whatsapp_recipient_allowlist: str = ""
+    # Explicit narrow opt-in permitting allowlisted WhatsApp delivery while keeping
+    # HACKFUSION_STRICT_PROFILE=true (16 Nanded talukas only; Voice PSTN still blocked).
+    whatsapp_allow_allowlisted_in_strict_profile: bool = False
     whatsapp_media_max_bytes: int = 10_485_760
     whatsapp_media_allowed_hosts: str = "api.twilio.com,media.twiliocdn.com"
     whatsapp_spend_cap_usd: float = 1.50

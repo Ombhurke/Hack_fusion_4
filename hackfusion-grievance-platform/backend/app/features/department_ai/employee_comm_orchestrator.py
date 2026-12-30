@@ -398,7 +398,16 @@ def select_approved_department_contact(
                         actionable_next_step="Enable WHATSAPP_ENABLED and WHATSAPP_SEND_ENABLED only after approval.",
                     )
                 )
-            if strict_lab:
+            from app.features.whatsapp.service import (
+                is_recipient_allowlisted,
+                is_whatsapp_allowlisted_override_active,
+            )
+
+            if strict_lab and not (
+                is_whatsapp_allowlisted_override_active(settings)
+                and bool(e164)
+                and is_recipient_allowlisted(settings, e164)
+            ):
                 ch_blockers.append(
                     CommunicationBlocker(
                         channel="whatsapp",

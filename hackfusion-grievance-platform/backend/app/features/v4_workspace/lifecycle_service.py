@@ -2695,7 +2695,9 @@ class PostgresV4LifecycleCoordinator:
             verify_policy_version_against_active_pointer,
         )
 
-        if resolve_server_lab_mock_mode(self._settings):
+        from app.features.whatsapp.service import is_whatsapp_allowlisted_override_active
+
+        if resolve_server_lab_mock_mode(self._settings) and not is_whatsapp_allowlisted_override_active(self._settings):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Strict lab mode blocks live WhatsApp dispatch.",

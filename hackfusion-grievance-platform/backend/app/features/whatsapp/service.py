@@ -138,6 +138,22 @@ def is_recipient_allowlisted(settings: Settings, to_e164: str) -> bool:
     return bool(norm and norm in allow)
 
 
+def is_whatsapp_allowlisted_override_active(settings: Settings) -> bool:
+    """Explicit narrow opt-in permitting allowlisted WhatsApp sends under strict Nanded profile.
+
+    Requires ALL of:
+    - WHATSAPP_ALLOW_ALLOWLISTED_IN_STRICT_PROFILE=true
+    - APP_ENV != 'production'
+    - Non-empty valid E.164 WHATSAPP_RECIPIENT_ALLOWLIST
+    """
+    if not bool(getattr(settings, "whatsapp_allow_allowlisted_in_strict_profile", False)):
+        return False
+    if (getattr(settings, "app_env", "") or "").strip().lower() == "production":
+        return False
+    allow = parse_recipient_allowlist(settings)
+    return bool(allow)
+
+
 def map_meta_status(raw: str | None) -> WhatsAppDeliveryStatus:
     """Map Meta Cloud API status callback strings onto shared monotonic statuses."""
     return map_twilio_status(raw)

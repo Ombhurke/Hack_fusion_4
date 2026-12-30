@@ -492,7 +492,13 @@ def queue_meta_whatsapp(
             "META_WHATSAPP_NOT_CONFIGURED",
             "Meta WhatsApp Cloud API missing: " + ", ".join(missing),
         )
-    if resolve_server_lab_mock_mode(settings):
+    from app.features.whatsapp.service import (
+        is_recipient_allowlisted,
+        is_whatsapp_allowlisted_override_active,
+    )
+
+    wa_allowlisted_override = is_whatsapp_allowlisted_override_active(settings)
+    if resolve_server_lab_mock_mode(settings) and not wa_allowlisted_override:
         return _outcome(
             "SKIPPED_SANDBOX_POLICY",
             "LAB_MOCK_ONLY_BLOCKED",
@@ -511,6 +517,12 @@ def queue_meta_whatsapp(
     if not e164 or not valid:
         return _outcome(
             "FAILED", "INVALID_PHONE", "Recipient has no valid E.164 WhatsApp phone number."
+        )
+    if resolve_server_lab_mock_mode(settings) and wa_allowlisted_override and not is_recipient_allowlisted(settings, e164):
+        return _outcome(
+            "SKIPPED_SANDBOX_POLICY",
+            "RECIPIENT_NOT_ALLOWLISTED",
+            "Strict-profile WhatsApp override permits only exact allowlisted E.164 recipients.",
         )
 
     try:

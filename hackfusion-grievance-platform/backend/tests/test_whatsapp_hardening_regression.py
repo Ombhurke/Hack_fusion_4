@@ -426,7 +426,8 @@ def test_outbox_blocks_phone_change_outside_24h_and_marks_timeout_unknown(monkey
     )
 
     # First run: d_phone blocked (phone changed), d_24h & d_timeout blocked (outside 24h, NO Meta templates!).
-    sent = wa_repo.dispatch_queued_whatsapp_outbox(_settings(), transport=_TimeoutTransport())  # type: ignore[arg-type]
+    test_cfg = _settings(hackfusion_strict_profile=False)
+    sent = wa_repo.dispatch_queued_whatsapp_outbox(test_cfg, transport=_TimeoutTransport())  # type: ignore[arg-type]
     assert sent == 0 and send_calls == 0
     assert dispatches[d_phone]["err"] == "RECIPIENT_PHONE_CHANGED_OR_MISMATCH"
     assert dispatches[d_24h]["err"] == "OUTSIDE_24H_WINDOW_NO_TEMPLATES"
@@ -435,10 +436,25 @@ def test_outbox_blocks_phone_change_outside_24h_and_marks_timeout_unknown(monkey
     # Second run: reset d_timeout to QUEUED inside 24h window -> transport timeout marks UNKNOWN (NEVER QUEUED!).
     dispatches[d_timeout]["status"] = "QUEUED"
     monkeypatch.setattr(wa_repo, "_is_within_24h_service_window", lambda *_a, **_kw: True)
-    sent2 = wa_repo.dispatch_queued_whatsapp_outbox(_settings(), transport=_TimeoutTransport())  # type: ignore[arg-type]
+    sent2 = wa_repo.dispatch_queued_whatsapp_outbox(test_cfg, transport=_TimeoutTransport())  # type: ignore[arg-type]
     assert sent2 == 0 and send_calls == 1
     assert dispatches[d_timeout]["status"] == "UNKNOWN"
     assert "TRANSPORT_UNCERTAIN:ReadTimeout" == dispatches[d_timeout]["err"]
+
+
+def test_whatsapp_allowlisted_strict_profile_override_fails_closed() -> None:
+    from app.features.whatsapp.service import is_whatsapp_allowlisted_override_active
+
+    assert not is_whatsapp_allowlisted_override_active(_settings())
+    assert not is_whatsapp_allowlisted_override_active(
+        _settings(whatsapp_allow_allowlisted_in_strict_profile=True, whatsapp_recipient_allowlist="")
+    )
+    assert not is_whatsapp_allowlisted_override_active(
+        _settings(whatsapp_allow_allowlisted_in_strict_profile=True, app_env="production")
+    )
+    assert is_whatsapp_allowlisted_override_active(
+        _settings(whatsapp_allow_allowlisted_in_strict_profile=True, app_env="development")
+    )
 
 
 # 4. MEDIA RECOVERY CONCURRENCY + 401/429/5XX SANITIZATION --------------------

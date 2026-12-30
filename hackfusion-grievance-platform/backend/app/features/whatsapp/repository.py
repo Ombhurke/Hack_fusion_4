@@ -2417,7 +2417,9 @@ def dispatch_queued_whatsapp_outbox(
         resolve_server_lab_mock_mode,
     )
 
-    if resolve_server_lab_mock_mode(settings):
+    from app.features.whatsapp.service import is_whatsapp_allowlisted_override_active
+
+    if resolve_server_lab_mock_mode(settings) and not is_whatsapp_allowlisted_override_active(settings):
         return 0
     if not (settings.whatsapp_enabled and settings.whatsapp_send_enabled):
         return 0
