@@ -6,6 +6,7 @@ import { translateCanonicalStatus } from '../../i18n/i18n'
 import { useLocale } from '../../i18n/localeContextState'
 import type { CitizenProfile, GrievanceListResponse } from '../../types/citizen'
 import { CitizenSupportCompanion } from '../ai-support/CitizenSupportCompanion'
+import { NearbyGrievancesSection } from './NearbyGrievancesSection'
 import {
   OfflineDraftBanner,
   useOfflineDraft,
@@ -364,6 +365,9 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         onNavigateRoute={onNavigateRoute}
         belowComposerSlot={belowComposerContent}
       />
+      <div className="mx-auto w-full max-w-[1060px] pt-2">
+        <NearbyGrievancesSection />
+      </div>
     </div>
   )
 }

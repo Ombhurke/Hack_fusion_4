@@ -42,6 +42,7 @@ from app.features.evidence_derivatives.router import router as evidence_derivati
 from app.features.evidence_redaction.router import router as evidence_redaction_router
 from app.features.identity_anonymisation.router import router as identity_anonymisation_router
 from app.features.internal_notes.router import router as internal_notes_router
+from app.features.nearby_support.router import router as nearby_support_router
 from app.features.notifications.router import router as notifications_router
 from app.features.officer_dashboard.router import router as officer_dashboard_router
 from app.features.officer_scheduling.router import router as officer_scheduling_router
@@ -173,6 +174,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(sla_escalation_router, prefix="/api/v1")
     application.include_router(reassignment_router, prefix="/api/v1")
     application.include_router(internal_notes_router, prefix="/api/v1")
+    application.include_router(nearby_support_router, prefix="/api/v1")
     application.include_router(notifications_router, prefix="/api/v1")
     application.include_router(event_replay_router, prefix="/api/v1")
     application.include_router(open311_router, prefix="/api/v1")
