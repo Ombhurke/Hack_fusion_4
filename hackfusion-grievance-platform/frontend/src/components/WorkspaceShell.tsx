@@ -90,15 +90,20 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   const resolvedHelpLabel =
     helpLabel ?? tDynamic('officerNav.helpAndSupport', undefined, 'Help & Support')
   const staffScope = useContext(StaffScopeContext)
+  const isStaff =
+    typeof window !== 'undefined' && /^\/(officer|admin)(\/|$)/.test(window.location.pathname)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
-  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false
+  const [sidebarPinned, setSidebarPinned] = useState(() => {
+    if (typeof window === 'undefined') return true
     try {
-      return window.localStorage.getItem('loksuno_sidebar_collapsed') === 'true'
+      return window.localStorage.getItem('loksuno_sidebar_collapsed') !== 'true'
     } catch {
-      return false
+      return true
     }
   })
+  const [sidebarHovered, setSidebarHovered] = useState(false)
+  const [sidebarKeyboardFocus, setSidebarKeyboardFocus] = useState(false)
+  const sidebarCollapsed = isStaff ? !sidebarHovered && !sidebarKeyboardFocus : !sidebarPinned
   const avatarScopeKey = staffScope?.actorUserId || userLabel || null
   const [userMenuOpen, setUserMenuOpen] = useState(false)
   const [avatarUrl, setAvatarUrl] = useState<string | null>(() => getStoredAvatar(avatarScopeKey))
@@ -128,11 +133,11 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   }, [avatarScopeKey])
 
   const toggleDesktopSidebar = () => {
-    setSidebarCollapsed((prev) => {
-      const next = !prev
+    setSidebarPinned((pinned) => {
+      const next = !pinned
       if (typeof window !== 'undefined') {
         try {
-          window.localStorage.setItem('loksuno_sidebar_collapsed', String(next))
+          window.localStorage.setItem('loksuno_sidebar_collapsed', String(!next))
         } catch {
           // ignore storage errors
         }
@@ -210,8 +215,12 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
             >
               {item.icon}
             </span>
+          ) : collapsed && isStaff ? (
+            <span aria-hidden="true" className="grid h-5 w-5 place-items-center font-semibold">
+              {item.label.trim().slice(0, 1)}
+            </span>
           ) : null}
-          <span className={collapsed ? 'sr-only' : 'truncate'}>{item.label}</span>
+          <span className={collapsed ? 'sr-only' : isStaff ? 'truncate motion-safe:transition-transform motion-safe:duration-150 motion-safe:group-hover:translate-x-1' : 'truncate'}>{item.label}</span>
         </span>
         {!collapsed && item.badge !== undefined && (
           <span
@@ -427,12 +436,22 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
       </header>
 
       <div className="flex min-h-[calc(100vh-3.6rem)] min-w-0 max-w-full flex-1 overflow-x-hidden lg:min-h-screen lg:supports-[height:100dvh]:min-h-0">
-        {/* Desktop Sidebar (Collapsible 240px <-> 60px, Linear Neutral Rail) */}
+        {/* Staff navigation uses the Aceternity hover rail. */}
         <aside
           aria-label={workspaceLabel}
+          onPointerEnter={isStaff ? (event) => {
+            if (event.pointerType !== 'touch') setSidebarHovered(true)
+          } : undefined}
+          onPointerLeave={isStaff ? () => setSidebarHovered(false) : undefined}
+          onFocusCapture={isStaff ? (event) => {
+            if (event.target.matches(':focus-visible')) setSidebarKeyboardFocus(true)
+          } : undefined}
+          onBlurCapture={isStaff ? (event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setSidebarKeyboardFocus(false)
+          } : undefined}
           className={`hidden shrink-0 flex-col justify-between border-r border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] py-4 text-[var(--ls-ink)] transition-[width] duration-[var(--ls-duration-sidebar)] ease-[var(--ls-ease-standard)] lg:flex lg:h-full lg:overflow-hidden ${
-            sidebarCollapsed ? 'w-[60px] px-1.5' : 'w-60 px-3'
-          }`}
+            sidebarCollapsed ? 'w-[60px] px-1.5' : isStaff ? 'w-[300px] px-4' : 'w-60 px-3'
+          } ${isStaff ? 'motion-reduce:transition-none' : ''}`}
         >
           <div className="flex min-h-0 flex-1 flex-col gap-3">
             <div
@@ -448,38 +467,40 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                 aria-label={`LokSuno — ${tDynamic('brand.redressalSubtitle', undefined, 'Citizen Grievance Redressal')}`}
                 className="inline-flex min-w-0 items-center gap-2.5 focus:outline-none"
               >
-                <LokSunoMark size="sm" />
-                {!sidebarCollapsed && <LokSunoWordmark size="sm" />}
+                <LokSunoMark size={isStaff && !sidebarCollapsed ? 'md' : 'sm'} />
+                {!sidebarCollapsed && <LokSunoWordmark size={isStaff ? 'md' : 'sm'} />}
               </a>
-              <button
-                type="button"
-                onClick={toggleDesktopSidebar}
-                aria-label={
-                  sidebarCollapsed
-                    ? tDynamic('officerNav.expandSidebar', undefined, 'Expand sidebar')
-                    : tDynamic('officerNav.collapseSidebar', undefined, 'Collapse sidebar')
-                }
-                aria-expanded={!sidebarCollapsed}
-                title={
-                  sidebarCollapsed
-                    ? tDynamic('officerNav.openSidebar', undefined, 'Open sidebar')
-                    : tDynamic('officerNav.closeSidebar', undefined, 'Close sidebar')
-                }
-                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink-secondary)] transition-colors duration-[var(--ls-duration-hover)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)]"
-              >
-                <svg
-                  viewBox="0 0 24 24"
-                  className={`h-4 w-4 transition-transform duration-200 ${sidebarCollapsed ? 'rotate-180' : ''}`}
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth={2}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
+              {!isStaff && (
+                <button
+                  type="button"
+                  onClick={toggleDesktopSidebar}
+                  aria-label={
+                    !sidebarPinned
+                      ? tDynamic('officerNav.expandSidebar', undefined, 'Expand sidebar')
+                      : tDynamic('officerNav.collapseSidebar', undefined, 'Collapse sidebar')
+                  }
+                  aria-expanded={!sidebarCollapsed}
+                  title={
+                    !sidebarPinned
+                      ? tDynamic('officerNav.openSidebar', undefined, 'Open sidebar')
+                      : tDynamic('officerNav.closeSidebar', undefined, 'Close sidebar')
+                  }
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink-secondary)] transition-colors duration-[var(--ls-duration-hover)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)]"
                 >
-                  <polyline points="15 18 9 12 15 6" />
-                </svg>
-              </button>
+                  <svg
+                    viewBox="0 0 24 24"
+                    className={`h-4 w-4 transition-transform duration-200 motion-reduce:transition-none ${!sidebarPinned ? 'rotate-180' : ''}`}
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={2}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <polyline points="15 18 9 12 15 6" />
+                  </svg>
+                </button>
+              )}
             </div>
             <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-0.5">
               <nav aria-label={navAriaLabel ?? workspaceLabel} className="space-y-1">
@@ -532,7 +553,11 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
             />
             <aside
               ref={mobileDrawerRef}
-              className="relative z-50 flex w-64 max-w-[82vw] flex-col justify-between border-r border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-3 py-5 text-[var(--ls-ink)] shadow-xl"
+              className={`relative z-50 flex flex-col justify-between border-r border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink)] shadow-xl ${
+                isStaff
+                  ? 'w-full p-6 sm:p-10 motion-safe:animate-[ls-sidebar-enter_300ms_ease-in-out]'
+                  : 'w-64 max-w-[82vw] px-3 py-5'
+              }`}
             >
               <div className="space-y-4 overflow-y-auto">
                 <div className="flex items-center justify-between border-b border-[var(--ls-divider)] px-2 pb-3">

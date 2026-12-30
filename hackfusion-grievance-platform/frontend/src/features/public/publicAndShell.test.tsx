@@ -221,4 +221,30 @@ describe('LokSuno Public, Support, AI Shell & System States', () => {
     expect(aside.className).toContain('lg:overflow-hidden')
     expect(main.className).toContain('lg:overflow-y-auto')
   })
+
+  it.each([
+    ['Officer workspace', '/officer'],
+    ['LokSuno Administration', '/admin'],
+  ])('expands the %s sidebar on hover and displays the LokSuno wordmark', (workspaceLabel, path) => {
+    window.history.replaceState({}, '', path)
+    const { container } = render(wrapProviders(
+      <WorkspaceShell
+        workspaceLabel={workspaceLabel}
+        navItems={[{ id: 'queue', label: 'Queue', href: '/officer/grievances', active: true }]}
+      >
+        <div>Page content</div>
+      </WorkspaceShell>,
+    ))
+    const rail = container.querySelector('aside') as HTMLElement
+    const brand = rail.querySelector('a[href="/"]')
+    expect(rail).toHaveClass('w-[60px]')
+    expect(brand?.querySelector('svg')).toBeInTheDocument()
+    expect(rail.querySelector('button[aria-expanded]')).toBeNull()
+    fireEvent.pointerEnter(rail)
+    expect(rail).toHaveClass('w-[300px]')
+    expect(brand).toHaveTextContent('LokSuno')
+    expect(rail.querySelector('a[aria-current="page"]')).toHaveAttribute('href', '/officer/grievances')
+    fireEvent.pointerLeave(rail)
+    expect(rail).toHaveClass('w-[60px]')
+  })
 })
