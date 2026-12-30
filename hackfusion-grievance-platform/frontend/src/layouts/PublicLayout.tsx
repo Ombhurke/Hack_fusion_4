@@ -11,6 +11,8 @@ export interface PublicLayoutProps {
   variant?: 'public' | 'auth'
   showAuthActions?: boolean
   showFooterArtwork?: boolean
+  /** Replaces the standard footer. */
+  footer?: React.ReactNode
   children: React.ReactNode
 }
 
@@ -25,6 +27,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
   activePath = '/',
   variant = 'public',
   showAuthActions = true,
+  footer,
   children,
 }) => {
   const { t } = useLocale()
@@ -75,7 +78,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
                 </svg>
               </button>
             ) : null}
-            <a href="/" aria-label={t('publicNav.homeAria')} className="shrink-0 focus:outline-none">
+            <a href="/" aria-label={t('publicNav.homeAria')} className="flex shrink-0 items-center focus:outline-none">
               <LokSunoLogo compact />
             </a>
 
@@ -211,6 +214,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
         {children}
       </main>
 
+      {footer ?? (
       <footer className="border-t border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink)]">
         <div
           className={`mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 py-4 text-xs text-[var(--ls-muted)] sm:px-6 lg:px-8 ${
@@ -243,6 +247,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
           </div>
         </div>
       </footer>
+      )}
     </div>
   )
 }
