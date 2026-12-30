@@ -54,7 +54,7 @@ export const GrievanceInspector: React.FC<{
   /** Cases that a person linked to the same incident, this one included. */
   linked?: CityCase[]
   onShowLinked?: () => void
-  onOpenIncident: (id: string) => void
+  onOpenIncident?: (id: string) => void
   onClose: () => void
 }> = ({ record: c, execution, executionError, incidents, replaying = false, linked = [], onShowLinked, onOpenIncident, onClose }) => {
   const [comparing, setComparing] = useState(false)
@@ -116,7 +116,11 @@ export const GrievanceInspector: React.FC<{
           <ul className="space-y-1.5">
             {incidents.map((i) => (
               <li key={i.incident_id} className="flex items-center justify-between gap-2">
-                <button type="button" onClick={() => onOpenIncident(i.incident_id)} className="text-left text-xs font-medium text-[var(--ls-ink)] underline-offset-2 hover:underline">{i.title}</button>
+                {onOpenIncident ? (
+                  <button type="button" onClick={() => onOpenIncident(i.incident_id)} className="text-left text-xs font-medium text-[var(--ls-ink)] underline-offset-2 hover:underline">{i.title}</button>
+                ) : (
+                  <span className="text-left text-xs font-medium text-[var(--ls-ink)]">{i.title}</span>
+                )}
                 <StatusBadge size="sm" tone={SEVERITY_TONE[i.severity]} label={humanize(i.severity)} />
               </li>
             ))}

@@ -24,7 +24,10 @@ export const OfficerModeSwitcher: React.FC<OfficerModeSwitcherProps> = ({
   compact = true,
 }) => {
   const path = currentPath ?? (typeof window !== 'undefined' ? window.location.pathname : '/officer')
-  const activeMode: OfficerExecutionMode = path.startsWith('/officer/agentic') ? 'agentic' : 'manual'
+  const search = typeof window !== 'undefined' ? window.location.search : ''
+  const isAgenticQuery = new URLSearchParams(search).get('mode') === 'agentic'
+  const activeMode: OfficerExecutionMode =
+    path.startsWith('/officer/agentic') || isAgenticQuery ? 'agentic' : 'manual'
   const [pendingMode, setPendingMode] = useState<OfficerExecutionMode | null>(null)
 
   const transitionCopy = useMemo(() => {
@@ -54,6 +57,11 @@ export const OfficerModeSwitcher: React.FC<OfficerModeSwitcherProps> = ({
     writeStoredOfficerMode(target)
     if (target === 'agentic') {
       navigateSpa('/officer/agentic')
+    } else if (typeof window !== 'undefined' && window.location.pathname.startsWith('/officer/grievances')) {
+      const params = new URLSearchParams(window.location.search)
+      params.delete('mode')
+      const qs = params.toString()
+      navigateSpa(qs ? `${window.location.pathname}?${qs}` : window.location.pathname)
     } else {
       navigateSpa('/officer')
     }
