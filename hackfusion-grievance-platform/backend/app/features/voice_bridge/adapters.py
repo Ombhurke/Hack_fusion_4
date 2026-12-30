@@ -153,11 +153,33 @@ class PostgresCoreCaseReader:
                 conn.execute("ROLLBACK TO SAVEPOINT voice_consent_sp;")
                 voice_consent_active = False
 
+            attachments_count = 0
+            broad_locality = ""
+            try:
+                conn.execute("SAVEPOINT voice_meta_sp;")
+                m_row = conn.execute(
+                    """
+                    SELECT g.broad_locality,
+                           (SELECT count(*)::int FROM app.grievance_attachments ga WHERE ga.grievance_id = g.id)
+                    FROM app.grievances g
+                    WHERE g.id = %s::uuid
+                    """,
+                    (grievance_id,),
+                ).fetchone()
+                if m_row is not None:
+                    broad_locality = str(m_row[0] or "")
+                    attachments_count = int(m_row[1] or 0)
+                conn.execute("RELEASE SAVEPOINT voice_meta_sp;")
+            except Exception:
+                conn.execute("ROLLBACK TO SAVEPOINT voice_meta_sp;")
+
             missing_fields: list[str] = []
             if not (row[10] or "").strip():
                 missing_fields.append("problem_details")
             if row[6] == "NEEDS_CLARIFICATION":
                 missing_fields.append("citizen_clarification")
+            if not broad_locality.strip():
+                missing_fields.append("exact_location")
 
             return {
                 "grievance_id": grievance_id,
@@ -170,6 +192,8 @@ class PostgresCoreCaseReader:
                 "sensitive": bool(row[7]),
                 "identity_hiding": bool(row[8]),
                 "summary": f"{row[9] or ''} {row[10] or ''}".strip(),
+                "broad_locality": broad_locality,
+                "attachments_count": attachments_count,
                 "deadline_epoch": deadline_epoch,
                 "version": int(row[12]),
                 "preferred_language": str(row[13] or "en"),

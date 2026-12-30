@@ -21,11 +21,18 @@ export type BrowserVoiceState =
   | 'ended'
   | 'error'
 
+export interface BrowserVoiceTranscriptItem {
+  role: 'user' | 'assistant'
+  text: string
+  at: string
+}
+
 export interface BrowserVoiceSnapshot {
   state: BrowserVoiceState
   detail: string
   active: boolean
   conversationId: string | null
+  transcript: BrowserVoiceTranscriptItem[]
 }
 
 interface ElevenLabsConversationHandle {
@@ -68,6 +75,7 @@ export function createCitizenBrowserVoiceController(opts: {
   let conv: ElevenLabsConversationHandle | null = null
   let activeSessionId: string | null = null
   let conversationId: string | null = null
+  let transcript: BrowserVoiceTranscriptItem[] = []
   let cancelled = false
   let endedNotified = false
   let generation = 0
@@ -79,6 +87,7 @@ export function createCitizenBrowserVoiceController(opts: {
       detail,
       active: next === 'connecting' || next === 'listening' || next === 'speaking',
       conversationId,
+      transcript: [...transcript],
     })
   }
 
@@ -123,6 +132,7 @@ export function createCitizenBrowserVoiceController(opts: {
       endedNotified = false
       activeSessionId = sessionId
       conversationId = null
+      transcript = []
       emit('connecting', 'Requesting microphone permission...')
 
       const gum =
@@ -173,7 +183,18 @@ export function createCitizenBrowserVoiceController(opts: {
             if (cancelled || myGen !== generation) return
             const mode = typeof m === 'string' ? m : m?.mode
             if (mode === 'speaking') emit('speaking', 'Assistant is speaking.')
-            else if (mode === 'listening') emit('listening', 'Listening...')
+            else if (mode === 'listening') {
+              emit('listening', state === 'speaking' ? 'Interrupted — listening...' : 'Listening...')
+            }
+          },
+          onMessage: (msg: { source?: string; role?: string; message?: string; text?: string }) => {
+            if (cancelled || myGen !== generation) return
+            const body = (msg?.message ?? msg?.text ?? '').trim()
+            if (!body) return
+            const speaker: 'user' | 'assistant' =
+              msg?.source === 'user' || msg?.role === 'user' ? 'user' : 'assistant'
+            transcript = [...transcript.slice(-29), { role: speaker, text: body, at: new Date().toISOString() }]
+            emit(state, speaker === 'user' ? 'Captured your reply.' : 'Assistant replied.')
           },
           onDisconnect: () => {
             if (myGen === generation) {

@@ -2,6 +2,8 @@ import { featureAuthFetch } from '../sharedAuthFetch'
 
 export interface VoiceReadinessDto {
   integration_enabled: boolean
+  browser_voice_enabled?: boolean
+  pstn_calls_enabled?: boolean
   live_calls_enabled: boolean
   whatsapp_send_enabled: boolean
   provider_configured: boolean
@@ -222,4 +224,93 @@ export async function fetchAdminVoiceOperations(
     throw new Error(await readErrorDetail(res, 'Unable to load voice operations.'))
   }
   return (await res.json()) as VoiceAdminOperationsDto
+}
+
+export async function evaluateOfficerVoiceFollowup(
+  caseRef: string,
+  departmentId?: string | null,
+  autoPersist = true,
+): Promise<{
+  decision: {
+    should_call: boolean
+    blocked_reason?: string | null
+    needs_clarification?: boolean
+    clarification_prompt?: string | null
+  }
+  suggestion: VoiceSuggestionDto | null
+  live_call_dispatched: boolean
+}> {
+  const params = new URLSearchParams({ auto_persist: String(autoPersist) })
+  if (departmentId) params.set('department_id', departmentId)
+  const res = await featureAuthFetch(
+    `/voice/officer/cases/${encodeURIComponent(caseRef)}/evaluate-followup?${params.toString()}`,
+    { method: 'POST' },
+  )
+  if (!res.ok) {
+    throw new Error(await readErrorDetail(res, 'Unable to evaluate voice follow-up need.'))
+  }
+  return (await res.json()) as {
+    decision: {
+      should_call: boolean
+      blocked_reason?: string | null
+      needs_clarification?: boolean
+      clarification_prompt?: string | null
+    }
+    suggestion: VoiceSuggestionDto | null
+    live_call_dispatched: boolean
+  }
+}
+
+export async function sendOfficerVoiceCommand(payload: {
+  message: string
+  attached_case_ref?: string | null
+  department_id?: string | null
+  auto_create_suggestion?: boolean
+}): Promise<{
+  matched_voice_command: boolean
+  resolved_case_ref: string | null
+  ambiguous: boolean
+  clarification_question: string | null
+  authorized: boolean
+  decision: {
+    should_call: boolean
+    blocked_reason?: string | null
+    objective?: {
+      reason_summary?: string
+      questions?: string[]
+    } | null
+  } | null
+  suggestion: VoiceSuggestionDto | null
+  live_call_dispatched: boolean
+}> {
+  const qs = payload.department_id ? `?department_id=${encodeURIComponent(payload.department_id)}` : ''
+  const res = await featureAuthFetch(`/voice/officer/command${qs}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      message: payload.message,
+      attached_case_ref: payload.attached_case_ref ?? null,
+      auto_create_suggestion: payload.auto_create_suggestion ?? true,
+    }),
+  })
+  if (!res.ok) {
+    throw new Error(await readErrorDetail(res, 'Unable to resolve officer voice command.'))
+  }
+  return (await res.json()) as {
+    matched_voice_command: boolean
+    resolved_case_ref: string | null
+    ambiguous: boolean
+    clarification_question: string | null
+    authorized: boolean
+    decision: {
+      should_call: boolean
+      blocked_reason?: string | null
+      objective?: {
+        reason_summary?: string
+        questions?: string[]
+      } | null
+    } | null
+    suggestion: VoiceSuggestionDto | null
+    live_call_dispatched: boolean
+  }
 }

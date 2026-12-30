@@ -10,9 +10,11 @@ import {
   createCitizenVoiceSession,
   decideOfficerVoiceSuggestion,
   endVoiceSession,
+  evaluateOfficerVoiceFollowup,
   fetchAdminVoiceOperations,
   fetchOfficerVoiceOverview,
   fetchVoiceReadiness,
+  sendOfficerVoiceCommand,
   type VoiceAdminOperationsDto,
   type VoiceCaseOverviewDto,
   type VoiceReadinessDto,
@@ -45,6 +47,7 @@ export const CitizenVoiceActionCard: React.FC<CitizenVoiceActionCardProps> = ({
     detail: '',
     active: false,
     conversationId: null,
+    transcript: [],
   })
   const controllerRef = useRef<BrowserVoiceController | null>(null)
 
@@ -116,7 +119,12 @@ export const CitizenVoiceActionCard: React.FC<CitizenVoiceActionCardProps> = ({
   }
 
   const enabled = Boolean(readiness?.integration_enabled)
-  const liveReady = enabled && Boolean(readiness?.live_calls_enabled) && Boolean(readiness?.provider_configured)
+  const browserReady =
+    enabled &&
+    Boolean(readiness?.browser_voice_enabled ?? readiness?.live_calls_enabled) &&
+    Boolean(readiness?.provider_configured)
+  const pstnEnabled = Boolean(readiness?.pstn_calls_enabled ?? readiness?.live_calls_enabled)
+  const liveReady = browserReady
 
   return (
     <section
@@ -202,6 +210,22 @@ export const CitizenVoiceActionCard: React.FC<CitizenVoiceActionCardProps> = ({
         </div>
       )}
 
+      {voiceSnap.transcript.length > 0 ? (
+        <ul className="max-h-36 space-y-1 overflow-y-auto rounded-md border border-slate-200 bg-slate-50 p-2 text-[11px]">
+          {voiceSnap.transcript.map((item, idx) => (
+            <li key={`${item.at}-${idx}`} className={item.role === 'user' ? 'text-slate-900' : 'text-[#24586D]'}>
+              <span className="font-semibold">{item.role === 'user' ? 'You:' : 'Sahayak:'}</span> {item.text}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      {enabled && !pstnEnabled ? (
+        <p className="text-[11px] text-slate-500">
+          Browser voice is separated from phone dialing (outbound PSTN calls remain disabled).
+        </p>
+      ) : null}
+
       {error ? (
         <p role="alert" className="text-xs text-red-700">
           {error}
@@ -232,6 +256,9 @@ export const OfficerVoiceFollowUpPanel: React.FC<OfficerVoiceFollowUpPanelProps>
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [commandInput, setCommandInput] = useState('')
+  const [commandNotice, setCommandNotice] = useState<string | null>(null)
+  const [evaluating, setEvaluating] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -272,6 +299,57 @@ export const OfficerVoiceFollowUpPanel: React.FC<OfficerVoiceFollowUpPanelProps>
     }
   }
 
+  const handleEvaluateFollowup = async () => {
+    setEvaluating(true)
+    setError(null)
+    setCommandNotice(null)
+    try {
+      const res = await evaluateOfficerVoiceFollowup(caseRef, departmentId, true)
+      if (!res.decision.should_call) {
+        setCommandNotice(res.decision.clarification_prompt || `No call proposed: ${res.decision.blocked_reason || 'information already complete'}.`)
+      } else {
+        setCommandNotice('Call proposal added for review (outbound PSTN dialing remains off).')
+      }
+      await load()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to evaluate voice follow-up need.')
+    } finally {
+      setEvaluating(false)
+    }
+  }
+
+  const handleCommandSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const msg = commandInput.trim()
+    if (!msg) return
+    setEvaluating(true)
+    setError(null)
+    setCommandNotice(null)
+    try {
+      const res = await sendOfficerVoiceCommand({
+        message: msg,
+        attached_case_ref: caseRef,
+        department_id: departmentId,
+        auto_create_suggestion: true,
+      })
+      if (!res.matched_voice_command) {
+        setCommandNotice('Try e.g. "Call the citizen for the exact landmark" or "Confirm whether the water supply was restored".')
+      } else if (res.ambiguous || !res.authorized) {
+        setCommandNotice(res.clarification_question || 'Please clarify the grievance reference and objective.')
+      } else if (res.decision && !res.decision.should_call) {
+        setCommandNotice(`No call proposed: ${res.decision.blocked_reason || 'information already present'}.`)
+      } else {
+        setCommandInput('')
+        setCommandNotice('Structured voice follow-up proposal saved pending approval (no call dispatched).')
+      }
+      await load()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to process voice command.')
+    } finally {
+      setEvaluating(false)
+    }
+  }
+
   return (
     <section className="space-y-3 rounded-lg border border-slate-200 bg-white p-3">
       <div className="flex items-center justify-between gap-2">
@@ -294,6 +372,38 @@ export const OfficerVoiceFollowUpPanel: React.FC<OfficerVoiceFollowUpPanelProps>
       {!readiness?.integration_enabled ? (
         <p className="text-xs text-slate-600">
           Voice integration is disabled by configuration. Live calls are off.
+        </p>
+      ) : (
+        <form onSubmit={(e) => void handleCommandSubmit(e)} className="flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            value={commandInput}
+            onChange={(e) => setCommandInput(e.target.value)}
+            placeholder='e.g. "Call the citizen for the exact landmark"'
+            aria-label="Ask AI Employee to prepare a voice follow-up"
+            className="min-w-[200px] flex-1 rounded border border-slate-300 px-2.5 py-1 text-xs text-slate-900"
+          />
+          <button
+            type="submit"
+            disabled={evaluating || !commandInput.trim()}
+            className="rounded bg-[#24586D] px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-50"
+          >
+            Propose call
+          </button>
+          <button
+            type="button"
+            disabled={evaluating}
+            onClick={() => void handleEvaluateFollowup()}
+            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 disabled:opacity-50"
+          >
+            Check if call needed
+          </button>
+        </form>
+      )}
+
+      {commandNotice ? (
+        <p className="rounded border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-700">
+          {commandNotice}
         </p>
       ) : null}
 

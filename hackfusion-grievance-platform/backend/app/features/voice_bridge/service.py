@@ -41,6 +41,11 @@ from app.features.voice_bridge.contracts import (
     VoiceIntakeDraftRequest,
     VoiceVerificationResultInput,
 )
+from app.features.voice_bridge.follow_up_decision import (
+    assess_voice_result_for_v4_resume,
+    evaluate_voice_follow_up_need,
+    resolve_officer_voice_command,
+)
 from app.features.voice_bridge.store import (
     DEFAULT_VOICE_BRIDGE_DB,
     SqliteVoiceBridgeStore,
@@ -241,11 +246,19 @@ class VoiceIntegrationService:
 
     def get_readiness(self, settings: Settings) -> dict[str, Any]:
         snap = self.store.get_budget_snapshot(daily_cap=settings.voice_daily_call_cap)
+        provider_ok = bool(settings.voice_elevenlabs_api_key and settings.voice_elevenlabs_agent_id)
+        browser_ok = bool(
+            settings.voice_integration_enabled
+            and (settings.voice_browser_enabled or settings.voice_live_calls_enabled)
+        )
+        pstn_ok = bool(settings.voice_live_calls_enabled)
         return {
             "integration_enabled": bool(settings.voice_integration_enabled),
-            "live_calls_enabled": bool(settings.voice_live_calls_enabled),
+            "browser_voice_enabled": browser_ok,
+            "pstn_calls_enabled": pstn_ok,
+            "live_calls_enabled": pstn_ok,
             "whatsapp_send_enabled": bool(settings.whatsapp_send_enabled),
-            "provider_configured": bool(settings.voice_elevenlabs_api_key and settings.voice_elevenlabs_agent_id),
+            "provider_configured": provider_ok,
             "store_backend": settings.voice_bridge_store_backend,
             "token_ttl_seconds": int(settings.voice_token_ttl_seconds),
             "daily_call_cap": int(snap["daily_cap"]),
@@ -347,9 +360,14 @@ class VoiceIntegrationService:
 
         signed_url: str | None = None
         live_dispatched = False
+        browser_allowed = (
+            transport == "browser_voice"
+            and bool(settings.voice_browser_enabled or settings.voice_live_calls_enabled)
+        )
+        pstn_allowed = transport == "pstn_phone" and bool(settings.voice_live_calls_enabled)
         if (
             mint_live_url
-            and settings.voice_live_calls_enabled
+            and (browser_allowed or pstn_allowed)
             and settings.voice_elevenlabs_api_key
             and settings.voice_elevenlabs_agent_id
         ):
@@ -415,7 +433,11 @@ class VoiceIntegrationService:
             detail=f"role={actor_role} mode={objective_type} lang={language} live={live_dispatched}",
         )
         note = (
-            "Authorized short-lived browser voice session ready to connect."
+            (
+                "Authorized short-lived browser voice session ready to connect (PSTN outbound disabled)."
+                if transport == "browser_voice" and not settings.voice_live_calls_enabled
+                else "Authorized short-lived browser voice session ready to connect."
+            )
             if live_dispatched
             else "Short-lived scoped voice session prepared (live calling disabled; provider keys stay server-side)."
         )
@@ -798,12 +820,43 @@ class VoiceIntegrationService:
         }
         inserted = self.store.save_submission(rec)
         if not inserted:
-            return {"accepted": True, "duplicate": True, "review_status": review_status, "ai_employee_next_action": ai_next, "review_entry_persisted": False}
+            v4_dup = assess_voice_result_for_v4_resume(
+                case_ref=inp.case_ref,
+                case_version=inp.case_version,
+                kind="clarification",
+                explicitly_confirmed=inp.explicitly_confirmed,
+                unresolved_fields=inp.unresolved_fields,
+                duplicate=True,
+                sensitive=sensitive,
+            )
+            return {
+                "accepted": True,
+                "duplicate": True,
+                "review_status": review_status,
+                "ai_employee_next_action": ai_next,
+                "review_entry_persisted": False,
+                "v4_resume": v4_dup.model_dump(mode="json"),
+            }
+        v4_res = assess_voice_result_for_v4_resume(
+            case_ref=inp.case_ref,
+            case_version=inp.case_version,
+            kind="clarification",
+            explicitly_confirmed=inp.explicitly_confirmed,
+            unresolved_fields=inp.unresolved_fields,
+            sensitive=sensitive,
+        )
         review_out = self._enqueue_employee_review(
             packet_id=f"vrev-clar-{inp.case_ref}-{inp.submission_id}"[:80],
             snap=snap,
             kind="clarification",
-            payload={"case_ref": inp.case_ref, "conversation_id": inp.conversation_id, "review_status": review_status, "ai_employee_next_action": ai_next, "unresolved_fields": inp.unresolved_fields},
+            payload={
+                "case_ref": inp.case_ref,
+                "conversation_id": inp.conversation_id,
+                "review_status": review_status,
+                "ai_employee_next_action": ai_next,
+                "unresolved_fields": inp.unresolved_fields,
+                "v4_resume": v4_res.model_dump(mode="json"),
+            },
         )
         self._record_event(
             case_ref=inp.case_ref,
@@ -820,6 +873,7 @@ class VoiceIntegrationService:
             "review_entry_persisted": review_out["persisted"],
             "review_packet_id": review_out.get("packet_id"),
             "canonical_mutated": False,
+            "v4_resume": v4_res.model_dump(mode="json"),
         }
 
     def _enqueue_employee_review(
@@ -896,7 +950,34 @@ class VoiceIntegrationService:
         }
         inserted = self.store.save_submission(rec)
         if not inserted:
-            return {"accepted": True, "duplicate": True, "auto_closed": False, "ai_employee_next_action": ai_next}
+            v4_dup = assess_voice_result_for_v4_resume(
+                case_ref=inp.case_ref,
+                case_version=inp.case_version,
+                kind="resolution_verification",
+                outcome=inp.outcome,
+                explicitly_confirmed=inp.explicitly_confirmed,
+                disagreement_detected=disagreement,
+                is_late=inp.is_late,
+                duplicate=True,
+                sensitive=sensitive,
+            )
+            return {
+                "accepted": True,
+                "duplicate": True,
+                "auto_closed": False,
+                "ai_employee_next_action": ai_next,
+                "v4_resume": v4_dup.model_dump(mode="json"),
+            }
+        v4_res = assess_voice_result_for_v4_resume(
+            case_ref=inp.case_ref,
+            case_version=inp.case_version,
+            kind="resolution_verification",
+            outcome=inp.outcome,
+            explicitly_confirmed=inp.explicitly_confirmed,
+            disagreement_detected=disagreement,
+            is_late=inp.is_late,
+            sensitive=sensitive,
+        )
 
         self.store.add_provenance(
             inp.case_ref,
@@ -914,7 +995,16 @@ class VoiceIntegrationService:
             packet_id=f"vrev-ver-{inp.case_ref}-{inp.submission_id}"[:80],
             snap=snap,
             kind="resolution_verification",
-            payload={"case_ref": inp.case_ref, "cycle_id": inp.cycle_id, "conversation_id": inp.conversation_id, "outcome": inp.outcome, "disagreement_detected": disagreement, "review_status": review_status, "ai_employee_next_action": ai_next},
+            payload={
+                "case_ref": inp.case_ref,
+                "cycle_id": inp.cycle_id,
+                "conversation_id": inp.conversation_id,
+                "outcome": inp.outcome,
+                "disagreement_detected": disagreement,
+                "review_status": review_status,
+                "ai_employee_next_action": ai_next,
+                "v4_resume": v4_res.model_dump(mode="json"),
+            },
         )
         self._record_event(
             case_ref=inp.case_ref,
@@ -932,6 +1022,7 @@ class VoiceIntegrationService:
             "review_packet_id": review_out.get("packet_id"),
             "disagreement_detected": disagreement,
             "auto_closed": False,
+            "v4_resume": v4_res.model_dump(mode="json"),
         }
 
     def record_external_channel_feedback(self, case_ref: str, *, channel: str, outcome: str) -> None:
@@ -1009,7 +1100,164 @@ class VoiceIntegrationService:
             outcome=call_outcome,
             detail=f"conv={cid}",
         )
-        return {"received": True, "duplicate": False, "call_outcome": call_outcome, "case_ref": case_ref}
+        v4_res = (
+            assess_voice_result_for_v4_resume(
+                case_ref=case_ref,
+                case_version=int(sess.get("case_version") or 1),
+                kind=call_outcome,
+                outcome=call_outcome,
+                explicitly_confirmed=False,
+            ).model_dump(mode="json")
+            if case_ref and sess
+            else None
+        )
+        return {
+            "received": True,
+            "duplicate": False,
+            "call_outcome": call_outcome,
+            "case_ref": case_ref,
+            "v4_resume": v4_res,
+        }
+
+    def evaluate_and_suggest_followup(
+        self,
+        settings: Settings,
+        *,
+        case_ref: str,
+        officer_department_id: str | None = None,
+        allowed_department_ids: set[str] | None = None,
+        auto_persist: bool = True,
+        requested_by_officer: bool = False,
+        officer_focus_fields: list[str] | None = None,
+        officer_objective_type: str | None = None,
+    ) -> dict[str, Any]:
+        """Evaluate authoritative case history/policy/consent before proposing any call."""
+        self.assert_enabled(settings)
+        raw_snap = self.case_reader.get_case_snapshot(case_ref) if self.case_reader else None
+        if raw_snap is None:
+            raise HTTPException(status_code=404, detail="Case not found.")
+        self._assert_department_scope(raw_snap, officer_department_id, allowed_department_ids)
+        prior_clars = self.store.list_submissions(case_ref, "clarification")
+        prior_answers: dict[str, Any] = {}
+        for item in prior_clars:
+            if item.get("explicitly_confirmed") and isinstance(item.get("confirmed_answers"), dict):
+                prior_answers.update(item["confirmed_answers"])
+        cbs = [c for c in self.store.list_callbacks(department_id=raw_snap.get("department_id"), limit=20) if c.get("case_ref") == case_ref]
+        last_cb_outcome = str(cbs[0].get("call_outcome") or "") if cbs else None
+        decision = evaluate_voice_follow_up_need(
+            case_ref=case_ref,
+            case_version=int(raw_snap.get("version") or raw_snap.get("case_version") or 1),
+            department_id=raw_snap.get("department_id"),
+            summary=str(raw_snap.get("summary") or ""),
+            description=str(raw_snap.get("description") or ""),
+            landmark=raw_snap.get("landmark"),
+            broad_locality=raw_snap.get("broad_locality"),
+            attachments_count=int(raw_snap.get("attachments_count") or 0),
+            prior_answers=prior_answers,
+            policy_required_fields=list(raw_snap.get("policy_required_fields") or raw_snap.get("missing_fields") or []),
+            policy_evidence_required=bool(raw_snap.get("policy_evidence_required", False)),
+            contradictions=list(raw_snap.get("contradictions") or []),
+            location_mismatch=bool(raw_snap.get("location_mismatch", False)),
+            active_cycle_id=raw_snap.get("cycle_id"),
+            verification_answered=bool(raw_snap.get("verification_answered", False)),
+            voice_consent_active=bool(raw_snap.get("voice_consent_active", raw_snap.get("consent_active", False))),
+            voice_opted_out=bool(raw_snap.get("voice_opted_out", raw_snap.get("opted_out", False))),
+            declined_before=bool(raw_snap.get("voice_declined", False)),
+            last_call_outcome=last_cb_outcome,
+            sensitive_or_identity_hiding=bool(raw_snap.get("sensitive") or raw_snap.get("identity_hiding")),
+            language=str(raw_snap.get("preferred_language") or "en"),
+            deadline_at=raw_snap.get("deadline_at"),
+            requested_by_officer=requested_by_officer,
+            officer_focus_fields=officer_focus_fields,
+            officer_objective_type=officer_objective_type,  # type: ignore[arg-type]
+        )
+        suggestion: dict[str, Any] | None = None
+        if auto_persist and decision.should_call and decision.objective is not None:
+            obj = decision.objective
+            suggestion = self.suggest_call(
+                settings,
+                case_ref=case_ref,
+                officer_department_id=officer_department_id,
+                allowed_department_ids=allowed_department_ids,
+                req=VoiceCallSuggestionRequest(
+                    objective_type=obj.objective_type,
+                    reason_code=obj.reason_code,
+                    reason_summary=obj.reason_summary,
+                    questions=obj.questions,
+                    missing_fields=obj.missing_or_conflicting_fields,
+                    deadline_at=obj.deadline_at,
+                    source_event_kind="officer_chat" if requested_by_officer else "v4_ai_employee",
+                    cycle_id=obj.cycle_id,
+                ),
+            )
+        return {
+            "decision": decision.model_dump(mode="json"),
+            "suggestion": suggestion,
+            "live_call_dispatched": False,
+        }
+
+    def handle_officer_voice_command(
+        self,
+        settings: Settings,
+        *,
+        message: str,
+        attached_case_ref: str | None = None,
+        officer_department_id: str | None = None,
+        allowed_department_ids: set[str] | None = None,
+        auto_create_suggestion: bool = True,
+    ) -> dict[str, Any]:
+        """Resolve a natural-language officer voice command strictly inside authorized scope."""
+        self.assert_enabled(settings)
+
+        def _load_scoped(ref: str) -> dict[str, Any]:
+            raw = self.case_reader.get_case_snapshot(ref) if self.case_reader else None
+            if raw is None:
+                return {}
+            self._assert_department_scope(raw, officer_department_id, allowed_department_ids)
+            prior_clars = self.store.list_submissions(ref, "clarification")
+            prior_answers: dict[str, Any] = {}
+            for item in prior_clars:
+                if item.get("explicitly_confirmed") and isinstance(item.get("confirmed_answers"), dict):
+                    prior_answers.update(item["confirmed_answers"])
+            return {**raw, "prior_answers": prior_answers}
+
+        res = resolve_officer_voice_command(
+            message,
+            attached_case_ref=attached_case_ref,
+            case_loader=_load_scoped if self.case_reader else None,
+        )
+        suggestion: dict[str, Any] | None = None
+        if (
+            auto_create_suggestion
+            and res.matched_voice_command
+            and not res.ambiguous
+            and res.authorized
+            and res.decision is not None
+            and res.decision.should_call
+            and res.decision.objective is not None
+        ):
+            obj = res.decision.objective
+            suggestion = self.suggest_call(
+                settings,
+                case_ref=obj.case_ref,
+                officer_department_id=officer_department_id,
+                allowed_department_ids=allowed_department_ids,
+                req=VoiceCallSuggestionRequest(
+                    objective_type=obj.objective_type,
+                    reason_code=obj.reason_code,
+                    reason_summary=obj.reason_summary,
+                    questions=obj.questions,
+                    missing_fields=obj.missing_or_conflicting_fields,
+                    deadline_at=obj.deadline_at,
+                    source_event_kind="officer_chat",
+                    cycle_id=obj.cycle_id,
+                ),
+            )
+        return {
+            **res.model_dump(mode="json"),
+            "suggestion": suggestion,
+            "live_call_dispatched": False,
+        }
 
     def get_officer_case_overview(
         self,

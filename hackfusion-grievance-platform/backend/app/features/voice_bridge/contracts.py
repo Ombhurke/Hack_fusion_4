@@ -35,6 +35,8 @@ class VoiceReadinessResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     integration_enabled: bool
+    browser_voice_enabled: bool = False
+    pstn_calls_enabled: bool = False
     live_calls_enabled: bool
     whatsapp_send_enabled: bool
     provider_configured: bool
@@ -227,3 +229,11 @@ class VoiceAdminOperationsResponse(BaseModel):
     suggestions: list[dict[str, Any]] = Field(default_factory=list)
     callbacks: list[dict[str, Any]] = Field(default_factory=list)
     events: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class OfficerVoiceCommandRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    message: str = Field(min_length=3, max_length=600)
+    attached_case_ref: str | None = Field(default=None, max_length=64)
+    auto_create_suggestion: bool = True

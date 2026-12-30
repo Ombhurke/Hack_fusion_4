@@ -29,6 +29,7 @@ from app.features.voice_bridge.contracts import (
     CitizenVoiceSessionRequest,
     ConfirmVoiceDraftSubmitRequest,
     OfficerSuggestionDecisionRequest,
+    OfficerVoiceCommandRequest,
     OfficerVoiceSessionRequest,
     VoiceAdminOperationsResponse,
     VoiceCallSuggestionRequest,
@@ -230,6 +231,46 @@ def suggest_officer_voice_call(
         officer_department_id=verified_dept,
         allowed_department_ids=allowed,
         req=payload,
+    )
+
+
+@router.post("/officer/cases/{case_ref}/evaluate-followup")
+def evaluate_officer_voice_followup(
+    case_ref: str,
+    auto_persist: bool = Query(default=True),
+    department_id: str | None = Query(default=None),
+    officer_scope: tuple[AuthenticatedCitizen, set[str]] = Depends(get_officer_department_scope),
+    settings: Settings = Depends(get_settings),
+    svc: VoiceIntegrationService = Depends(get_voice_integration_service),
+) -> dict:
+    _officer, allowed = officer_scope
+    verified_dept = _validate_requested_dept(department_id, allowed)
+    return svc.evaluate_and_suggest_followup(
+        settings,
+        case_ref=case_ref,
+        officer_department_id=verified_dept,
+        allowed_department_ids=allowed,
+        auto_persist=auto_persist,
+    )
+
+
+@router.post("/officer/command")
+def handle_officer_voice_command(
+    payload: OfficerVoiceCommandRequest,
+    department_id: str | None = Query(default=None),
+    officer_scope: tuple[AuthenticatedCitizen, set[str]] = Depends(get_officer_department_scope),
+    settings: Settings = Depends(get_settings),
+    svc: VoiceIntegrationService = Depends(get_voice_integration_service),
+) -> dict:
+    _officer, allowed = officer_scope
+    verified_dept = _validate_requested_dept(department_id, allowed)
+    return svc.handle_officer_voice_command(
+        settings,
+        message=payload.message,
+        attached_case_ref=payload.attached_case_ref,
+        officer_department_id=verified_dept,
+        allowed_department_ids=allowed,
+        auto_create_suggestion=payload.auto_create_suggestion,
     )
 
 
