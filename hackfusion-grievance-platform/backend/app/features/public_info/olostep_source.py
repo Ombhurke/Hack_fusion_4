@@ -204,6 +204,58 @@ class OlostepClient:
             )
         return notices
 
+    async def search_domains(
+        self, query: str, *, hosts: list[str], limit: int = 4
+    ) -> list[FoundNotice]:
+        """Search across an allow-listed set of official domains with caching & credit guard."""
+        clean_hosts = sorted({h.strip().lower() for h in hosts if h and h.strip()})
+        if not clean_hosts:
+            return []
+        bounded_limit = max(1, min(limit, 8))
+        host_key = ",".join(clean_hosts)
+        cache_key = hashlib.sha256(f"multi|{host_key}|{bounded_limit}|{query}".encode()).hexdigest()
+        if self._credit_store is not None and hasattr(self._credit_store, "get_cached_search"):
+            cached = self._credit_store.get_cached_search(cache_key)
+            if cached:
+                import json as _json
+
+                rows = _json.loads(cached)
+                if isinstance(rows, list):
+                    return [
+                        FoundNotice(url=str(r["url"]), title=str(r["title"]))
+                        for r in rows
+                        if isinstance(r, dict) and r.get("url")
+                    ]
+        result = await self._post(
+            "/searches",
+            {
+                "query": query,
+                "limit": bounded_limit,
+                "include_domains": clean_hosts,
+                "zero_data_retention": True,
+            },
+            SEARCH_CREDITS,
+        )
+        links = result.get("links")
+        notices = [
+            FoundNotice(
+                url=urldefrag(link["url"].strip()).url,
+                title=sanitize_external_snippet(str(link.get("title") or ""), max_len=200),
+            )
+            for link in (links if isinstance(links, list) else [])
+            if isinstance(link, dict) and isinstance(link.get("url"), str)
+        ]
+        if self._credit_store is not None and hasattr(self._credit_store, "put_cached_search"):
+            import json as _json
+
+            self._credit_store.put_cached_search(
+                cache_key,
+                query_text=query,
+                host=clean_hosts[0],
+                response_json=_json.dumps([{"url": n.url, "title": n.title} for n in notices]),
+            )
+        return notices
+
     async def read(self, url: str) -> ReadPage:
         result = await self._post(
             "/scrapes",

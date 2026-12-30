@@ -45,6 +45,7 @@ from app.features.ai_support.tool_validation import (
     InspectSessionAttachmentsInput,
     KnowledgeSearchInput,
     LanguageSelectionInput,
+    LookupCivicRightsInput,
     LookupGrievanceCatalogInput,
     LookupLandmarkAddressInput,
     PersonalGrievanceLookupInput,
@@ -564,6 +565,32 @@ def _make_public_information_handler(service: Any | None) -> ToolHandler:
     return _handle_public_information_search
 
 
+async def _handle_lookup_civic_rights(
+    args: StrictToolModel,
+    ctx: ToolExecutionContext,
+) -> dict[str, Any]:
+    assert isinstance(args, LookupCivicRightsInput)
+    from app.features.ai_support.civic_rights import CivicRightsRequest, lookup_civic_rights
+    from app.features.ai_support.config import get_ai_support_settings
+    from app.features.public_info.dependencies import get_civic_rights_olostep_client
+
+    ai_cfg = get_ai_support_settings()
+    olostep_client = get_civic_rights_olostep_client(ai_cfg)
+    req = CivicRightsRequest(
+        title=args.title or ctx.raw_user_message[:200],
+        description=args.description,
+        category_id=args.category_id,
+        category_name=args.category_name,
+        subcategory=args.subcategory,
+        department_name=args.department_name,
+        taluka_name=args.taluka_name,
+        sla_days=args.sla_days,
+        locale=ctx.preferred_language,
+    )
+    res = await lookup_civic_rights(req, olostep_client=olostep_client, ai_settings=ai_cfg)
+    return {"civic_rights": res.model_dump(mode="json")}
+
+
 def build_default_tool_specs(
     *,
     knowledge_store: SupportKnowledgeStore | None = None,
@@ -902,6 +929,22 @@ def build_default_tool_specs(
             max_retries=0,
             enabled=True,
             handler=_make_public_information_handler(public_info_service),
+        ),
+        "lookup_civic_rights": ToolSpec(
+            name="lookup_civic_rights",
+            description=(
+                "Look up applicable Indian and Maharashtra civic laws, Constitutional articles, "
+                "citizen rights, and appeal remedies for a grievance report using Olostep "
+                "with privacy-scrubbed queries (zero citizen PII)."
+            ),
+            input_schema=LookupCivicRightsInput,
+            requires_auth=False,
+            read_only=True,
+            idempotent=True,
+            timeout_seconds=18.0,
+            max_retries=0,
+            enabled=True,
+            handler=_handle_lookup_civic_rights,
         ),
     }
 

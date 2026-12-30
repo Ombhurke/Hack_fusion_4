@@ -28,6 +28,7 @@ import {
 import { CitizenCorrectionSection } from './CitizenCorrectionSection'
 import { LiveWardQueueCard } from './LiveWardQueueCard'
 import { CitizenVoiceActionCard } from '../voice/VoicePortalWidgets'
+import { CivicRightsPanel } from '../ai-support/CivicRightsPanel'
 
 interface GrievanceDetailScreenProps {
   detail: GrievanceDetail | null
@@ -684,6 +685,21 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
           ) : null}
         </div>
       </div>
+
+      <CivicRightsPanel
+        report={{
+          title: detail.title,
+          description: detail.description,
+          category_id: detail.category_id,
+          category_name: detail.category_name,
+          subcategory: detail.subcategory,
+          department_name: detail.department_name,
+          taluka_name: detail.taluka_name,
+          locality: detail.locality,
+          sla_days: detail.sla_days,
+          tracking_ref: detail.tracking_ref,
+        }}
+      />
     </div>
   )
 }

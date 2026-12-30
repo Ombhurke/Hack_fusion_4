@@ -49,6 +49,17 @@ def get_olostep_client(
     )
 
 
+def get_civic_rights_olostep_client(
+    ai_settings: AiSupportSettings = Depends(get_ai_support_settings),
+) -> OlostepClient | None:
+    """Return shared Olostep client for Sahayak civic-rights lookup whenever a key is set."""
+    if not ai_settings.civic_rights_olostep_ready:
+        return None
+    return _shared_olostep_client(
+        str(ai_settings.olostep_api_key).strip(), ai_settings.policy_olostep_daily_credit_limit
+    )
+
+
 def get_policy_monitor_service(
     repo: InMemoryPolicyMonitorRepository = Depends(get_policy_monitor_repository),
     ai_settings: AiSupportSettings = Depends(get_ai_support_settings),

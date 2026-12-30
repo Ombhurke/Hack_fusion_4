@@ -1854,5 +1854,20 @@
     "claimSuccessPrefix": "शिकायत दावा और संलग्न की गई:",
     "claimIdentityProcessing": "पहचान जांच: {identity} · प्रसंस्करण: {processing}",
     "claimOpenGrievance": "शिकायत खोलें"
+  },
+  "civicRights": {
+    "promptSentence": "क्या आप इस शिकायत से जुड़े अपने अधिकार और नागरिक कानून जानना चाहते हैं?",
+    "showButton": "अपने अधिकार जानें",
+    "hideButton": "छिपाएं",
+    "heading": "लागू नागरिक कानून और आपके अधिकार",
+    "loading": "लागू कानून और नागरिक अधिकार खोजे जा रहे हैं...",
+    "errorFallback": "अभी नागरिक अधिकारों की जानकारी लोड नहीं हो सकी।",
+    "lawsHeading": "लागू अधिनियम, अनुच्छेद और धाराएं",
+    "rightsHeading": "आपके प्रमुख अधिकार",
+    "thingsToKnowHeading": "ध्यान रखने योग्य बातें",
+    "sourcesHeading": "आधिकारिक संदर्भ",
+    "sourceOlostepLive": "आधिकारिक वेब खोज (Olostep)",
+    "sourceOlostepCached": "आधिकारिक वेब खोज (कैश्ड)",
+    "sourceCurated": "वैधानिक संदर्भ"
   }
 }

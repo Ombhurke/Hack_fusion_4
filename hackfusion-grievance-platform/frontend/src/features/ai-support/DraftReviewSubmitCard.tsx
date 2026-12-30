@@ -9,6 +9,7 @@ import type {
   GrievanceDetail,
   IncidentDurationCode,
 } from '../../types/citizen'
+import { CivicRightsPanel } from './CivicRightsPanel'
 import { navigateSpa } from './tourEngine'
 import type { AgentDraftFlowState } from './supportCompanionTypes'
 
@@ -348,6 +349,20 @@ export const DraftReviewSubmitCard: React.FC<DraftReviewSubmitCardProps> = ({
           {submitting ? 'Submitting...' : 'Confirm and Submit Grievance'}
         </button>
       </div>
+
+      <CivicRightsPanel
+        report={{
+          title: flow.title,
+          description: flow.description,
+          category_id: matchedCategory?.category_id ?? flow.categoryId ?? null,
+          category_name: categoryDisplay,
+          subcategory: subcategoryDisplay,
+          department_name: departmentDisplay,
+          taluka_name: flow.talukaName || null,
+          locality: flow.locality || null,
+          sla_days: matchedCategory?.sla_days ?? null,
+        }}
+      />
     </section>
   )
 }

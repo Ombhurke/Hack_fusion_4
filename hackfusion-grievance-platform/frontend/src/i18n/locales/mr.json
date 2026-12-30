@@ -1854,5 +1854,20 @@
     "claimSuccessPrefix": "तक्रार दावा करून जोडली गेली:",
     "claimIdentityProcessing": "ओळख तपासणी: {identity} · प्रक्रिया: {processing}",
     "claimOpenGrievance": "तक्रार उघडा"
+  },
+  "civicRights": {
+    "promptSentence": "या तक्रारीशी संबंधित तुमचे हक्क आणि नागरी कायदे जाणून घ्यायचे आहेत का?",
+    "showButton": "तुमचे हक्क जाणा",
+    "hideButton": "लपवा",
+    "heading": "लागू नागरी कायदे आणि तुमचे हक्क",
+    "loading": "लागू कायदे व नागरी हक्क तपासले जात आहेत...",
+    "errorFallback": "सध्या नागरी हक्कांची माहिती लोड करता आली नाही.",
+    "lawsHeading": "लागू अधिनियम, कलमे आणि तरतुदी",
+    "rightsHeading": "तुमचे प्रमुख हक्क",
+    "thingsToKnowHeading": "लक्षात ठेवण्याच्या बाबी",
+    "sourcesHeading": "अधिकृत संदर्भ",
+    "sourceOlostepLive": "अधिकृत वेब शोध (Olostep)",
+    "sourceOlostepCached": "अधिकृत वेब शोध (कॅश्ड)",
+    "sourceCurated": "वैधानिक संदर्भ"
   }
 }
