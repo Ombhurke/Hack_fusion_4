@@ -28,15 +28,8 @@ import { StaffScopeContext } from '../../services/staffScopeContext'
 import type { OfficerQueueCaseCardItem } from '../../types/officer'
 import { navigateSpa } from '../ai-support/tourEngine'
 import {
-  fetchOfficerOperations,
-  fetchStaffIncidentsOverview,
-  fetchStaffMailboxOverview,
   fetchStaffTriageQueue,
 } from '../department-ai/api'
-import { DepartmentEmailIntakePanel } from '../department-ai/components/DepartmentEmailIntakePanel'
-import { OperationsControlPanel } from '../department-ai/components/OperationsControlPanel'
-import { RelatedIncidentsReviewPanel } from '../department-ai/components/RelatedIncidentsReviewPanel'
-import { StaffTriageQueueSection } from '../department-ai/components/StaffTriageQueueSection'
 import { fetchEscalations, SlaEscalationPanel } from '../sla-escalation'
 import { OfficerCaseWorkspace } from './OfficerCaseWorkspace'
 import { OfficerCorrectionQueueSection } from './OfficerCorrectionQueuePage'
@@ -48,17 +41,48 @@ export type InboxSectionKey =
   | 'triage'
   | 'escalations'
   | 'corrections'
-  | 'mail'
-  | 'jobs'
 
 type InboxItemKind =
   | 'triage'
   | 'escalation'
   | 'correction'
-  | 'incident'
-  | 'mail'
   | 'case_reply'
-  | 'job'
+
+const KIND_PRIORITY: Record<InboxItemKind, number> = {
+  escalation: 4,
+  correction: 3,
+  triage: 2,
+  case_reply: 1,
+}
+
+function toFriendlyTriageStatus(raw: string | null | undefined): { label: string; tone: BadgeTone } {
+  const key = (raw ?? '').trim().toUpperCase()
+  if (key === 'VALIDATED') return { label: 'Needs Review', tone: 'info' }
+  if (key === 'PROVIDER_FAILURE' || key === 'FAILED') return { label: 'Manual Review', tone: 'warning' }
+  if (key === 'LOW_CONFIDENCE') return { label: 'Needs Review', tone: 'warning' }
+  if (!key) return { label: 'Needs Review', tone: 'info' }
+  return {
+    label: key.replaceAll('_', ' ').toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()),
+    tone: 'info',
+  }
+}
+
+function formatCompactTimestamp(iso: string | null | undefined): string {
+  if (!iso) return 'Active'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return 'Active'
+  try {
+    return d.toLocaleString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      day: 'numeric',
+      month: 'short',
+      hour: 'numeric',
+      minute: '2-digit',
+    })
+  } catch {
+    return d.toLocaleDateString('en-IN')
+  }
+}
 
 interface InboxActionItem {
   key: string
@@ -81,12 +105,9 @@ interface FeedFailure {
 
 function mapUrlToInboxSection(rawView: string | null): InboxSectionKey {
   const key = (rawView ?? '').trim().toLowerCase()
-  if (key === 'messages' || key === 'replies' || key === 'citizen_replies') return 'replies'
-  if (key === 'mail' || key === 'email' || key === 'email_inbox') return 'mail'
-  if (key === 'escalations' || key === 'sla') return 'escalations'
+  if (key === 'messages' || key === 'replies' || key === 'citizen_replies' || key === 'my_cases') return 'replies'
+  if (key === 'escalations' || key === 'sla' || key === 'urgent') return 'escalations'
   if (key === 'corrections') return 'corrections'
-  if (key === 'triage' || key === 'incidents' || key === 'reviews') return 'triage'
-  if (key === 'jobs' || key === 'operations') return 'jobs'
   return 'all'
 }
 
@@ -121,7 +142,7 @@ export interface OfficerInboxPageProps {
 }
 
 const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection = 'all' }) => {
-  const { formatDateTime } = useLocale()
+  useLocale()
   const staffScope = useContext(StaffScopeContext)
   const isAdmin = Boolean(staffScope?.isAdmin)
   const [userEmail, setUserEmail] = useState<string | null>(null)
@@ -136,7 +157,8 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
     }
     const params = new URLSearchParams(window.location.search)
     const explicit = params.get('tab') ?? params.get('view')
-    return explicit ? mapUrlToInboxSection(explicit) : initialSection
+    const resolved = explicit ? mapUrlToInboxSection(explicit) : initialSection
+    return resolved === 'triage' ? 'all' : resolved
   })
 
   const [feedItems, setFeedItems] = useState<InboxActionItem[]>([])
@@ -215,28 +237,31 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
 
     const tasks: Array<{ name: string; run: () => Promise<InboxActionItem[]> }> = [
       {
-        name: 'Triage Review',
+        name: 'Cases to Review',
         run: async () => {
           const res = await fetchStaffTriageQueue('needs_review')
-          return (res.items ?? []).map((item) => ({
-            key: `triage:${item.id}`,
-            kind: 'triage' as const,
-            kindLabel: 'Triage',
-            tone: 'warning' as const,
-            reference: item.tracking_ref,
-            title: item.grievance_title,
-            detail:
-              item.review_reasons.join(', ') ||
-              `Suggested: ${item.recommended_category_id || item.current_category_id}`,
-            statusLabel: item.validation_outcome,
-            timestamp: item.updated_at,
-            trackingRef: item.tracking_ref,
-            targetSection: 'triage' as const,
-          }))
+          return (res.items ?? []).map((item) => {
+            const friendly = toFriendlyTriageStatus(item.validation_outcome)
+            return {
+              key: `triage:${item.id}`,
+              kind: 'triage' as const,
+              kindLabel: 'Needs Review',
+              tone: friendly.tone,
+              reference: item.tracking_ref,
+              title: item.grievance_title,
+              detail:
+                item.review_reasons.join(', ') ||
+                `Suggested category: ${item.recommended_category_id || item.current_category_id}`,
+              statusLabel: friendly.label,
+              timestamp: item.updated_at,
+              trackingRef: item.tracking_ref,
+              targetSection: 'triage' as const,
+            }
+          })
         },
       },
       {
-        name: 'SLA Escalations',
+        name: 'Urgent Cases',
         run: async () => {
           const res = await fetchEscalations()
           return (res.items ?? []).map((item) => {
@@ -246,17 +271,17 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
             return {
               key: `escalation:${item.grievance_id}:${item.escalation_tier ?? 'alert'}`,
               kind: 'escalation' as const,
-              kindLabel: 'SLA Alert',
+              kindLabel: 'Urgent',
               tone: hrs !== null && hrs <= 0 ? ('danger' as const) : ('warning' as const),
               reference: item.tracking_ref,
               title: item.title,
-              detail: [item.escalation_tier, item.trigger_kind].filter(Boolean).join(' · ') || 'SLA escalation window',
+              detail: hrs !== null && hrs <= 0 ? 'Past target resolution time' : 'Approaching deadline',
               statusLabel:
                 hrs === null
                   ? 'Active'
                   : hrs <= 0
                     ? 'Overdue'
-                    : `${Math.max(1, Math.round(hrs))}h left`,
+                    : `Due in ${Math.max(1, Math.round(hrs))}h`,
               trackingRef: item.tracking_ref,
               targetSection: 'escalations' as const,
             }
@@ -264,7 +289,7 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
         },
       },
       {
-        name: 'Citizen Corrections',
+        name: 'Correction Requests',
         run: async () => {
           const res = await fetchOfficerCorrectionRequests()
           return (res.requests ?? [])
@@ -276,8 +301,8 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
               tone: 'info' as const,
               reference: item.tracking_ref,
               title: item.correction_reason,
-              detail: `${item.changes.length} field update(s) requested`,
-              statusLabel: 'Pending review',
+              detail: `${item.changes.length} detail update(s) requested`,
+              statusLabel: 'Pending Review',
               timestamp: item.created_at,
               trackingRef: item.tracking_ref,
               targetSection: 'corrections' as const,
@@ -285,69 +310,7 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
         },
       },
       {
-        name: 'Related Incidents',
-        run: async () => {
-          const res = await fetchStaffIncidentsOverview()
-          return (res.links ?? [])
-            .filter((l) => l.link_status === 'PROPOSED')
-            .map((l) => ({
-              key: `incident:${l.id}`,
-              kind: 'incident' as const,
-              kindLabel: 'Related Link',
-              tone: 'info' as const,
-              reference: l.tracking_ref,
-              title: l.incident_title || `Potential link (${l.incident_ref})`,
-              detail: l.explanation || l.match_type || 'Related incident candidate',
-              statusLabel: 'Proposed',
-              timestamp: l.reviewed_at,
-              trackingRef: l.tracking_ref,
-              targetSection: 'triage' as const,
-            }))
-        },
-      },
-      {
-        name: 'Department Mail',
-        run: async () => {
-          const res = await fetchStaffMailboxOverview()
-          const actionableInbound = (res.intake_items ?? [])
-            .filter((m) =>
-              ['STAGED', 'TRIAGED', 'NEEDS_IDENTITY_REVIEW', 'FAILED_PROVIDER', 'FAILED_ATTACHMENT'].includes(
-                m.processing_status,
-              ),
-            )
-            .map((m) => ({
-              key: `mail_in:${m.id}`,
-              kind: 'mail' as const,
-              kindLabel: 'Mail Intake',
-              tone: m.processing_status.startsWith('FAILED') ? ('danger' as const) : ('info' as const),
-              reference: m.grievance_tracking_ref || 'MAIL',
-              title: m.subject,
-              detail: `From ${m.sender_email}`,
-              statusLabel: m.processing_status.replaceAll('_', ' '),
-              timestamp: m.received_at,
-              trackingRef: m.grievance_tracking_ref,
-              targetSection: 'mail' as const,
-            }))
-          const actionableOutbound = (res.outbound_emails ?? [])
-            .filter((o) => ['UNCERTAIN', 'FAILED', 'APPROVED'].includes(o.send_status))
-            .map((o) => ({
-              key: `mail_out:${o.id}`,
-              kind: 'mail' as const,
-              kindLabel: 'Outbound Mail',
-              tone: o.send_status === 'FAILED' ? ('danger' as const) : ('warning' as const),
-              reference: o.tracking_ref || 'OUTBOX',
-              title: o.subject,
-              detail: `To ${o.recipient_email}`,
-              statusLabel: o.send_status,
-              timestamp: o.created_at,
-              trackingRef: o.tracking_ref,
-              targetSection: 'mail' as const,
-            }))
-          return [...actionableInbound, ...actionableOutbound]
-        },
-      },
-      {
-        name: 'Assigned Replies',
+        name: 'My Cases',
         run: async () => {
           const res = await fetchOfficerWorkQueue({
             assigned_scope: 'assigned_to_me',
@@ -356,11 +319,11 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
           })
           return (res.items ?? [])
             .filter((c) => !['CLOSED', 'RESOLVED', 'REJECTED'].includes(c.canonical_status))
-            .slice(0, 6)
+            .slice(0, 8)
             .map((c) => ({
               key: `case:${c.id}`,
               kind: 'case_reply' as const,
-              kindLabel: 'Assigned Case',
+              kindLabel: 'My Case',
               tone: 'neutral' as const,
               reference: c.tracking_ref,
               title: c.title,
@@ -370,28 +333,6 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
               trackingRef: c.tracking_ref,
               targetSection: 'all' as const,
             }))
-        },
-      },
-      {
-        name: 'Job Recovery',
-        run: async () => {
-          const res = await fetchOfficerOperations()
-          return (res.failed_or_dead_letter_jobs ?? []).map((j) => ({
-            key: `job:${j.id}`,
-            kind: 'job' as const,
-            kindLabel: 'Workflow Job',
-            tone: j.status === 'DEAD_LETTER' ? ('danger' as const) : ('warning' as const),
-            reference: j.tracking_ref || j.id.slice(0, 8),
-            title:
-              j.last_error_code === 'V4_EMPLOYEE_NOT_PUBLISHED'
-                ? 'Department AI employee not published yet (Admin → AI Studio)'
-                : j.plain_cause || j.job_type,
-            detail: j.last_error_code ? `Error: ${j.last_error_code}` : `${j.attempt_count} attempts`,
-            statusLabel: j.status,
-            timestamp: j.updated_at,
-            trackingRef: j.tracking_ref,
-            targetSection: 'jobs' as const,
-          }))
         },
       },
     ]
@@ -410,18 +351,37 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
       } else {
         failures.push({
           source: tasks[idx].name,
-          reason: result.reason instanceof Error ? result.reason.message : 'Source unavailable',
+          reason: result.reason instanceof Error ? result.reason.message : 'Unable to load',
         })
       }
     })
 
-    collected.sort((a, b) => {
+    // Deduplicate by grievance reference so each case appears once with its highest-priority action
+    const byRef = new Map<string, InboxActionItem>()
+    for (const item of collected) {
+      const groupKey = item.trackingRef ? `ref:${item.trackingRef}` : item.key
+      const existing = byRef.get(groupKey)
+      if (!existing) {
+        byRef.set(groupKey, item)
+        continue
+      }
+      const nextPrio = KIND_PRIORITY[item.kind]
+      const prevPrio = KIND_PRIORITY[existing.kind]
+      const nextTs = item.timestamp ? Date.parse(item.timestamp) : 0
+      const prevTs = existing.timestamp ? Date.parse(existing.timestamp) : 0
+      if (nextPrio > prevPrio || (nextPrio === prevPrio && nextTs > prevTs)) {
+        byRef.set(groupKey, item)
+      }
+    }
+
+    const deduped = Array.from(byRef.values())
+    deduped.sort((a, b) => {
       const ta = a.timestamp ? Date.parse(a.timestamp) : 0
       const tb = b.timestamp ? Date.parse(b.timestamp) : 0
       return tb - ta
     })
 
-    setFeedItems(collected)
+    setFeedItems(deduped)
     setFeedFailures(failures)
     setFeedLoading(false)
   }, [])
@@ -436,13 +396,10 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
 
   const selectorOptions = useMemo<ContextualOption[]>(
     () => [
-      { value: 'all', label: 'All Actionable' },
-      { value: 'replies', label: 'Assigned & Citizen Replies' },
-      { value: 'triage', label: 'Triage & Related Incidents' },
-      { value: 'escalations', label: 'SLA Escalations' },
+      { value: 'all', label: 'All' },
+      { value: 'replies', label: 'My Cases' },
+      { value: 'escalations', label: 'Urgent' },
       { value: 'corrections', label: 'Corrections' },
-      { value: 'mail', label: 'Department Mail' },
-      { value: 'jobs', label: 'Job Recovery' },
     ],
     [],
   )
@@ -451,54 +408,37 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
     () => [
       {
         id: 'type',
-        header: 'Work Type',
+        header: 'Type',
         renderCell: (row) => <StatusBadge label={row.kindLabel} tone={row.tone} />,
-      },
-      {
-        id: 'ref',
-        header: 'Reference',
-        renderCell: (row) => (
-          <span className="font-mono text-sm font-medium text-[var(--ls-ink)]">
-            {row.reference}
-          </span>
-        ),
       },
       {
         id: 'subject',
         header: 'Summary',
         renderCell: (row) => (
-          <div className="min-w-0 max-w-xl">
+          <div className="min-w-0 max-w-2xl">
             <div className="truncate text-base font-medium text-[var(--ls-ink)]">{row.title}</div>
           </div>
         ),
       },
       {
         id: 'status',
-        header: 'State',
+        header: 'Status',
         renderCell: (row) => <StatusBadge label={row.statusLabel} tone={row.tone} />,
       },
       {
         id: 'updated',
-        header: 'Activity',
+        header: 'Updated',
         renderCell: (row) => (
           <span className="whitespace-nowrap text-sm text-[var(--ls-muted)] tabular-nums">
-            {row.timestamp ? formatDateTime(row.timestamp) : 'Active'}
+            {formatCompactTimestamp(row.timestamp)}
           </span>
         ),
       },
     ],
-    [formatDateTime],
+    [],
   )
 
   const handleRowActivate = (row: InboxActionItem) => {
-    if (row.kind === 'mail') {
-      setSection('mail')
-      return
-    }
-    if (row.kind === 'job') {
-      setSection('jobs')
-      return
-    }
     if (row.trackingRef) {
       void openGrievanceCase(row.trackingRef)
       return
@@ -508,9 +448,9 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
 
   return (
     <WorkspaceShell
-      workspaceLabel="OFFICER WORKSPACE"
+      workspaceLabel="OFFICER"
       title="Inbox"
-      subtitle="Everything needing your decision—triage, alerts, and replies—in one calm queue."
+      subtitle="Cases waiting for your review or action."
       navItems={getOfficerNavItems('/officer/inbox', { isAdmin })}
       userLabel={userEmail}
       onSignOut={() => void signOutAndRedirectToLogin()}
@@ -604,12 +544,9 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
                       <p className="break-words text-base font-medium text-[var(--ls-ink)]">
                         {row.title}
                       </p>
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-sm text-[var(--ls-muted)]">
-                        <span className="font-mono font-medium text-[var(--ls-ink)]">
-                          {row.reference}
-                        </span>
+                      <div className="flex flex-wrap items-center justify-end gap-2 pt-1 text-sm text-[var(--ls-muted)]">
                         <span className="tabular-nums">
-                          {row.timestamp ? formatDateTime(row.timestamp) : 'Active'}
+                          {formatCompactTimestamp(row.timestamp)}
                         </span>
                       </div>
                     </button>
@@ -642,26 +579,26 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
                 loading={feedLoading}
                 loadingState={
                   <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-6 text-base text-[var(--ls-muted)]">
-                    Checking authorized queues, escalations, corrections, and mail…
+                    Loading your inbox…
                   </div>
                 }
                 emptyState={
                   feedFailures.length > 0 ? (
                     <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-8 text-center">
                       <p className="text-base font-medium text-[var(--ls-ink)]">
-                        Unable to confirm inbox items
+                        Couldn’t load your inbox
                       </p>
                       <p className="mt-1.5 text-sm text-[var(--ls-muted)]">
-                        {feedFailures.length} source(s) failed to load above. Retry after resolving the connectivity or permission issue.
+                        Try refreshing in a moment.
                       </p>
                     </div>
                   ) : (
                     <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-8 text-center">
                       <p className="text-base font-medium text-[var(--ls-ink)]">
-                        No pending items in your inbox
+                        You’re all caught up
                       </p>
                       <p className="mt-1.5 text-sm text-[var(--ls-muted)]">
-                        Authorized triage items, SLA alerts, citizen corrections, and inbound emails appear here when action is needed.
+                        New cases, urgent alerts, and correction requests will appear here.
                       </p>
                     </div>
                   )
@@ -671,37 +608,9 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
           </div>
         )}
 
-        {section === 'triage' && (
-          <div className="space-y-6">
-            <StaffTriageQueueSection />
-            <RelatedIncidentsReviewPanel
-              onOpenGrievance={(ref) => {
-                void openGrievanceCase(ref)
-              }}
-            />
-          </div>
-        )}
-
         {section === 'escalations' && <SlaEscalationPanel />}
 
         {section === 'corrections' && <OfficerCorrectionQueueSection />}
-
-        {section === 'mail' && (
-          <DepartmentEmailIntakePanel
-            onOpenGrievance={(ref) => {
-              void openGrievanceCase(ref)
-            }}
-          />
-        )}
-
-        {section === 'jobs' && (
-          <OperationsControlPanel
-            scope="department_staff"
-            onOpenGrievance={(ref) => {
-              void openGrievanceCase(ref)
-            }}
-          />
-        )}
         </div>
       </div>
 
@@ -710,7 +619,7 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
         onClose={() => setDrawerOpen(false)}
         size="xl"
         title={selectedCase ? `${selectedCase.tracking_ref} · ${selectedCase.title}` : 'Case Review'}
-        description="Inspect details, update status, reply to the citizen, or open full-screen case view."
+        description="Review details, update status, or reply to the citizen."
       >
         {drawerLoading && (
           <div className="p-4 text-base text-[var(--ls-muted)]">Loading grievance record…</div>
@@ -730,7 +639,7 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
                   )
                 }
               >
-                Open Persistent Case URL
+                Open Full Case
               </Button>
             </div>
             <OfficerCaseWorkspace

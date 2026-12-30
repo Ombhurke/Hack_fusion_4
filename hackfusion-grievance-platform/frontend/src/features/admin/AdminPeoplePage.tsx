@@ -192,6 +192,7 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
     role: AdminStaffRole
     departmentId: string
     jurisdictionId: string | null
+    assignmentId: string | null
     expiresIso: string | null
     reason: string
     summary: string
@@ -689,12 +690,27 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
           ? `Adds ${getStaffRoleLabel(resolvedRole)} assignment for ${inspectedMember.display_name} in ${deptName} (${jurName}).${expiryText}`
           : `Changes ${inspectedMember.display_name}'s role in ${deptName} to ${getStaffRoleLabel(resolvedRole)} (${jurName}) and deactivates superseded tier rows in that department.${expiryText}`
 
+    const matchingActiveAssignments =
+      mappedAction === 'REVOKE'
+        ? (inspectedMember.assignments ?? []).filter(
+            (a) =>
+              a.effective_status === 'active' &&
+              a.department_id === drawerDeptId &&
+              (!drawerJurId || (a.jurisdiction_id ?? '') === drawerJurId),
+          )
+        : []
+    const matchedAssignmentId =
+      matchingActiveAssignments.length === 1
+        ? matchingActiveAssignments[0].id
+        : null
+
     setDrawerConfirmSnapshot({
       userId: inspectedMember.user_id,
       action: mappedAction,
       role: resolvedRole,
       departmentId: drawerDeptId,
       jurisdictionId: drawerJurId || null,
+      assignmentId: matchedAssignmentId,
       expiresIso: drawerAction === 'end_assignment' ? null : parsedDrawerExpiry.iso,
       reason: drawerReason.trim(),
       summary,
@@ -721,6 +737,7 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
         assigned_role: snap.role,
         department_id: snap.departmentId,
         jurisdiction_id: snap.jurisdictionId,
+        assignment_id: snap.assignmentId,
         action: snap.action,
         expires_at: snap.expiresIso,
         reason: snap.reason,

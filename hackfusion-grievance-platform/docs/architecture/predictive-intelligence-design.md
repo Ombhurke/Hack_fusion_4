@@ -18,7 +18,7 @@ Following the HackFusion Predictive Intelligence implementation brief:
 
 - **ML Pipeline:** `backend/scripts/ml/train_sla_breach.py`
   - Reads immutable `data/source/*.csv` files; validates hashes, row counts, unique IDs, and referential joins.
-  - Writes artifacts outside source control under `data/processed/ml_artifacts/sla_breach_demo_v1/` (`model.joblib`, `manifest.json`, `evaluation_report.json`) and splits under `data/processed/ml_splits/`.
+  - Writes artifacts outside source control under `data/processed/ml_artifacts/sla_breach_demo_v2/` (`model.joblib`, `manifest.json`, `evaluation_report.json`) and splits under `data/processed/ml_splits/`.
 - **Service & API:** `backend/app/features/predictive_intelligence/`
   - `schemas.py` — strict Pydantic v2 DTOs enforcing `source_kind` (`SYNTHETIC_DEMO` vs `LIVE_OPERATIONAL`), `enabled_for_production: false`, `human_review_required: true`, and `auto_close_allowed: false`.
   - `service.py` — SHA-256-verified artifact loading with fail-closed deterministic fallback; k-suppressed, sensitive-excluded hotspot aggregation; honest `INSUFFICIENT_DATA` demand reporting.
