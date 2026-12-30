@@ -524,7 +524,8 @@ def execute_policy_authorized_autonomous_flow(
                 blockers=elig.blockers, new_case_version=case_ver,
             )
 
-        # Pick verified coordination contact (honor preferred_contact_id strictly within verified pool!)
+        # Pick verified coordination contact (honor preferred_contact_id strictly within verified pool,
+        # otherwise load-balance across department contractors preferring active live channels & lowest open tasks!).
         chosen_contact = None
         if preferred_contact_id:
             chosen_contact = next((c for c in coord_contacts if str(c.id) == str(preferred_contact_id)), None)
@@ -537,7 +538,69 @@ def execute_policy_authorized_autonomous_flow(
                     blockers=["PREFERRED_CONTACT_NOT_VERIFIED_IN_SCOPE"], new_case_version=case_ver,
                 )
         else:
-            chosen_contact = coord_contacts[0]
+            from app.features.whatsapp.repository import _is_within_24h_service_window
+
+            wa_from_addr = (
+                (getattr(settings, "meta_whatsapp_phone_number_id", "") or "").strip()
+                or (getattr(settings, "meta_whatsapp_display_number", "") or "").strip()
+            )
+            mb_connected_row = conn.execute(
+                """
+                SELECT status FROM app.department_mailbox_connections
+                WHERE department_id = %s::uuid
+                ORDER BY updated_at DESC LIMIT 1
+                """,
+                (str(dept_uuid),),
+            ).fetchone()
+            dept_mb_ok = bool(mb_connected_row and str(mb_connected_row[0]) == "connected")
+            cand_ids = [str(c.id) for c in coord_contacts]
+            load_rows = conn.execute(
+                """
+                SELECT fc.id::text,
+                       (SELECT count(*)::int FROM app.field_work_tasks fwt
+                        WHERE fwt.contact_id = fc.id
+                          AND fwt.workflow_state NOT IN ('COMPLETED','CANCELLED')) AS open_tasks,
+                       fc.max_concurrent_work_orders,
+                       fc.whatsapp_phone, fc.whatsapp_phone_valid,
+                       fc.whatsapp_opt_in_status, fc.allowed_channels,
+                       fc.email, fc.email_valid
+                FROM app.field_contacts fc
+                WHERE fc.id::text = ANY(%s)
+                  AND fc.is_active = true
+                  AND fc.verification_status = 'VERIFIED'
+                  AND fc.availability_status = 'AVAILABLE'
+                """,
+                (cand_ids,),
+            ).fetchall()
+            ranked: list[tuple[tuple[int, int, str], Any]] = []
+            c_by_id = {str(c.id): c for c in coord_contacts}
+            for lr in load_rows:
+                cid_s, open_cnt, max_wo, w_ph, w_ok, w_opt, a_ch_raw, e_addr, e_ok = lr
+                if int(open_cnt or 0) >= int(max_wo or 8):
+                    continue
+                a_set = {
+                    str(x).strip().lower()
+                    for x in (
+                        a_ch_raw
+                        if isinstance(a_ch_raw, list)
+                        else (json.loads(a_ch_raw) if isinstance(a_ch_raw, str) else [])
+                    )
+                }
+                wa_win = False
+                if w_ph and w_ok and str(w_opt or "").lower() == "opted_in" and "whatsapp" in a_set and wa_from_addr:
+                    wa_win = bool(
+                        _is_within_24h_service_window(conn, from_address=wa_from_addr, recipient_e164=str(w_ph))
+                        and is_recipient_allowlisted(settings, str(w_ph))
+                    )
+                em_ok = bool(dept_mb_ok and e_addr and e_ok and "email" in a_set)
+                # Rank: 0 = opted-in open-window WA, 1 = connected Gmail, 2 = fallback lowest load.
+                ch_rank = 0 if wa_win else (1 if em_ok else 2)
+                ranked.append(((ch_rank, int(open_cnt or 0), str(cid_s)), c_by_id[str(cid_s)]))
+            if ranked:
+                ranked.sort(key=lambda item: item[0])
+                chosen_contact = ranked[0][1]
+            else:
+                chosen_contact = coord_contacts[0]
 
         fc_row = conn.execute(
             """
@@ -587,6 +650,18 @@ def execute_policy_authorized_autonomous_flow(
         mb_id = str(mb_row[0]) if mb_row else None
         mb_connected = bool(mb_row and str(mb_row[1]) == "connected")
 
+        from app.features.whatsapp.repository import _is_within_24h_service_window
+
+        wa_from_addr = (
+            (getattr(settings, "meta_whatsapp_phone_number_id", "") or "").strip()
+            or (getattr(settings, "meta_whatsapp_display_number", "") or "").strip()
+        )
+        wa_window_open = bool(
+            fc_wa_phone
+            and fc_wa_valid
+            and wa_from_addr
+            and _is_within_24h_service_window(conn, from_address=wa_from_addr, recipient_e164=str(fc_wa_phone))
+        )
         wa_template_ready = bool(
             (getattr(settings, "meta_whatsapp_template_contractor_name", "") or "").strip()
             if str(getattr(settings, "whatsapp_provider", "") or "").strip().lower() == "meta_cloud"
@@ -601,7 +676,7 @@ def execute_policy_authorized_autonomous_flow(
             whatsapp_phone=fc_wa_phone,
             whatsapp_phone_valid=bool(fc_wa_valid),
             whatsapp_opt_in_status=fc_wa_opt_in,
-            whatsapp_window_open=False,
+            whatsapp_window_open=wa_window_open,
             whatsapp_template_ready=wa_template_ready,
         )
         if ch_choice.channel == "none":
@@ -766,40 +841,45 @@ def execute_policy_authorized_autonomous_flow(
         ).fetchone()
         fwt_id = str(fwt_row[0])
 
-        # Idempotent outbound email record (never duplicate!)
-        out_idem = f"v4-auto-disp:{gid}:e{epoch}:{wo_task_id}"
-        existing_out = conn.execute(
-            """
-            SELECT id::text, rfc822_message_id, send_status, provider_message_id, provider_thread_id
-            FROM app.department_email_outbound
-            WHERE idempotency_key = %s
-            LIMIT 1
-            """,
-            (out_idem,),
-        ).fetchone()
-        if existing_out is not None:
-            outbound_id = str(existing_out[0])
-            rfc822_id = str(existing_out[1])
-        else:
-            rfc822_id = generate_rfc822_message_id()
-            out_row = conn.execute(
+        # Idempotent outbound email record (ONLY when channel == 'email' — never fake an email row for WhatsApp!)
+        outbound_id: str | None = None
+        rfc822_id: str | None = None
+        if ch_choice.channel == "email":
+            out_idem = f"v4-auto-disp:{gid}:e{epoch}:{wo_task_id}"
+            existing_out = conn.execute(
                 """
-                INSERT INTO app.department_email_outbound (
-                    mailbox_connection_id, department_id, grievance_id,
-                    recipient_email, subject, body_text, rfc822_message_id,
-                    idempotency_key, send_status, created_by_user_id
-                ) VALUES (
-                    %s::uuid, %s::uuid, %s::uuid,
-                    %s, %s, %s, %s,
-                    %s, 'APPROVED', NULL
-                )
-                RETURNING id::text
+                SELECT id::text, rfc822_message_id, send_status, provider_message_id, provider_thread_id
+                FROM app.department_email_outbound
+                WHERE idempotency_key = %s
+                LIMIT 1
                 """,
-                (mb_id, dept_uuid, gid, fc_email, subject, body_text, rfc822_id, out_idem),
+                (out_idem,),
             ).fetchone()
-            outbound_id = str(out_row[0])
+            if existing_out is not None:
+                outbound_id = str(existing_out[0])
+                rfc822_id = str(existing_out[1])
+            else:
+                rfc822_id = generate_rfc822_message_id()
+                out_row = conn.execute(
+                    """
+                    INSERT INTO app.department_email_outbound (
+                        mailbox_connection_id, department_id, grievance_id,
+                        recipient_email, subject, body_text, rfc822_message_id,
+                        idempotency_key, send_status, created_by_user_id
+                    ) VALUES (
+                        %s::uuid, %s::uuid, %s::uuid,
+                        %s, %s, %s, %s,
+                        %s, 'APPROVED', NULL
+                    )
+                    RETURNING id::text
+                    """,
+                    (mb_id, dept_uuid, gid, fc_email, subject, body_text, rfc822_id, out_idem),
+                ).fetchone()
+                outbound_id = str(out_row[0])
+            comm_idem = f"fw-out-{outbound_id}"
+        else:
+            comm_idem = f"fw-wa-auto-{gid}-e{epoch}-{wo_task_id}"
 
-        comm_idem = f"fw-out-{outbound_id}"
         comm_row = conn.execute(
             """
             INSERT INTO app.field_work_communications (
@@ -815,7 +895,7 @@ def execute_policy_authorized_autonomous_flow(
                 %s, %s, %s,
                 %s, %s, %s, %s::uuid,
                 %s, %s, NULL,
-                'email', 'gmail', %s
+                %s, %s, %s
             )
             ON CONFLICT (idempotency_key) DO UPDATE
             SET updated_at = app.field_work_communications.updated_at
@@ -823,15 +903,20 @@ def execute_policy_authorized_autonomous_flow(
             """,
             (
                 fwt_id, gid, dept_uuid, fc_doc_ver,
-                str(fc_sheet or "DirectDirectory"), int(fc_row_num or 0), fc_email,
+                str(fc_sheet or "DirectDirectory"), int(fc_row_num or 0),
+                fc_email if ch_choice.channel == "email" else None,
                 subject, body_text, rfc822_id, outbound_id,
                 json.dumps({
                     "contact_id": fc_id,
                     "authority_kind": elig.authority_kind,
                     "contract_authority_verified": elig.contract_authority_verified,
                     "authorized_by": "AI_SYSTEM_POLICY",
+                    "channel": ch_choice.channel,
                 }),
-                comm_idem, epoch,
+                comm_idem,
+                ch_choice.channel,
+                "gmail" if ch_choice.channel == "email" else str(getattr(settings, "whatsapp_provider", "meta_cloud") or "meta_cloud"),
+                epoch,
             ),
         ).fetchone()
         comm_id = str(comm_row[0])
@@ -841,48 +926,104 @@ def execute_policy_authorized_autonomous_flow(
             "inc_id": inc_id, "thread_id": thread_id, "epoch": epoch, "cp": cp,
             "wo_pk": wo_pk, "wo_task_id": wo_task_id, "wo_rev": wo_rev,
             "fwt_id": fwt_id, "outbound_id": outbound_id, "comm_id": comm_id,
+            "comm_idem": comm_idem,
             "rfc822_id": rfc822_id, "fc_id": fc_id,
             "fc_ver": str(fc_doc_ver) if fc_doc_ver else "DirectDirectory",
-            "fc_email": str(fc_email), "subject": subject, "body_text": body_text,
-            "policy_ver": str(policy_ver), "send_mode": ch_choice.send_mode,
+            "fc_email": str(fc_email or ""), "fc_wa_phone": str(fc_wa_phone or ""),
+            "subject": subject, "body_text": body_text,
+            "policy_ver": str(policy_ver), "channel": ch_choice.channel,
+            "send_mode": ch_choice.send_mode,
             "selected_officer": selected_officer, "officer_assigned_now": officer_assigned_now,
             "new_case_ver": new_case_ver, "elig": elig,
             "fallback_skipped": ch_choice.fallback_skipped,
         }
 
     assert prepared is not None
-    # Step C: Dispatch OUTSIDE DB transaction through canonical Gmail gateway (no duplicate send!)
+    # Step C: Dispatch OUTSIDE DB transaction through canonical gateway (no duplicate send!)
     from fastapi import HTTPException
 
-    svc = email_service or build_department_email_service(settings)
-    try:
-        sent_view = svc.execute_policy_authorized_email_send(
-            UUID(prepared["outbound_id"]),
-            policy_version=prepared["policy_ver"],
+    if prepared["channel"] == "whatsapp":
+        from app.features.operations_intelligence.controls import is_channel_blocked
+        from app.features.whatsapp.schemas import OutboundWhatsAppRequest
+        from app.features.whatsapp.service import is_whatsapp_allowlisted_override_active
+        from app.features.whatsapp.transport import HttpxMetaCloudWhatsAppTransport
+        from app.features.work_orders.policy_incident_adapter import resolve_server_lab_mock_mode
+
+        paused, pcode = is_channel_blocked(settings, "WHATSAPP")
+        if paused:
+            return AutonomousExecutionResult(
+                executed=False, officer_assigned=prepared["officer_assigned_now"],
+                assigned_officer_id=prepared["selected_officer"], selected_contact_id=prepared["fc_id"],
+                contact_version=prepared["fc_ver"], authority_kind=prepared["elig"].authority_kind,
+                contract_authority_verified=prepared["elig"].contract_authority_verified,
+                channel="whatsapp", send_status="CHANNEL_PAUSED",
+                field_work_task_id=prepared["fwt_id"], work_order_task_id=prepared["wo_task_id"],
+                new_case_version=prepared["new_case_ver"], blockers=[pcode or "CHANNEL_PAUSED"],
+            )
+        if resolve_server_lab_mock_mode(settings) and not is_whatsapp_allowlisted_override_active(settings):
+            return AutonomousExecutionResult(
+                executed=False, officer_assigned=prepared["officer_assigned_now"],
+                assigned_officer_id=prepared["selected_officer"], selected_contact_id=prepared["fc_id"],
+                contact_version=prepared["fc_ver"], authority_kind=prepared["elig"].authority_kind,
+                contract_authority_verified=prepared["elig"].contract_authority_verified,
+                channel="whatsapp", send_status="STRICT_PROFILE_BLOCKED",
+                field_work_task_id=prepared["fwt_id"], work_order_task_id=prepared["wo_task_id"],
+                new_case_version=prepared["new_case_ver"], blockers=["STRICT_PROFILE_BLOCKED"],
+            )
+        wa_res = HttpxMetaCloudWhatsAppTransport(settings).send_message(
+            OutboundWhatsAppRequest(
+                idempotency_key=prepared["comm_idem"],
+                to_e164=prepared["fc_wa_phone"],
+                body_text=prepared["body_text"][:1600],
+                flow_kind="contractor_coordination",
+                within_24h_window=True,
+            )
         )
-    except HTTPException as exc:
-        return AutonomousExecutionResult(
-            executed=False,
-            officer_assigned=prepared["officer_assigned_now"],
-            assigned_officer_id=prepared["selected_officer"],
-            selected_contact_id=prepared["fc_id"],
-            contact_version=prepared["fc_ver"],
-            authority_kind=prepared["elig"].authority_kind,
-            contract_authority_verified=prepared["elig"].contract_authority_verified,
-            channel="email",
-            send_status=f"BLOCKED_HTTP_{exc.status_code}",
-            outbound_email_id=prepared["outbound_id"],
-            field_work_task_id=prepared["fwt_id"],
-            work_order_task_id=prepared["wo_task_id"],
-            new_case_version=prepared["new_case_ver"],
-            blockers=[str(exc.detail)[:240]],
-            sla_preserved=True,
-        )
-    send_ok = sent_view.send_status in {"SENT", "RECONCILED_ALREADY_SENT"}
-    disp_dedup = f"disp:{prepared['gid']}:{prepared['outbound_id']}"
-    digest = hashlib.sha256(
-        f"{prepared['wo_task_id']}|{prepared['fc_email']}|{prepared['fc_ver']}|v1|{prepared['subject']}|{prepared['body_text']}".encode()
-    ).hexdigest()
+        send_ok = bool(wa_res.ok)
+        send_status_str = "SENT" if send_ok else "FAILED"
+        provider_msg_id = wa_res.provider_message_sid
+        provider_thr_id = None
+        send_err_code = wa_res.error_code
+        send_err_detail = getattr(wa_res, "error_detail", None)
+        disp_dedup = f"disp-wa:{prepared['gid']}:{prepared['comm_idem']}"
+        digest = hashlib.sha256(
+            f"{prepared['wo_task_id']}|{prepared['fc_wa_phone']}|{prepared['fc_ver']}|v1|{prepared['body_text']}".encode()
+        ).hexdigest()
+    else:
+        svc = email_service or build_department_email_service(settings)
+        try:
+            sent_view = svc.execute_policy_authorized_email_send(
+                UUID(str(prepared["outbound_id"])),
+                policy_version=prepared["policy_ver"],
+            )
+        except HTTPException as exc:
+            return AutonomousExecutionResult(
+                executed=False,
+                officer_assigned=prepared["officer_assigned_now"],
+                assigned_officer_id=prepared["selected_officer"],
+                selected_contact_id=prepared["fc_id"],
+                contact_version=prepared["fc_ver"],
+                authority_kind=prepared["elig"].authority_kind,
+                contract_authority_verified=prepared["elig"].contract_authority_verified,
+                channel="email",
+                send_status=f"BLOCKED_HTTP_{exc.status_code}",
+                outbound_email_id=prepared["outbound_id"],
+                field_work_task_id=prepared["fwt_id"],
+                work_order_task_id=prepared["wo_task_id"],
+                new_case_version=prepared["new_case_ver"],
+                blockers=[str(exc.detail)[:240]],
+                sla_preserved=True,
+            )
+        send_ok = sent_view.send_status in {"SENT", "RECONCILED_ALREADY_SENT"}
+        send_status_str = sent_view.send_status
+        provider_msg_id = sent_view.provider_message_id
+        provider_thr_id = sent_view.provider_thread_id
+        send_err_code = sent_view.error_code
+        send_err_detail = sent_view.error_detail
+        disp_dedup = f"disp:{prepared['gid']}:{prepared['outbound_id']}"
+        digest = hashlib.sha256(
+            f"{prepared['wo_task_id']}|{prepared['fc_email']}|{prepared['fc_ver']}|v1|{prepared['subject']}|{prepared['body_text']}".encode()
+        ).hexdigest()
 
     # Step D: Persist receipts, dispatch record, AI_SYSTEM audit & ONE shared durable wait!
     with open_tx() as conn:
@@ -897,9 +1038,9 @@ def execute_policy_authorized_autonomous_flow(
             WHERE id = %s::uuid
             """,
             (
-                "SENT" if send_ok else sent_view.send_status,
-                sent_view.provider_message_id,
-                sent_view.provider_thread_id,
+                "SENT" if send_ok else send_status_str,
+                provider_msg_id,
+                provider_thr_id,
                 send_ok,
                 prepared["comm_id"],
             ),
@@ -921,7 +1062,7 @@ def execute_policy_authorized_autonomous_flow(
                 %s, %s, %s,
                 %s, %s,
                 %s, %s, %s, %s,
-                %s, %s, 'email'
+                %s, %s, %s
             )
             ON CONFLICT (dispatch_dedup_key) DO UPDATE
             SET send_status = EXCLUDED.send_status,
@@ -933,13 +1074,13 @@ def execute_policy_authorized_autonomous_flow(
             (
                 prepared["wo_task_id"], prepared["wo_task_id"], prepared["gid"],
                 prepared["inc_id"], prepared["dept_uuid"], disp_dedup,
-                prepared["fc_id"], prepared["fc_email"], prepared["fc_ver"],
-                digest, prepared["send_mode"], sent_view.send_status,
-                prepared["rfc822_id"], sent_view.provider_message_id,
-                sent_view.provider_thread_id,
+                prepared["fc_id"], prepared["fc_email"] if prepared["channel"] == "email" else None, prepared["fc_ver"],
+                digest, prepared["send_mode"], send_status_str,
+                prepared["rfc822_id"], provider_msg_id,
+                provider_thr_id,
                 ack_due_at if send_ok else None, commitment_due_at if send_ok else None,
-                sent_view.error_code, sent_view.error_detail,
-                prepared["epoch"], prepared["wo_rev"],
+                send_err_code, send_err_detail,
+                prepared["epoch"], prepared["wo_rev"], prepared["channel"],
             ),
         ).fetchone()
         dispatch_id = str(d_row[0])
@@ -963,7 +1104,7 @@ def execute_policy_authorized_autonomous_flow(
                     updated_at = now()
                 WHERE id = %s::uuid
                 """,
-                (sent_view.provider_thread_id, commitment_due_at, ack_due_at, prepared["fwt_id"]),
+                (provider_thr_id, commitment_due_at, ack_due_at, prepared["fwt_id"]),
             )
         if send_ok and prepared["wo_pk"]:
             conn.execute(
@@ -988,8 +1129,9 @@ def execute_policy_authorized_autonomous_flow(
                     json.dumps({
                         "dispatch_id": dispatch_id,
                         "outbound_email_id": prepared["outbound_id"],
-                        "provider_message_id": sent_view.provider_message_id,
-                        "provider_thread_id": sent_view.provider_thread_id,
+                        "provider_message_id": provider_msg_id,
+                        "provider_thread_id": provider_thr_id,
+                        "channel": prepared["channel"],
                         "authority_kind": prepared["elig"].authority_kind,
                         "contract_authority_verified": prepared["elig"].contract_authority_verified,
                         "authorized_by": "AI_SYSTEM_POLICY",
@@ -1011,10 +1153,10 @@ def execute_policy_authorized_autonomous_flow(
                 "SUCCEEDED" if send_ok else "FAILED",
                 json.dumps({
                     "authorized_by": "AI_SYSTEM_POLICY",
-                    "channel": "email",
+                    "channel": prepared["channel"],
                     "send_mode": prepared["send_mode"],
-                    "send_status": sent_view.send_status,
-                    "provider_message_id": sent_view.provider_message_id,
+                    "send_status": send_status_str,
+                    "provider_message_id": provider_msg_id,
                     "contact_id": prepared["fc_id"],
                     "authority_kind": prepared["elig"].authority_kind,
                     "contract_authority_verified": prepared["elig"].contract_authority_verified,
@@ -1073,11 +1215,11 @@ def execute_policy_authorized_autonomous_flow(
                 "autonomous_policy_version": prepared["policy_ver"],
                 "autonomous_authority_kind": prepared["elig"].authority_kind,
                 "contract_authority_verified": prepared["elig"].contract_authority_verified,
-                "dispatch_channel": "email",
+                "dispatch_channel": prepared["channel"],
                 "dispatch_id": dispatch_id,
                 "outbound_email_id": prepared["outbound_id"],
-                "provider_message_id": sent_view.provider_message_id,
-                "provider_thread_id": sent_view.provider_thread_id,
+                "provider_message_id": provider_msg_id,
+                "provider_thread_id": provider_thr_id,
                 "external_dispatch_allowed": True,
                 "blocker_summary": "",
                 "next_permitted_action": "AWAIT_FIELD_REPLY_AND_EVIDENCE",
@@ -1104,12 +1246,12 @@ def execute_policy_authorized_autonomous_flow(
         contact_version=prepared["fc_ver"],
         authority_kind=prepared["elig"].authority_kind,
         contract_authority_verified=prepared["elig"].contract_authority_verified,
-        channel="email",
-        send_status=sent_view.send_status,
+        channel=prepared["channel"],
+        send_status=send_status_str,
         outbound_email_id=prepared["outbound_id"],
         dispatch_id=dispatch_id,
-        provider_message_id=sent_view.provider_message_id,
-        provider_thread_id=sent_view.provider_thread_id,
+        provider_message_id=provider_msg_id,
+        provider_thread_id=provider_thr_id,
         field_work_task_id=prepared["fwt_id"],
         work_order_task_id=prepared["wo_task_id"],
         new_case_version=prepared["new_case_ver"],
