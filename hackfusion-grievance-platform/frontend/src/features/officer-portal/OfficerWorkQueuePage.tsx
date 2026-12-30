@@ -2,17 +2,8 @@ import React, { useCallback, useContext, useEffect, useId, useMemo, useRef, useS
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import {
   Button,
-  ContextualSelector,
-  DataTable,
   InlineNotice,
   Popover,
-  SearchInput,
-  SplitWorkspace,
-  StatusBadge,
-  Toolbar,
-  type BadgeTone,
-  type ContextualOption,
-  type DataTableColumn,
 } from '../../components/ui'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { useAutoRefresh } from '../../hooks/useAutoRefresh'
@@ -39,13 +30,15 @@ import type {
   OfficerQueueCaseCardItem,
   OfficerQueueFilters,
   OfficerWorkQueueResponse,
+  QueueSlaState,
   QueueSortOption,
 } from '../../types/officer'
 import { fetchDepartmentStaff } from '../assignments/api'
 import { BulkAssignmentPanel, type BulkOfficerOption } from '../bulk-assignment'
 import { CitizenLoginPage } from '../public/AuthPages'
+import { isOverdue } from './caseDates'
 import { OfficerCaseWorkspace } from './OfficerCaseWorkspace'
-import { getOfficerNavItems } from './officerNav'
+import { getAgenticNavItems, getOfficerNavItems, getOfficerUserMenuItems } from './officerNav'
 import {
   loadOfficerWorkspacePrefs,
   loadPersistedInboxState,
@@ -53,29 +46,31 @@ import {
   savePersistedInboxState,
   type OfficerWorkspacePrefs,
 } from './officerPrefs'
+import {
+  formatCompactLocation,
+  getPriorityDotClass,
+  getQueueNextStepKey,
+  getWorkflowLabel,
+  splitCaseDateParts,
+} from './officerQueueHelpers'
+import {
+  IconCalendar,
+  IconChevronRight,
+  IconList,
+  IconMonitor,
+  IconSearch,
+  IconSliders,
+  IconUserPlus,
+  NextStepBadge,
+} from './officerQueueVisuals'
 import { OfficerShellSkeleton } from './OfficerSkeleton'
 import { OfficerWorkloadCalendar } from './OfficerWorkloadCalendar'
 
 const PRIORITY_TIERS: PriorityLevel[] = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']
 
 export type OfficerQueueViewMode = 'work_queue' | 'priority_queue'
-type QueueScopeOption = 'all' | 'assigned_to_me' | 'unassigned' | 'priority' | 'due_soon'
+type QueueScopeOption = 'all' | 'assigned_to_me' | 'action_required' | 'unassigned' | 'overdue' | 'priority' | 'due_soon'
 type QueueLayoutMode = 'list' | 'calendar'
-
-function priorityTone(priority: PriorityLevel | null): BadgeTone {
-  if (priority === 'CRITICAL') return 'danger'
-  if (priority === 'HIGH') return 'warning'
-  if (priority === 'MEDIUM') return 'info'
-  return 'neutral'
-}
-
-function statusTone(canonicalStatus: string): BadgeTone {
-  const s = canonicalStatus.toUpperCase()
-  if (s === 'RESOLVED' || s === 'CLOSED') return 'success'
-  if (s === 'ESCALATED' || s === 'REOPENED' || s === 'DISPUTED') return 'danger'
-  if (s === 'IN_PROGRESS' || s === 'PENDING_REVIEW') return 'info'
-  return 'neutral'
-}
 
 function buildInitialFilters(
   viewMode: OfficerQueueViewMode,
@@ -128,7 +123,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   initialViewMode = 'work_queue',
   initialTrackingRef = null,
 }) => {
-  const { t, tDynamic, formatDateTime } = useLocale()
+  const { t, tDynamic, language } = useLocale()
   const baseId = useId()
   const outerStaffScope = useContext(StaffScopeContext)
   const listScrollContainerRef = useRef<HTMLDivElement | null>(null)
@@ -149,6 +144,10 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
     return p.get('layout') === 'calendar' || window.location.pathname.startsWith('/officer/calendar')
       ? 'calendar'
       : 'list'
+  })
+  const [isAgenticMode, setIsAgenticMode] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false
+    return new URLSearchParams(window.location.search).get('mode') === 'agentic'
   })
   const [scopeTab, setScopeTab] = useState<QueueScopeOption>(() => {
     if (initialViewMode === 'priority_queue') return 'priority'
@@ -173,9 +172,8 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   const [targetTrackingRef, setTargetTrackingRef] = useState<string | null>(() => {
     if (initialTrackingRef) return initialTrackingRef
     if (typeof window === 'undefined') return null
-    const fromUrl = resolveOfficerTrackingRef(window.location.pathname, window.location.search)
-    if (fromUrl) return fromUrl
-    return loadPersistedInboxState(null)?.selectedTrackingRef ?? null
+    // Only the address opens a case. The list address always shows the full list.
+    return resolveOfficerTrackingRef(window.location.pathname, window.location.search)
   })
   const [directCaseLoading, setDirectCaseLoading] = useState(false)
   const [directCaseError, setDirectCaseError] = useState<string | null>(null)
@@ -190,6 +188,20 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   const pollingAbortRef = useRef<AbortController | null>(null)
   const [showBulkAssign, setShowBulkAssign] = useState(false)
   const [bulkOfficers, setBulkOfficers] = useState<BulkOfficerOption[]>([])
+  const [selectedRowIds, setSelectedRowIds] = useState<string[]>([])
+  const [tabCounts, setTabCounts] = useState<{
+    department: number | null
+    myCases: number | null
+    actionRequired: number | null
+    unassigned: number | null
+    overdue: number | null
+  }>({
+    department: null,
+    myCases: null,
+    actionRequired: null,
+    unassigned: null,
+    overdue: null,
+  })
 
   const abortQueueRequests = useCallback(() => {
     pollingAbortRef.current?.abort()
@@ -251,12 +263,6 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
         if (saved?.search) {
           setSearchDraft((cur) => cur || saved.search || '')
         }
-        if (saved?.selectedTrackingRef && typeof window !== 'undefined') {
-          const fromUrl = resolveOfficerTrackingRef(window.location.pathname, window.location.search)
-          if (!fromUrl && !initialTrackingRef) {
-            setTargetTrackingRef(saved.selectedTrackingRef)
-          }
-        }
       }
       if (res.callbackOutcome === 'error' && res.error) {
         setAuthCallbackError(res.error)
@@ -299,10 +305,10 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
 
   const scopeSource = queueData ?? queueMeta
 
-  const isSupervisor = useMemo(() => {
-    if (outerStaffScope) return outerStaffScope.isSupervisor
+  const isAdmin = useMemo(() => {
+    if (outerStaffScope) return outerStaffScope.isAdmin
     const roles = scopeSource?.staff_roles ?? []
-    return roles.some((r) => ['supervisor', 'admin', 'platform_admin'].includes(r.toLowerCase()))
+    return roles.some((r) => ['admin', 'platform_admin'].includes(r.toLowerCase()))
   }, [outerStaffScope, scopeSource?.staff_roles])
 
   const effectiveStaffScope = useMemo(() => {
@@ -310,16 +316,11 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
     if (!scopeSource) return null
     return {
       actorUserId: scopeSource.actor_user_id,
-      primaryRole: (isSupervisor ? 'supervisor' : 'officer') as 'supervisor' | 'officer',
-      isSupervisor,
-      isAdmin: scopeSource.staff_roles.includes('admin'),
+      primaryRole: (isAdmin ? 'admin' : 'officer') as 'admin' | 'officer',
+      isAdmin,
       assignments: scopeSource.permitted_departments.map((d) => ({
         assignment_id: `${d.department_id}:${d.jurisdiction_id ?? 'all'}`,
-        role: (d.role.toLowerCase() === 'admin'
-          ? 'admin'
-          : d.role.toLowerCase() === 'supervisor'
-            ? 'supervisor'
-            : 'officer') as 'officer' | 'supervisor' | 'admin',
+        role: (d.role.toLowerCase() === 'admin' ? 'admin' : 'officer') as 'officer' | 'admin',
         department_id: d.department_id,
         department_code: d.department_code,
         department_name: d.department_name,
@@ -329,7 +330,48 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
       })),
       permittedDepartments: scopeSource.permitted_departments,
     }
-  }, [outerStaffScope, scopeSource, isSupervisor])
+  }, [outerStaffScope, scopeSource, isAdmin])
+
+  const updateTabCountsFromResponse = useCallback(
+    (response: OfficerWorkQueueResponse, reqFilters: OfficerQueueFilters, reqScopeTab: QueueScopeOption) => {
+      const items = response.items
+      const isUnfilteredDepartment =
+        reqScopeTab === 'all' &&
+        !reqFilters.search &&
+        !reqFilters.status &&
+        !reqFilters.priority &&
+        !reqFilters.category &&
+        !reqFilters.subcategory &&
+        !reqFilters.jurisdiction_id &&
+        !reqFilters.date_from &&
+        !reqFilters.date_to &&
+        (!reqFilters.sla_state || reqFilters.sla_state === 'all') &&
+        (!reqFilters.assigned_scope || reqFilters.assigned_scope === 'all')
+
+      setTabCounts((prev) => {
+        const next = { ...prev }
+        if (isUnfilteredDepartment) {
+          next.department = response.total_count
+          if (!response.has_more && response.offset === 0) {
+            next.myCases = items.filter((i) => i.is_assigned_to_me).length
+            next.actionRequired = items.filter((i) => getQueueNextStepKey(i) !== 'resolved').length
+            next.unassigned = items.filter((i) => !i.assigned_officer_id).length
+            next.overdue = items.filter((i) => isOverdue(i)).length
+          }
+        } else if (reqScopeTab === 'assigned_to_me') {
+          next.myCases = response.total_count
+        } else if (reqScopeTab === 'unassigned') {
+          next.unassigned = response.total_count
+        } else if (reqScopeTab === 'overdue') {
+          next.overdue = response.total_count
+        } else if (reqScopeTab === 'action_required' && !response.has_more && response.offset === 0) {
+          next.actionRequired = items.filter((i) => getQueueNextStepKey(i) !== 'resolved').length
+        }
+        return next
+      })
+    },
+    [],
+  )
 
   const loadQueue = useCallback(
     async (silent = false) => {
@@ -358,6 +400,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
           }
           setQueueData(response)
           setQueueMeta(response)
+          updateTabCountsFromResponse(response, filters, scopeTab)
         } catch (err) {
           if (
             controller.signal.aborted ||
@@ -412,6 +455,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
         }
         setQueueData(response)
         setQueueMeta(response)
+        updateTabCountsFromResponse(response, filters, scopeTab)
       } catch (err) {
         if (
           controller.signal.aborted ||
@@ -449,7 +493,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
         }
       }
     },
-    [clearPrivilegedStateOnAuthLoss, filters, t],
+    [clearPrivilegedStateOnAuthLoss, filters, scopeTab, t, updateTabCountsFromResponse],
   )
 
   useEffect(() => {
@@ -499,17 +543,33 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   const handleScopeTabChange = (next: QueueScopeOption) => {
     setScopeTab(next)
     setLayoutMode('list')
+    setSelectedRowIds([])
     if (next === 'assigned_to_me' || next === 'unassigned') {
       setFilters((prev) => ({
         ...prev,
         assigned_scope: next,
-        sort: prev.sort ?? 'newest',
+        sla_state: 'all',
+        offset: 0,
+      }))
+    } else if (next === 'overdue') {
+      setFilters((prev) => ({
+        ...prev,
+        assigned_scope: 'all',
+        sla_state: 'overdue',
+        offset: 0,
+      }))
+    } else if (next === 'action_required') {
+      setFilters((prev) => ({
+        ...prev,
+        assigned_scope: 'all',
+        sla_state: 'all',
         offset: 0,
       }))
     } else if (next === 'priority' || next === 'due_soon') {
       setFilters((prev) => ({
         ...prev,
         assigned_scope: 'all',
+        sla_state: 'all',
         sort: next === 'due_soon' ? 'priority_sla_due' : 'priority_oldest',
         offset: 0,
       }))
@@ -517,6 +577,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
       setFilters((prev) => ({
         ...prev,
         assigned_scope: 'all',
+        sla_state: 'all',
         priority: '',
         sort: 'newest',
         offset: 0,
@@ -627,7 +688,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
       return
     }
     if (typeof window !== 'undefined') {
-      savedScrollYRef.current = window.scrollY
+      savedScrollYRef.current = listScrollContainerRef.current?.scrollTop || window.scrollY
     }
     setDirectCaseError(null)
     setSelectedCase(item)
@@ -637,14 +698,26 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
       window.history?.pushState &&
       window.location.pathname.startsWith('/officer')
     ) {
-      const targetUrl = `/officer/grievances/${encodeURIComponent(item.tracking_ref)}`
-      if (window.location.pathname !== targetUrl) {
+      const targetPath = `/officer/grievances/${encodeURIComponent(item.tracking_ref)}`
+      const targetUrl = isAgenticMode ? `${targetPath}?mode=agentic` : targetPath
+      if (`${window.location.pathname}${window.location.search}` !== targetUrl) {
         window.history.pushState({}, '', targetUrl)
       }
     }
   }
 
-  // Persist filters and selected case across refreshes
+  // Return to the same place in the list. The list scrolls itself on wide screens, the page on phones.
+  const caseIsOpen = Boolean(selectedCase)
+  useEffect(() => {
+    if (caseIsOpen || !savedScrollYRef.current) return
+    const frame = window.requestAnimationFrame(() => {
+      if (listScrollContainerRef.current) listScrollContainerRef.current.scrollTop = savedScrollYRef.current
+      window.scrollTo({ top: savedScrollYRef.current })
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [caseIsOpen])
+
+  // Persist filters across refreshes
   useEffect(() => {
     if (!authSession?.userId) return
     savePersistedInboxState(authSession.userId, {
@@ -681,14 +754,10 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
           window.history.pushState({}, '', nextQs ? `${nextPath}?${nextQs}` : nextPath)
         }
       }
-      window.requestAnimationFrame(() => {
-        window.scrollTo({ top: savedScrollYRef.current })
-      })
     }
   }
 
   const handleToggleBulkAssign = () => {
-    if (!isSupervisor) return
     const next = !showBulkAssign
     setShowBulkAssign(next)
     const firstDept = scopeSource?.permitted_departments[0]?.department_id
@@ -714,6 +783,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
       filters.subcategory,
       filters.jurisdiction_id,
       filters.priority,
+      filters.sla_state && filters.sla_state !== 'all' ? filters.sla_state : '',
       filters.date_from,
       filters.date_to,
     ].filter(Boolean).length
@@ -724,116 +794,68 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
     if (scopeTab === 'due_soon') {
       return items.filter((item) => Boolean(item.sla_due_at))
     }
+    if (scopeTab === 'action_required') {
+      return items.filter((item) => getQueueNextStepKey(item) !== 'resolved')
+    }
     return items
   }, [queueData?.items, scopeTab])
 
+  const allVisibleSelected =
+    displayedItems.length > 0 && displayedItems.every((item) => selectedRowIds.includes(item.id))
+
+  const toggleSelectAllVisible = () => {
+    if (allVisibleSelected) {
+      const visibleSet = new Set(displayedItems.map((i) => i.id))
+      setSelectedRowIds((prev) => prev.filter((id) => !visibleSet.has(id)))
+    } else {
+      setSelectedRowIds((prev) => Array.from(new Set([...prev, ...displayedItems.map((i) => i.id)])))
+    }
+  }
+
+  const toggleSelectRow = (id: string) => {
+    setSelectedRowIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    )
+  }
+
   const pageSize = filters.limit ?? prefs.pageSize ?? 20
-  const startIndex = queueData && queueData.total_count > 0 ? queueData.offset + 1 : 0
-  const endIndex = queueData ? queueData.offset + displayedItems.length : 0
+  const currentOffset = queueData?.offset ?? 0
+  const startIndex = queueData && queueData.total_count > 0 ? currentOffset + 1 : 0
+  const endIndex = queueData ? currentOffset + displayedItems.length : 0
+  const totalPages = queueData ? Math.max(1, Math.ceil(queueData.total_count / pageSize)) : 1
+  const currentPage = Math.floor(currentOffset / pageSize) + 1
+  const visiblePageNumbers = useMemo(() => {
+    const pages: number[] = []
+    const start = Math.max(1, currentPage - 2)
+    const end = Math.min(totalPages, start + 4)
+    for (let p = Math.max(1, end - 4); p <= end; p += 1) {
+      pages.push(p)
+    }
+    return pages
+  }, [currentPage, totalPages])
 
-  const scopeOptions: ContextualOption[] = useMemo(
-    () => [
-      { value: 'all', label: t('officerQueue.assignmentAll') },
-      { value: 'assigned_to_me', label: t('officerQueue.assignmentMine') },
-      { value: 'unassigned', label: t('officerQueue.assignmentUnassigned') },
-      { value: 'priority', label: 'Priority Tiers' },
-      { value: 'due_soon', label: 'SLA Due' },
-    ],
-    [t],
-  )
+  const quickTabs: Array<{ key: QueueScopeOption; label: string; count: number | null }> = [
+    { key: 'all', label: 'Department', count: tabCounts.department },
+    { key: 'assigned_to_me', label: 'My cases', count: tabCounts.myCases },
+    { key: 'action_required', label: 'Action required', count: tabCounts.actionRequired },
+    { key: 'unassigned', label: 'Unassigned', count: tabCounts.unassigned },
+    { key: 'overdue', label: 'Overdue', count: tabCounts.overdue },
+  ]
 
-  const columns: DataTableColumn<OfficerQueueCaseCardItem>[] = useMemo(
-    () => [
-      {
-        id: 'tracking_ref',
-        header: 'Reference',
-        renderCell: (row) => (
-          <span translate="no" className="notranslate font-mono text-xs font-semibold text-[var(--ls-ink)]">
-            {row.tracking_ref}
-          </span>
-        ),
-      },
-      {
-        id: 'issue',
-        header: 'Issue & Location',
-        renderCell: (row) => (
-          <div className="min-w-0 max-w-md">
-            <div translate="no" data-private-content="true" className="notranslate truncate text-sm font-medium text-[var(--ls-ink)]">
-              {row.title}
-            </div>
-            <div className="truncate text-xs text-[var(--ls-muted)]">
-              {row.category_name} · {row.taluka_name} ({row.locality})
-            </div>
-          </div>
-        ),
-      },
-      {
-        id: 'assignee',
-        header: 'Assignment',
-        renderCell: (row) => (
-          <span className="text-xs text-[var(--ls-ink-secondary)]">
-            {row.is_assigned_to_me
-              ? t('officerQueue.assignedToYou')
-              : row.assigned_officer_id
-                ? 'Assigned'
-                : 'Unassigned'}
-          </span>
-        ),
-      },
-      {
-        id: 'priority',
-        header: 'Priority',
-        renderCell: (row) => (
-          <StatusBadge
-            label={
-              row.priority
-                ? translatePriorityLevel(tDynamic, row.priority)
-                : t('officerQueue.priorityMissing')
-            }
-            tone={priorityTone(row.priority)}
-          />
-        ),
-      },
-      {
-        id: 'status',
-        header: 'Status',
-        renderCell: (row) => (
-          <StatusBadge
-            label={translateCanonicalStatus(tDynamic, row.canonical_status, row.status_label)}
-            tone={statusTone(row.canonical_status)}
-          />
-        ),
-      },
-      {
-        id: 'sla',
-        header: 'SLA Due',
-        renderCell: (row) => (
-          <span className="whitespace-nowrap font-mono text-xs text-[var(--ls-muted)] tabular-nums">
-            {row.sla_due_at ? formatDateTime(row.sla_due_at) : t('officerQueue.slaMissing')}
-          </span>
-        ),
-      },
-      {
-        id: 'action',
-        header: 'Action',
-        align: 'right',
-        renderCell: (row) => (
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={(e) => {
-              e.stopPropagation()
-              handleOpenCase(row)
-            }}
-          >
-            Open case
-          </Button>
-        ),
-      },
-    ],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [formatDateTime, t, tDynamic],
-  )
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const syncLayoutFromUrl = () => {
+      const p = new URLSearchParams(window.location.search)
+      const nextLayout: QueueLayoutMode =
+        p.get('layout') === 'calendar' || window.location.pathname.startsWith('/officer/calendar')
+          ? 'calendar'
+          : 'list'
+      setLayoutMode(nextLayout)
+      setIsAgenticMode(p.get('mode') === 'agentic')
+    }
+    window.addEventListener('popstate', syncLayoutFromUrl)
+    return () => window.removeEventListener('popstate', syncLayoutFromUrl)
+  }, [])
 
   if (authChecking) {
     return <OfficerShellSkeleton label={t('officerQueue.loading')} activePath="/officer/grievances" />
@@ -853,283 +875,23 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   const pageTitle =
     scopeTab === 'priority' ? 'Priority & SLA Grievances' : 'Grievances'
 
-  const isSplitPaneOpen = Boolean(selectedCase)
-
-  const toolbarLeading = (
-    <div className="flex flex-wrap items-center gap-2">
-      <ContextualSelector
-        label="Assignment and SLA filter"
-        value={scopeTab}
-        options={scopeOptions}
-        onChange={(next) => handleScopeTabChange(next as QueueScopeOption)}
-      />
-      <ContextualSelector
-        label="Workspace layout"
-        mode="segmented"
-        value={layoutMode}
-        options={[
-          { value: 'list', label: 'List' },
-          { value: 'calendar', label: 'Calendar' },
-        ]}
-        onChange={(next) => setLayoutMode(next as QueueLayoutMode)}
-      />
-    </div>
-  )
-
-  const toolbarActions = (
-    <div className={isSplitPaneOpen ? 'flex w-full flex-wrap items-center gap-1.5' : 'flex flex-wrap items-center gap-2'}>
-      {layoutMode === 'list' && (
-        <>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              updateFilter('search', searchDraft)
-            }}
-            className={
-              isSplitPaneOpen
-                ? 'flex min-w-0 flex-1 items-center gap-1.5'
-                : 'flex min-w-0 max-w-full flex-wrap items-center gap-1.5'
-            }
-          >
-            <SearchInput
-              value={searchDraft}
-              onChange={setSearchDraft}
-              ariaLabel={t('officerQueue.searchLabel')}
-              placeholder={t('officerQueue.searchPlaceholder')}
-              className={isSplitPaneOpen ? 'min-w-[120px] flex-1' : 'w-40 sm:w-48'}
-            />
-            <Button type="submit" size="sm" variant="secondary">
-              {t('officerQueue.applySearch')}
-            </Button>
-          </form>
-
-          <Popover
-            ariaLabel={t('officerQueue.filtersAriaLabel')}
-            align="right"
-            panelClassName="w-80 sm:w-96 p-4 space-y-3"
-            trigger={(triggerProps) => (
-              <Button size="sm" variant="secondary" {...triggerProps}>
-                Filters{activeAdvancedFilterCount > 0 ? ` (${activeAdvancedFilterCount})` : ''}
-              </Button>
-            )}
-          >
-                  {({ close }) => (
-                    <div className="space-y-3 text-xs">
-                      <div className="flex items-center justify-between border-b border-[var(--ls-divider)] pb-2">
-                        <span className="font-semibold text-[var(--ls-ink)]">Filter & Sort</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            handleResetFilters()
-                            close()
-                          }}
-                          className="text-xs font-medium text-[var(--ls-brand-700)] hover:underline"
-                        >
-                          {t('officerQueue.resetFilters')}
-                        </button>
-                      </div>
-
-                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                        <div>
-                          <label htmlFor={`${baseId}-dept`} className="block font-medium text-[var(--ls-ink)]">
-                            {t('officerQueue.departmentLabel')}
-                          </label>
-                          <select
-                            id={`${baseId}-dept`}
-                            value={filters.department_id ?? ''}
-                            onChange={(e) => updateFilter('department_id', e.target.value)}
-                            className="mt-1 w-full rounded border border-[var(--ls-border)] bg-white px-2 py-1.5 text-xs"
-                          >
-                            <option value="">{t('officerQueue.allDepartments')}</option>
-                            {(scopeSource?.filter_options.departments ?? []).map((dept) => (
-                              <option key={`${dept.department_id}-${dept.role}`} value={dept.department_id}>
-                                {dept.department_name}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div>
-                          <label htmlFor={`${baseId}-status`} className="block font-medium text-[var(--ls-ink)]">
-                            {t('officerQueue.statusLabel')}
-                          </label>
-                          <select
-                            id={`${baseId}-status`}
-                            value={filters.status ?? ''}
-                            onChange={(e) => updateFilter('status', e.target.value)}
-                            className="mt-1 w-full rounded border border-[var(--ls-border)] bg-white px-2 py-1.5 text-xs"
-                          >
-                            <option value="">{t('officerQueue.allStatuses')}</option>
-                            {(scopeSource?.filter_options.statuses ?? []).map((st) => (
-                              <option key={st} value={st}>
-                                {translateCanonicalStatus(tDynamic, st, st)}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div>
-                          <label htmlFor={`${baseId}-category`} className="block font-medium text-[var(--ls-ink)]">
-                            {t('officerQueue.categoryLabel')}
-                          </label>
-                          <select
-                            id={`${baseId}-category`}
-                            value={filters.category ?? ''}
-                            onChange={(e) => updateFilter('category', e.target.value)}
-                            className="mt-1 w-full rounded border border-[var(--ls-border)] bg-white px-2 py-1.5 text-xs"
-                          >
-                            <option value="">{t('officerQueue.allCategories')}</option>
-                            {uniqueCategories.map((catName) => (
-                              <option key={catName} value={catName}>
-                                {catName}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div>
-                          <label htmlFor={`${baseId}-subcategory`} className="block font-medium text-[var(--ls-ink)]">
-                            {t('officerQueue.subcategoryLabel')}
-                          </label>
-                          <select
-                            id={`${baseId}-subcategory`}
-                            value={filters.subcategory ?? ''}
-                            onChange={(e) => updateFilter('subcategory', e.target.value)}
-                            className="mt-1 w-full rounded border border-[var(--ls-border)] bg-white px-2 py-1.5 text-xs"
-                          >
-                            <option value="">{t('officerQueue.allSubcategories')}</option>
-                            {availableSubcategories.map((sub) => (
-                              <option key={sub} value={sub}>
-                                {sub}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div>
-                          <label htmlFor={`${baseId}-jurisdiction`} className="block font-medium text-[var(--ls-ink)]">
-                            {t('officerQueue.jurisdictionLabel')}
-                          </label>
-                          <select
-                            id={`${baseId}-jurisdiction`}
-                            value={filters.jurisdiction_id ?? ''}
-                            onChange={(e) => updateFilter('jurisdiction_id', e.target.value)}
-                            className="mt-1 w-full rounded border border-[var(--ls-border)] bg-white px-2 py-1.5 text-xs"
-                          >
-                            <option value="">All jurisdictions</option>
-                            {(queueData?.filter_options.jurisdictions ?? []).map((j) => (
-                              <option key={j.id} value={j.id}>
-                                {j.name}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div>
-                          <label htmlFor={`${baseId}-sort`} className="block font-medium text-[var(--ls-ink)]">
-                            {t('officerQueue.sortLabel')}
-                          </label>
-                          <select
-                            id={`${baseId}-sort`}
-                            value={filters.sort ?? 'newest'}
-                            onChange={(e) => updateFilter('sort', e.target.value as QueueSortOption)}
-                            className="mt-1 w-full rounded border border-[var(--ls-border)] bg-white px-2 py-1.5 text-xs"
-                          >
-                            <option value="newest">{t('officerQueue.sortNewest')}</option>
-                            <option value="oldest">{t('officerQueue.sortOldest')}</option>
-                            <option value="recently_updated">{t('officerQueue.sortRecentlyUpdated')}</option>
-                            <option value="priority_oldest">{t('officerPriority.sortPriorityOldest')}</option>
-                            <option value="priority_sla_due">{t('officerPriority.sortPrioritySla')}</option>
-                          </select>
-                        </div>
-
-                        <div>
-                          <label htmlFor={`${baseId}-date-from`} className="block font-medium text-[var(--ls-ink)]">
-                            {t('officerQueue.dateFromLabel')}
-                          </label>
-                          <input
-                            id={`${baseId}-date-from`}
-                            type="date"
-                            value={filters.date_from ?? ''}
-                            onChange={(e) => updateFilter('date_from', e.target.value)}
-                            className="mt-1 w-full rounded border border-[var(--ls-border)] bg-white px-2 py-1.5 text-xs"
-                          />
-                        </div>
-
-                        <div>
-                          <label htmlFor={`${baseId}-date-to`} className="block font-medium text-[var(--ls-ink)]">
-                            {t('officerQueue.dateToLabel')}
-                          </label>
-                          <input
-                            id={`${baseId}-date-to`}
-                            type="date"
-                            value={filters.date_to ?? ''}
-                            onChange={(e) => updateFilter('date_to', e.target.value)}
-                            className="mt-1 w-full rounded border border-[var(--ls-border)] bg-white px-2 py-1.5 text-xs"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </Popover>
-
-                <Popover
-                  ariaLabel="Display options"
-                  align="right"
-                  panelClassName="w-60 p-3.5 space-y-3"
-                  trigger={(triggerProps) => (
-                    <Button size="sm" variant="secondary" {...triggerProps}>
-                      Display
-                    </Button>
-                  )}
-                >
-                  {() => (
-                    <div className="space-y-3 text-xs">
-                      <div>
-                        <span className="block font-semibold text-[var(--ls-ink)]">Density</span>
-                        <div className="mt-1.5 flex gap-1.5">
-                          {(['compact', 'comfortable'] as const).map((mode) => (
-                            <Button
-                              key={mode}
-                              size="sm"
-                              variant={prefs.density === mode ? 'primary' : 'secondary'}
-                              onClick={() => updatePref('density', mode)}
-                            >
-                              {mode === 'compact' ? 'Compact' : 'Comfortable'}
-                            </Button>
-                          ))}
-                        </div>
-                      </div>
-                      <div>
-                        <label htmlFor={`${baseId}-pagesize`} className="block font-semibold text-[var(--ls-ink)]">
-                          Rows per page
-                        </label>
-                        <select
-                          id={`${baseId}-pagesize`}
-                          value={prefs.pageSize}
-                          onChange={(e) =>
-                            updatePref('pageSize', Number(e.target.value) as 10 | 20 | 50)
-                          }
-                          className="mt-1 w-full rounded border border-[var(--ls-border)] bg-white px-2 py-1.5 text-xs"
-                        >
-                          <option value={10}>10</option>
-                          <option value={20}>20</option>
-                          <option value={50}>50</option>
-                        </select>
-                      </div>
-                    </div>
-                  )}
-                </Popover>
-
-                {isSupervisor && (
-                  <Button size="sm" variant="secondary" onClick={handleToggleBulkAssign}>
-                    {showBulkAssign ? 'Hide Bulk Assign' : 'Bulk Assign'}
-                  </Button>
-                )}
-              </>
-            )}
-    </div>
-  )
+  const handleLayoutModeChange = (nextMode: QueueLayoutMode) => {
+    setLayoutMode(nextMode)
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/officer')) {
+      const url = new URL(window.location.href)
+      if (nextMode === 'calendar') {
+        url.searchParams.set('layout', 'calendar')
+      } else {
+        url.searchParams.delete('layout')
+        url.searchParams.delete('calView')
+        url.searchParams.delete('calDate')
+      }
+      const nextUrl = `${url.pathname}${url.search}${url.hash}`
+      if (nextUrl !== `${window.location.pathname}${window.location.search}${window.location.hash}`) {
+        window.history.pushState({}, '', nextUrl)
+      }
+    }
+  }
 
   const listPane = (
     <div
@@ -1137,21 +899,395 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
       onScroll={(e) => {
         savedScrollYRef.current = e.currentTarget.scrollTop
       }}
-      className="space-y-3"
+      className="min-h-0 flex-1 space-y-4 lg:overflow-y-auto"
     >
-      {isSplitPaneOpen ? (
-        <div className="space-y-2 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-2.5">
-          {toolbarLeading}
-          {toolbarActions}
+      {/* Top Header matching img1 */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-[28px] font-bold tracking-tight text-[var(--ls-ink)]">
+          {pageTitle}
+        </h1>
+        <div
+          role="group"
+          aria-label="Workspace layout"
+          className="inline-flex items-center rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-0.5 shadow-2xs"
+        >
+          <button
+            type="button"
+            aria-pressed={layoutMode === 'list'}
+            onClick={() => handleLayoutModeChange('list')}
+            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
+              layoutMode === 'list'
+                ? 'bg-[var(--ls-selected)] text-[var(--ls-brand)]'
+                : 'text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)]'
+            }`}
+          >
+            <IconList className="h-4 w-4" />
+            <span>List</span>
+          </button>
+          <button
+            type="button"
+            aria-pressed={layoutMode === 'calendar'}
+            onClick={() => handleLayoutModeChange('calendar')}
+            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
+              layoutMode === 'calendar'
+                ? 'bg-[var(--ls-selected)] text-[var(--ls-brand)]'
+                : 'text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)]'
+            }`}
+          >
+            <IconCalendar className="h-4 w-4" />
+            <span>Calendar</span>
+          </button>
         </div>
-      ) : (
-        <Toolbar leading={toolbarLeading} actions={toolbarActions} />
+      </div>
+
+      {/* Quick-filter underline tabs */}
+      {layoutMode === 'list' && (
+        <div className="-mx-1 overflow-x-auto border-b border-[var(--ls-divider)] px-1">
+          <div role="tablist" aria-label="Queue scope tabs" className="flex min-w-max items-center gap-6">
+            {quickTabs.map((tab) => {
+              const active = scopeTab === tab.key
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => handleScopeTabChange(tab.key)}
+                  className={`relative inline-flex items-center gap-2 whitespace-nowrap pb-3 pt-1 text-sm font-medium transition-colors ${
+                    active
+                      ? 'text-[var(--ls-brand)]'
+                      : 'text-[var(--ls-ink-secondary)] hover:text-[var(--ls-ink)]'
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  {tab.count !== null ? (
+                    <span
+                      className={`inline-flex min-w-5 items-center justify-center rounded-md px-1.5 py-0.5 text-xs font-semibold ls-tabular ${
+                        active
+                          ? 'bg-[var(--ls-selected)] text-[var(--ls-brand)]'
+                          : 'bg-[var(--ls-surface-subtle)] text-[var(--ls-muted)]'
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
+                  ) : null}
+                  {active ? (
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-x-0 bottom-0 h-[2.5px] rounded-full bg-[var(--ls-brand)]"
+                    />
+                  ) : null}
+                </button>
+              )
+            })}
+          </div>
+        </div>
       )}
 
       {layoutMode === 'calendar' ? (
         <OfficerWorkloadCalendar embedded />
       ) : (
         <>
+          {/* Single-row toolbar matching img1 */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  updateFilter('search', searchDraft)
+                }}
+                className="relative flex min-w-[220px] flex-1 items-center sm:max-w-sm"
+              >
+                <IconSearch className="pointer-events-none absolute left-3 h-4 w-4 text-[var(--ls-muted)]" />
+                <input
+                  type="search"
+                  aria-label={t('officerQueue.searchLabel')}
+                  value={searchDraft}
+                  onChange={(e) => setSearchDraft(e.target.value)}
+                  placeholder="Search title, reference or locality"
+                  className="h-10 w-full rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] pl-9 pr-11 text-sm text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:border-[var(--ls-brand)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)]/20"
+                />
+                <button
+                  type="submit"
+                  aria-label={t('officerQueue.applySearch')}
+                  title={t('officerQueue.applySearch')}
+                  className="absolute right-1.5 inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--ls-muted)] transition-colors hover:bg-[var(--ls-hover)] hover:text-[var(--ls-brand)]"
+                >
+                  <IconSearch className="h-3.5 w-3.5" />
+                </button>
+              </form>
+
+              <Popover
+                ariaLabel={t('officerQueue.filtersAriaLabel')}
+                align="left"
+                panelClassName="w-80 sm:w-96 p-4 space-y-3"
+                trigger={(triggerProps) => (
+                  <button
+                    type="button"
+                    {...triggerProps}
+                    className={`inline-flex h-10 shrink-0 items-center gap-2 rounded-lg border px-3.5 text-sm font-medium transition-colors ${
+                      activeAdvancedFilterCount > 0
+                        ? 'border-[var(--ls-brand)] bg-[var(--ls-selected)] text-[var(--ls-brand)]'
+                        : 'border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]'
+                    }`}
+                  >
+                    <IconSliders className="h-4 w-4" />
+                    <span>Filters{activeAdvancedFilterCount > 0 ? ` (${activeAdvancedFilterCount})` : ''}</span>
+                  </button>
+                )}
+              >
+                {({ close }) => (
+                  <div className="space-y-3 text-xs">
+                    <div className="flex items-center justify-between border-b border-[var(--ls-divider)] pb-2">
+                      <span className="font-semibold text-[var(--ls-ink)]">Filter &amp; Sort</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleResetFilters()
+                          close()
+                        }}
+                        className="text-xs font-medium text-[var(--ls-brand-700)] hover:underline"
+                      >
+                        {t('officerQueue.resetFilters')}
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      <div>
+                        <label htmlFor={`${baseId}-dept`} className="block font-medium text-[var(--ls-ink)]">
+                          {t('officerQueue.departmentLabel')}
+                        </label>
+                        <select
+                          id={`${baseId}-dept`}
+                          value={filters.department_id ?? ''}
+                          onChange={(e) => updateFilter('department_id', e.target.value)}
+                          className="mt-1 w-full rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2 py-1.5 text-xs text-[var(--ls-ink)]"
+                        >
+                          <option value="">{t('officerQueue.allDepartments')}</option>
+                          {(scopeSource?.filter_options.departments ?? []).map((dept) => (
+                            <option key={`${dept.department_id}-${dept.role}`} value={dept.department_id}>
+                              {dept.department_name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label htmlFor={`${baseId}-status`} className="block font-medium text-[var(--ls-ink)]">
+                          {t('officerQueue.statusLabel')}
+                        </label>
+                        <select
+                          id={`${baseId}-status`}
+                          value={filters.status ?? ''}
+                          onChange={(e) => updateFilter('status', e.target.value)}
+                          className="mt-1 w-full rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2 py-1.5 text-xs text-[var(--ls-ink)]"
+                        >
+                          <option value="">{t('officerQueue.allStatuses')}</option>
+                          {(scopeSource?.filter_options.statuses ?? []).map((st) => (
+                            <option key={st} value={st}>
+                              {translateCanonicalStatus(tDynamic, st, st)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label htmlFor={`${baseId}-category`} className="block font-medium text-[var(--ls-ink)]">
+                          {t('officerQueue.categoryLabel')}
+                        </label>
+                        <select
+                          id={`${baseId}-category`}
+                          value={filters.category ?? ''}
+                          onChange={(e) => updateFilter('category', e.target.value)}
+                          className="mt-1 w-full rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2 py-1.5 text-xs text-[var(--ls-ink)]"
+                        >
+                          <option value="">{t('officerQueue.allCategories')}</option>
+                          {uniqueCategories.map((catName) => (
+                            <option key={catName} value={catName}>
+                              {catName}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label htmlFor={`${baseId}-subcategory`} className="block font-medium text-[var(--ls-ink)]">
+                          {t('officerQueue.subcategoryLabel')}
+                        </label>
+                        <select
+                          id={`${baseId}-subcategory`}
+                          value={filters.subcategory ?? ''}
+                          onChange={(e) => updateFilter('subcategory', e.target.value)}
+                          className="mt-1 w-full rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2 py-1.5 text-xs text-[var(--ls-ink)]"
+                        >
+                          <option value="">{t('officerQueue.allSubcategories')}</option>
+                          {availableSubcategories.map((sub) => (
+                            <option key={sub} value={sub}>
+                              {sub}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label htmlFor={`${baseId}-jurisdiction`} className="block font-medium text-[var(--ls-ink)]">
+                          {t('officerQueue.jurisdictionLabel')}
+                        </label>
+                        <select
+                          id={`${baseId}-jurisdiction`}
+                          value={filters.jurisdiction_id ?? ''}
+                          onChange={(e) => updateFilter('jurisdiction_id', e.target.value)}
+                          className="mt-1 w-full rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2 py-1.5 text-xs text-[var(--ls-ink)]"
+                        >
+                          <option value="">All jurisdictions</option>
+                          {(queueData?.filter_options.jurisdictions ?? []).map((j) => (
+                            <option key={j.id} value={j.id}>
+                              {j.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label htmlFor={`${baseId}-sla-state`} className="block font-medium text-[var(--ls-ink)]">
+                          SLA State
+                        </label>
+                        <select
+                          id={`${baseId}-sla-state`}
+                          value={filters.sla_state ?? 'all'}
+                          onChange={(e) => updateFilter('sla_state', e.target.value as QueueSlaState)}
+                          className="mt-1 w-full rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2 py-1.5 text-xs text-[var(--ls-ink)]"
+                        >
+                          <option value="all">All SLA States</option>
+                          <option value="overdue">Overdue</option>
+                          <option value="due_soon">Due Within 24h</option>
+                          <option value="on_track">On Track</option>
+                          <option value="no_sla">No SLA Set</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label htmlFor={`${baseId}-date-from`} className="block font-medium text-[var(--ls-ink)]">
+                          {t('officerQueue.dateFromLabel')}
+                        </label>
+                        <input
+                          id={`${baseId}-date-from`}
+                          type="date"
+                          value={filters.date_from ?? ''}
+                          onChange={(e) => updateFilter('date_from', e.target.value)}
+                          className="mt-1 w-full rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2 py-1.5 text-xs text-[var(--ls-ink)]"
+                        />
+                      </div>
+
+                      <div>
+                        <label htmlFor={`${baseId}-date-to`} className="block font-medium text-[var(--ls-ink)]">
+                          {t('officerQueue.dateToLabel')}
+                        </label>
+                        <input
+                          id={`${baseId}-date-to`}
+                          type="date"
+                          value={filters.date_to ?? ''}
+                          onChange={(e) => updateFilter('date_to', e.target.value)}
+                          className="mt-1 w-full rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2 py-1.5 text-xs text-[var(--ls-ink)]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </Popover>
+
+              <select
+                aria-label={t('officerQueue.sortLabel')}
+                value={filters.sort ?? 'newest'}
+                onChange={(e) => updateFilter('sort', e.target.value as QueueSortOption)}
+                className="h-10 shrink-0 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 text-sm font-medium text-[var(--ls-ink)] focus:border-[var(--ls-brand)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)]/20"
+              >
+                <option value="newest">Newest</option>
+                <option value="oldest">{t('officerQueue.sortOldest')}</option>
+                <option value="recently_updated">{t('officerQueue.sortRecentlyUpdated')}</option>
+                <option value="priority">Priority (Critical First)</option>
+                <option value="sla_deadline">SLA Deadline (Earliest)</option>
+                <option value="priority_oldest">{t('officerPriority.sortPriorityOldest')}</option>
+                <option value="priority_sla_due">{t('officerPriority.sortPrioritySla')}</option>
+              </select>
+
+              <Popover
+                ariaLabel="Display options"
+                align="left"
+                panelClassName="w-60 p-3.5 space-y-3"
+                trigger={(triggerProps) => (
+                  <button
+                    type="button"
+                    {...triggerProps}
+                    className="inline-flex h-10 shrink-0 items-center gap-2 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3.5 text-sm font-medium text-[var(--ls-ink)] transition-colors hover:bg-[var(--ls-hover)]"
+                  >
+                    <IconMonitor className="h-4 w-4 text-[var(--ls-muted)]" />
+                    <span>Display</span>
+                  </button>
+                )}
+              >
+                {() => (
+                  <div className="space-y-3 text-xs">
+                    <div>
+                      <span className="block font-semibold text-[var(--ls-ink)]">Density</span>
+                      <div className="mt-1.5 flex gap-1.5">
+                        {(['compact', 'comfortable'] as const).map((mode) => (
+                          <Button
+                            key={mode}
+                            size="sm"
+                            variant={prefs.density === mode ? 'primary' : 'secondary'}
+                            onClick={() => updatePref('density', mode)}
+                          >
+                            {mode === 'compact' ? 'Compact' : 'Comfortable'}
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <label htmlFor={`${baseId}-pagesize`} className="block font-semibold text-[var(--ls-ink)]">
+                        Rows per page
+                      </label>
+                      <select
+                        id={`${baseId}-pagesize`}
+                        value={prefs.pageSize}
+                        onChange={(e) =>
+                          updatePref('pageSize', Number(e.target.value) as 10 | 20 | 50)
+                        }
+                        className="mt-1 w-full rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2 py-1.5 text-xs text-[var(--ls-ink)]"
+                      >
+                        <option value={10}>10</option>
+                        <option value={20}>20</option>
+                        <option value={50}>50</option>
+                      </select>
+                    </div>
+                  </div>
+                )}
+              </Popover>
+            </div>
+
+            <button
+              type="button"
+              disabled={selectedRowIds.length === 0 && !showBulkAssign}
+              onClick={handleToggleBulkAssign}
+              className={`inline-flex h-10 shrink-0 items-center gap-2 rounded-lg border px-3.5 text-sm font-medium transition-colors ${
+                showBulkAssign
+                  ? 'border-[var(--ls-brand)] bg-[var(--ls-selected)] text-[var(--ls-brand)]'
+                  : selectedRowIds.length > 0
+                    ? 'border-[var(--ls-brand)] bg-[var(--ls-brand)] text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]'
+                    : 'cursor-not-allowed border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-muted)] opacity-75'
+              }`}
+            >
+              <IconUserPlus className="h-4 w-4" />
+              <span>
+                {showBulkAssign
+                  ? 'Hide assignment'
+                  : selectedRowIds.length > 0
+                    ? `Assign selected (${selectedRowIds.length})`
+                    : 'Assign selected'}
+              </span>
+            </button>
+          </div>
+
           {scopeTab === 'priority' && queueData && (
             <div className="space-y-2">
               <div className="flex flex-wrap items-center gap-2">
@@ -1216,135 +1352,196 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
             />
           )}
 
-          {isSupervisor && showBulkAssign && queueData && queueData.items.length > 0 && (
+          {showBulkAssign && queueData && queueData.items.length > 0 && (
             <BulkAssignmentPanel
+              key={selectedRowIds.join(',')}
               candidates={queueData.items.map((c) => ({
                 id: c.id,
                 trackingRef: c.tracking_ref,
                 title: c.title,
               }))}
               officers={bulkOfficers}
-              onCompleted={() => void loadQueue()}
+              initialSelectedIds={selectedRowIds}
+              onCompleted={() => {
+                setSelectedRowIds([])
+                setShowBulkAssign(false)
+                void loadQueue()
+              }}
             />
           )}
 
-          {!loadError && isSplitPaneOpen && (
-            <div aria-label={t('officerQueue.heading')} className="space-y-2">
-              {isLoading ? (
-                <div
-                  role="status"
-                  aria-label={t('officerQueue.loading')}
-                  className="rounded-lg border border-slate-200 bg-white p-4 text-xs text-slate-500"
-                >
-                  {t('officerQueue.loading')}
-                </div>
-              ) : displayedItems.length === 0 ? (
-                <div className="rounded-lg border border-slate-200 bg-white p-6 text-center">
-                  <p className="text-xs font-medium text-slate-900">
-                    {t('officerQueue.emptyTitle')}
-                  </p>
-                  <p className="mt-1 text-[11px] text-slate-500">{t('officerQueue.emptyBody')}</p>
-                </div>
-              ) : (
-                <ul className="space-y-2">
-                  {displayedItems.map((row) => {
-                    const isSelected = selectedCase?.id === row.id
-                    return (
-                      <li key={row.id}>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenCase(row)}
-                          aria-pressed={isSelected}
-                          className={`w-full space-y-1.5 rounded-lg border p-3 text-left transition-colors focus:outline-none focus:ring-2 focus:ring-[#24586D] ${
-                            isSelected
-                              ? 'border-[#24586D] bg-[#F2F7F9]/70'
-                              : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
-                          }`}
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-1.5">
-                            <span
-                              translate="no"
-                              className="notranslate font-mono text-[11px] font-medium text-[#24586D]"
-                            >
-                              {row.tracking_ref}
-                            </span>
-                            <StatusBadge
-                              label={translateCanonicalStatus(
-                                tDynamic,
-                                row.canonical_status,
-                                row.status_label,
-                              )}
-                              tone={statusTone(row.canonical_status)}
-                            />
-                          </div>
-                          <p
-                            translate="no"
-                            data-private-content="true"
-                            className="notranslate line-clamp-2 break-words text-[13px] font-medium leading-snug text-slate-900"
-                          >
-                            {row.title}
-                          </p>
-                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-slate-600">
-                            {row.priority ? (
-                              <StatusBadge
-                                label={translatePriorityLevel(tDynamic, row.priority)}
-                                tone={priorityTone(row.priority)}
-                              />
-                            ) : null}
-                            <span>
-                              {row.is_assigned_to_me
-                                ? t('officerQueue.assignedToYou')
-                                : row.assigned_officer_id
-                                  ? 'Assigned'
-                                  : 'Unassigned'}
-                            </span>
-                            <span className="font-mono tabular-nums text-slate-500">
-                              {row.sla_due_at
-                                ? `SLA ${formatDateTime(row.sla_due_at)}`
-                                : t('officerQueue.slaMissing')}
-                            </span>
-                          </div>
-                        </button>
-                      </li>
-                    )
-                  })}
-                </ul>
-              )}
-            </div>
-          )}
-
-          {!loadError && !isSplitPaneOpen && (
-          <DataTable
-            ariaLabel={t('officerQueue.heading')}
-            columns={columns}
-            rows={displayedItems}
-            getRowKey={(row) => row.id}
-            selectedRowKey={selectedCase?.id ?? null}
-            onRowActivate={handleOpenCase}
-            density={prefs.density}
-            loading={isLoading}
-            loadingState={
+          {!loadError && (
+            isLoading ? (
               <div
                 role="status"
                 aria-label={t('officerQueue.loading')}
-                className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-6 text-xs text-[var(--ls-muted)]"
+                className="rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-8 text-center text-sm text-[var(--ls-muted)]"
               >
                 {t('officerQueue.loading')}
               </div>
-            }
-            emptyState={
-              <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-8 text-center">
-                <p className="text-sm font-medium text-[var(--ls-ink)]">
+            ) : displayedItems.length === 0 ? (
+              <div className="rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-10 text-center">
+                <p className="text-base font-semibold text-[var(--ls-ink)]">
                   {t('officerQueue.emptyTitle')}
                 </p>
-                <p className="mt-1 text-xs text-[var(--ls-muted)]">{t('officerQueue.emptyBody')}</p>
+                <p className="mt-1.5 text-sm text-[var(--ls-muted)]">{t('officerQueue.emptyBody')}</p>
               </div>
-            }
-          />
+            ) : (
+              <div className="overflow-x-auto rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface)]">
+                <table
+                  aria-label={t('officerQueue.heading')}
+                  className="w-full min-w-[860px] border-collapse text-left text-sm"
+                >
+                  <thead>
+                    <tr className="border-b border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)]/70 text-xs font-semibold text-[var(--ls-muted)]">
+                      <th scope="col" className="w-11 px-4 py-3">
+                        <input
+                          type="checkbox"
+                          aria-label="Select all visible grievances"
+                          checked={allVisibleSelected}
+                          onChange={toggleSelectAllVisible}
+                          className="h-4 w-4 rounded border-[var(--ls-border-strong)] accent-[var(--ls-brand)]"
+                        />
+                      </th>
+                      <th scope="col" className="px-3 py-3">Grievance</th>
+                      <th scope="col" className="px-3 py-3">Locality</th>
+                      <th scope="col" className="px-3 py-3">Workflow</th>
+                      <th scope="col" className="px-3 py-3">Next step</th>
+                      <th scope="col" className="px-3 py-3">Priority</th>
+                      <th scope="col" className="px-3 py-3">Owner</th>
+                      <th scope="col" className="px-3 py-3">SLA due</th>
+                      <th scope="col" className="w-10 pr-3 py-3"><span className="sr-only">Open</span></th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--ls-divider)]">
+                    {displayedItems.map((row) => {
+                      const checked = selectedRowIds.includes(row.id)
+                      const nextStepKey = getQueueNextStepKey(row)
+                      const rowOverdue = isOverdue(row)
+                      const dueParts = row.sla_due_at ? splitCaseDateParts(row.sla_due_at, language) : null
+                      const ownerText = row.is_assigned_to_me
+                        ? t('officerQueue.assignedToYou')
+                        : row.assigned_officer_id
+                          ? 'Assigned'
+                          : 'Unassigned'
+                      const padY = prefs.density === 'compact' ? 'py-2.5' : 'py-3.5'
+                      return (
+                        <tr
+                          key={row.id}
+                          onClick={() => handleOpenCase(row)}
+                          className={`cursor-pointer transition-colors ${
+                            checked
+                              ? 'bg-[var(--ls-selected)]/45'
+                              : 'hover:bg-[var(--ls-hover)]/65'
+                          }`}
+                        >
+                          <td
+                            className={`px-4 ${padY}`}
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <input
+                              type="checkbox"
+                              aria-label={`Select ${row.tracking_ref}`}
+                              checked={checked}
+                              onChange={() => toggleSelectRow(row.id)}
+                              className="h-4 w-4 rounded border-[var(--ls-border-strong)] accent-[var(--ls-brand)]"
+                            />
+                          </td>
+                          <td className={`px-3 ${padY} min-w-[230px] max-w-sm`}>
+                            <div
+                              translate="no"
+                              data-private-content="true"
+                              className="notranslate line-clamp-1 text-sm font-semibold text-[var(--ls-brand)] hover:underline"
+                            >
+                              {row.title}
+                            </div>
+                            <div
+                              translate="no"
+                              className="notranslate mt-0.5 font-mono text-xs text-[var(--ls-muted)]"
+                            >
+                              {row.tracking_ref}
+                            </div>
+                          </td>
+                          <td className={`px-3 ${padY} whitespace-nowrap`}>
+                            {(() => {
+                              const loc = formatCompactLocation(row.locality, row.taluka_name)
+                              return (
+                                <>
+                                  <div className="text-sm font-medium text-[var(--ls-ink)]">
+                                    {loc.primary}
+                                  </div>
+                                  {loc.secondary ? (
+                                    <div className="mt-0.5 text-xs text-[var(--ls-muted)]">
+                                      {loc.secondary}
+                                    </div>
+                                  ) : null}
+                                </>
+                              )
+                            })()}
+                          </td>
+                          <td className={`px-3 ${padY} whitespace-nowrap text-sm text-[var(--ls-ink-secondary)]`}>
+                            {getWorkflowLabel(
+                              row.canonical_status,
+                              translateCanonicalStatus(tDynamic, row.canonical_status, row.status_label),
+                            )}
+                          </td>
+                          <td className={`px-3 ${padY} whitespace-nowrap`}>
+                            <NextStepBadge stepKey={nextStepKey} />
+                          </td>
+                          <td className={`px-3 ${padY} whitespace-nowrap`}>
+                            <span className="inline-flex items-center gap-2 text-sm text-[var(--ls-ink)]">
+                              <span
+                                aria-hidden="true"
+                                className={`h-2 w-2 rounded-full ${getPriorityDotClass(row.priority)}`}
+                              />
+                              <span>
+                                {row.priority
+                                  ? translatePriorityLevel(tDynamic, row.priority)
+                                  : t('officerQueue.priorityMissing')}
+                              </span>
+                            </span>
+                          </td>
+                          <td className={`px-3 ${padY} whitespace-nowrap text-sm text-[var(--ls-ink-secondary)]`}>
+                            {ownerText}
+                          </td>
+                          <td className={`px-3 ${padY} whitespace-nowrap tabular-nums`}>
+                            {dueParts ? (
+                              <>
+                                <div className={`text-sm font-medium ${rowOverdue ? 'text-[var(--ls-state-danger-fg)]' : 'text-[var(--ls-ink)]'}`}>
+                                  {dueParts.date}
+                                </div>
+                                <div className={`mt-0.5 text-xs ${rowOverdue ? 'font-medium text-[var(--ls-state-danger-fg)]' : 'text-[var(--ls-muted)]'}`}>
+                                  {rowOverdue ? `Overdue · ${dueParts.time}` : dueParts.time}
+                                </div>
+                              </>
+                            ) : (
+                              <span className="text-xs text-[var(--ls-muted)]">{t('officerQueue.slaMissing')}</span>
+                            )}
+                          </td>
+                          <td className={`pr-3 ${padY} text-right`}>
+                            <button
+                              type="button"
+                              aria-label="Open case"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                handleOpenCase(row)
+                              }}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--ls-muted)] transition-colors hover:bg-[var(--ls-selected)] hover:text-[var(--ls-brand)]"
+                            >
+                              <IconChevronRight className="h-4 w-4" />
+                            </button>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )
           )}
 
           {queueData && queueData.total_count > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-4 py-2.5 text-xs text-[var(--ls-ink)]">
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-sm text-[var(--ls-muted)]">
               <span>
                 {t('officerQueue.paginationRange', {
                   start: startIndex,
@@ -1352,10 +1549,9 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                   total: queueData.total_count,
                 })}
               </span>
-              <div className="flex gap-2">
-                <Button
-                  size="sm"
-                  variant="secondary"
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
                   disabled={queueData.offset <= 0}
                   onClick={() =>
                     setFilters((prev) => ({
@@ -1363,12 +1559,35 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                       offset: Math.max(0, (prev.offset ?? 0) - pageSize),
                     }))
                   }
+                  className="inline-flex h-9 items-center rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 text-sm font-medium text-[var(--ls-ink)] transition-colors hover:bg-[var(--ls-hover)] disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   {t('officerQueue.prevPage')}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
+                </button>
+                {visiblePageNumbers.map((pageNum) => {
+                  const active = pageNum === currentPage
+                  return (
+                    <button
+                      key={pageNum}
+                      type="button"
+                      aria-current={active ? 'page' : undefined}
+                      onClick={() =>
+                        setFilters((prev) => ({
+                          ...prev,
+                          offset: (pageNum - 1) * pageSize,
+                        }))
+                      }
+                      className={`inline-flex h-9 min-w-9 items-center justify-center rounded-lg border px-2.5 text-sm font-medium ls-tabular transition-colors ${
+                        active
+                          ? 'border-[var(--ls-brand)] bg-[var(--ls-selected)] text-[var(--ls-brand)]'
+                          : 'border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]'
+                      }`}
+                    >
+                      {pageNum}
+                    </button>
+                  )
+                })}
+                <button
+                  type="button"
                   disabled={!queueData.has_more}
                   onClick={() =>
                     setFilters((prev) => ({
@@ -1376,9 +1595,10 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                       offset: (prev.offset ?? 0) + pageSize,
                     }))
                   }
+                  className="inline-flex h-9 items-center rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 text-sm font-medium text-[var(--ls-ink)] transition-colors hover:bg-[var(--ls-hover)] disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   {t('officerQueue.nextPage')}
-                </Button>
+                </button>
               </div>
             </div>
           )}
@@ -1390,23 +1610,19 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   return (
     <StaffScopeContext.Provider value={effectiveStaffScope}>
       <WorkspaceShell
-        workspaceLabel={isSupervisor ? 'OFFICER & SUPERVISOR WORKSPACE' : 'OFFICER WORKSPACE'}
-        breadcrumb="LOKSUNO / OFFICER / GRIEVANCES"
-        title={pageTitle}
-        subtitle={
-          scopeSource
-            ? t('officerQueue.scopeSummary', {
-                departments: scopeSource.permitted_departments.map((d) => d.department_name).join(', '),
-                roles: scopeSource.staff_roles.join(', '),
-              })
-            : t('officerQueue.subtitle')
+        workspaceLabel={isAgenticMode ? 'AGENTIC OPERATIONS' : 'OFFICER WORKSPACE'}
+        navItems={
+          isAgenticMode
+            ? getAgenticNavItems('/officer/grievances', { isAdmin })
+            : getOfficerNavItems('/officer/grievances', { isAdmin })
         }
-        navItems={getOfficerNavItems('/officer/grievances', { isSupervisor })}
+        userMenuItems={getOfficerUserMenuItems(tDynamic)}
         userLabel={authSession.email}
         onSignOut={() => void signOutAndRedirectToLogin()}
         helpHref="/help"
+        lockedViewport
       >
-        <div className="space-y-4">
+        <div className="flex min-h-0 flex-1 flex-col gap-3">
           {directCaseLoading &&
             directLoadedForRef !== targetTrackingRef &&
             !(
@@ -1439,24 +1655,31 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
               </h2>
               <p className="mt-1.5 text-sm text-red-800">{t('officerQueue.accessDeniedBody')}</p>
             </section>
+          ) : selectedCase ? (
+            <div className="min-h-0 flex-1 lg:overflow-y-auto">
+              <OfficerCaseWorkspace
+                key={selectedCase.id}
+                item={selectedCase}
+                backLabel="Back to grievances"
+                onClose={handleCloseCaseWorkspace}
+                onCaseUpdated={() => {
+                  const activeRef = selectedCase.tracking_ref
+                  void loadQueue()
+                  void fetchOfficerGrievanceDetail(
+                    activeRef,
+                    authSession?.userId ?? undefined,
+                  )
+                    .then((fresh) => {
+                      setSelectedCase((cur) =>
+                        cur && cur.tracking_ref === activeRef ? fresh : cur,
+                      )
+                    })
+                    .catch(() => undefined)
+                }}
+              />
+            </div>
           ) : (
-            <SplitWorkspace
-              resizable
-              independentScroll
-              listWidthPx={prefs.listPaneWidthPx}
-              onListWidthChange={(w) => updatePref('listPaneWidthPx', w)}
-              listPane={listPane}
-              detailPane={
-                selectedCase ? (
-                  <OfficerCaseWorkspace
-                    key={selectedCase.id}
-                    item={selectedCase}
-                    onClose={handleCloseCaseWorkspace}
-                    onCaseUpdated={() => void loadQueue()}
-                  />
-                ) : undefined
-              }
-            />
+            listPane
           )}
         </div>
       </WorkspaceShell>

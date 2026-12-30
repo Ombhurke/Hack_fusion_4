@@ -13,6 +13,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 LanguageCode = Literal["en", "hi", "mr"]
 GrievanceFilterGroup = Literal["all", "under_review", "in_progress", "resolved", "closed"]
+ResidencyStatusCode = Literal["resident_citizen", "nri_overseas", "non_resident_visitor"]
+GenderCode = Literal["female", "male", "non_binary", "prefer_not_to_say"]
+IdentityVerificationLevel = Literal[
+    "none", "email", "phone", "email_and_phone", "government_verified"
+]
 IncidentDurationCode = Literal[
     "today_new",
     "days_1_7",
@@ -129,29 +134,54 @@ class CitizenProfileResponse(BaseModel):
     display_name: str | None
     preferred_language: LanguageCode
     profile_complete: bool
+    profile_fields_complete: bool = False
+    submission_eligible: bool = False
+    phone_verification_required: bool = False
+    phone_verification_policy: Literal["optional", "new_users_only", "required"] = "optional"
+    missing_profile_requirements: list[str] = Field(default_factory=list)
     account_role: Literal["citizen"] = "citizen"
+    country_code: str = "IN"
+    residency_status: ResidencyStatusCode | None = None
+    gender: GenderCode | None = None
     contact_phone: str | None = None
+    verified_phone_e164: str | None = None
     home_jurisdiction_id: uuid.UUID | None = None
     home_taluka_name: str | None = None
-    home_locality: str | None = None
-    home_postal_code: str | None = None
+    home_district_jurisdiction_id: uuid.UUID | None = None
     home_district_name: str = ""
     home_state_name: str = "Maharashtra"
+    home_locality: str | None = None
+    home_postal_code: str | None = None
+    street_address: str | None = None
+    email_verified: bool = False
+    email_verified_at: datetime | None = None
+    phone_verified: bool = False
+    phone_verified_at: datetime | None = None
+    identity_verification_level: IdentityVerificationLevel = "none"
+    phone_otp_available: bool = False
+    phone_otp_unavailable_reason: str | None = None
+    schema_extended: bool = False
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
 
 class UpdateCitizenProfileRequest(BaseModel):
-    """Permitted citizen-editable profile fields (role and email are forbidden)."""
+    """Permitted citizen-editable profile fields (role, email, and verification flags forbidden)."""
 
     model_config = ConfigDict(extra="forbid")
 
     display_name: str = Field(..., min_length=2, max_length=120)
     preferred_language: LanguageCode = "en"
+    country_code: str | None = None
+    residency_status: ResidencyStatusCode | None = None
+    gender: GenderCode | None = None
     contact_phone: str | None = None
+    home_state_name: str | None = None
+    home_district_jurisdiction_id: uuid.UUID | None = None
     home_jurisdiction_id: uuid.UUID | None = None
     home_locality: str | None = None
     home_postal_code: str | None = None
+    street_address: str | None = None
 
     @field_validator("display_name")
     @classmethod
@@ -161,20 +191,91 @@ class UpdateCitizenProfileRequest(BaseModel):
             raise ValueError("Full name must contain at least 2 characters.")
         return cleaned
 
+    @field_validator("country_code", mode="before")
+    @classmethod
+    def _clean_country_code(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip().upper()
+        if not cleaned:
+            return None
+        if not re.match(r"^[A-Z]{2}$", cleaned):
+            raise ValueError("Country code must be a valid 2-letter ISO code (e.g. IN).")
+        return cleaned
+
     @field_validator("contact_phone", mode="before")
     @classmethod
     def _clean_contact_phone(cls, value: str | None) -> str | None:
         return normalize_contact_phone(value)
+
+    @field_validator("home_state_name", mode="before")
+    @classmethod
+    def _clean_home_state_name(cls, value: str | None) -> str | None:
+        return normalize_optional_text(value, max_length=100, field_label="State")
 
     @field_validator("home_locality", mode="before")
     @classmethod
     def _clean_home_locality(cls, value: str | None) -> str | None:
         return normalize_optional_text(value, max_length=200, field_label="Home locality")
 
+    @field_validator("street_address", mode="before")
+    @classmethod
+    def _clean_street_address(cls, value: str | None) -> str | None:
+        return normalize_optional_text(value, max_length=300, field_label="Street address")
+
     @field_validator("home_postal_code", mode="before")
     @classmethod
     def _clean_home_postal_code(cls, value: str | None) -> str | None:
         return normalize_postal_code(value)
+
+
+class ContactVerificationAvailabilityResponse(BaseModel):
+    """Honest availability status for citizen contact verification channels."""
+
+    channel: Literal["phone", "email"]
+    available: bool
+    provider: str
+    reason: str | None = None
+    assistance_path: str = "/help"
+
+
+class RequestContactVerificationPayload(BaseModel):
+    """Request an OTP or confirmation challenge for a normalized email or mobile number."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    channel: Literal["phone", "email"]
+    target_value: str = Field(..., min_length=5, max_length=180)
+
+
+class ContactVerificationChallengeResponse(BaseModel):
+    """Non-secret status returned when initiating a contact verification challenge."""
+
+    challenge_id: uuid.UUID
+    channel: Literal["phone", "email"]
+    target_masked: str
+    status: Literal["PENDING", "VERIFIED", "EXPIRED", "LOCKED", "CANCELLED"]
+    expires_at: datetime
+    resend_available_at: datetime
+    attempts_remaining: int
+    message: str
+
+
+class ConfirmContactVerificationPayload(BaseModel):
+    """Submit a verification OTP code for an active challenge."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    challenge_id: uuid.UUID
+    code: str = Field(..., min_length=4, max_length=12)
+
+    @field_validator("code")
+    @classmethod
+    def _clean_code(cls, value: str) -> str:
+        cleaned = re.sub(r"\s+", "", value.strip())
+        if not re.match(r"^[0-9]{4,12}$", cleaned):
+            raise ValueError("Verification code must contain digits only.")
+        return cleaned
 
 
 class CategoryMasterItem(BaseModel):
@@ -190,6 +291,21 @@ class CategoryMasterItem(BaseModel):
     default_priority: Literal["CRITICAL", "HIGH", "MEDIUM", "LOW"]
     sensitive: bool
     identity_hiding: bool
+    required_fields: list[str] = Field(default_factory=list)
+    evidence_mode: str | None = None
+    escalation_supervisor_hours: int = 24
+    escalation_senior_hours: int = 12
+    policy_version: str = "V1"
+
+
+class PolicyIntakeFieldItem(BaseModel):
+    """Structured intake question definition from active policy fields.csv."""
+
+    field_id: str
+    prompt: str
+    field_type: Literal["text", "integer", "boolean", "enum"]
+    constraint_spec: str = ""
+    policy_version: str = "V1"
 
 
 class JurisdictionItem(BaseModel):
@@ -199,6 +315,9 @@ class JurisdictionItem(BaseModel):
     jurisdiction_code: str
     name: str
     jurisdiction_level: str
+    parent_jurisdiction_id: uuid.UUID | None = None
+    district_name: str | None = None
+    state_code: str | None = None
 
 
 class GrievanceLocationInput(BaseModel):
@@ -217,6 +336,13 @@ class GrievanceLocationInput(BaseModel):
     consent_granted: bool
     confirmed_by_citizen: bool
     captured_at: datetime | None = None
+
+    @field_validator("captured_at", mode="before")
+    @classmethod
+    def _empty_captured_at_to_none(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     @field_validator("latitude")
     @classmethod
@@ -265,6 +391,7 @@ class CreateGrievanceRequest(BaseModel):
     incident_duration: IncidentDurationCode | None = None
     reference_number: str | None = None
     desired_outcome: str | None = None
+    policy_answers: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("incident_date")
     @classmethod
@@ -389,6 +516,13 @@ class GrievanceLocationDetail(BaseModel):
     longitude: float | None = None
     accuracy_metres: float | None = None
     captured_at: datetime | None = None
+
+    @field_validator("captured_at", mode="before")
+    @classmethod
+    def _empty_captured_at_to_none(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
     confirmed_by_citizen_at: datetime | None = None
 
 
@@ -421,6 +555,7 @@ class GrievanceDetailResponse(BaseModel):
     incident_duration: IncidentDurationCode | None = None
     reference_number: str | None = None
     desired_outcome: str | None = None
+    policy_answers: dict[str, Any] = Field(default_factory=dict)
     model_config = ConfigDict(from_attributes=True) if False else None
 
 

@@ -32,9 +32,13 @@ PHASE4_OPERATIONAL_TOOLS = frozenset(
         "assignment.propose",
         "copilot_draft_reply",
         "verify_resolution",
-        "supervisor.delegate",
+        "communication.propose",
     }
 )
+
+
+# Owner decision, 30 Dec 2026. A changed case or new evidence still invalidates a request earlier.
+APPROVAL_TTL_MINUTES = 36 * 60
 
 
 class ProposeStatusArgs(BaseModel):
@@ -88,6 +92,22 @@ class DelegateTaskArgs(BaseModel):
     mode: Literal["work", "consult"] = "work"
 
 
+class ProposeCommunicationArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ref_or_id: str = Field(min_length=2, max_length=128)
+    contact_id: str | None = Field(default=None, max_length=128)
+    requested_channels: list[Literal["email", "whatsapp", "voice"]] = Field(
+        default_factory=lambda: ["whatsapp"], min_length=1, max_length=3
+    )
+    subject: str = Field(min_length=3, max_length=220)
+    body_text: str = Field(min_length=5, max_length=4000)
+    voice_objective: Literal["clarification", "resolution_verification", "contractor_followup"] | None = None
+    voice_cycle_id: str | None = Field(default=None, max_length=128)
+    work_order_task_id: str | None = Field(default=None, max_length=128)
+    rationale: str = Field(min_length=3, max_length=500)
+
+
 PHASE4_TOOL_SCHEMAS: dict[str, ToolSchemaSpec] = {
     "status.propose": ToolSchemaSpec(
         name="status.propose",
@@ -108,30 +128,31 @@ PHASE4_TOOL_SCHEMAS: dict[str, ToolSchemaSpec] = {
     "copilot_draft_reply": ToolSchemaSpec(
         name="copilot_draft_reply",
         description=(
-            "Draft an official citizen-facing response update for human supervisor approval."
+            "Draft an official citizen-facing response update for human officer approval."
         ),
         parameters_schema=DraftReplyArgs.model_json_schema(),
     ),
     "verify_resolution": ToolSchemaSpec(
         name="verify_resolution",
-        description="Submit resolution verification proposal for human supervisor approval.",
+        description="Submit resolution verification proposal for human officer review.",
         parameters_schema=VerifyResolutionArgs.model_json_schema(),
-    ),
-    "supervisor.delegate": ToolSchemaSpec(
-        name="supervisor.delegate",
-        description=(
-            "Delegate a bounded sub-task for a grievance to an appropriate target department AI "
-            "employee within authorized department and jurisdiction permissions."
-        ),
-        parameters_schema=DelegateTaskArgs.model_json_schema(),
     ),
     "email_send": ToolSchemaSpec(
         name="email_send",
         description=(
-            "Draft an outbound reply via the department's authorized Gmail mailbox for "
-            "mandatory human supervisor approval before sending."
+            "Draft an outbound reply via the department's authorized mailbox for "
+            "human officer review before sending."
         ),
         parameters_schema=SendEmailArgs.model_json_schema(),
+    ),
+    "communication.propose": ToolSchemaSpec(
+        name="communication.propose",
+        description=(
+            "Propose one pinned, auditable email, WhatsApp-only, dual-channel, or voice "
+            "communication bound to case version, epoch, policy version, and approved directory "
+            "contact for mandatory human officer approval (never dispatches directly)."
+        ),
+        parameters_schema=ProposeCommunicationArgs.model_json_schema(),
     ),
 }
 
@@ -205,7 +226,7 @@ def evaluate_propose_action_policy(
                 requires_human_approval=False,
                 error_code="SENSITIVE_AUTO_CLOSE_FORBIDDEN",
                 reason=(
-                    "Mandatory policy prohibits AI employees or supervisors from automatically "
+                    "Mandatory policy prohibits AI employees from automatically "
                     "closing or resolving sensitive/identity-hiding grievances."
                 ),
             )
@@ -222,7 +243,7 @@ def evaluate_propose_action_policy(
                 permitted=True,
                 requires_human_approval=True,
                 action_type="PROPOSE_STATUS_TRANSITION",
-                reason="Category policy requires human supervisor sign-off before closure.",
+                reason="Category policy requires human officer sign-off before closure.",
             )
         needs_gate = (
             tool_grant_mode == "require_approval"
@@ -235,7 +256,7 @@ def evaluate_propose_action_policy(
             permitted=True,
             requires_human_approval=needs_gate,
             action_type="PROPOSE_STATUS_TRANSITION",
-            reason="Status transition proposal gated for supervisor approval.",
+            reason="Status transition proposal queued for human officer review.",
         )
 
     if tool_name == "assignment.propose":
@@ -272,7 +293,54 @@ def evaluate_propose_action_policy(
             permitted=True,
             requires_human_approval=True,
             action_type="VERIFY_RESOLUTION",
-            reason="Resolution verification requires human supervisor sign-off.",
+            reason="Resolution verification requires human officer sign-off.",
+        )
+
+    if tool_name == "communication.propose":
+        from app.features.ai_case.guardrails import inspect_untrusted_text
+
+        subj = str(args.get("subject") or "")
+        body = str(args.get("body_text") or "")
+        guard = inspect_untrusted_text(f"{subj}\n{body}")
+        if not guard.allowed:
+            return ActionPolicyDecision(
+                permitted=False,
+                requires_human_approval=False,
+                error_code="PROMPT_INJECTION_BLOCKED",
+                reason="Communication proposal blocked by untrusted-instruction safety check.",
+            )
+        channels = [str(c).strip().lower() for c in (args.get("requested_channels") or [])]
+        if not channels or any(c not in {"email", "whatsapp", "voice"} for c in channels):
+            return ActionPolicyDecision(
+                permitted=False,
+                requires_human_approval=False,
+                error_code="INVALID_CHANNEL",
+                reason="requested_channels must contain only email, whatsapp, or voice.",
+            )
+        if "voice" in channels:
+            v_obj = args.get("voice_objective")
+            if v_obj not in {"clarification", "resolution_verification", "contractor_followup"}:
+                return ActionPolicyDecision(
+                    permitted=False,
+                    requires_human_approval=False,
+                    error_code="MISSING_VOICE_OBJECTIVE",
+                    reason="Voice proposals require a validated objective.",
+                )
+            if v_obj == "resolution_verification" and not str(args.get("voice_cycle_id") or "").strip():
+                return ActionPolicyDecision(
+                    permitted=False,
+                    requires_human_approval=False,
+                    error_code="MISSING_VERIFICATION_CYCLE",
+                    reason="Resolution verification voice proposals require an active cycle_id.",
+                )
+        return ActionPolicyDecision(
+            permitted=True,
+            requires_human_approval=True,
+            action_type="PROPOSE_COMMUNICATION",
+            reason=(
+                "Unified communication proposal queued for mandatory officer review "
+                "before any external dispatch."
+            ),
         )
 
     if tool_name == "email_send":
@@ -390,7 +458,7 @@ class Phase4Repository(Protocol):
         scope_snapshot: dict[str, Any],
         rationale: str,
         execution_idempotency_key: str,
-        ttl_minutes: int = 120,
+        ttl_minutes: int = APPROVAL_TTL_MINUTES,
         is_system_worker: bool = False,
     ) -> AiActionApprovalRecord: ...
 

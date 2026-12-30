@@ -12,7 +12,7 @@ from app.core.config import Settings
 from app.core.database import open_rls_transaction
 from app.features.audit.schemas import AuditEventInput
 from app.features.audit.service import record_audit_event
-from app.features.governance_auth import require_governance_admin_or_supervisor
+from app.features.governance_auth import require_governance_admin
 from app.features.retention_policies.schemas import (
     LegalHoldListResponse,
     LegalHoldRecord,
@@ -28,7 +28,7 @@ from app.features.retention_policies.schemas import (
 )
 
 _RETENTION_AUTH_DETAIL = (
-    "Active platform administrator or supervisor access is required for retention governance."
+    "Active platform administrator access is required for retention governance."
 )
 
 _DEFAULT_POLICIES: list[RetentionPolicyItem] = [
@@ -105,7 +105,7 @@ def _sync_lifecycle_hold_flag(
 
 
 def _authorize_retention(conn: Connection[object], user_id: uuid.UUID) -> None:
-    require_governance_admin_or_supervisor(conn, user_id, detail=_RETENTION_AUTH_DETAIL)
+    require_governance_admin(conn, user_id, detail=_RETENTION_AUTH_DETAIL)
 
 
 def list_retention_policies(
@@ -579,7 +579,7 @@ def run_staged_evidence_cleanup(
     user_id: uuid.UUID,
     settings: Settings,
 ) -> StagedCleanupExecutionResponse:
-    """Authorize governance admin/supervisor and clean expired STAGED lifecycle uploads."""
+    """Authorize governance admin and clean expired STAGED lifecycle uploads."""
     from app.services.lifecycle_evidence_service import cleanup_expired_staged_lifecycle_evidence
 
     with open_rls_transaction(user_id, settings=settings) as conn:

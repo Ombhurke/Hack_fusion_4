@@ -145,7 +145,7 @@ class _OperationsLifecycleMixin:
             FROM app.staff_assignments
             WHERE user_id = %s AND is_active = true
               AND (expires_at IS NULL OR expires_at > now())
-              AND role IN ('officer', 'supervisor', 'admin')
+              AND role IN ('officer', 'admin')
               AND department_id IS NOT NULL
             """,
             (str(actor_user_id),),
@@ -168,7 +168,7 @@ class _OperationsLifecycleMixin:
     def _resolve_privileged_staff_scope(
         self, conn: Any, actor_user_id: UUID
     ) -> tuple[bool, list[tuple[UUID, UUID | None]]]:
-        """Require platform admin or active unexpired supervisor/admin scope."""
+        """Require platform admin or active unexpired department admin scope."""
         row = conn.execute("SELECT app.is_platform_admin(%s)", (str(actor_user_id),)).fetchone()
         if row and bool(row[0]):
             return True, []
@@ -178,7 +178,7 @@ class _OperationsLifecycleMixin:
             FROM app.staff_assignments
             WHERE user_id = %s AND is_active = true
               AND (expires_at IS NULL OR expires_at > now())
-              AND role IN ('supervisor', 'admin')
+              AND role = 'admin'
               AND department_id IS NOT NULL
             """,
             (str(actor_user_id),),
@@ -187,7 +187,7 @@ class _OperationsLifecycleMixin:
         if not scopes:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Active unexpired supervisor or administrator authority required.",
+                detail="Active unexpired administrator authority required.",
             )
         return False, scopes
 
@@ -738,6 +738,34 @@ class _OperationsLifecycleMixin:
                 dept_param,
             ).fetchall()
 
+            # app.department_agents RLS is admin-only, so officers/supervisors previously saw
+            # NULL -> 'unconfigured' for published employees. Read non-secret published status
+            # strictly for the already-authorized scoped_depts via backend service context.
+            if not is_admin and scoped_depts:
+                from app.core.database import open_backend_service_transaction
+
+                with open_backend_service_transaction(self._settings) as svc_conn:
+                    emp_rows = svc_conn.execute(
+                        """
+                        SELECT d.id, d.source_department_id, d.department_name, d.lifecycle_status,
+                               da.id, da.employee_name, COALESCE(da.status, 'unconfigured'),
+                               da.draft_version, da.active_published_revision_id,
+                               r.revision_number, da.operational_limits,
+                               (
+                                   SELECT count(*) FROM app.department_ai_runs dr
+                                   WHERE dr.department_id = d.id
+                                     AND dr.created_at >= date_trunc('day', now())
+                               ) AS daily_runs_used
+                        FROM app.departments d
+                        LEFT JOIN app.department_agents da ON da.department_id = d.id
+                        LEFT JOIN app.department_agent_revisions r
+                          ON r.id = da.active_published_revision_id
+                        WHERE d.id = ANY(%s::uuid[])
+                        ORDER BY d.source_department_id ASC
+                        """,
+                        ([str(d) for d in scoped_depts],),
+                    ).fetchall()
+
             employees: list[EmployeeOperationsItem] = []
             for r in emp_rows:
                 limits = r[10] if isinstance(r[10], dict) else json.loads(r[10] or "{}")
@@ -1046,12 +1074,8 @@ class _OperationsLifecycleMixin:
             pending_age_p95 = (
                 round(float(perf_row[1]), 2) if perf_row and perf_row[1] is not None else None
             )
-            lat_p50 = (
-                round(float(perf_row[2]), 1) if perf_row and perf_row[2] is not None else None
-            )
-            lat_p95 = (
-                round(float(perf_row[3]), 1) if perf_row and perf_row[3] is not None else None
-            )
+            lat_p50 = round(float(perf_row[2]), 1) if perf_row and perf_row[2] is not None else None
+            lat_p95 = round(float(perf_row[3]), 1) if perf_row and perf_row[3] is not None else None
             throughput_15m = round(float(perf_row[4] or 0) / 15.0, 2) if perf_row else 0.0
             retries_total = int(perf_row[5] or 0) if perf_row else 0
 
@@ -1212,7 +1236,11 @@ class _OperationsLifecycleMixin:
                     (list(set(run_ids)),),
                 ).fetchall()
                 r_meta = {
-                    str(gr[0]): (gr[1], str(gr[2]) if gr[2] else None, str(gr[3]) if gr[3] else None)
+                    str(gr[0]): (
+                        gr[1],
+                        str(gr[2]) if gr[2] else None,
+                        str(gr[3]) if gr[3] else None,
+                    )
                     for gr in g_meta_rows
                 }
                 filtered_runs: list[ActiveRunOperationsView] = []

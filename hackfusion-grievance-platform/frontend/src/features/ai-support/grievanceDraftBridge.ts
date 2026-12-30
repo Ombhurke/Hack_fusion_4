@@ -15,6 +15,55 @@ export const CITIZEN_MEMORY_STORAGE_KEY = 'loksuno_sahayak_citizen_memory_v1'
 export const AGENT_PREFILL_STORAGE_KEY = 'loksuno_sahayak_prefill_v1'
 export const AGENT_DRAFT_READY_EVENT = 'loksuno:agent-draft-ready'
 export const OPEN_NEW_GRIEVANCE_EVENT = 'loksuno:open-new-grievance'
+export const OPEN_SAHAYAK_OVERLAY_EVENT = 'loksuno:open-sahayak'
+export const DRAFT_PATCHED_EVENT = 'loksuno:draft-patched'
+export const DRAFT_PATCH_CONFIRM_EVENT = 'loksuno:draft-patch-confirm'
+
+export interface BoundFormSnapshot {
+  userId?: string | null
+  sessionId: string
+  draftId: string
+  draftVersion: number
+  fields: {
+    title?: string | null
+    description?: string | null
+    category_id?: string | null
+    subcategory?: string | null
+    jurisdiction_id?: string | null
+    locality?: string | null
+    incident_date?: string | null
+    incident_duration?: string | null
+    reference_number?: string | null
+    desired_outcome?: string | null
+  }
+}
+
+let activeBoundFormSnapshot: BoundFormSnapshot | null = null
+
+export function setActiveBoundFormSnapshot(snapshot: BoundFormSnapshot | null): void {
+  activeBoundFormSnapshot = snapshot
+}
+
+export function getActiveBoundFormSnapshot(userId?: string | null): BoundFormSnapshot | null {
+  if (!activeBoundFormSnapshot) return null
+  if (userId && activeBoundFormSnapshot.userId && activeBoundFormSnapshot.userId !== userId) {
+    return null
+  }
+  return activeBoundFormSnapshot
+}
+
+export interface OpenSahayakOverlayDetail {
+  prompt?: string
+  draftId?: string | null
+  draftVersion?: number | null
+  sessionId?: string | null
+  mode?: 'dock' | 'floating'
+}
+
+export function requestOpenSahayakOverlay(detail: OpenSahayakOverlayDetail = {}): void {
+  if (typeof window === 'undefined') return
+  window.dispatchEvent(new CustomEvent<OpenSahayakOverlayDetail>(OPEN_SAHAYAK_OVERLAY_EVENT, { detail }))
+}
 
 export const SAHAYAK_ATTACHMENT_DB_NAME = 'loksuno_sahayak_attachments_v1'
 export const SAHAYAK_ATTACHMENT_DB_VERSION = 1
@@ -36,6 +85,7 @@ export interface AgentGpsPayload {
   accuracyMetres: number | null
   capturedAt: string
   displayAddress?: string | null
+  locationSource?: 'BROWSER_GPS_CONFIRMED' | 'GEOCODED_SEARCH_CONFIRMED'
 }
 
 export interface SerializedAgentAttachment {
@@ -64,6 +114,9 @@ export interface AgentFilledGrievanceDraft {
   createdAt: string
   source: 'sahayak_agent'
   userId?: string
+  sessionId?: string
+  draftId?: string
+  draftVersion?: number
   title: string
   description: string
   categoryName: string

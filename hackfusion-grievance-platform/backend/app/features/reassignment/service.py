@@ -35,7 +35,7 @@ from app.features.reassignment.schemas import (
     ReassignmentTimelineItem,
 )
 
-_ROLE_PRIORITY: dict[str, int] = {"admin": 3, "supervisor": 2, "officer": 1}
+_ROLE_PRIORITY: dict[str, int] = {"admin": 2, "officer": 1}
 
 
 def _resolve_actor_role(
@@ -56,7 +56,7 @@ def _resolve_actor_role(
                     FROM app.staff_assignments
                     WHERE user_id = %s
                       AND is_active = true
-                      AND role IN ('officer', 'supervisor', 'admin')
+                      AND role IN ('officer', 'admin')
                     """,
                     (user_id,),
                 )
@@ -71,7 +71,7 @@ def _resolve_actor_role(
                     FROM app.staff_assignments
                     WHERE user_id = %s
                       AND is_active = true
-                      AND role IN ('officer', 'supervisor', 'admin')
+                      AND role IN ('officer', 'admin')
                     """,
                     (user_id,),
                 )
@@ -84,7 +84,7 @@ def _resolve_actor_role(
                 FROM app.staff_assignments
                 WHERE user_id = %s
                   AND is_active = true
-                  AND role IN ('officer', 'supervisor', 'admin')
+                  AND role IN ('officer', 'admin')
                 """,
                 (user_id,),
             )
@@ -92,7 +92,7 @@ def _resolve_actor_role(
     if not rows:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Active officer or supervisor role required.",
+            detail="Active officer or admin role required.",
         )
     valid: list[tuple[str, uuid.UUID | None, uuid.UUID | None]] = []
     saw_expired = False
@@ -120,7 +120,7 @@ def _resolve_actor_role(
             detail=(
                 "Staff role assignment has expired."
                 if saw_expired
-                else "Active officer or supervisor role required."
+                else "Active officer or admin role required."
             ),
         )
     if any(r[0] == "admin" for r in valid):
@@ -255,14 +255,22 @@ def reassign_grievance(
             if strict_db and next_status != current_status:
                 with conn.cursor() as cur:
                     # Preserve original sla_due_at and critical_ack_due_at; update status via O3.
+                    # Capture locked post-update version after trigger bump (client check passed above).
                     cur.execute(
                         """
                         UPDATE app.grievances
                         SET assigned_officer_id = %s,
                             updated_at = %s
                         WHERE id = %s
+                        RETURNING version
                         """,
                         (payload.new_officer_id, now, grievance_id),
+                    )
+                    post_upd_row = cur.fetchone()
+                    post_update_version = (
+                        int(post_upd_row[0])
+                        if (post_upd_row and post_upd_row[0] is not None)
+                        else current_version
                     )
                     cur.execute(
                         """
@@ -314,8 +322,9 @@ def reassign_grievance(
                         to_status=next_status,  # type: ignore[arg-type]
                         reason_code="REASSIGNED",
                         safe_note=payload.reassignment_reason,
-                        expected_version=current_version,
+                        expected_version=post_update_version,
                     ),
+                    settings=settings,
                 )
             else:
                 with conn.cursor() as cur:
@@ -439,7 +448,7 @@ def reassign_grievance(
         except (errors.InsufficientPrivilege, AuditPersistenceError) as exc:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Database migration required for supervisor reassignment permissions.",
+                detail="Database migration required for staff reassignment permissions.",
             ) from exc
 
         response = ReassignGrievanceResponse(

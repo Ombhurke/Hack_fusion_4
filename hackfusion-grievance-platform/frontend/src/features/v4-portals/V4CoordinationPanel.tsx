@@ -29,7 +29,7 @@ import {
 
 export interface V4CoordinationPanelProps {
   caseId: string
-  role: 'officer' | 'supervisor' | 'admin'
+  role: 'officer' | 'admin'
   authToken: string
   apiBaseUrl?: string
   refreshToken: number
@@ -71,6 +71,9 @@ export function V4CoordinationPanel({
   const loading = loadedKey !== currentKey
 
   const [selectedContactDbId, setSelectedContactDbId] = useState<string>('')
+  const [selectedChannel, setSelectedChannel] = useState<'email' | 'whatsapp' | 'both' | null>(null)
+  const [waMessageNote, setWaMessageNote] = useState('')
+  const [waPreviewTouched, setWaPreviewTouched] = useState(false)
   const [editingOutboundId, setEditingOutboundId] = useState<string | null>(null)
   const [draftSubject, setDraftSubject] = useState('')
   const [draftBody, setDraftBody] = useState('')
@@ -115,6 +118,9 @@ export function V4CoordinationPanel({
       if (res.data.evidencePolicy && !proofPolicyTouched) {
         setProofRequiresPhoto(Boolean(res.data.evidencePolicy.photoRequired))
       }
+      if (res.data.whatsappPreviewText && !waPreviewTouched) {
+        setWaMessageNote(res.data.whatsappPreviewText)
+      }
       const chosen =
         res.data.contacts.find((c) => c.isSelected)?.dbId ??
         res.data.contacts[0]?.dbId ??
@@ -139,7 +145,7 @@ export function V4CoordinationPanel({
       active = false
       controller.abort()
     }
-  }, [apiBaseUrl, authToken, caseId, currentKey, onSnapshotLoaded, proofPolicyTouched, role])
+  }, [apiBaseUrl, authToken, caseId, currentKey, onSnapshotLoaded, proofPolicyTouched, role, waPreviewTouched])
 
   const reload = async () => {
     const res = await fetchCaseCoordination({ role, caseId, authToken, apiBaseUrl })
@@ -196,17 +202,31 @@ export function V4CoordinationPanel({
     onMutated()
   }
 
-  const handleApproveAndSend = async () => {
-    if (!editingOutboundId) return
+  const handleApproveAndSend = async (channelOverride?: 'email' | 'whatsapp' | 'both') => {
+    const channel = channelOverride ?? effectiveChannel
+    if (channel === 'whatsapp') {
+      if (!selectedContactDbId) return
+    } else if (!editingOutboundId) {
+      return
+    }
     setBusy(true)
     setError(null)
     setStatusMsg(null)
     const res = await approveAndSendCoordinationDraft({
       role,
       caseId,
-      outboundEmailId: editingOutboundId,
-      subject: draftSubject.trim() || undefined,
-      bodyText: draftBody.trim() || undefined,
+      outboundEmailId: channel === 'whatsapp' ? null : editingOutboundId,
+      contactDbId: selectedContactDbId || null,
+      selectedChannel: channel,
+      subject: channel === 'whatsapp' ? undefined : draftSubject.trim() || undefined,
+      bodyText:
+        channel === 'whatsapp'
+          ? waMessageNote.trim() || undefined
+          : draftBody.trim() || undefined,
+      whatsappBodyText:
+        channel === 'whatsapp' || channel === 'both'
+          ? waMessageNote.trim() || undefined
+          : undefined,
       officerConfirmationNote: confirmNote.trim(),
       authToken,
       apiBaseUrl,
@@ -217,11 +237,22 @@ export function V4CoordinationPanel({
       return
     }
     setConfirmNote('')
-    setStatusMsg(
-      res.data.sendStatus === 'SENT' || res.data.sendStatus === 'RECONCILED_ALREADY_SENT'
-        ? `Email sent via Gmail (provider message ${res.data.providerMessageId ?? 'recorded'}).`
-        : `Send status: ${res.data.sendStatus}${res.data.errorDetail ? ` — ${res.data.errorDetail}` : ''}`,
-    )
+    setWaPreviewTouched(false)
+    if (channel === 'whatsapp') {
+      setStatusMsg(
+        `WhatsApp work order queued (${res.data.whatsappStatus ?? res.data.sendStatus}).${
+          res.data.gmailNotice ? ` ${res.data.gmailNotice}` : ''
+        }`,
+      )
+    } else {
+      setStatusMsg(
+        res.data.sendStatus === 'SENT' || res.data.sendStatus === 'RECONCILED_ALREADY_SENT'
+          ? `Email sent via Gmail (provider message ${res.data.providerMessageId ?? 'recorded'}).${
+              res.data.whatsappStatus ? ` WhatsApp: ${res.data.whatsappStatus}.` : ''
+            }`
+          : `Send status: ${res.data.sendStatus}${res.data.errorDetail ? ` — ${res.data.errorDetail}` : ''}`,
+      )
+    }
     await reload()
     onMutated()
   }
@@ -466,8 +497,31 @@ export function V4CoordinationPanel({
     (d) => d.outboundEmailId === editingOutboundId && ['DRAFT', 'PENDING_APPROVAL', 'FAILED'].includes(d.sendStatus),
   )
   const quarantinedComms = snap.communications.filter((c) => c.direction === 'quarantined')
+  const selectedContact =
+    snap.contacts.find((c) => c.dbId === selectedContactDbId) ?? null
+  const selectedHasEmail = Boolean(selectedContact?.emailValid ?? selectedContact?.email)
+  const selectedAllowsWhatsApp = Boolean(
+    selectedContact?.preferredChannel === 'whatsapp' ||
+      selectedContact?.preferredChannel === 'both' ||
+      selectedContact?.allowedChannels?.includes('whatsapp'),
+  )
+  const emailChannelReady = Boolean(selectedHasEmail && snap.mailbox.canSendLive)
+  const waChannelReady = Boolean(selectedAllowsWhatsApp && selectedContact?.whatsappReady)
+  const bothChannelsReady = Boolean(emailChannelReady && waChannelReady)
+  const effectiveChannel: 'email' | 'whatsapp' | 'both' =
+    selectedChannel ??
+    (bothChannelsReady
+      ? 'both'
+      : waChannelReady && !emailChannelReady
+        ? 'whatsapp'
+        : 'email')
   const threadComms = [...snap.communications]
-    .filter((c) => c.direction === 'inbound' || (c.direction === 'outbound' && c.deliveryStatus === 'SENT'))
+    .filter(
+      (c) =>
+        c.direction === 'inbound' ||
+        (c.direction === 'outbound' &&
+          (c.channel === 'whatsapp' || c.deliveryStatus === 'SENT')),
+    )
     .sort((a, b) => {
       const ta = new Date(a.receivedAtIso ?? a.sentAtIso ?? a.createdAtIso).getTime()
       const tb = new Date(b.receivedAtIso ?? b.sentAtIso ?? b.createdAtIso).getTime()
@@ -493,7 +547,7 @@ export function V4CoordinationPanel({
       {showConversation ? (
       <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
         <div className="space-y-1">
-          <div className="text-xs font-medium text-slate-900">External email coordination</div>
+          <div className="text-xs font-medium text-slate-900">External coordination (Email &amp; WhatsApp)</div>
           <p className="text-xs text-slate-600">{snap.nextRequiredAction}</p>
           <p className="font-mono text-[11px] text-slate-500">
             Mailbox:{' '}
@@ -592,6 +646,13 @@ export function V4CoordinationPanel({
           <ul className="divide-y divide-slate-100 rounded border border-slate-200">
             {snap.contacts.map((c) => {
               const checked = selectedContactDbId === c.dbId
+              const hasEmail = Boolean(c.emailValid ?? c.email)
+              const pref = c.preferredChannel ?? 'email'
+              const prefLabel =
+                pref === 'both' ? 'Email + WhatsApp' : pref === 'whatsapp' ? 'WhatsApp' : 'Email'
+              const showWa = Boolean(
+                pref === 'whatsapp' || pref === 'both' || c.whatsappPhoneMasked || c.allowedChannels?.includes('whatsapp'),
+              )
               return (
                 <li
                   key={c.dbId}
@@ -605,18 +666,51 @@ export function V4CoordinationPanel({
                     onChange={() => setSelectedContactDbId(c.dbId)}
                     className="mt-0.5 accent-[#24586D]"
                   />
-                  <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-slate-900">
-                        {c.fullName} — {c.designation}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs font-medium text-slate-900">
+                          {c.fullName} — {c.designation}
+                        </span>
+                        <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-700">
+                          {prefLabel}
+                        </span>
+                      </div>
                       <span className="font-mono text-[11px] tabular-nums text-slate-500">
                         {c.contactId} · score {c.score}
                       </span>
                     </div>
                     <p className="text-[11px] text-slate-600">
-                      {c.fieldTeam} · {c.email} · {c.jurisdictionLabel ?? 'Department scope'}
+                      {c.fieldTeam} · {hasEmail ? c.email : 'No valid email'} · {c.jurisdictionLabel ?? 'Department scope'}
                     </p>
+                    {showWa ? (
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                        <span className="font-mono text-slate-600">
+                          WhatsApp: {c.whatsappPhoneMasked ?? 'not set'}
+                        </span>
+                        <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-slate-700">
+                          Consent: {c.whatsappOptInStatus ?? 'unknown'}
+                        </span>
+                        <span
+                          className={`rounded border px-1.5 py-0.5 font-medium ${
+                            c.whatsappWindowActive
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                              : 'border-amber-200 bg-amber-50 text-amber-800'
+                          }`}
+                        >
+                          {c.whatsappWindowActive ? '24h window open' : '24h window closed'}
+                        </span>
+                        <span
+                          className={`rounded border px-1.5 py-0.5 font-medium ${
+                            c.whatsappReady
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                              : 'border-slate-200 bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          {c.whatsappReady ? 'WA ready' : c.whatsappBlockedReason ?? 'WA unavailable'}
+                        </span>
+                      </div>
+                    ) : null}
                     <p className="text-[11px] text-slate-500">
                       {c.matchReasons.join(' · ')}
                     </p>
@@ -630,21 +724,160 @@ export function V4CoordinationPanel({
           </ul>
         )}
 
-        <div className="flex flex-wrap items-center gap-2 pt-1">
-          <button
-            type="button"
-            disabled={busy || !selectedContactDbId || !snap.mailbox.connected}
-            onClick={() => void handleGenerateOrSaveDraft(false)}
-            className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
-          >
-            Generate formal email draft
-          </button>
-          {!snap.mailbox.connected ? (
-            <span className="text-[11px] text-amber-900">
-              {snap.mailbox.disabledReason ?? 'Connect Gmail mailbox to prepare drafts.'}
-            </span>
-          ) : null}
-        </div>
+        {/* Independent channel selector: Email / WhatsApp / Both */}
+        {selectedContact ? (
+          <div className="space-y-2 rounded border border-slate-200 bg-slate-50 p-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-slate-700">Dispatch channel</span>
+              <div
+                role="radiogroup"
+                aria-label="Dispatch channel"
+                className="inline-flex rounded border border-slate-200 bg-white p-0.5"
+              >
+                {(
+                  [
+                    ['email', 'Email', selectedHasEmail],
+                    ['whatsapp', 'WhatsApp', selectedAllowsWhatsApp],
+                    ['both', 'Both', selectedHasEmail && selectedAllowsWhatsApp],
+                  ] as Array<['email' | 'whatsapp' | 'both', string, boolean]>
+                ).map(([ch, label, allowed]) => (
+                  <button
+                    key={ch}
+                    type="button"
+                    role="radio"
+                    aria-checked={effectiveChannel === ch}
+                    disabled={!allowed}
+                    onClick={() => setSelectedChannel(ch)}
+                    className={`rounded px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      effectiveChannel === ch
+                        ? 'bg-[#24586D] text-white'
+                        : 'text-slate-700 hover:bg-slate-100'
+                    } disabled:cursor-not-allowed disabled:opacity-40`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {effectiveChannel === 'whatsapp' ? (
+              <div className="space-y-2">
+                {!snap.mailbox.canSendLive ? (
+                  <p className="rounded border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] text-slate-600">
+                    Gmail mailbox unavailable ({snap.mailbox.status}). Dispatching via WhatsApp alone — no email receipt will be created.
+                  </p>
+                ) : null}
+                <label className="block space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-slate-700">
+                      WhatsApp message preview ({(snap.whatsappPreviewLang ?? 'en').toUpperCase()})
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-[10px] tabular-nums text-slate-500">
+                        {waMessageNote.length} / 1600
+                      </span>
+                      {snap.whatsappPreviewText && waMessageNote !== snap.whatsappPreviewText ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setWaMessageNote(snap.whatsappPreviewText ?? '')
+                            setWaPreviewTouched(false)
+                          }}
+                          className="text-[10px] font-medium text-[#24586D] underline hover:text-[#1E4B5D]"
+                        >
+                          Reset preview
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                  <textarea
+                    rows={12}
+                    maxLength={1600}
+                    aria-label="WhatsApp message preview"
+                    value={waMessageNote}
+                    onChange={(e) => {
+                      setWaMessageNote(e.target.value)
+                      setWaPreviewTouched(true)
+                    }}
+                    disabled={busy}
+                    placeholder="Structured case-grounded WhatsApp work-order message."
+                    className="w-full rounded border border-slate-300 bg-white px-3 py-2 font-sans text-xs leading-relaxed text-slate-900 focus:border-[#24586D] focus:outline-none focus:ring-1 focus:ring-[#24586D]"
+                  />
+                  <p className="text-[10px] text-slate-500">
+                    Editable before approval. Exactly this text is persisted and sent upon clicking Approve &amp; send.
+                  </p>
+                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busy || !selectedContactDbId || !waChannelReady}
+                    onClick={() => void handleApproveAndSend('whatsapp')}
+                    className="rounded bg-[#24586D] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E4B5D] focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
+                  >
+                    Approve &amp; send via WhatsApp
+                  </button>
+                  {!waChannelReady ? (
+                    <span className="text-[11px] text-amber-900">
+                      {selectedContact.whatsappBlockedReason ?? 'WhatsApp channel is not ready.'}
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+            ) : (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={busy || !selectedContactDbId || !selectedHasEmail || !snap.mailbox.connected}
+                  onClick={() => void handleGenerateOrSaveDraft(false)}
+                  className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
+                >
+                  {effectiveChannel === 'both'
+                    ? 'Generate dual-channel draft'
+                    : 'Generate formal email draft'}
+                </button>
+                {effectiveChannel === 'both' && !waChannelReady ? (
+                  <span className="text-[11px] text-amber-900">
+                    WhatsApp blocked ({selectedContact.whatsappBlockedReason ?? 'not ready'}).
+                  </span>
+                ) : null}
+                {!snap.mailbox.connected ? (
+                  <span className="text-[11px] text-amber-900">
+                    {snap.mailbox.disabledReason ?? 'Connect Gmail mailbox to prepare email drafts.'}
+                  </span>
+                ) : null}
+              </div>
+              {effectiveChannel === 'both' ? (
+                <label className="block space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-slate-700">
+                      WhatsApp message preview ({(snap.whatsappPreviewLang ?? 'en').toUpperCase()})
+                    </span>
+                    <span className="font-mono text-[10px] tabular-nums text-slate-500">
+                      {waMessageNote.length} / 1600
+                    </span>
+                  </div>
+                  <textarea
+                    rows={10}
+                    maxLength={1600}
+                    aria-label="WhatsApp message preview"
+                    value={waMessageNote}
+                    onChange={(e) => {
+                      setWaMessageNote(e.target.value)
+                      setWaPreviewTouched(true)
+                    }}
+                    disabled={busy}
+                    className="w-full rounded border border-slate-300 bg-white px-3 py-2 font-sans text-xs leading-relaxed text-slate-900 focus:border-[#24586D] focus:outline-none focus:ring-1 focus:ring-[#24586D]"
+                  />
+                  <p className="text-[10px] text-slate-500">
+                    Editable independently of the email body. Exactly this text is persisted and sent via WhatsApp.
+                  </p>
+                </label>
+              ) : null}
+            </div>
+            )}
+          </div>
+        ) : null}
       </div>
       ) : null}
 
@@ -726,11 +959,18 @@ export function V4CoordinationPanel({
             </button>
             <button
               type="button"
-              disabled={busy || !editingOutboundId || !snap.mailbox.canSendLive}
-              onClick={() => void handleApproveAndSend()}
+              disabled={
+                busy ||
+                !editingOutboundId ||
+                !emailChannelReady ||
+                (effectiveChannel === 'both' && !waChannelReady)
+              }
+              onClick={() => void handleApproveAndSend(effectiveChannel)}
               className="rounded bg-[#24586D] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E4B5D] focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
             >
-              Approve &amp; send via Gmail
+              {effectiveChannel === 'both'
+                ? 'Approve & send (Gmail + WhatsApp)'
+                : 'Approve & send via Gmail'}
             </button>
             {!snap.mailbox.canSendLive && snap.mailbox.disabledReason ? (
               <span className="text-[11px] text-amber-900">{snap.mailbox.disabledReason}</span>
@@ -744,7 +984,7 @@ export function V4CoordinationPanel({
         <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-xs font-medium text-slate-900">
-              Chronological email thread ({threadComms.length})
+              Unified chronological thread ({threadComms.length})
             </h3>
             {snap.dispatches.length > 0 ? (
               <span className="font-mono text-[10px] text-slate-500">
@@ -772,12 +1012,21 @@ export function V4CoordinationPanel({
                         <div className="flex flex-wrap items-center gap-2">
                           <span
                             className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${
+                              c.channel === 'whatsapp'
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                                : 'border-slate-200 bg-slate-100 text-slate-700'
+                            }`}
+                          >
+                            {c.channel === 'whatsapp' ? 'WhatsApp' : 'Email'}
+                          </span>
+                          <span
+                            className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${
                               isOutbound
                                 ? 'border-slate-300 bg-white text-slate-700'
                                 : 'border-[#24586D]/30 bg-[#F2F7F9] text-[#24586D]'
                             }`}
                           >
-                            {isOutbound ? 'Sent' : 'Reply'}
+                            {isOutbound ? c.deliveryStatus : 'Reply'}
                           </span>
                           <span className="font-medium text-slate-900">{c.subject}</span>
                         </div>
@@ -823,11 +1072,13 @@ export function V4CoordinationPanel({
                         </div>
                       </div>
                       <p className="font-mono text-[10px] text-slate-500">
-                        {isOutbound
-                          ? `To ${c.recipientEmail ?? 'recipient'} · ${c.deliveryStatus}`
-                          : `From ${c.senderEmail ?? 'unknown'} · ${
-                              c.senderAuthFailed ? 'sender auth failed' : 'sender authenticated'
-                            }`}
+                        {c.channel === 'whatsapp'
+                          ? `${isOutbound ? 'To' : 'From'} ${c.maskedCounterparty ?? 'unknown'}${c.providerLabel ? ` · ${c.providerLabel}` : ''} · ${c.deliveryStatus}`
+                          : isOutbound
+                            ? `To ${c.recipientEmail ?? 'recipient'} · ${c.deliveryStatus}`
+                            : `From ${c.senderEmail ?? 'unknown'} · ${
+                                c.senderAuthFailed ? 'sender auth failed' : 'sender authenticated'
+                              }`}
                       </p>
                       {isOutbound ? (
                         <details className="pt-0.5">
@@ -1308,7 +1559,7 @@ export function V4CoordinationPanel({
                 onChange={(e) => setOverrideDispute(e.target.checked)}
                 className="accent-[#24586D]"
               />
-              Supervisor override of citizen dispute
+              Override citizen dispute
             </label>
           ) : null}
           <div className="flex flex-wrap gap-2">

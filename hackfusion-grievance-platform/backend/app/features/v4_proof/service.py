@@ -46,7 +46,7 @@ _DEFAULT_SIGNED_TTL_SECONDS = 900
 _ALL_AUDIENCES: tuple[AudienceScope, ...] = (
     "citizen_owner",
     "officer",
-    "supervisor",
+    "admin",
     "public_safe",
 )
 

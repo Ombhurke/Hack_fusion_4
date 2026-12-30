@@ -27,6 +27,10 @@ export const CalendarEventCard: React.FC<CalendarEventCardProps> = ({
     (event.priority && PRIORITY_BADGE_STYLES[event.priority]) ||
     'border-[var(--ls-border)] bg-[var(--ls-surface-paper)] text-[var(--ls-ink)]'
 
+  const eventDisplayDate = event.event_timestamp
+    ? formatDateTime(event.event_timestamp)
+    : event.event_date
+
   const accessibleLabel = `${
     isSla ? t('officerCalendar.eventTypeSla') : t('officerCalendar.eventTypeSubmission')
   }: ${event.tracking_ref}, ${event.title}, ${translateCanonicalStatus(
@@ -80,7 +84,7 @@ export const CalendarEventCard: React.FC<CalendarEventCardProps> = ({
             >
               {isSla
                 ? t('officerCalendar.eventTypeSla')
-                : t('officerCalendar.eventTypeSubmission')}
+                : `${t('officerCalendar.eventTypeSubmission')}: ${eventDisplayDate}`}
             </span>
             {event.priority ? (
               <span className={`rounded border px-2 py-0.5 text-[11px] font-medium ${priorityStyle}`}>
@@ -122,6 +126,12 @@ export const CalendarEventCard: React.FC<CalendarEventCardProps> = ({
           <dt className="text-[var(--ls-muted)]">{t('officerCalendar.assignmentLabel')}</dt>
           <dd className="font-medium text-[var(--ls-ink)]">{event.assigned_officer_label}</dd>
         </div>
+        {!isSla ? (
+          <div>
+            <dt className="text-[var(--ls-muted)]">{t('officerCalendar.eventTypeSubmission')}</dt>
+            <dd className="font-medium text-[var(--ls-ink)]">{eventDisplayDate}</dd>
+          </div>
+        ) : null}
         <div>
           <dt className="text-[var(--ls-muted)]">{t('officerCalendar.verifiedDeadlineLabel')}</dt>
           <dd className="font-medium text-[var(--ls-ink)]">

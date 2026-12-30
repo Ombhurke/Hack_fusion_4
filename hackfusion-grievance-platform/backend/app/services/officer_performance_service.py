@@ -248,7 +248,7 @@ def get_department_performance_comparison(
         permitted_depts = _load_active_staff_scope(conn, actor.user_id)
         allowed_dept_ids = {d.department_id for d in permitted_depts}
         actor_roles = sorted({d.role for d in permitted_depts})
-        can_compare_departments = "supervisor" in actor_roles
+        can_compare_departments = ("admin" in actor_roles) or (len(allowed_dept_ids) > 1)
 
         unique_requested = list(dict.fromkeys(query.department_ids))
         for dept_id in unique_requested:
@@ -261,12 +261,11 @@ def get_department_performance_comparison(
         if len(unique_requested) > 1 and not can_compare_departments:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Cross-department comparison requires supervisor authorization.",
+                detail="Cross-department comparison requires multi-department or admin authorization.",
             )
 
         selected_depts = _unique_authorized_departments(permitted_depts, tuple(unique_requested))
         if not can_compare_departments and len(selected_depts) > 1:
-            # Non-supervisor actors remain scoped to a single authorized department view.
             selected_depts = selected_depts[:1]
 
         selected_dept_ids = [d.department_id for d in selected_depts]

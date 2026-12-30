@@ -18,7 +18,7 @@ from app.core.config import Settings
 from app.core.database import open_rls_transaction
 from app.features.ai_case.guardrails import redact_secrets
 from app.features.governance_auth import (
-    require_governance_admin_or_supervisor,
+    require_governance_admin,
     require_staff_or_platform_admin,
 )
 from app.features.notifications.schemas import (
@@ -37,7 +37,7 @@ _STAFF_OUTBOX_AUTH_DETAIL = (
     "is required for outbox access."
 )
 _SUPPRESSION_WRITE_AUTH_DETAIL = (
-    "Active platform administrator or supervisor authorization is required to suppress recipients."
+    "Active platform administrator authorization is required to suppress recipients."
 )
 
 
@@ -50,8 +50,6 @@ OperationalNotificationType = Literal[
     "CASE_REASSIGNED",
     "FIELD_TASK_DELEGATED",
     "SAFE_QUEUE_FALLBACK",
-    "SUPERVISOR_REVIEW_REQUESTED",
-    "SUPERVISOR_REVIEW_DECISION",
     "SLA_WARNING",
     "SLA_ESCALATION",
     "DISPUTE_SUBMITTED",
@@ -172,6 +170,10 @@ class SmtpNotificationTransport:
             raise NotificationTransportError(
                 "SMTP_UNCONFIGURED: Server SMTP transport is not configured."
             )
+        from app.features.operations_intelligence.controls import channel_paused
+
+        if channel_paused(self._settings, "EMAIL"):
+            raise NotificationTransportError("CHANNEL_PAUSED: Email sending is paused.")
         from_addr = (self._settings.smtp_from_email or "").strip() or (
             self._settings.smtp_username or ""
         ).strip()
@@ -388,10 +390,19 @@ def dispatch_outbox_batch(
     storage_mode = "persisted"
 
     claimed_to_send: list[tuple[Any, Any, Any, Any, Any, Any, Any, Any]] = []
+    from app.features.operations_intelligence.controls import channel_paused
+
+    # Checked before claiming, so a pause does not use up the retries of waiting messages.
+    paused = transport is None and channel_paused(settings, "EMAIL")
     with open_rls_transaction(actor_id, settings=settings) as conn:
         is_admin, active_dept_ids = require_staff_or_platform_admin(
             conn, actor_id, detail=_STAFF_OUTBOX_AUTH_DETAIL
         )
+        if paused:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Email sending is paused. Waiting messages are kept.",
+            )
         with conn.cursor() as cur:
             try:
                 cur.execute("SAVEPOINT i3_dispatch_sp;")
@@ -613,12 +624,12 @@ def add_suppression_entry(
     payload: SuppressionRequest,
     settings: Settings,
 ) -> SuppressionResponse:
-    """Register an address on the suppression list (platform admin or supervisor only)."""
+    """Register an address on the suppression list (platform or department admin only)."""
     clean_email = payload.email.strip().lower()
     storage_mode = "persisted"
 
     with open_rls_transaction(actor_id, settings=settings) as conn:
-        require_governance_admin_or_supervisor(
+        require_governance_admin(
             conn, actor_id, detail=_SUPPRESSION_WRITE_AUTH_DETAIL
         )
         with conn.cursor() as cur:

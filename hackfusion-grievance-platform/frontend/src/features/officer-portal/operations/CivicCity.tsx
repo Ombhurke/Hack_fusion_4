@@ -1,0 +1,375 @@
+import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import { CityMap2D } from './CityMap2D'
+import type { CityMap } from './cityMap'
+import type { CityEngine, CityLayers, Pick } from './cityEngine'
+import {
+  clusterPoints, confirmedIncident, INFRA_COLORS, INFRA_LABELS, infraFor, OPERATIONAL_LABELS, operationalState, placeCases, placeDepartments, shortArea, visualFor,
+  type Cluster, type InfraKind, type OperationalState,
+} from './cityModel'
+import { PRIORITY_COLORS } from './format'
+import type { CityCase, OperationsEvent } from './operationsApi'
+import { SmallButton } from './parts'
+
+export interface CityHandle { play(event: OperationsEvent): void; focusCase(id: string): void }
+
+interface Props {
+  map: CityMap
+  /** The cases to show. */
+  cases: CityCase[]
+  /** Every loaded case. It decides the places, so a filter never moves an area or a department. */
+  all?: CityCase[]
+  crews: Set<string>
+  selectedId: string | null
+  motion: boolean
+  onMotionChange: (on: boolean) => void
+  fullscreen: boolean
+  onToggleFullscreen: () => void
+  /** Several cases selected together, or null when one is selected at a time. */
+  group?: string[] | null
+  onGroup?: (ids: string[] | null) => void
+  /** `add` is set when the person holds Shift or Ctrl. */
+  onPick: (pick: Pick, add?: boolean) => void
+  onClearSelection: () => void
+  /** Shown when the picture is history or simulated, so it cannot be mistaken for live. */
+  banner?: string | null
+  ref?: React.Ref<CityHandle>
+}
+
+const ICONS: Record<InfraKind, string> = {
+  water: 'M12 3c3 4 6 7.2 6 10.6A6 6 0 0 1 6 13.6C6 10.2 9 7 12 3Z',
+  road: 'M9 4 5 20M15 4l4 16M12 5v3M12 11v3M12 17v3',
+  streetlight: 'M7 21V7a4 4 0 0 1 8 0v1M11 8h8l-1.5 3h-5L11 8Z',
+  drainage: 'M4 8h16M4 12h16M4 16h16M7 5v14M12 5v14M17 5v14',
+  sanitation: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13M10.5 11v5M13.5 11v5',
+  environment: 'M12 21v-7M12 14c-5 0-6-3-6-5s2-6 6-6 6 4 6 6-1 5-6 5Z',
+  animal: 'M12 12c-3 0-5 2.5-5 5 0 2 2 2.5 5 2.5s5-.5 5-2.5c0-2.5-2-5-5-5ZM6 9.5v1M10 5.5v1.5M14 5.5v1.5M18 9.5v1',
+  facility: 'M4 20h16M5 20V10l7-5 7 5v10M10 20v-5h4v5',
+}
+const STATE_MARK: Partial<Record<OperationalState, string>> = {
+  delayed: '!', pending_verification: '?', pending_approval: '?', working: '▶', closed: '✓',
+}
+
+const LAYERS: [keyof CityLayers, string][] = [
+  ['routes', 'Routes'], ['communications', 'Communications'], ['underground', 'Pipes and drains'], ['power', 'Power lines'], ['labels', 'Labels'],
+]
+const KEYS: Record<string, Parameters<CityEngine['nudge']>[0]> = {
+  ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', '+': 'in', '=': 'in', '-': 'out', q: 'turn-left', e: 'turn-right',
+}
+
+function hasWebGL() {
+  try {
+    return Boolean(document.createElement('canvas').getContext('webgl2'))
+  } catch {
+    return false
+  }
+}
+
+export const CivicCity: React.FC<Props> = ({
+  map: area, cases, all = cases, crews, selectedId, motion, onMotionChange, fullscreen, onToggleFullscreen, group = null, onGroup, onPick, onClearSelection, banner, ref,
+}) => {
+  const [webgl, setWebgl] = useState(hasWebGL)
+  const [mode, setMode] = useState<'3d' | '2d'>(() => (webgl ? '3d' : '2d'))
+  const [ready, setReady] = useState(false)
+  const [layers, setLayers] = useState<CityLayers>({ routes: true, communications: false, underground: false, power: false, labels: true })
+  const [hidden, setHidden] = useState<InfraKind[]>([])
+  const [layersOpen, setLayersOpen] = useState(false)
+  const [clusters, setClusters] = useState<Cluster[]>([])
+  const [openCluster, setOpenCluster] = useState<string[] | null>(null)
+  const [engineReady, setEngineReady] = useState(0)
+  const [recent, setRecent] = useState<{ text: string; replayed: boolean } | null>(null)
+  const replayed = Boolean(banner)
+
+  const mount = useRef<HTMLDivElement | null>(null)
+  const engine = useRef<CityEngine | null>(null)
+  const pins = useRef(new Map<string, HTMLElement>())
+  const signature = useRef('')
+
+  const map = useMemo(() => ({ ...placeCases(all, area), departments: placeDepartments(all, area) }), [all, area])
+  const everyCase = useMemo(() => { const ids = new Set(cases.map((c) => c.grievance_id)); return map.placed.filter((p) => ids.has(p.record.grievance_id)) }, [map, cases])
+  const districts = useMemo(() => { const labels = new Set(everyCase.map((p) => p.record.area_label && shortArea(p.record.area_label))); return map.districts.filter((d) => labels.has(d.label)) }, [map, everyCase])
+  // Places are fixed before a layer is hidden, so the rest does not move. The selection stays visible.
+  const placed = useMemo(
+    () => everyCase.filter((p) => !hidden.includes(p.infra) || p.record.grievance_id === selectedId),
+    [everyCase, hidden, selectedId],
+  )
+  const present = useMemo(() => [...new Set(cases.map((c) => infraFor(c.category_name)))], [cases])
+  const departments = useMemo(() => { const ids = new Set(cases.map((c) => c.department_id)); return map.departments.filter((d) => ids.has(d.id)) }, [map, cases])
+  const byId = useMemo(() => new Map(placed.map((p) => [p.record.grievance_id, p])), [placed])
+
+  const latest = useRef({ placed, districts, departments, selectedId, onPick, motion })
+  useEffect(() => {
+    latest.current = { placed, districts, departments, selectedId, onPick, motion }
+    engine.current?.refreshLabels()
+  })
+
+  useEffect(() => {
+    if (mode !== '3d' || !mount.current) return
+    const host = mount.current
+    let cancelled = false
+    let created: CityEngine | null = null
+    const fail = () => { if (!cancelled) { setWebgl(false); setMode('2d') } }
+    void import('./cityEngine').then(({ createCityEngine }) => {
+      if (cancelled) return
+      created = createCityEngine(host, {
+        map: area,
+        motion: latest.current.motion,
+        onPick: (pick) => latest.current.onPick(pick),
+        onReady: () => { if (!cancelled) setReady(true) },
+        onLost: fail,
+        onFrame: (project) => {
+          const now = latest.current
+          const points = now.placed.flatMap((p) => {
+            const at = project(p.x, 3.4, p.z)
+            return at.visible ? [{ id: p.record.grievance_id, x: at.x, y: at.y }] : []
+          })
+          const next = clusterPoints(points, 38, now.selectedId)
+          const key = next.map((c) => `${c.key}:${c.ids.length}`).join()
+          if (key !== signature.current) { signature.current = key; setClusters(next) }
+          const move = (id: string, at: { x: number; y: number; visible: boolean }) => {
+            const el = pins.current.get(id)
+            if (!el) return
+            el.style.transform = `translate(${at.x.toFixed(1)}px, ${at.y.toFixed(1)}px)`
+            el.style.visibility = at.visible ? 'visible' : 'hidden'
+          }
+          for (const c of next) move(c.key, { ...c, visible: true })
+          for (const d of now.departments) move(`d:${d.id}`, project(d.x, 2, d.z))
+          for (const d of now.districts) move(`a:${d.label}`, project(d.x, 1, d.z + 14))
+          for (const l of area.labels) move(`l:${l.name}`, project(l.x, 16, l.z))
+        },
+      })
+      engine.current = created
+      setEngineReady((n) => n + 1)
+    }).catch(fail)
+    return () => {
+      cancelled = true
+      created?.dispose()
+      engine.current = null
+      signature.current = ''
+      setReady(false)
+      setClusters([])
+    }
+  }, [mode, area])
+
+  useEffect(() => {
+    engine.current?.update({ placed, departments, crews, selectedId, layers })
+  }, [placed, departments, crews, selectedId, layers, engineReady])
+  useEffect(() => { engine.current?.setMotion(motion) }, [motion])
+  // Labels that React has just added need one more frame to be positioned.
+  useEffect(() => { engine.current?.refreshLabels() }, [clusters, layers.labels])
+
+  // The camera follows a new selection, not every data refresh.
+  const flown = useRef<string | null>(null)
+  useEffect(() => {
+    if (!ready || flown.current === selectedId) return
+    const before = flown.current
+    flown.current = selectedId
+    const p = selectedId ? byId.get(selectedId) : undefined
+    if (p) engine.current?.focus([p])
+    else if (before) engine.current?.reset()
+  }, [selectedId, ready, byId])
+
+  useImperativeHandle(ref, () => ({
+    play(event) {
+      const visual = visualFor(event)
+      if (!visual || !event.grievance_id) return
+      engine.current?.play(event.grievance_id, visual)
+      setRecent({ text: `${visual.label}: ${event.tracking_ref ?? 'grievance'}`, replayed })
+    },
+    focusCase(id) {
+      const p = byId.get(id)
+      if (p) engine.current?.focus([p])
+    },
+  }), [byId, replayed])
+
+  const pin = useCallback((id: string) => (el: HTMLElement | null) => {
+    if (el) pins.current.set(id, el)
+    else pins.current.delete(id)
+  }, [])
+
+  const reset = () => { onClearSelection(); setOpenCluster(null); engine.current?.reset() }
+  const onKey = (e: React.KeyboardEvent) => {
+    if ((e.target as HTMLElement).closest('button, input, select') && !e.key.startsWith('Arrow')) return
+    if (e.key === 'Escape' && openCluster) { setOpenCluster(null); return }
+    if (mode !== '3d') return
+    if (KEYS[e.key]) { e.preventDefault(); engine.current?.nudge(KEYS[e.key]) }
+    if (e.key === '0') reset()
+  }
+  const clickCluster = (c: Cluster) => {
+    // Zooming cannot separate cases that share one spot, so list them when already close.
+    if ((engine.current?.distance() ?? 0) < 90) setOpenCluster(c.ids)
+    else engine.current?.focus(c.ids.flatMap((id) => byId.get(id) ?? []))
+  }
+
+  // A label from the replay must not stay on screen as if it were live.
+  const shown = recent?.replayed === replayed ? recent.text : null
+  const pinBase = 'absolute left-0 top-0 will-change-transform'
+  return (
+    <div
+      className={`relative h-full min-h-[420px] w-full overflow-hidden bg-[#dcecf8] ${
+        fullscreen
+          ? 'rounded-none border-0'
+          : 'rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)]'
+      }`}
+      role="region"
+      aria-label="Civic operations city"
+      onKeyDown={onKey}
+    >
+      {mode === '2d' ? (
+        <CityMap2D map={area} placed={placed} districts={districts} departments={departments} selectedId={selectedId} group={group ?? []} onPick={onPick} />
+      ) : (
+        <div
+          ref={mount}
+          tabIndex={0}
+          role="application"
+          aria-label="3D city. Arrow keys move, plus and minus zoom, Q and E turn, 0 resets. Use Tab to reach each grievance."
+          className="absolute inset-0 outline-offset-[-3px] focus-visible:outline-2 focus-visible:outline-[var(--ls-focus-ring)]"
+        >
+          <div className="pointer-events-none absolute inset-0 overflow-hidden">
+            {layers.labels ? districts.map((d) => (
+              <span key={d.label} ref={pin(`a:${d.label}`)} className={pinBase}>
+                <span className="block -translate-x-1/2 whitespace-nowrap rounded bg-white/75 px-1.5 py-0.5 text-[10px] font-medium text-[#2e4a66]">{d.label}</span>
+              </span>
+            )) : null}
+            {layers.labels ? area.labels.map((l) => (
+              <span key={l.name} ref={pin(`l:${l.name}`)} className={pinBase}>
+                <span className="block max-w-44 -translate-x-1/2 -translate-y-full rounded border border-[#d8b866] bg-[#fff8e3]/95 px-1.5 py-0.5 text-center text-[11px] font-semibold leading-tight text-[#5b4408]">{l.name}</span>
+              </span>
+            )) : null}
+            {layers.labels ? departments.map((d) => (
+              <span key={d.id} ref={pin(`d:${d.id}`)} className={pinBase}>
+                <button
+                  type="button"
+                  onClick={() => onPick({ kind: 'department', id: d.id })}
+                  className="pointer-events-auto block -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-md border border-[#7fa2c2] bg-white/95 px-2 py-1 text-[11px] font-semibold text-[#12263a] shadow-sm hover:bg-[#dbeaf8]"
+                >
+                  {d.name}
+                </button>
+              </span>
+            )) : null}
+            {clusters.map((c) => {
+              const p = byId.get(c.key)
+              if (!p) return null
+              if (c.ids.length > 1) {
+                const one = confirmedIncident(c.ids.flatMap((id) => byId.get(id)?.record ?? []))
+                const worst = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].find((level) => c.ids.some((id) => byId.get(id)?.record.priority === level)) ?? 'LOW'
+                return (
+                  <span key={c.key} ref={pin(c.key)} className={`${pinBase} z-10`}>
+                    <button
+                      type="button"
+                      onClick={() => clickCluster(c)}
+                      aria-label={one ? `One confirmed incident with ${c.ids.length} grievances, highest priority ${worst.toLowerCase()}` : `${c.ids.length} grievances close together, highest priority ${worst.toLowerCase()}`}
+                      title={one ? 'One confirmed incident' : 'Close together, not one incident'}
+                      style={{ borderColor: PRIORITY_COLORS[worst] }}
+                      className={`pointer-events-auto flex h-10 w-10 -translate-x-1/2 -translate-y-1/2 items-center justify-center border-[3px] text-sm font-bold shadow-md hover:scale-105 ${one ? 'rounded-lg bg-[#7a2e8e] text-white' : 'rounded-full bg-white text-[#12263a]'}`}
+                    >
+                      {c.ids.length}
+                    </button>
+                  </span>
+                )
+              }
+              const chosen = c.key === selectedId || Boolean(group?.includes(c.key))
+              const state = operationalState(p.record)
+              return (
+                <span key={c.key} ref={pin(c.key)} className={`${pinBase} ${chosen ? 'z-20' : 'z-10'}`}>
+                  <button
+                    type="button"
+                    onClick={(e) => onPick({ kind: 'grievance', id: p.record.grievance_id }, e.shiftKey || e.ctrlKey || e.metaKey)}
+                    aria-pressed={chosen}
+                    aria-label={`${p.record.tracking_ref}, ${p.record.priority.toLowerCase()} priority, ${INFRA_LABELS[p.infra]}, ${OPERATIONAL_LABELS[state]}`}
+                    title={`${p.record.tracking_ref} · ${OPERATIONAL_LABELS[state]}`}
+                    className="pointer-events-auto relative block -translate-x-1/2 -translate-y-full"
+                  >
+                    <span
+                      style={{ background: PRIORITY_COLORS[p.record.priority] ?? '#526f8c' }}
+                      className={`flex items-center justify-center rounded-full border-2 border-white shadow-md ${chosen ? 'h-10 w-10 ring-2 ring-[#1d5b79]' : 'h-7 w-7'}`}
+                    >
+                      <svg viewBox="0 0 24 24" className={chosen ? 'h-5 w-5' : 'h-4 w-4'} fill="none" stroke="#fff" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d={ICONS[p.infra]} />
+                      </svg>
+                    </span>
+                    <span aria-hidden="true" className="mx-auto block h-2 w-0.5 bg-white shadow" />
+                    {STATE_MARK[state] ? (
+                      <span aria-hidden="true" className="absolute -right-1.5 -top-1.5 flex h-4 w-4 items-center justify-center rounded-full border border-[#7fa2c2] bg-white text-[9px] font-bold text-[#12263a]">
+                        {STATE_MARK[state]}
+                      </span>
+                    ) : null}
+                  </button>
+                </span>
+              )
+            })}
+          </div>
+          {!ready ? (
+            <div role="status" className="absolute inset-0 flex items-center justify-center bg-[#dcecf8] text-sm font-medium text-[var(--ls-brand)]">Loading the city…</div>
+          ) : null}
+        </div>
+      )}
+
+      <div className="absolute left-3 top-3 z-[25] flex max-w-[calc(100%-1.5rem)] flex-wrap items-start gap-1.5">
+        <SmallButton pressed={layersOpen} aria-expanded={layersOpen} onClick={() => setLayersOpen((v) => !v)}>Layers</SmallButton>
+        <SmallButton pressed={layers.routes} disabled={mode === '2d'} onClick={() => setLayers((l) => ({ ...l, routes: !l.routes }))}>Routes</SmallButton>
+        <SmallButton pressed={layers.communications} disabled={mode === '2d'} onClick={() => setLayers((l) => ({ ...l, communications: !l.communications }))}>Communications</SmallButton>
+        <SmallButton disabled={!(group?.length || selectedId) || mode === '2d'} onClick={() => engine.current?.focus((group ?? [selectedId ?? '']).flatMap((id) => byId.get(id) ?? []))}>Focus</SmallButton>
+        {onGroup ? <SmallButton pressed={Boolean(group)} title="Or hold Shift or Ctrl while you choose" onClick={() => onGroup(group ? null : selectedId ? [selectedId] : [])}>Select several</SmallButton> : null}
+        <SmallButton onClick={reset}>City view</SmallButton>
+        <SmallButton pressed={motion} onClick={() => onMotionChange(!motion)}>Motion</SmallButton>
+        <SmallButton disabled={!webgl} title={webgl ? undefined : '3D is not available in this browser'} onClick={() => setMode((m) => (m === '3d' ? '2d' : '3d'))}>{mode === '3d' ? '2D view' : '3D view'}</SmallButton>
+        <SmallButton onClick={onToggleFullscreen}>{fullscreen ? 'Exit fullscreen' : 'Fullscreen'}</SmallButton>
+      </div>
+
+      {layersOpen ? (
+        <fieldset className="absolute left-3 top-14 z-30 max-h-[70%] space-y-1.5 overflow-y-auto rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-3 text-xs shadow-md">
+          <legend className="sr-only">Map layers</legend>
+          {mode === '3d' ? LAYERS.map(([key, label]) => (
+            <label key={key} className="flex items-center gap-2 text-[var(--ls-ink)]">
+              <input type="checkbox" checked={layers[key]} onChange={(e) => setLayers((l) => ({ ...l, [key]: e.target.checked }))} />
+              {label}
+            </label>
+          )) : null}
+          {present.length ? <p className="pt-1 font-semibold text-[var(--ls-ink)]">Grievance types</p> : null}
+          {(Object.keys(INFRA_LABELS) as InfraKind[]).filter((k) => present.includes(k)).map((k) => (
+            <label key={k} className="flex items-center gap-2 text-[var(--ls-ink)]">
+              <input type="checkbox" checked={!hidden.includes(k)} onChange={(e) => setHidden((h) => (e.target.checked ? h.filter((x) => x !== k) : [...h, k]))} />
+              <span aria-hidden="true" className="h-2.5 w-2.5 rounded-full" style={{ background: INFRA_COLORS[k] }} />{INFRA_LABELS[k]}
+            </label>
+          ))}
+        </fieldset>
+      ) : null}
+
+      {openCluster ? (
+        <div role="dialog" aria-label="Grievances close together" className="absolute right-3 top-14 z-30 w-60 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-3 shadow-md">
+          <div className="mb-2 flex items-center justify-between text-xs font-semibold text-[var(--ls-ink)]">
+            {openCluster.length} grievances close together
+            <SmallButton autoFocus onClick={() => setOpenCluster(null)}>Close</SmallButton>
+          </div>
+          <ul className="max-h-52 space-y-1 overflow-y-auto">
+            {openCluster.map((id) => byId.get(id)).map((p) => p ? (
+              <li key={p.record.grievance_id}>
+                <button type="button" className="w-full rounded px-2 py-1.5 text-left text-xs text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]" onClick={() => { setOpenCluster(null); onPick({ kind: 'grievance', id: p.record.grievance_id }) }}>
+                  <span className="font-semibold">{p.record.tracking_ref}</span> {p.record.priority.toLowerCase()}, {INFRA_LABELS[p.infra].toLowerCase()}
+                </button>
+              </li>
+            ) : null)}
+          </ul>
+        </div>
+      ) : null}
+
+      {banner ? (
+        <p className="absolute left-1/2 top-14 z-20 -translate-x-1/2 rounded-full border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-3 py-1 text-xs font-semibold text-[var(--ls-state-warning-fg)]">{banner}</p>
+      ) : null}
+      <div className="pointer-events-none absolute bottom-3 left-3 z-[25] max-w-[min(70%,32rem)] space-y-1.5">
+        <p role="status" className={shown ? 'inline-block rounded-md bg-white/95 px-2.5 py-1 text-xs font-semibold text-[#12263a] shadow-sm' : 'sr-only'}>{shown ? `${replayed ? 'Replayed event' : 'Latest event'}. ${shown}` : ''}</p>
+        <p className="pointer-events-auto rounded-md bg-white/90 px-2.5 py-1 text-[11px] leading-snug text-[#2e4a66]">
+          {everyCase.length > placed.length ? `${everyCase.length - placed.length} hidden by layers. ` : ''}Real map of {area.name}. Each pin stands on the exact place that the citizen confirmed. Colours, trees, vehicles and routes are illustrative, and departments stand beside the map.{' '}
+          <a href={`${import.meta.env.BASE_URL}city/${area.id}-CREDITS.txt`} target="_blank" rel="noreferrer" className="underline">Map data © OpenStreetMap contributors, Overture Maps. Model by Mini Skyline.</a>
+        </p>
+      </div>
+      <ul aria-label="Marker icons" className="pointer-events-none absolute bottom-14 right-3 z-[25] hidden gap-2.5 rounded-md bg-white/85 px-2.5 py-1.5 text-[11px] text-[#2e4a66] 2xl:flex">
+        {(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'] as const).map((level) => (
+          <li key={level} className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full" style={{ background: PRIORITY_COLORS[level] }} />{level.charAt(0) + level.slice(1).toLowerCase()}</li>
+        ))}
+        <li className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-[#7a2e8e]" />Confirmed incident</li>
+      </ul>
+    </div>
+  )
+}
+

@@ -52,6 +52,56 @@ export function fetchInterventionInbox(
   return requestAgentOps<InterventionInboxResponse>(`/officer/ai/interventions${suffix}`, { signal })
 }
 
+export interface AgentRegistryEntry {
+  agent_id: string
+  agent_name: string
+  description: string
+  category: string
+  department_code: string | null
+  department_name: string | null
+  status: string
+  enabled: boolean
+  health: 'healthy' | 'degraded' | 'idle' | 'disabled' | 'unknown'
+  permissions: string[]
+  total_executions: number
+  completed_executions: number
+  failed_executions: number
+  running_executions: number
+  waiting_approval_executions: number
+  last_execution_at: string | null
+}
+
+export interface AgentCapabilityEntry {
+  capability_id: string
+  name: string
+  status: 'operational' | 'unavailable_missing_config' | 'planned'
+  module_ref: string
+  note: string
+}
+
+export interface AgentEventContract {
+  event_name: string
+  producer: string
+  correlation_fields: string[]
+  description: string
+}
+
+export interface AgentRegistryResponse {
+  agents: AgentRegistryEntry[]
+  total_registered: number
+  active_count: number
+  disabled_count: number
+  degraded_count: number
+  capabilities: AgentCapabilityEntry[]
+  event_contracts: AgentEventContract[]
+  data_available: boolean
+  unavailable_reason: string | null
+}
+
+export function fetchAgentRegistry(signal?: AbortSignal): Promise<AgentRegistryResponse> {
+  return requestAgentOps<AgentRegistryResponse>('/officer/ai/registry', { signal })
+}
+
 export function fetchAgentAnalytics(
   departmentId?: string,
   signal?: AbortSignal,

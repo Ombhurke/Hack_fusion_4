@@ -279,7 +279,7 @@ export const AuditComparisonPanelContent: React.FC<AuditComparisonPanelProps> = 
   initialRefOrId = '',
 }) => {
   const { t } = useLocale()
-  const { isSupervisor } = useStaffScope()
+  const { isAdmin } = useStaffScope()
 
   const [authSession, setAuthSession] = useState<CitizenAuthSession | null>(null)
   const [authChecking, setAuthChecking] = useState<boolean>(true)
@@ -325,10 +325,9 @@ export const AuditComparisonPanelContent: React.FC<AuditComparisonPanelProps> = 
   return (
     <WorkspaceShell
       workspaceLabel="OFFICER WORKSPACE"
-      breadcrumb="LOKSUNO / OFFICER"
       title={t('officerAudit.navTab')}
-      subtitle={t('officerAudit.portalSubtitle')}
-      navItems={getOfficerNavItems('/officer/audit', { isSupervisor })}
+      subtitle="Compare what AI suggested against every final officer decision."
+      navItems={getOfficerNavItems('/officer/audit', { isAdmin })}
       userLabel={authSession.email}
       onSignOut={() => void signOutAndRedirectToLogin()}
       helpHref="/help"

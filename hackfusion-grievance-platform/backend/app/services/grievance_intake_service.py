@@ -59,6 +59,12 @@ class CategoryPolicySnapshot:
     identity_hiding: bool
     default_priority: str
     auto_resolution_allowed: bool
+    required_fields: tuple[str, ...] = ()
+    evidence_mode: str | None = None
+    escalation_supervisor_hours: int = 24
+    escalation_senior_hours: int = 12
+    require_review: bool = False
+    policy_version: str = "V1"
 
 
 @dataclass(frozen=True)
@@ -95,61 +101,36 @@ def load_category_policy(
     category_id: str,
     subcategory: str | None = None,
     jurisdiction_id: uuid.UUID | None = None,
+    strict_hackfusion_profile: bool = False,
 ) -> CategoryPolicySnapshot:
-    """Load authoritative policy row from app.category_master + effective split overrides."""
-    jur_str = str(jurisdiction_id) if jurisdiction_id else None
-    cat_row = conn.execute(
-        """
-        SELECT
-            cm.category_id,
-            cm.category_name,
-            cm.subcategory,
-            COALESCE(ov.target_department_id, cm.responsible_department_id) AS eff_dept_id,
-            d.department_name,
-            d.is_exempt_24x7,
-            cm.sla_days,
-            cm.sensitive,
-            cm.identity_hiding,
-            cm.default_priority,
-            cm.auto_resolution_allowed
-        FROM app.category_master cm
-        LEFT JOIN LATERAL (
-            SELECT o.target_department_id
-            FROM app.department_routing_overrides o
-            WHERE o.category_id = cm.category_id
-              AND o.is_active = true
-              AND o.effective_from <= now()
-              AND (
-                  o.jurisdiction_id IS NULL
-                  OR (%s::uuid IS NOT NULL AND o.jurisdiction_id = %s::uuid)
-              )
-            ORDER BY (o.jurisdiction_id IS NOT NULL) DESC, o.effective_from DESC
-            LIMIT 1
-        ) ov ON true
-        JOIN app.departments d ON d.id = COALESCE(ov.target_department_id,
-            cm.responsible_department_id)
-        WHERE cm.category_id = %s;
-        """,
-        (jur_str, jur_str, category_id.strip()),
-    ).fetchone()
-    if cat_row is None or (subcategory is not None and cat_row[2] != subcategory):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Selected category and subcategory combination is invalid.",
-        )
+    """Load authoritative policy row via `canonical_catalog_service` (zero silent defaults)."""
+    from app.services.canonical_catalog_service import load_authoritative_category_policy
 
+    auth = load_authoritative_category_policy(
+        conn,
+        category_id=category_id,
+        subcategory=subcategory,
+        jurisdiction_id=jurisdiction_id,
+        strict_hackfusion_profile=strict_hackfusion_profile,
+    )
     return CategoryPolicySnapshot(
-        category_id=str(cat_row[0]),
-        category_name=str(cat_row[1]),
-        subcategory=str(cat_row[2]),
-        department_id=cat_row[3],
-        department_name=str(cat_row[4]),
-        is_exempt_24x7=bool(cat_row[5]),
-        sla_days=int(cat_row[6]),
-        sensitive=bool(cat_row[7]),
-        identity_hiding=bool(cat_row[8]),
-        default_priority=str(cat_row[9]),
-        auto_resolution_allowed=bool(cat_row[10]),
+        category_id=auth.category_id,
+        category_name=auth.category_name,
+        subcategory=auth.subcategory,
+        department_id=auth.responsible_department_id,
+        department_name=auth.department_name,
+        is_exempt_24x7=auth.is_exempt_24x7,
+        sla_days=auth.sla_days,
+        sensitive=auth.sensitive,
+        identity_hiding=auth.identity_hiding,
+        default_priority=auth.default_priority,
+        auto_resolution_allowed=auth.auto_resolution_allowed,
+        required_fields=auth.required_fields,
+        evidence_mode=auth.evidence_mode,
+        escalation_supervisor_hours=auth.escalation_supervisor_hours,
+        escalation_senior_hours=auth.escalation_senior_hours,
+        require_review=auth.require_review,
+        policy_version=auth.policy_version,
     )
 
 
@@ -187,7 +168,7 @@ def create_grievance_record_in_tx(
     *,
     citizen_user_id: uuid.UUID,
     actor_user_id: uuid.UUID,
-    actor_kind: Literal["citizen", "officer", "supervisor", "agent", "system"],
+    actor_kind: Literal["citizen", "officer", "admin", "agent", "system"],
     category: CategoryPolicySnapshot,
     jurisdiction_id: uuid.UUID | None,
     taluka_name: str | None,
@@ -210,6 +191,7 @@ def create_grievance_record_in_tx(
     incident_duration: str | None = None,
     reference_number: str | None = None,
     desired_outcome: str | None = None,
+    policy_answers: dict[str, Any] | None = None,
     tracking_ref_override: str | None = None,
     priority_override: str | None = None,
     status_reason_code: str = "CITIZEN_SUBMITTED",
@@ -380,6 +362,42 @@ def create_grievance_record_in_tx(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to allocate a unique grievance reference. Please try again.",
         )
+
+    if (
+        policy_answers
+        or category.policy_version != "V1"
+        or category.require_review
+        or category.evidence_mode
+    ):
+        try:
+            conn.execute("SAVEPOINT sp_grievance_v4_meta")
+            conn.execute(
+                """
+                UPDATE app.grievances
+                SET policy_answers = %s::jsonb,
+                    policy_version = %s,
+                    requires_human_review = %s,
+                    evidence_mode = %s,
+                    escalation_supervisor_hours = %s,
+                    escalation_senior_hours = %s
+                WHERE id = %s;
+                """,
+                (
+                    json.dumps(policy_answers or {}),
+                    category.policy_version,
+                    bool(category.require_review or not category.auto_resolution_allowed),
+                    category.evidence_mode,
+                    category.escalation_supervisor_hours,
+                    category.escalation_senior_hours,
+                    g_row[0],
+                ),
+            )
+            conn.execute("RELEASE SAVEPOINT sp_grievance_v4_meta")
+        except Exception:
+            try:
+                conn.execute("ROLLBACK TO SAVEPOINT sp_grievance_v4_meta")
+            except Exception:
+                pass
 
     grievance_id: uuid.UUID = g_row[0]
     tracking_ref = str(g_row[1]) if len(g_row) > 1 and g_row[1] else candidate_ref
@@ -796,12 +814,16 @@ def create_manual_grievance_idempotent(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Please complete your citizen profile before raising a grievance.",
             )
+        from app.services.citizen_service import assert_citizen_submission_eligible
+
+        assert_citizen_submission_eligible(conn, citizen.user_id, settings)
 
         category = load_category_policy(
             conn,
             category_id=payload.category_id,
             subcategory=payload.subcategory,
             jurisdiction_id=payload.jurisdiction_id,
+            strict_hackfusion_profile=settings.hackfusion_strict_profile,
         )
 
         juris_row = conn.execute(
@@ -819,6 +841,10 @@ def create_manual_grievance_idempotent(
             )
 
         jurisdiction_id, taluka_name = juris_row
+        if settings.hackfusion_strict_profile:
+            from app.services.canonical_catalog_service import require_canonical_nanded_taluka
+
+            require_canonical_nanded_taluka(str(taluka_name), strict=True)
         preferred_language = str(profile[1] or "en")
         reporter_name = str(profile[0]).strip()
 
@@ -849,12 +875,36 @@ def create_manual_grievance_idempotent(
             incident_duration=payload.incident_duration,
             reference_number=payload.reference_number,
             desired_outcome=payload.desired_outcome,
+            policy_answers=payload.policy_answers,
             status_reason_code="CITIZEN_SUBMITTED",
             status_safe_note="Grievance submitted via LokSuno citizen portal.",
             audit_action="GRIEVANCE_SUBMITTED",
             idempotency_key=cleaned_key,
             payload_sha256=digest,
         )
+
+    try:
+        from app.features.whatsapp.alerts import send_grievance_submitted_whatsapp_alert
+
+        send_grievance_submitted_whatsapp_alert(
+            settings,
+            grievance_id=created.grievance_id,
+            tracking_ref=created.tracking_ref,
+            title=payload.title,
+            category_id=created.category_id,
+            category_name=created.category_name,
+            department_name=created.department_name,
+            priority=created.priority,
+            taluka_name=created.taluka_name,
+            locality=payload.locality,
+            sla_due_at=created.sla_due_at,
+            created_at=created.created_at,
+            is_sensitive=created.is_sensitive,
+            identity_hiding=created.identity_hiding,
+        )
+    except Exception:
+        # Never roll back or fail a committed grievance submission due to alert delivery.
+        pass
 
     return (
         GrievanceDetailResponse(

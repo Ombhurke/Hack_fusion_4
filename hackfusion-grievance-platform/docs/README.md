@@ -2,7 +2,7 @@
 
 An agentic, multilingual grievance-redressal platform designed for the current HackFusion grievance problem statement. The system is intended to support citizen intake, evidence-backed case processing, policy-controlled actions, incident grouping, proactive SLA monitoring and human oversight.
 
-> **Project status: Core Citizen, Officer, Supervisor, and Admin platform implemented across Phases A–G.** See [Route-to-Recovery Architecture Map](architecture/route-command-effect-recovery-map.md) for active portals, FastAPI endpoints, LangGraph runtimes, migrations, and verification boundaries.
+> **Project status: Core Citizen, Officer, and Admin platform implemented across Phases A–G.** See [Route-to-Recovery Architecture Map](architecture/route-command-effect-recovery-map.md) for active portals, FastAPI endpoints, LangGraph runtimes, migrations, and verification boundaries.
 
 ## Project principles
 
@@ -35,4 +35,4 @@ The supplied category master, grievance history and department directory are syn
 
 ## Development status
 
-All core citizen, officer, supervisor, and platform-admin portals are implemented across Phases A–G (`backend/app` FastAPI + LangGraph + PostgreSQL RLS + `frontend/src` React + Vite) alongside [`docs/architecture/route-command-effect-recovery-map.md`](architecture/route-command-effect-recovery-map.md). Local verification harnesses (`pytest` without live DB, `vitest`, `tsc`, `eslint`, `ruff`, `vite build`) pass independently of external cloud credentials; live Postgres RLS/worker suites require a dedicated disposable PostgreSQL test instance.
+All core citizen, officer, and platform-admin portals are implemented across Phases A–G (`backend/app` FastAPI + LangGraph + PostgreSQL RLS + `frontend/src` React + Vite) alongside [`docs/architecture/route-command-effect-recovery-map.md`](architecture/route-command-effect-recovery-map.md). Local verification harnesses (`pytest` without live DB, `vitest`, `tsc`, `eslint`, `ruff`, `vite build`) pass independently of external cloud credentials; live Postgres RLS/worker suites require a dedicated disposable PostgreSQL test instance.

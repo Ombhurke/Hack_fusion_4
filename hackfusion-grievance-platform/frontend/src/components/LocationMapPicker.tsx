@@ -62,7 +62,8 @@ import { DepartmentServiceAreaPanel } from './DepartmentServiceAreaPanel'
 import { MapLayerControl } from './MapLayerControl'
 
 interface LocationMapPickerProps {
-  pinCoords: Coordinates
+  /** Null while the citizen has not chosen a place on the map yet. */
+  pinCoords: Coordinates | null
   gpsOrigin: Coordinates | null
   accuracyMetres: number | null
   categories?: CategoryMasterItem[]
@@ -384,6 +385,8 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
   }, [clustersVisible, layerData?.my_grievances, viewportState.zoom, viewportState.bounds])
 
   const syncCenter = resetViewportNonce > 0 ? pinCoords : gpsOrigin ?? pinCoords
+  const openCenter = pinCoords ?? DEFAULT_MAP_VIEWPORT.chooseCenter
+  const view = viewportState.bounds
 
   return (
     <div className="space-y-2.5">
@@ -447,8 +450,8 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
         className="relative z-0 overflow-hidden rounded-lg border border-slate-300 bg-slate-100"
       >
         <MapContainer
-          center={[pinCoords.lat, pinCoords.lng]}
-          zoom={searchRadiusMetres || areaSelectionEnabled ? 14 : DEFAULT_MAP_VIEWPORT.gpsCaptureZoom}
+          center={[openCenter.lat, openCenter.lng]}
+          zoom={!pinCoords ? DEFAULT_MAP_VIEWPORT.chooseZoom : searchRadiusMetres || areaSelectionEnabled ? 14 : DEFAULT_MAP_VIEWPORT.gpsCaptureZoom}
           scrollWheelZoom={true}
           className="h-64 w-full sm:h-72"
         >
@@ -461,11 +464,13 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
             />
           ) : null}
 
-          <MapViewportSync
-            center={syncCenter}
-            resetNonce={resetViewportNonce}
-            searchRadiusMode={Boolean(searchRadiusMetres) || areaSelectionEnabled}
-          />
+          {syncCenter ? (
+            <MapViewportSync
+              center={syncCenter}
+              resetNonce={resetViewportNonce}
+              searchRadiusMode={Boolean(searchRadiusMetres) || areaSelectionEnabled}
+            />
+          ) : null}
           <TalukaBoundsFitter
             boundaries={visibleTalukaBoundaries}
             fitNonce={talukaFitNonce}
@@ -602,7 +607,7 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
             ),
           )}
 
-          {searchRadiusMetres && searchRadiusMetres > 0 ? (
+          {pinCoords && searchRadiusMetres && searchRadiusMetres > 0 ? (
             <Circle
               center={[pinCoords.lat, pinCoords.lng]}
               radius={searchRadiusMetres}
@@ -727,7 +732,7 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
             />
           ) : null}
 
-          {!areaSelectionEnabled && currentPinVisible ? (
+          {pinCoords && !areaSelectionEnabled && currentPinVisible ? (
             <Marker
               position={[pinCoords.lat, pinCoords.lng]}
               draggable={true}
@@ -743,6 +748,17 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
           ) : null}
         </MapContainer>
       </div>
+      {!pinCoords ? (
+        // The map moves with the arrow keys, so this places a pin without a mouse or a finger.
+        <button
+          type="button"
+          disabled={!view}
+          onClick={() => view && onMovePin({ lat: (view.north + view.south) / 2, lng: (view.east + view.west) / 2 })}
+          className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-slate-100 disabled:opacity-50"
+        >
+          {t('newGrievance.pinAtCentre')}
+        </button>
+      ) : null}
     </div>
   )
 }

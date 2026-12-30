@@ -16,6 +16,7 @@ from app.features.department_ai.classification_schemas import (
     CatalogueCategoryEntry,
     CatalogueDepartmentEntry,
     CatalogueJurisdictionEntry,
+    CatalogueLocalRuleEntry,
     CatalogueRoutingOverride,
     ClassificationCatalogue,
     ConfirmOrCorrectRoutingRequest,
@@ -112,7 +113,13 @@ class ClassificationRepository(Protocol):
     ) -> tuple[UUID, str, UUID | None, UUID | None, UUID | None]: ...
 
 
-def _load_catalogue_in_conn(conn: Any) -> ClassificationCatalogue:
+def _load_catalogue_in_conn(
+    conn: Any,
+    *,
+    strict_hackfusion_profile: bool = False,
+) -> ClassificationCatalogue:
+    from app.services.canonical_catalog_service import is_canonical_nanded_taluka
+
     jur_rows = conn.execute(
         """
         SELECT j.id, j.jurisdiction_code, j.name, j.jurisdiction_level
@@ -128,6 +135,11 @@ def _load_catalogue_in_conn(conn: Any) -> ClassificationCatalogue:
             jurisdiction_level=str(r[3]),
         )
         for r in jur_rows
+        if (
+            not strict_hackfusion_profile
+            or str(r[3]).upper() != "TALUKA"
+            or is_canonical_nanded_taluka(str(r[2]))
+        )
     ]
 
     dj_rows = conn.execute(
@@ -143,7 +155,7 @@ def _load_catalogue_in_conn(conn: Any) -> ClassificationCatalogue:
         ).fetchone()[0]
     )
 
-    if has_split_tables:
+    if has_split_tables and not strict_hackfusion_profile:
         dept_rows = conn.execute(
             """
             SELECT d.id, d.source_department_id, d.department_name, d.service_scope
@@ -171,7 +183,7 @@ def _load_catalogue_in_conn(conn: Any) -> ClassificationCatalogue:
         for r in dept_rows
     ]
 
-    if has_split_tables:
+    if has_split_tables and not strict_hackfusion_profile:
         cat_rows = conn.execute(
             """
             SELECT
@@ -246,7 +258,7 @@ def _load_catalogue_in_conn(conn: Any) -> ClassificationCatalogue:
     ]
 
     routing_overrides: list[CatalogueRoutingOverride] = []
-    if has_split_tables:
+    if has_split_tables and not strict_hackfusion_profile:
         ov_rows = conn.execute(
             """
             SELECT category_id, jurisdiction_id, target_department_id, effective_from
@@ -266,12 +278,102 @@ def _load_catalogue_in_conn(conn: Any) -> ClassificationCatalogue:
             for orow in ov_rows
         ]
 
+    # Load active V2-V4 policy snapshot version and local taluka rules (240 rules in V4).
+    # In strict HackFusion mode, never silently drop local rules or fall back to V1.
+    policy_version = "V1"
+    local_rules: list[CatalogueLocalRuleEntry] = []
+    try:
+        conn.execute("SAVEPOINT sp_cls_local_rules")
+        snap_row = conn.execute(
+            "SELECT version_tag FROM app.policy_snapshots WHERE is_active = true LIMIT 1"
+        ).fetchone()
+        if snap_row and snap_row[0]:
+            policy_version = str(snap_row[0])
+        ext_rows = conn.execute(
+            """
+            SELECT
+                category_id,
+                required_fields,
+                evidence_mode,
+                escalation_supervisor_hours,
+                escalation_senior_hours
+            FROM app.category_master
+            """
+        ).fetchall()
+        ext_by_cat = {
+            str(er[0]): (
+                [str(x) for x in (er[1] or []) if str(x).strip()],
+                str(er[2]) if er[2] else None,
+                int(er[3]) if er[3] else 24,
+                int(er[4]) if er[4] else 12,
+            )
+            for er in ext_rows
+        }
+        categories = [
+            c.model_copy(
+                update={
+                    "required_fields": ext_by_cat[c.category_id][0],
+                    "evidence_mode": ext_by_cat[c.category_id][1],
+                    "escalation_supervisor_hours": ext_by_cat[c.category_id][2],
+                    "escalation_senior_hours": ext_by_cat[c.category_id][3],
+                    "policy_version": policy_version,
+                }
+            )
+            if c.category_id in ext_by_cat
+            else c
+            for c in categories
+        ]
+        lr_rows = conn.execute(
+            """
+            SELECT
+                plr.category_id,
+                plr.taluka_name,
+                plr.jurisdiction_id,
+                plr.department_id,
+                d.source_department_id,
+                d.department_name,
+                plr.sla_days,
+                plr.require_review,
+                plr.policy_version
+            FROM app.policy_local_rules plr
+            JOIN app.departments d ON d.id = plr.department_id
+            ORDER BY plr.category_id ASC, plr.taluka_name ASC
+            """
+        ).fetchall()
+        local_rules = [
+            CatalogueLocalRuleEntry(
+                category_id=str(lr[0]),
+                taluka_name=str(lr[1]),
+                jurisdiction_id=lr[2],
+                department_id=lr[3],
+                source_department_id=str(lr[4]),
+                department_name=str(lr[5]),
+                sla_days=int(lr[6]),
+                require_review=bool(lr[7]),
+                policy_version=str(lr[8] or policy_version),
+            )
+            for lr in lr_rows
+        ]
+        conn.execute("RELEASE SAVEPOINT sp_cls_local_rules")
+    except Exception as exc:
+        try:
+            conn.execute("ROLLBACK TO SAVEPOINT sp_cls_local_rules")
+        except Exception:
+            pass
+        if strict_hackfusion_profile:
+            raise RuntimeError(
+                f"Active policy local rules could not be loaded ({type(exc).__name__}); "
+                "refusing silent V1 fallback in strict mode."
+            ) from exc
+
     return ClassificationCatalogue(
         catalogue_version=compute_catalogue_version(categories, departments, jurisdictions),
+        policy_version=policy_version,
         categories=categories,
         departments=departments,
         jurisdictions=jurisdictions,
         routing_overrides=routing_overrides,
+        local_rules=local_rules,
     )
 
 
@@ -429,7 +531,7 @@ class PostgresClassificationRepository:
         staff = conn.execute(
             """
             SELECT 1 FROM app.staff_assignments
-            WHERE user_id = %s AND is_active = true AND role IN ('officer', 'supervisor', 'admin')
+            WHERE user_id = %s AND is_active = true AND role IN ('officer', 'admin')
             LIMIT 1
             """,
             (str(actor_user_id),),
@@ -437,7 +539,7 @@ class PostgresClassificationRepository:
         if staff is None:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Active officer, supervisor, or admin assignment required.",
+                detail="Active officer or admin assignment required.",
             )
 
     @staticmethod
@@ -455,14 +557,20 @@ class PostgresClassificationRepository:
 
     def load_catalogue(self, actor_user_id: UUID) -> ClassificationCatalogue:
         with open_rls_transaction(actor_user_id, self._settings) as conn:
-            return _load_catalogue_in_conn(conn)
+            return _load_catalogue_in_conn(
+                conn,
+                strict_hackfusion_profile=self._settings.hackfusion_strict_profile,
+            )
 
     def load_catalogue_for_system(self) -> ClassificationCatalogue:
         """Trusted backend-only catalogue load for system workflow orchestration."""
         from app.core.database import open_backend_service_transaction
 
         with open_backend_service_transaction(self._settings) as conn:
-            return _load_catalogue_in_conn(conn)
+            return _load_catalogue_in_conn(
+                conn,
+                strict_hackfusion_profile=self._settings.hackfusion_strict_profile,
+            )
 
     def load_grievance_for_classification(
         self, actor_user_id: UUID, ref_or_id: str
@@ -659,7 +767,10 @@ class PostgresClassificationRepository:
                 """
             ).fetchall()
 
-            catalogue = _load_catalogue_in_conn(conn)
+            catalogue = _load_catalogue_in_conn(
+                conn,
+                strict_hackfusion_profile=self._settings.hackfusion_strict_profile,
+            )
             return StaffTriageQueueResponse(
                 items=[_row_to_triage_run(r) for r in rows],
                 work_items=[_row_to_work_item(w) for w in wi_rows],
@@ -728,7 +839,10 @@ class PostgresClassificationRepository:
                 )
                 for e in ev_rows
             ]
-            catalogue = _load_catalogue_in_conn(conn)
+            catalogue = _load_catalogue_in_conn(
+                conn,
+                strict_hackfusion_profile=self._settings.hackfusion_strict_profile,
+            )
             return StaffTriageDetailResponse(
                 triage_run=triage_rec,
                 work_item=work_item,

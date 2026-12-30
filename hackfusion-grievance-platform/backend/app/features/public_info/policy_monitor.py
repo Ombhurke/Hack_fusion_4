@@ -8,7 +8,7 @@ import logging
 import re
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, Protocol
 
 import httpx
@@ -16,12 +16,14 @@ import httpx
 from app.core.auth import AuthenticatedCitizen
 from app.features.ai_support.config import AiSupportSettings, get_ai_support_settings
 from app.features.public_info.authority_ranking import sanitize_external_snippet
+from app.features.public_info.policy_facts import candidate_facts
 from app.features.public_info.privacy_query_builder import (
     DEFAULT_ALLOWED_PUBLIC_HOSTS,
     is_safe_public_url,
 )
 from app.features.public_info.schemas import (
     NotificationQueueEntry,
+    PolicyChangeKind,
     PolicyMonitorDecisionRequest,
     PolicyReviewItemRecord,
     PolicyRollbackRequest,
@@ -62,6 +64,7 @@ class FetchedSourcePayload:
     not_modified: bool = False
     unreachable: bool = False
     error_note: str | None = None
+    fetched_via: Literal["direct", "olostep"] = "direct"
 
 
 class PolicyFetcher(Protocol):
@@ -355,7 +358,7 @@ def _is_authorized_reviewer(
     actor: AuthenticatedCitizen,
     settings: AiSupportSettings,
 ) -> bool:
-    """Enforce reviewer RBAC (explicit allowlist, bootstrap admin, or DB admin/supervisor)."""
+    """Enforce reviewer RBAC (explicit allowlist, bootstrap admin, or DB admin)."""
     allowed_ids = {
         uid.strip() for uid in settings.public_info_reviewer_user_ids.split(",") if uid.strip()
     }
@@ -383,7 +386,7 @@ def _is_authorized_reviewer(
                 staff_row = conn.execute(
                     """
                     SELECT 1 FROM app.staff_assignments
-                    WHERE user_id = %s AND is_active = true AND role IN ('supervisor', 'admin')
+                    WHERE user_id = %s AND is_active = true AND role = 'admin'
                     """,
                     (actor.user_id,),
                 ).fetchone()
@@ -420,6 +423,96 @@ class PolicyMonitorService:
     @property
     def repo(self) -> InMemoryPolicyMonitorRepository:
         return self._repo
+
+    @property
+    def allowed_hosts(self) -> tuple[str, ...]:
+        return self._allowed_hosts
+
+    def _candidate_block(self, review: PolicyReviewItemRecord) -> str | None:
+        """Why a notice found on the web may not be published, or None."""
+        if review.facts is None:
+            return None
+        if self._settings.policy_lab_dataset_authoritative:
+            return (
+                "The lab dataset is the authoritative policy. A notice from the web cannot be "
+                "published while that setting is on."
+            )
+        if review.facts.blocking_issues:
+            return " ".join(review.facts.blocking_issues)
+        return None
+
+    def _as_candidate(
+        self,
+        review: PolicyReviewItemRecord,
+        source: PolicySourceRecord,
+        *,
+        raw_text: str,
+        normalized_text: str,
+        change_kind: PolicyChangeKind,
+        now: datetime,
+    ) -> PolicyReviewItemRecord:
+        facts = candidate_facts(
+            source,
+            raw_text=raw_text,
+            normalized_text=normalized_text,
+            document_hash=review.content_hash,
+            change_kind=change_kind,
+            low_ocr=review.low_confidence_ocr,
+            now=now,
+        )
+        lines = [f"### {facts.title}", f"- Issued by: {facts.issuing_authority}"]
+        lines.append(f"- Source: {source.url}")
+        if facts.publication_date:
+            lines.append(f"- Published: {facts.publication_date.isoformat()}")
+        if facts.effective_date:
+            lines.append(f"- Effective: {facts.effective_date.isoformat()}")
+        body = (
+            "The source no longer offers this notice."
+            if change_kind == "withdrawn"
+            else facts.extract
+        )
+        return review.model_copy(
+            update={
+                "title": facts.title,
+                "facts": facts,
+                "proposed_knowledge_markdown": "\n".join([*lines, "", body]),
+                # No per-notice case count exists, so none is shown.
+                "affected_active_grievance_count": 0,
+                "impact_summary": "The number of affected cases was not calculated.",
+            }
+        )
+
+    def _withdrawn_review(
+        self, source: PolicySourceRecord, *, now: datetime
+    ) -> PolicyReviewItemRecord | None:
+        """Ask a person about a notice that was missing twice. It is never revoked by itself."""
+        marker = f"withdrawn:{source.last_normalized_hash}"
+        if self._repo.find_by_dedup_key(source.source_id, marker) is not None:
+            return None
+        known_text = self._repo.normalized_snapshots.get(source.source_id, "")
+        review = PolicyReviewItemRecord(
+            review_id=str(uuid.uuid4()),
+            source_id=source.source_id,
+            source_name=source.name,
+            jurisdiction=source.jurisdiction,
+            title=source.name,
+            source_url=source.url,
+            content_hash=source.last_content_hash or "",
+            normalized_hash=marker,
+            diff_summary="The notice is no longer at its official address",
+            affected_department_codes=[source.department_code] if source.department_code else [],
+            detected_at=now,
+        )
+        return self._repo.save_review(
+            self._as_candidate(
+                review,
+                source,
+                raw_text="",
+                normalized_text=known_text,
+                change_kind="withdrawn",
+                now=now,
+            )
+        )
 
     def register_subscriber_preference(
         self,
@@ -466,6 +559,20 @@ class PolicyMonitorService:
                 }
             )
             self._repo.upsert_source(updated)
+            if (
+                source.parent_source_id
+                and source.last_normalized_hash
+                and payload.status_code in {404, 410}
+                and updated.failure_streak >= 2
+            ):
+                withdrawn = self._withdrawn_review(updated, now=ts)
+                if withdrawn is not None:
+                    return {
+                        "status": "review_created",
+                        "source_id": source_id,
+                        "review_created": True,
+                        "review_id": withdrawn.review_id,
+                    }
             # Missing page / outage must NOT revoke active policy or reject active reviews!
             return {
                 "status": "source_unreachable",
@@ -508,6 +615,7 @@ class PolicyMonitorService:
                 "last_normalized_hash": norm_hash,
                 "health_status": "low_confidence_ocr" if low_ocr else "healthy",
                 "failure_streak": 0,
+                "fetched_via": payload.fetched_via,
             }
         )
         self._repo.upsert_source(updated_source)
@@ -587,6 +695,15 @@ class PolicyMonitorService:
             proposed_knowledge_markdown=proposed_md,
             detected_at=ts,
         )
+        if source.parent_source_id:
+            review = self._as_candidate(
+                review,
+                updated_source,
+                raw_text=payload.text_body,
+                normalized_text=normalized_text,
+                change_kind="updated" if prev_norm else "new",
+                now=ts,
+            )
         self._repo.save_review(review)
         logger.info(
             "policy_monitor.review_created source=%s review_id=%s", source_id, review.review_id
@@ -599,11 +716,16 @@ class PolicyMonitorService:
         }
 
     async def poll_all_enabled(
-        self, *, now: datetime | None = None, force: bool = False
+        self, *, now: datetime | None = None, force: bool = False, only_due: bool = False
     ) -> list[dict[str, Any]]:
+        """`only_due` skips a source until its own poll interval has passed."""
+        ts = now or datetime.now(UTC)
         results: list[dict[str, Any]] = []
         for source in self._repo.list_sources():
             if not source.enabled:
+                continue
+            wait = timedelta(minutes=source.poll_interval_minutes)
+            if only_due and source.last_checked_at and ts - source.last_checked_at < wait:
                 continue
             res = await self.poll_source(source.source_id, now=now, force=force)
             results.append(res)
@@ -657,6 +779,10 @@ class PolicyMonitorService:
                 "Policy publication is currently disabled (policy_publication_enabled=false)."
             )
 
+        blocked = self._candidate_block(review)
+        if blocked:
+            raise PolicyMonitorStateError(blocked)
+
         effective_at = request.effective_at or ts
         if effective_at.tzinfo is None:
             effective_at = effective_at.replace(tzinfo=UTC)
@@ -701,7 +827,7 @@ class PolicyMonitorService:
             if item.publish_state != "scheduled":
                 continue
             eff = item.effective_at or ts
-            if eff <= ts:
+            if eff <= ts and self._candidate_block(item) is None:
                 published_item = self._publish_review_version(
                     review=item.model_copy(update={"version": item.version + 1}),
                     publisher_id=item.decided_by_user_id or "scheduler",

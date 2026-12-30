@@ -17,7 +17,7 @@ from app.schemas.officer_queue import (
 from app.schemas.officer_workload import OfficerFilterOption
 
 CalendarViewMode = Literal["month", "week", "day"]
-CalendarEventType = Literal["SUBMISSION", "SLA_DUE"]
+CalendarEventType = Literal["SUBMISSION", "SLA_DUE", "FIELD_VISIT"]
 CalendarAssignmentState = Literal["assigned_to_me", "assigned_other", "unassigned"]
 CalendarSlaStatus = Literal["verified", "overdue", "unavailable"]
 
@@ -48,6 +48,9 @@ class OfficerCalendarEvent(BaseModel):
     sla_status: CalendarSlaStatus
     is_overdue: bool = False
     is_sensitive: bool = False
+    visit_window_label: str | None = None
+    contractor_name: str | None = None
+    contractor_response_label: str | None = None
 
 
 class OfficerCalendarDaySummary(BaseModel):
@@ -57,6 +60,7 @@ class OfficerCalendarDaySummary(BaseModel):
     total_events: int = 0
     submission_count: int = 0
     sla_due_count: int = 0
+    field_visit_count: int = 0
     overdue_count: int = 0
     critical_high_count: int = 0
     unassigned_count: int = 0

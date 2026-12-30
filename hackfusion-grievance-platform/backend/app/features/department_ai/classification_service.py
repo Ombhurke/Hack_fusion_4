@@ -126,6 +126,8 @@ def should_escalate_to_supervisor(triage: GrievanceTriageRunRecord) -> bool:
 def build_classifier_messages(
     grievance: GrievanceClassificationInput,
     catalogue: ClassificationCatalogue,
+    *,
+    advisory_history: Any | None = None,
 ) -> list[ModelTurnMessage]:
     """Build structured prompts containing ONLY the live DB catalogue and complaint facts."""
     jur_by_id = catalogue.jurisdiction_by_id()
@@ -160,9 +162,27 @@ def build_classifier_messages(
             "default_priority": c.default_priority,
             "sensitive": c.sensitive,
             "identity_hiding": c.identity_hiding,
+            "auto_resolution_allowed": c.auto_resolution_allowed,
+            "required_fields": list(c.required_fields),
+            "evidence_mode": c.evidence_mode,
+            "escalation_supervisor_hours": c.escalation_supervisor_hours,
+            "escalation_senior_hours": c.escalation_senior_hours,
             "policy_note": c.policy_note,
         }
         for c in catalogue.categories
+    ]
+
+    local_rule_blocks = [
+        {
+            "category_id": lr.category_id,
+            "taluka_name": lr.taluka_name,
+            "department_code": lr.source_department_id,
+            "department_name": lr.department_name,
+            "sla_days": lr.sla_days,
+            "require_review": lr.require_review,
+            "policy_version": lr.policy_version,
+        }
+        for lr in catalogue.local_rules[:260]
     ]
 
     all_jurisdictions = [
@@ -187,7 +207,11 @@ def build_classifier_messages(
         "Rules:\n"
         "1. NEVER invent category IDs, department codes, or jurisdiction codes "
         "not present in the catalogue.\n"
-        "2. Check department service scopes and valid_jurisdictions for the chosen department.\n"
+        "2. Check department service scopes, valid_jurisdictions, and local_taluka_overrides. "
+        "When a local taluka override matches (category_id, taluka), use the override's "
+        "department_code and SLA while keeping all master category conditions "
+        "(required_fields, evidence_mode, sensitive, identity_hiding, auto_resolution_allowed, "
+        "and escalation_hours). Local require_review=False never removes master protections.\n"
         "3. Do NOT blindly copy submitted_category_id if complaint belongs elsewhere.\n"
         "4. If the complaint is ambiguous, spans multiple departments, or lacks location clues, "
         "explain why in uncertainty_reasons and give confidence < 0.70.\n"
@@ -200,11 +224,45 @@ def build_classifier_messages(
         '"service_guidelines": [str], "confidence": float}'
     )
 
+    advisory_examples: list[dict[str, Any]] = []
+    retrieval_meta: dict[str, Any] = {
+        "retrieval_mode": "unavailable",
+        "is_vector_retrieval": False,
+        "advisory_only": True,
+        "source_scope": "pre_routing_cross_dept_synthetic_history",
+    }
+    if advisory_history is not None:
+        mode = str(getattr(advisory_history, "retrieval_mode", "unavailable"))
+        retrieval_meta = {
+            "retrieval_mode": mode,
+            "is_vector_retrieval": mode in {"semantic_vector", "hybrid_semantic_lexical"},
+            "abstained": bool(getattr(advisory_history, "abstained", True)),
+            "advisory_only": True,
+            "source_scope": "pre_routing_cross_dept_synthetic_history",
+        }
+        for ref in getattr(advisory_history, "references", ()) or ():
+            advisory_examples.append(
+                {
+                    "grievance_id": ref.grievance_id,
+                    "category_id": ref.category_id,
+                    "department_code": ref.department_id,
+                    "score": ref.score,
+                    "usage_role": ref.usage_role,
+                    "retrieval_mode": ref.retrieval_mode,
+                    "is_authoritative_policy": False,
+                    "data_origin": "SYNTHETIC_DEMO",
+                }
+            )
+
     user_payload = {
         "catalogue_version": catalogue.catalogue_version,
+        "policy_version": catalogue.policy_version,
         "departments": dept_blocks,
         "categories": cat_blocks,
+        "local_taluka_overrides": local_rule_blocks,
         "jurisdictions": all_jurisdictions,
+        "advisory_historical_examples": advisory_examples,
+        "advisory_retrieval_metadata": retrieval_meta,
         "grievance": {
             "tracking_ref": grievance.tracking_ref,
             "title": grievance.title,
@@ -278,16 +336,37 @@ def validate_classifier_output(
         )
         review_reasons.append("INVALID_CATEGORY_MAPPING")
     else:
+        eff_policy = catalogue.resolve_effective_policy(
+            cat_entry.category_id,
+            eff_jur_id,
+            taluka_name=grievance.broad_taluka or (jur_entry.name if jur_entry else None),
+        )
         resolved_dept_id = (
-            catalogue.resolve_department_id(cat_entry.category_id, eff_jur_id)
-            or cat_entry.responsible_department_id
+            eff_policy["department_id"]
+            if eff_policy is not None
+            else cat_entry.responsible_department_id
         )
         dept_entry = dept_by_id.get(resolved_dept_id) or dept_map.get(
-            cat_entry.source_department_id
+            eff_policy["source_department_id"]
+            if eff_policy is not None
+            else cat_entry.source_department_id
         )
         expected_dept_code = (
-            dept_entry.source_department_id if dept_entry else cat_entry.source_department_id
+            dept_entry.source_department_id
+            if dept_entry
+            else (
+                eff_policy["source_department_id"]
+                if eff_policy is not None
+                else cat_entry.source_department_id
+            )
         )
+        if (
+            eff_policy is not None
+            and eff_policy["local_rule_applied"]
+            and eff_policy["requires_human_review"]
+        ):
+            if "LOCAL_POLICY_REVIEW_REQUIRED" not in review_reasons:
+                review_reasons.append("LOCAL_POLICY_REVIEW_REQUIRED")
         if raw_dept_code is None:
             validation_errors.append(
                 f"Model omitted department code for category '{cat_entry.category_id}' "
@@ -469,10 +548,18 @@ def try_deterministic_intake_classification(
     ):
         return None
 
-    resolved_dept_id = (
-        catalogue.resolve_department_id(cat_entry.category_id, jur_entry.id)
-        or cat_entry.responsible_department_id
+    eff_policy = catalogue.resolve_effective_policy(
+        cat_entry.category_id,
+        jur_entry.id,
+        taluka_name=grievance.broad_taluka or jur_entry.name,
     )
+    if (
+        eff_policy is None
+        or eff_policy["requires_human_review"]
+        or not eff_policy["auto_resolution_allowed"]
+    ):
+        return None
+    resolved_dept_id = eff_policy["department_id"]
     dept_entry = catalogue.department_by_id().get(resolved_dept_id)
     if dept_entry is None:
         return None
@@ -581,7 +668,48 @@ class GrievanceClassificationService:
             model = "intake-fastpath-v1"
         else:
             provider, model = resolve_classifier_provider_and_model(self._settings)
-            messages = build_classifier_messages(grievance, catalogue)
+            advisory_hist = None
+            try:
+                from app.core.database import open_backend_service_transaction
+                from app.features.department_ai.embedding_client import HttpxEmbeddingTransport
+                from app.features.department_ai.historical_case_retrieval import (
+                    load_pgvector_historical_embeddings,
+                    retrieve_historical_with_abstention,
+                )
+
+                pg_entries = []
+                emb_transport = None
+                try:
+                    with open_backend_service_transaction(self._settings) as hconn:
+                        pg_entries = load_pgvector_historical_embeddings(
+                            hconn,
+                            model_name=self._settings.embedding_model,
+                            model_version=self._settings.embedding_version,
+                            include_open_for_classification=True,
+                        )
+                    if pg_entries:
+                        cand_t = HttpxEmbeddingTransport(self._settings)
+                        if cand_t.is_configured():
+                            emb_transport = cand_t
+                except Exception:
+                    pg_entries = []
+                    emb_transport = None
+
+                advisory_hist = retrieve_historical_with_abstention(
+                    query=f"{grievance.title} {grievance.description[:300]}",
+                    top_k=3,
+                    index_entries=pg_entries or None,
+                    transport=emb_transport,
+                    allow_cross_department_for_triage=True,
+                    include_open_for_classification=True,
+                )
+            except Exception:
+                advisory_hist = None
+            messages = build_classifier_messages(
+                grievance,
+                catalogue,
+                advisory_history=advisory_hist,
+            )
 
             try:
                 turn = self._transport.complete_turn(
@@ -763,6 +891,7 @@ class GrievanceClassificationService:
         identity_hiding: bool = False,
         preferred_language: str = "en",
         attempt_number: int = 1,
+        raise_on_db_constraint: bool = False,
     ) -> GrievanceTriageRunRecord | None:
         """Classify newly submitted citizen grievance safely alongside intake persistence."""
         base_key = f"classify:{grievance_id}:v1"
@@ -780,8 +909,20 @@ class GrievanceClassificationService:
                         return prior
                     idempotency_key = f"{base_key}:attempt:{attempt_number}"
             catalogue = self._repo.load_catalogue(actor.user_id)
-            resolved_dept_id = submitted_department_id or catalogue.resolve_department_id(
-                submitted_category_id, submitted_jurisdiction_id
+            eff_policy = (
+                catalogue.resolve_effective_policy(
+                    submitted_category_id,
+                    submitted_jurisdiction_id,
+                    taluka_name=broad_taluka,
+                )
+                if submitted_category_id
+                else None
+            )
+            # Never let a submitted department bypass an authoritative local-rule override.
+            resolved_dept_id = (
+                eff_policy["department_id"]
+                if eff_policy is not None
+                else submitted_department_id
             )
             g_input = GrievanceClassificationInput(
                 grievance_id=grievance_id,
@@ -809,12 +950,16 @@ class GrievanceClassificationService:
             # log safely so worker failures remain diagnosable without breaking citizen creation.
             import logging
 
+            import psycopg.errors
+
             logging.getLogger("loksuno.classification").exception(
                 "Classification failed for grievance %s (%s): %s",
                 grievance_id,
                 idempotency_key,
                 type(exc).__name__,
             )
+            if raise_on_db_constraint and isinstance(exc, psycopg.errors.CheckViolation):
+                raise
             return None
 
     def classify_grievance_for_staff(

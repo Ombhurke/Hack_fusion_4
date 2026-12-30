@@ -80,7 +80,7 @@ class _EmailMailboxRepoMixin:
                 """
                 SELECT 1 FROM app.staff_assignments sa
                 WHERE sa.user_id = %s AND sa.is_active = true
-                  AND sa.role IN ('officer', 'supervisor', 'admin')
+                  AND sa.role IN ('officer', 'admin')
                   AND sa.department_id = %s
                 LIMIT 1
                 """,
@@ -91,7 +91,7 @@ class _EmailMailboxRepoMixin:
                 """
                 SELECT 1 FROM app.staff_assignments sa
                 WHERE sa.user_id = %s AND sa.is_active = true
-                  AND sa.role IN ('officer', 'supervisor', 'admin')
+                  AND sa.role IN ('officer', 'admin')
                 LIMIT 1
                 """,
                 (str(actor_user_id),),

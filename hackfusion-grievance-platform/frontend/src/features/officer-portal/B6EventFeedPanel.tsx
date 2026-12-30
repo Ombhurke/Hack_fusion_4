@@ -10,13 +10,11 @@ import {
 export interface B6EventFeedPanelProps {
   events: B6OperationalEvent[]
   canViewRestricted: boolean
-  isFixturePreview?: boolean
 }
 
 export const B6EventFeedPanel: React.FC<B6EventFeedPanelProps> = ({
   events,
   canViewRestricted,
-  isFixturePreview = false,
 }) => {
   const { formatDateTime } = useLocale()
   const [visibilityFilter, setVisibilityFilter] = useState<'all' | B6EventVisibility>('all')
@@ -46,9 +44,6 @@ export const B6EventFeedPanel: React.FC<B6EventFeedPanelProps> = ({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {isFixturePreview ? (
-            <StatusBadge label="Test Fixture Mode" tone="warning" />
-          ) : null}
           <select
             aria-label="Filter B6 event visibility"
             value={visibilityFilter}
@@ -57,7 +52,7 @@ export const B6EventFeedPanel: React.FC<B6EventFeedPanelProps> = ({
           >
             <option value="all">All permitted events</option>
             <option value="public">Public only</option>
-            {canViewRestricted ? <option value="restricted">Restricted (supervisor)</option> : null}
+            {canViewRestricted ? <option value="restricted">Restricted (admin)</option> : null}
           </select>
         </div>
       </div>

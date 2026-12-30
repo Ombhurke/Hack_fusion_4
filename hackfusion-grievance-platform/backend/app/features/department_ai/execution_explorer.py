@@ -1094,7 +1094,7 @@ def get_execution_detail(
                 label=f"Approval: {ap.tool_name}",
                 subtitle=ap.action_type,
                 status=ap.status,
-                actor_kind="supervisor",
+                actor_kind="officer",
                 timestamp=ap.decided_at or ap.created_at,
                 detail=ap.rationale,
             )

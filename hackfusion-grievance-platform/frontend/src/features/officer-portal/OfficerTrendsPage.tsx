@@ -4,7 +4,7 @@ import { CitizenLoginPage } from '../public/AuthPages'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { getOfficerNavItems } from './officerNav'
-import { getCachedOfficerIsSupervisor } from './officerScopeCache'
+import { getCachedOfficerIsAdmin } from './officerScopeCache'
 import { OfficerContentSkeleton, OfficerShellSkeleton } from './OfficerSkeleton'
 import { useLocale } from '../../i18n/localeContextState'
 import {
@@ -18,7 +18,6 @@ import { fetchOfficerTrends, LokSunoApiError } from '../../services/loksunoApi'
 import type { PriorityLevel } from '../../types/citizen'
 import type {
   HistoricalTrendsResponse,
-  PivotDataSource,
   TrendGrain,
   TrendsFilters,
 } from '../../types/officer'
@@ -146,33 +145,6 @@ export const OfficerTrendsSection: React.FC<OfficerTrendsSectionProps> = ({
                     <option value="day">{t('officerTrends.grains.day')}</option>
                     <option value="week">{t('officerTrends.grains.week')}</option>
                     <option value="month">{t('officerTrends.grains.month')}</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label
-                    htmlFor={`${baseId}-source`}
-                    className="block text-xs font-medium text-[var(--ls-ink)]"
-                  >
-                    {t('officerPivot.dataSourceLabel')}
-                  </label>
-                  <select
-                    id={`${baseId}-source`}
-                    value={filters.data_source ?? 'LIVE_OPERATIONAL'}
-                    onChange={(e) =>
-                      setFilters((p) => ({
-                        ...p,
-                        data_source: e.target.value as PivotDataSource,
-                      }))
-                    }
-                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
-                  >
-                    <option value="LIVE_OPERATIONAL">
-                      {t('officerPivot.sources.LIVE_OPERATIONAL')}
-                    </option>
-                    <option value="SYNTHETIC_DEMO">
-                      {t('officerPivot.sources.SYNTHETIC_DEMO')}
-                    </option>
                   </select>
                 </div>
 
@@ -417,10 +389,9 @@ export const OfficerTrendsPageContent: React.FC = () => {
   return (
     <WorkspaceShell
       workspaceLabel="OFFICER WORKSPACE"
-      breadcrumb="LOKSUNO / OFFICER"
       title={t('officerTrends.navTab')}
-      subtitle={t('officerTrends.portalSubtitle')}
-      navItems={getOfficerNavItems('/officer/analytics', { isSupervisor: getCachedOfficerIsSupervisor() })}
+      subtitle="Spot intake spikes and backlog shifts early across time."
+      navItems={getOfficerNavItems('/officer/analytics', { isAdmin: getCachedOfficerIsAdmin() })}
       userLabel={authSession.email}
       onSignOut={() => void signOutAndRedirectToLogin()}
       helpHref="/help"

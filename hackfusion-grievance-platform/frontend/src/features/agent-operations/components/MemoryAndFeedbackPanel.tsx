@@ -118,9 +118,11 @@ export const MemoryAndFeedbackPanel: React.FC<MemoryAndFeedbackPanelProps> = ({
       } catch (err) {
         if (signal?.aborted) return
         const msg = err instanceof Error ? err.message : 'Unable to load departmental memory.'
+        // Never render stale/empty "no records" as success when a DB/permission error occurred.
+        setExplorer(null)
+        setMemories([])
         if (msg.includes('503') || msg.toLowerCase().includes('migration')) {
           setUnavailableMsg(msg)
-          setMemories([])
         } else {
           setError(msg)
         }
@@ -162,7 +164,7 @@ export const MemoryAndFeedbackPanel: React.FC<MemoryAndFeedbackPanelProps> = ({
       setRecommendationId('')
       setComment('')
       setRejectionReason('')
-      setNotice(`Feedback submitted (${res.feedback_id}). Pending manual supervisor review.`)
+      setNotice(`Feedback submitted (${res.feedback_id}). Pending manual admin review.`)
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to submit feedback.'
       if (msg.includes('503') || msg.toLowerCase().includes('migration')) {
@@ -215,7 +217,7 @@ export const MemoryAndFeedbackPanel: React.FC<MemoryAndFeedbackPanelProps> = ({
           </h3>
           <p className="text-[var(--ls-muted)]">
             Scoped facts, pending AI proposals, and reviewed history. AI proposals stay pending
-            until approved by a supervisor or admin.
+            until approved by an administrator.
           </p>
           {empScope?.employee_name ? (
             <p className="text-[11px] text-[var(--ls-ink-secondary)]">

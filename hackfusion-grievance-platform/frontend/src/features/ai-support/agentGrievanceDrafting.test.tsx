@@ -337,8 +337,8 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
 
     expect(screen.getByText('pole-hazard.png')).toBeInTheDocument()
 
-    // Click Fill Grievance Form -> navigates cleanly & saves prefill payload
-    fireEvent.click(screen.getByRole('button', { name: 'Fill Grievance Form (1)' }))
+    // Click Continue to Review (1) -> floating dock prefills & navigates directly to Raise Grievance
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to Review (1)' }))
     await waitFor(() => {
       expect(onNavigateRoute).toHaveBeenCalledWith('/portal?view=new_grievance')
     })
@@ -371,9 +371,12 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
     expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(true)
 
     fireEvent.click(screen.getByRole('button', { name: 'Submit Grievance' }))
-    await waitFor(() => {
-      expect(onCreated).toHaveBeenCalledTimes(1)
-    })
+    await waitFor(
+      () => {
+        expect(onCreated).toHaveBeenCalledTimes(1)
+      },
+      { timeout: 4500 },
+    )
     const submittedBody = submissions[0]
     expect(submittedBody).toMatchObject({
       title: 'Fallen electric pole hazard blocking the street',
@@ -441,8 +444,12 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
     expect(loadCitizenDraftMemory(testUserId)?.talukaName).toBe('Mudkhed')
     expect(loadCitizenDraftMemory(testUserId)?.locality).toBe('Near Shivaji Chowk, Mudkhed')
 
-    // Choose No -> immediately pre-fills form
-    fireEvent.click(screen.getByRole('button', { name: 'No, fill form now' }))
+    // Choose No -> opens inline review card -> click Edit grievance to prefill form
+    fireEvent.click(screen.getByRole('button', { name: 'No, continue without file' }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Edit grievance' })).toBeInTheDocument()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Edit grievance' }))
     await waitFor(() => {
       expect(onNavigateRoute).toHaveBeenCalledWith('/portal?view=new_grievance')
     })
@@ -661,7 +668,11 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
       'Bearer mock-citizen-jwt',
     ])
 
-    fireEvent.click(screen.getByRole('button', { name: 'No, fill form now' }))
+    fireEvent.click(screen.getByRole('button', { name: 'No, continue without file' }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Edit grievance' })).toBeInTheDocument()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Edit grievance' }))
     await waitFor(() => {
       expect(onNavigateRoute).toHaveBeenCalledWith('/portal?view=new_grievance')
     })
@@ -762,7 +773,7 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
           }
           return new Response(
             JSON.stringify({
-              message_id: 'msg-qa-2',
+              message_id: `msg-qa-${messageCallCount}`,
               session_id: '11111111-1111-1111-1111-111111111111',
               intent: 'support.submission_guidance',
               confidence_band: 'high',
@@ -802,6 +813,8 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
                 jurisdiction_id: '00000000-0000-4000-8000-000000000101',
                 taluka_name: 'Nanded',
                 locality: 'Station Road, Vazirabad, Rui, Nanded',
+                location_source: 'live_gps_confirmed',
+                location_confirmed: true,
                 ready_to_prefill: true,
               },
               emergency_bypass_triggered: false,
@@ -839,14 +852,39 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
 
+    const getInlineLiveLocationButton = () =>
+      screen
+        .getAllByRole('button', { name: 'Use Live Location' })
+        .find((el) => el.textContent?.trim() === 'Use Live Location')
+
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Use Live Location' })).toBeInTheDocument()
+      expect(getInlineLiveLocationButton()).toBeTruthy()
     })
     // No button-by-button spotlight during drafting Q&A
     expect(guideSpy).not.toHaveBeenCalled()
 
-    // Citizen clicks "Use Live Location" -> deterministically resolves GPS + pre-fills form in place
-    fireEvent.click(screen.getByRole('button', { name: 'Use Live Location' }))
+    // Citizen clicks inline "Use Live Location" -> deterministically resolves GPS
+    fireEvent.click(getInlineLiveLocationButton()!)
+
+    // Duration is missing from citizen history so Sahayak asks before review
+    await waitFor(() => {
+      expect(screen.getByText(/How long has this issue been happening\?/i)).toBeInTheDocument()
+    })
+    fireEvent.change(screen.getByPlaceholderText('Ask LokSuno Sahayak...'), {
+      target: { value: 'For 10 days' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+
+    // Optional evidence choice before review
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'No, continue without file' })).toBeInTheDocument()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'No, continue without file' }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Edit grievance' })).toBeInTheDocument()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Edit grievance' }))
 
     await waitFor(() => {
       expect(
@@ -1016,7 +1054,7 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
 
     // Sahayak remains open so voice playback is not cut off after prefill
     expect(
-      screen.getByRole('button', { name: /Close LokSuno Support Assistant/i }),
+      screen.getByRole('button', { name: /Minimise assistant/i }),
     ).toBeInTheDocument()
     expect(
       screen.getByText(/You rejected location access, so I left the Locality \/ Area field blank/i),
@@ -1123,6 +1161,53 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
             { status: 200 },
           )
         }
+        if (url.endsWith('/messages')) {
+          return new Response(
+            JSON.stringify({
+              message_id: 'msg-att-2',
+              session_id: 'sess-att-1',
+              intent: 'support.submission_guidance',
+              confidence_band: 'high',
+              clarification_needed: false,
+              reply: 'Got the duration. Your draft with both uploaded photos is ready for review.',
+              language: 'en',
+              citations: [],
+              suggested_actions: [],
+              tool_executions: [],
+              draft_state: {
+                active: false,
+                stage: 'ready_to_prefill',
+                qa_rounds: 2,
+                category_id: 'C003',
+                category_name: 'Water Supply',
+                taluka_name: 'Nanded',
+                locality: 'Vazirabad Ward 4',
+                missing_fields: [],
+                known_facts: {},
+              },
+              client_action: 'prefill_grievance_form',
+              attach_uploaded_files_to_form: true,
+              attachments: [],
+              grievance_draft: {
+                title: 'Broken municipal water pipe flooding Vazirabad lane',
+                description:
+                  'Visual evidence confirms a broken water pipeline joint leaking continuously in Vazirabad Ward 4, Nanded.',
+                category_id: 'C003',
+                category_name: 'Water Supply',
+                department_name: 'Water Works',
+                jurisdiction_id: '00000000-0000-4000-8000-000000000101',
+                taluka_name: 'Nanded',
+                locality: 'Vazirabad Ward 4',
+                ready_to_prefill: true,
+              },
+              emergency_bypass_triggered: false,
+              handoff_recommended: false,
+              fallback_used: false,
+              trace_id: 'tr-att-2',
+            }),
+            { status: 200 },
+          )
+        }
         return new Response(JSON.stringify({}), { status: 404 })
       }),
     )
@@ -1156,6 +1241,19 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
 
     await waitFor(() => {
       expect(attachmentRequestCount).toBe(1)
+      expect(screen.getByText(/How long has this issue been happening\?/i)).toBeInTheDocument()
+    })
+    fireEvent.change(screen.getByPlaceholderText('Ask LokSuno Sahayak...'), {
+      target: { value: '2–3 days' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Edit grievance' })).toBeInTheDocument()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Edit grievance' }))
+
+    await waitFor(() => {
       expect(
         screen.getByText('Broken municipal water pipe flooding Vazirabad lane'),
       ).toBeInTheDocument()
@@ -1164,7 +1262,9 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
     // Both photos appear automatically in Review & Step 3 Evidence Attachments!
     expect(screen.getAllByText(/pipe-1\.png/).length).toBeGreaterThanOrEqual(1)
     expect(screen.getAllByText(/pipe-2\.png/).length).toBeGreaterThanOrEqual(1)
-    expect(screen.getByText(/automatically attached 2 file\(s\)/i)).toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.getByText(/automatically attached 2 file\(s\)/i)).toBeInTheDocument()
+    })
   })
 
   it('supports attaching a receipt PDF for status query without auto-attaching to form and warns on failed attachments', async () => {
@@ -1343,6 +1443,17 @@ describe('LokSuno Sahayak interactive grievance pre-filling', () => {
       target: { value: 'Water pipe leaking for 2 days near Vazirabad' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+
+    // Optional evidence prompt appears first because no files were uploaded yet
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'No, continue without file' })).toBeInTheDocument()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'No, continue without file' }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Edit grievance' })).toBeInTheDocument()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Edit grievance' }))
 
     await waitFor(() => {
       expect(screen.getAllByText(/2026-12-08/).length).toBeGreaterThanOrEqual(1)

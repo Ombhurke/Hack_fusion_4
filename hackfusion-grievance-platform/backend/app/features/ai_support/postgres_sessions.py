@@ -170,6 +170,81 @@ class PostgresSupportSessionRepository:
             self._persist_messages(conn, record.messages)
         return record.model_copy(deep=True)
 
+    def list_sessions_for_owner(
+        self,
+        owner_user_id: uuid.UUID,
+        *,
+        limit: int = 20,
+    ) -> list[SupportSessionRecord]:
+        """List recent non-expired sessions owned by a single authenticated citizen."""
+        capped = max(1, min(50, int(limit)))
+        with open_backend_service_transaction(
+            self._settings, actor_user_id=owner_user_id
+        ) as conn:
+            rows = conn.execute(
+                """
+                SELECT session_id, owner_user_id, anon_token_hash, owner_type, status,
+                       preferred_language, conversation_state, created_at, expires_at,
+                       last_activity_at, updated_at
+                FROM app.support_sessions
+                WHERE owner_user_id = %s
+                  AND status = 'ACTIVE'
+                  AND expires_at > now()
+                ORDER BY last_activity_at DESC
+                LIMIT %s
+                """,
+                (str(owner_user_id), capped),
+            ).fetchall()
+
+            results: list[SupportSessionRecord] = []
+            for row in rows:
+                sid = str(row[0])
+                msg_count_row = conn.execute(
+                    "SELECT count(*) FROM app.support_messages WHERE session_id = %s",
+                    (sid,),
+                ).fetchone()
+                msg_count = int(msg_count_row[0]) if msg_count_row else 0
+                first_user_row = conn.execute(
+                    """
+                    SELECT content FROM app.support_messages
+                    WHERE session_id = %s AND role = 'citizen'
+                    ORDER BY turn_index ASC
+                    LIMIT 1
+                    """,
+                    (sid,),
+                ).fetchone()
+                preview_messages: list[SupportMessageRecord] = []
+                if first_user_row and msg_count > 0:
+                    preview_messages.append(
+                        SupportMessageRecord(
+                            message_id=uuid.uuid4(),
+                            session_id=uuid.UUID(sid),
+                            turn_index=0,
+                            role="citizen",
+                            content=str(first_user_row[0])[:120],
+                            language=row[5],
+                            created_at=row[7],
+                        )
+                    )
+                rec = SupportSessionRecord(
+                    session_id=uuid.UUID(sid),
+                    owner_user_id=uuid.UUID(str(row[1])) if row[1] else None,
+                    anon_token_hash=row[2],
+                    owner_type=row[3],
+                    status=row[4],
+                    preferred_language=row[5],
+                    conversation_state=ConversationState.model_validate(row[6] or {}),
+                    messages=preview_messages,
+                    created_at=row[7],
+                    expires_at=row[8],
+                    last_activity_at=row[9],
+                    updated_at=row[10] if len(row) > 10 and row[10] else row[9],
+                )
+                # Store real message count on object attribute for list projection
+                object.__setattr__(rec, "_message_count", msg_count)
+                results.append(rec)
+        return results
+
     @staticmethod
     def _persist_messages(conn: Any, messages: list[SupportMessageRecord]) -> None:
         for msg in messages:

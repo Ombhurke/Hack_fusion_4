@@ -248,7 +248,7 @@ def ensure_b04_tool_registered(
             RegisteredTool(
                 name=CaseDomainToolName.RECOMMEND_TRIAGE,
                 allowed_scopes=frozenset(
-                    {ActorScope.CITIZEN, ActorScope.OFFICER, ActorScope.SUPERVISOR}
+                    {ActorScope.CITIZEN, ActorScope.OFFICER, ActorScope.ADMIN}
                 ),
                 input_schema=TriageRecommendRequest,
                 output_schema=TriageRecommendationResult,

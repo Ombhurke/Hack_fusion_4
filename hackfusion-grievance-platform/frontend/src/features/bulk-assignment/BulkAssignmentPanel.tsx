@@ -17,18 +17,20 @@ export interface BulkOfficerOption {
 export interface BulkAssignmentPanelProps {
   candidates: BulkQueueCandidate[]
   officers: BulkOfficerOption[]
+  initialSelectedIds?: string[]
   onCompleted?: (result: BulkExecuteResponse) => void
 }
 
 export const BulkAssignmentPanel: React.FC<BulkAssignmentPanelProps> = ({
   candidates,
   officers,
+  initialSelectedIds,
   onCompleted,
 }) => {
   const { t } = useLocale()
   const officerFieldId = useId()
   const reasonFieldId = useId()
-  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [selectedIds, setSelectedIds] = useState<string[]>(() => initialSelectedIds ?? [])
   const [officerId, setOfficerId] = useState(officers[0]?.userId ?? '')
   const [reason, setReason] = useState('')
   const [preview, setPreview] = useState<BulkPreviewResponse | null>(null)

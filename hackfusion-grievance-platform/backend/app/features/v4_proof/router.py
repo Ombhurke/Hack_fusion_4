@@ -39,7 +39,7 @@ _READ_CHUNK_BYTES = 64 * 1024
 _SCOPE_TO_SOURCE_ROLE: dict[AudienceScope, SourceRole | None] = {
     "citizen_owner": "citizen_owner",
     "officer": "officer",
-    "supervisor": "supervisor",
+    "admin": "officer",
     "public_safe": None,
 }
 

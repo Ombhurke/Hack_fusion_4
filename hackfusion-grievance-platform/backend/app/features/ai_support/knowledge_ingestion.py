@@ -28,7 +28,7 @@ class KnowledgeDocument:
     source_type: str
     content: str
     authority_rank: int = 80
-    jurisdiction_scope: str = "maharashtra"
+    jurisdiction_scope: str = "nanded"
     locale: str = "en"
     version: str = "1.0"
     is_approved: bool = True
@@ -116,6 +116,28 @@ def chunk_text(text: str, *, max_chars: int = 550, overlap_chars: int = 80) -> l
 def load_approved_loksuno_knowledge() -> list[KnowledgeDocument]:
     """Return curated, approved citizen-facing LokSuno guides, policies, and contacts."""
     return [
+        KnowledgeDocument(
+            doc_id="policy-nanded-jurisdictions",
+            title="LokSuno Supported Jurisdictions: Nanded District (16 Talukas)",
+            source_type="policy",
+            authority_rank=100,
+            jurisdiction_scope="nanded",
+            locale="en",
+            version="2.0",
+            source_uri="loksuno://policy/jurisdictions",
+            content=(
+                "LokSuno currently covers Nanded district and its 16 official talukas only: "
+                "Ardhapur, Bhokar, Biloli, Degloor, Dharmabad, Hadgaon, Himayatnagar, Kandhar, "
+                "Kinwat, Loha, Mahur, Mudkhed, Mukhed, Naigaon, Nanded, and Umri. "
+                "Other districts outside Nanded are not currently supported.\n"
+                "Hindi: LokSuno वर्तमान में केवल नांदेड़ जिले और उसके 16 आधिकारिक तालुकों को कवर "
+                "करता है: अर्धापुर, भोकर, बिलोली, देगलूर, धर्माबाद, हदगांव, हिमायतनगर, कंधार, किनवट, लोहा, "
+                "माहूर, मुदखेड, मुखेड, नायगांव, नांदेड़ और उमरी।\n"
+                "Marathi: LokSuno सध्या फक्त नांदेड जिल्हा आणि त्यातील 16 अधिकृत तालुक्यांसाठी उपलब्ध "
+                "आहे: अर्धापूर, भोकर, बिलोली, देगलूर, धर्माबाद, हदगाव, हिमायतनगर, कंधार, किनवट, लोहा, "
+                "माहूर, मुदखेड, मुखेड, नायगाव, नांदेड आणि उमरी."
+            ),
+        ),
         KnowledgeDocument(
             doc_id="guide-grievance-submission",
             title="LokSuno Citizen Guide: Submitting a Grievance",

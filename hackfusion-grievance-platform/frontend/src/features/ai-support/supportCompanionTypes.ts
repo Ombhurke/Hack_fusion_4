@@ -29,8 +29,10 @@ export interface ChatEntry {
   providerLabel?: string
   canDraftGrievance?: boolean
   draftActiveQa?: boolean
+  draftId?: string | null
+  draftVersion?: number | null
   draftOfferLiveLocation?: boolean
-  draftPromptKind?: 'taluka' | 'address' | 'photo_choice' | 'upload_photo'
+  draftPromptKind?: 'taluka' | 'address' | 'photo_choice' | 'upload_photo' | 'review_draft'
 }
 
 export type DraftWizardStep =
@@ -40,6 +42,7 @@ export type DraftWizardStep =
   | 'asking_address'
   | 'asking_photo_choice'
   | 'uploading_photo'
+  | 'reviewing_draft'
 
 export interface AgentDraftFlowState {
   step: DraftWizardStep
@@ -88,6 +91,8 @@ export interface VoiceAudioPlaybackState {
   duration: number
   hasUnspoken: boolean
   completed: boolean
+  fallbackText?: string
+  fallbackLang?: string
 }
 
 export interface SpeechFallbackPlaybackState {

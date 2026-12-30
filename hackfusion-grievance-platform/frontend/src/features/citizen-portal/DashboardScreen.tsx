@@ -6,6 +6,7 @@ import { translateCanonicalStatus } from '../../i18n/i18n'
 import { useLocale } from '../../i18n/localeContextState'
 import type { CitizenProfile, GrievanceListResponse } from '../../types/citizen'
 import { CitizenSupportCompanion } from '../ai-support/CitizenSupportCompanion'
+import { NearbyGrievancesSection } from './NearbyGrievancesSection'
 import {
   OfflineDraftBanner,
   useOfflineDraft,
@@ -48,6 +49,35 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
   const allItems = grievanceData?.items ?? []
   const recent = allItems.slice(0, 5)
+  const summaryStats = (() => {
+    let pending = 0
+    let inProgress = 0
+    let resolved = 0
+    let disputed = 0
+    for (const item of allItems) {
+      const st = item.canonical_status.toUpperCase()
+      if (st === 'REOPENED' || st === 'DISPUTED') {
+        disputed += 1
+      } else if (st === 'RESOLVED' || st === 'CLOSED') {
+        resolved += 1
+      } else if (
+        st === 'IN_PROGRESS' ||
+        st === 'AWAITING_CONTRACTOR' ||
+        st === 'FIELD_WORK_IN_PROGRESS'
+      ) {
+        inProgress += 1
+      } else {
+        pending += 1
+      }
+    }
+    return {
+      total: allItems.length,
+      pending,
+      inProgress,
+      resolved,
+      disputed,
+    }
+  })()
   const attentionItems = allItems
     .filter(
       (item) =>
@@ -87,21 +117,6 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             {t('common.retry')}
           </button>
         </div>
-      ) : null}
-
-      {existingDraft ? (
-        <OfflineDraftBanner
-          draft={existingDraft}
-          variant="dashboard"
-          onResume={() => {
-            if (onResumeDraft) {
-              onResumeDraft()
-            } else {
-              onRaiseGrievance()
-            }
-          }}
-          onDiscard={() => void clearDraft()}
-        />
       ) : null}
 
       {!isLoading && attentionItems.length > 0 ? (
@@ -145,6 +160,49 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           </div>
         </section>
       ) : null}
+
+      <section aria-label="Grievance summary" className="space-y-3">
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+          {[
+            { label: 'Total submitted', value: summaryStats.total, tone: 'text-[var(--ls-ink)]' },
+            { label: 'Pending', value: summaryStats.pending, tone: 'text-[#8A5415]' },
+            { label: 'In progress', value: summaryStats.inProgress, tone: 'text-[#1D5B79]' },
+            { label: 'Resolved', value: summaryStats.resolved, tone: 'text-[#206444]' },
+            { label: 'Disputed', value: summaryStats.disputed, tone: 'text-[#A52A32]' },
+          ].map((stat) => (
+            <button
+              key={stat.label}
+              type="button"
+              onClick={onViewAll}
+              className="rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3.5 py-3 text-left shadow-2xs transition hover:border-[var(--ls-brand)]/60 hover:bg-[var(--ls-hover)]"
+            >
+              <span className="block text-[11px] font-medium text-[var(--ls-muted)]">
+                {stat.label}
+              </span>
+              <span className={`ls-tabular mt-1 block text-xl font-bold ${stat.tone}`}>
+                {isLoading ? '—' : stat.value}
+              </span>
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={onViewAll}
+            className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:border-[var(--ls-brand)] hover:text-[var(--ls-brand)]"
+          >
+            {t('citizenPortalExtra.myGrievances')}
+          </button>
+          <button
+            type="button"
+            onClick={onRaiseGrievance}
+            className="rounded-lg bg-[var(--ls-brand)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
+          >
+            + Report an Issue
+          </button>
+        </div>
+      </section>
 
       <section aria-label={t('dashboard.recentGrievances')} className="space-y-2.5">
         <div className="flex items-center justify-between">
@@ -280,7 +338,23 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   )
 
   return (
-    <div className="py-2 sm:py-4">
+    <div className="space-y-4 py-2 sm:py-4">
+      {existingDraft ? (
+        <div className="mx-auto w-full max-w-[780px]">
+          <OfflineDraftBanner
+            draft={existingDraft}
+            variant="dashboard"
+            onResume={() => {
+              if (onResumeDraft) {
+                onResumeDraft()
+              } else {
+                onRaiseGrievance()
+              }
+            }}
+            onDiscard={() => void clearDraft()}
+          />
+        </div>
+      ) : null}
       <CitizenSupportCompanion
         variant="inline"
         userId={profile.id}
@@ -291,6 +365,9 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         onNavigateRoute={onNavigateRoute}
         belowComposerSlot={belowComposerContent}
       />
+      <div className="mx-auto w-full max-w-[1060px] pt-2">
+        <NearbyGrievancesSection />
+      </div>
     </div>
   )
 }

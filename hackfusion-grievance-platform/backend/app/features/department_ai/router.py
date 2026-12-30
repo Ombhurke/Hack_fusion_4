@@ -20,6 +20,7 @@ from app.features.department_ai.classification_service import GrievanceClassific
 from app.features.department_ai.conversation_service import DepartmentAiConversationService
 from app.features.department_ai.dependencies import (
     get_ai_approval_service,
+    get_ai_approval_service,
     get_department_ai_conversation_service,
     get_department_ai_service,
     get_department_email_service,
@@ -33,19 +34,16 @@ from app.features.department_ai.dependencies import (
 from app.features.department_ai.email_routes import email_router
 from app.features.department_ai.fieldwork_routes import fieldwork_router
 from app.features.department_ai.knowledge_incident_routes import ki_router
+from app.features.department_ai.live_office_routes import live_office_router
 from app.features.department_ai.operations_routes import ops_router
 from app.features.department_ai.phase4_schemas import (
     AiActionApprovalRecord,
-    AiTaskAssignmentRecord,
     ApprovalDecisionRequest,
     ApprovalDecisionResponse,
     DepartmentWorkExecutionRecord,
     ExecuteWorkItemRequest,
-    PaginatedApprovalsResponse,
     PaginatedWorkItemsResponse,
     StaffSupervisorOverviewResponse,
-    SupervisorCoordinateRequest,
-    SupervisorCoordinateResponse,
 )
 from app.features.department_ai.schemas import (
     AdminAiCatalogResponse,
@@ -76,6 +74,7 @@ router.include_router(fieldwork_router)
 router.include_router(ki_router)
 router.include_router(ops_router)
 router.include_router(agent_ops_router)
+router.include_router(live_office_router)
 
 __all__ = [
     "router",
@@ -398,6 +397,32 @@ def list_department_work_items_paged(
     )
 
 
+@router.get("/officer/ai/approvals", response_model=list[AiActionApprovalRecord])
+def list_ai_action_approvals(
+    status_filter: str = Query(default="all", max_length=24),
+    grievance_ref_or_id: str | None = Query(default=None, max_length=64),
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    service: AiApprovalService = Depends(get_ai_approval_service),
+) -> list[AiActionApprovalRecord]:
+    """Proposals of the AI employees that wait for, or had, an officer or admin decision."""
+    return service.list_approvals(
+        actor, status_filter=status_filter, grievance_ref_or_id=grievance_ref_or_id
+    )
+
+
+@router.post(
+    "/officer/ai/approvals/{approval_id}/decide",
+    response_model=ApprovalDecisionResponse,
+)
+def decide_ai_action_approval(
+    approval_id: UUID,
+    payload: ApprovalDecisionRequest,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    service: AiApprovalService = Depends(get_ai_approval_service),
+) -> ApprovalDecisionResponse:
+    return service.decide_approval(actor, approval_id, payload)
+
+
 @router.post(
     "/officer/ai/work-items/{work_item_id}/execute",
     response_model=DepartmentWorkExecutionRecord,
@@ -415,77 +440,3 @@ def execute_department_work_item(
         force_retry=payload.force_retry,
         resume_from_checkpoint=payload.resume_from_checkpoint,
     )
-
-
-@router.get(
-    "/officer/ai/supervisor/assignments",
-    response_model=list[AiTaskAssignmentRecord],
-)
-def list_supervisor_assignments(
-    root_id: UUID | None = Query(default=None),
-    grievance_ref_or_id: str | None = Query(default=None),
-    actor: AuthenticatedCitizen = Depends(get_current_citizen),
-    service: SupervisorCoordinationService = Depends(get_supervisor_coordination_service),
-) -> list[AiTaskAssignmentRecord]:
-    return service.list_assignments(actor, root_id=root_id, grievance_ref_or_id=grievance_ref_or_id)
-
-
-@router.post(
-    "/officer/ai/supervisor/coordinate",
-    response_model=SupervisorCoordinateResponse,
-)
-def coordinate_supervisor_task(
-    payload: SupervisorCoordinateRequest,
-    actor: AuthenticatedCitizen = Depends(get_current_citizen),
-    service: SupervisorCoordinationService = Depends(get_supervisor_coordination_service),
-) -> SupervisorCoordinateResponse:
-    return service.coordinate_task(actor, payload)
-
-
-@router.get(
-    "/officer/ai/approvals",
-    response_model=list[AiActionApprovalRecord],
-)
-def list_ai_action_approvals(
-    status_filter: str = Query(default="all"),
-    grievance_ref_or_id: str | None = Query(default=None),
-    actor: AuthenticatedCitizen = Depends(get_current_citizen),
-    service: AiApprovalService = Depends(get_ai_approval_service),
-) -> list[AiActionApprovalRecord]:
-    return service.list_approvals(
-        actor, status_filter=status_filter, grievance_ref_or_id=grievance_ref_or_id
-    )
-
-
-@router.get(
-    "/officer/ai/approvals/paged",
-    response_model=PaginatedApprovalsResponse,
-)
-def list_ai_action_approvals_paged(
-    status_filter: str = Query(default="all"),
-    grievance_ref_or_id: str | None = Query(default=None),
-    limit: int = Query(default=25, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
-    actor: AuthenticatedCitizen = Depends(get_current_citizen),
-    service: AiApprovalService = Depends(get_ai_approval_service),
-) -> PaginatedApprovalsResponse:
-    return service.list_approvals_paged(
-        actor,
-        status_filter=status_filter,
-        grievance_ref_or_id=grievance_ref_or_id,
-        limit=limit,
-        offset=offset,
-    )
-
-
-@router.post(
-    "/officer/ai/approvals/{approval_id}/decide",
-    response_model=ApprovalDecisionResponse,
-)
-def decide_ai_action_approval(
-    approval_id: UUID,
-    payload: ApprovalDecisionRequest,
-    actor: AuthenticatedCitizen = Depends(get_current_citizen),
-    service: AiApprovalService = Depends(get_ai_approval_service),
-) -> ApprovalDecisionResponse:
-    return service.decide_approval(actor, approval_id, payload)

@@ -1,0 +1,184 @@
+/* LokSuno Premium GovTech Landing Motion System
+ * Works alongside GSAP + ScrollTrigger and Three.js WebGL SmartCityScene3D.
+ * Respects Alice Blue Light Theme, Graphite Dark Theme, and prefers-reduced-motion.
+ */
+
+@keyframes ls-dash-flow {
+  from {
+    stroke-dashoffset: 48;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes ls-marquee-scroll {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes ls-node-ping {
+  0% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(1.42);
+    opacity: 0;
+  }
+}
+
+@keyframes ls-ambient-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.04);
+  }
+}
+
+.ls-grid-bg {
+  background-image:
+    linear-gradient(to right, rgb(29 91 121 / 0.055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(29 91 121 / 0.055) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+html[data-theme='graphite'] .ls-grid-bg {
+  background-image:
+    linear-gradient(to right, rgb(138 199 215 / 0.065) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(138 199 215 / 0.065) 1px, transparent 1px);
+}
+
+.ls-dash-anim {
+  stroke-dasharray: 10 14;
+  animation: ls-dash-flow 2.1s linear infinite;
+}
+
+.ls-node-ping {
+  animation: ls-node-ping 1.9s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.ls-ambient-orb {
+  animation: ls-ambient-pulse 8s ease-in-out infinite;
+}
+
+/* Continuous dual-track horizontal marquee */
+.ls-marquee-wrap {
+  mask-image: linear-gradient(to right, transparent 0%, black 7%, black 93%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, black 7%, black 93%, transparent 100%);
+}
+
+.ls-marquee-track {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+  animation: ls-marquee-scroll 28s linear infinite;
+}
+
+.ls-marquee-wrap:hover .ls-marquee-track {
+  animation-play-state: paused;
+}
+
+/* Layered 3D-inspired Civic Service Card */
+.ls-service-card-pro {
+  position: relative;
+  overflow: hidden;
+  transform-style: preserve-3d;
+  transition:
+    transform 0.32s cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 0.25s ease,
+    box-shadow 0.32s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ls-service-card-pro::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    420px circle at 100% 0%,
+    rgb(29 91 121 / 0.09),
+    transparent 58%
+  );
+  opacity: 0;
+  transition: opacity 0.32s ease;
+  pointer-events: none;
+}
+
+html[data-theme='graphite'] .ls-service-card-pro::before {
+  background: radial-gradient(
+    420px circle at 100% 0%,
+    rgb(138 199 215 / 0.14),
+    transparent 58%
+  );
+}
+
+.ls-service-card-pro:hover {
+  transform: translateY(-6px);
+  border-color: var(--ls-brand);
+  box-shadow:
+    0 22px 44px -20px rgb(18 38 58 / 0.22),
+    0 0 0 1px rgb(29 91 121 / 0.18);
+}
+
+html[data-theme='graphite'] .ls-service-card-pro:hover {
+  box-shadow:
+    0 24px 48px -20px rgb(0 0 0 / 0.55),
+    0 0 0 1px rgb(138 199 215 / 0.32);
+}
+
+.ls-service-card-pro:hover::before {
+  opacity: 1;
+}
+
+.ls-service-pedestal {
+  position: relative;
+  transition:
+    transform 0.32s cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 0.25s ease,
+    color 0.25s ease,
+    box-shadow 0.32s ease;
+}
+
+.ls-service-card-pro:hover .ls-service-pedestal {
+  transform: translateY(-2px) scale(1.06) rotate(-3deg);
+  box-shadow: 0 10px 22px -8px rgb(29 91 121 / 0.45);
+}
+
+.ls-word-mask {
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: bottom;
+}
+
+.ls-hero-word {
+  display: inline-block;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ls-dash-anim,
+  .ls-node-ping,
+  .ls-ambient-orb,
+  .ls-marquee-track {
+    animation: none !important;
+  }
+
+  .ls-service-card-pro,
+  .ls-service-pedestal {
+    transition: none !important;
+    transform: none !important;
+  }
+
+  .ls-hero-word {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}

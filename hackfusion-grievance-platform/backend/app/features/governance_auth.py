@@ -73,17 +73,17 @@ def get_active_staff_assignments(
     return assignments
 
 
-def require_governance_admin_or_supervisor(
+def require_governance_admin(
     conn: Connection[Any],
     user_id: uuid.UUID,
     *,
-    detail: str = "Active administrator or supervisor authorization is required.",
+    detail: str = "Active administrator authorization is required.",
 ) -> None:
-    """Enforce active platform-admin or supervisor/admin staff assignment."""
+    """Enforce active platform-admin or department admin staff assignment."""
     if is_active_platform_admin(conn, user_id):
         return
     assignments = get_active_staff_assignments(conn, user_id)
-    if any(a.role in {"admin", "supervisor"} for a in assignments):
+    if any(a.role == "admin" for a in assignments):
         return
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
 
@@ -122,7 +122,7 @@ def authorize_grievance_staff_scope(
         if department_id is not None and scope.department_id is not None:
             if scope.department_id != department_id:
                 continue
-        if scope.role in {"supervisor", "admin"}:
+        if scope.role == "admin":
             return
         if scope.role == "officer":
             if is_sensitive:

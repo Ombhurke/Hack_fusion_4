@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
-import { AccessibilitySettingsPanel } from '../../components/AccessibilitySettingsPanel'
 import { LanguageSelector } from '../../components/LanguageSelector'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { useLocale } from '../../i18n/localeContextState'
@@ -8,15 +7,18 @@ import { PortalLayout } from '../../layouts/PortalLayout'
 import { getCurrentCitizenSession, signOutCitizenSession } from '../../services/authService'
 import { navigateSpa } from '../ai-support/tourEngine'
 import { ConsentPreferencesPanel } from '../consent'
+import { WhatsAppPreferenceCard } from '../notifications/WhatsAppPreferenceCard'
 import { CitizenEmailClaimPanel } from './CitizenEmailClaimPanel'
 
-type SettingsSectionId = 'all' | 'privacy' | 'language' | 'claim'
+type SettingsSectionId = 'all' | 'language' | 'privacy' | 'claim'
 
 function readInitialSection(): SettingsSectionId {
   if (typeof window === 'undefined') return 'all'
   const raw = new URLSearchParams(window.location.search).get('section')?.trim().toLowerCase() ?? ''
-  if (raw === 'privacy') return 'privacy'
-  if (raw === 'language' || raw === 'accessibility' || raw === 'notifications') return 'language'
+  if (raw === 'language' || raw === 'accessibility') return 'language'
+  if (raw === 'privacy' || raw === 'consent' || raw === 'notifications' || raw === 'whatsapp') {
+    return 'privacy'
+  }
   if (raw === 'claim' || raw === 'email_claim') return 'claim'
   return 'all'
 }
@@ -65,7 +67,7 @@ const CitizenSettingsContent: React.FC = () => {
               {t('citizenSettings.title')}
             </h1>
             <p className="mt-1 text-sm text-[var(--ls-muted)]">
-              Manage your language, accessibility preferences, data-processing consent, and emailed grievance claims.
+              {t('citizenPortalExtra.settingsSubtitle')}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -91,8 +93,8 @@ const CitizenSettingsContent: React.FC = () => {
           {(
             [
               ['all', 'All settings'],
-              ['privacy', 'Privacy & Consent'],
-              ['language', 'Language & Accessibility'],
+              ['language', 'Language'],
+              ['privacy', 'Privacy & WhatsApp'],
               ['claim', 'Claim Emailed Grievance'],
             ] as const
           ).map(([id, label]) => {
@@ -116,36 +118,30 @@ const CitizenSettingsContent: React.FC = () => {
         </div>
 
         {section === 'all' || section === 'language' ? (
-          <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
-            <section className="space-y-3 rounded-xl border border-[var(--ls-border)] bg-white p-4 sm:p-5">
-              <div className="border-b border-[var(--ls-divider)] pb-2.5">
-                <h2 className="ls-serif text-lg font-bold text-[var(--ls-ink)]">
-                  {t('citizenSettings.preferredLanguage')}
-                </h2>
-                <p className="mt-1 text-sm text-[var(--ls-muted)]">
-                  Choose your preferred display language for the LokSuno portal.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                <span className="text-sm font-medium text-[var(--ls-ink)]">
-                  {t('citizenSettings.preferredLanguage')}
-                </span>
-                <LanguageSelector />
-              </div>
-            </section>
-
-            <section className="space-y-3 rounded-xl border border-[var(--ls-border)] bg-white p-4 sm:p-5">
-              <div className="border-b border-[var(--ls-divider)] pb-2.5">
-                <h2 className="ls-serif text-lg font-bold text-[var(--ls-ink)]">
-                  Accessibility Settings
-                </h2>
-              </div>
-              <AccessibilitySettingsPanel idPrefix="citizen-settings-a11y" />
-            </section>
-          </div>
+          <section className="space-y-3 rounded-xl border border-[var(--ls-border)] bg-white p-4 sm:p-5">
+            <div className="border-b border-[var(--ls-divider)] pb-2.5">
+              <h2 className="ls-serif text-lg font-bold text-[var(--ls-ink)]">
+                {t('citizenSettings.preferredLanguage')}
+              </h2>
+              <p className="mt-1 text-sm text-[var(--ls-muted)]">
+                {t('citizenPortalExtra.languageSectionSubtitle')}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <span className="text-sm font-medium text-[var(--ls-ink)]">
+                {t('citizenSettings.preferredLanguage')}
+              </span>
+              <LanguageSelector />
+            </div>
+          </section>
         ) : null}
 
-        {section === 'all' || section === 'privacy' ? <ConsentPreferencesPanel /> : null}
+        {section === 'all' || section === 'privacy' ? (
+          <div className="space-y-4">
+            <ConsentPreferencesPanel />
+            <WhatsAppPreferenceCard />
+          </div>
+        ) : null}
 
         {section === 'all' || section === 'claim' ? (
           <CitizenEmailClaimPanel

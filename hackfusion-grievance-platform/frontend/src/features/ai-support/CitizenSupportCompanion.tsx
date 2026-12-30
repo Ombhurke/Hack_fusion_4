@@ -1,9 +1,21 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  dedupeSavedConversations,
+  deleteSavedConversation,
+  loadSavedConversations,
+  purgeUserChatHistory,
+  upsertSavedConversation,
+  type SavedSahayakConversation,
+} from './chatHistoryStorage'
+import {
   getCurrentAccessToken,
   getCurrentCitizenSession,
 } from '../../services/authService'
-import { fetchCategoryCatalog, fetchJurisdictionCatalog } from '../../services/loksunoApi'
+import {
+  fetchCategoryCatalog,
+  fetchJurisdictionCatalog,
+  forwardGeocodeAddress,
+} from '../../services/loksunoApi'
 import type {
   CategoryMasterItem,
   IncidentDurationCode,
@@ -14,11 +26,13 @@ import {
   MAX_EVIDENCE_FILES_PER_GRIEVANCE,
   validateClientEvidenceFile,
 } from '../evidence/evidence-utils'
+import { CitizenVoiceActionCard } from '../voice/VoicePortalWidgets'
 import {
   cleanCitizenIssueStatement,
   extractAiDraftFromMessages,
   extractCitizenIssueText,
   generateStructuredDraftText,
+  isGenericPlaceholderTitle,
   isBoilerplateDraftDescription,
   looksLikeCivicProblem,
   looksLikeDraftOfferReply,
@@ -29,6 +43,9 @@ import {
 } from './agentDraftEngine'
 import {
   type AgentGpsPayload,
+  DRAFT_PATCH_CONFIRM_EVENT,
+  DRAFT_PATCHED_EVENT,
+  getActiveBoundFormSnapshot,
   loadCitizenDraftMemory,
   publishAgentPrefillDraft,
   requestCitizenPortalNewGrievance,
@@ -38,6 +55,7 @@ import { ActiveDraftSwitcherBar } from './ActiveDraftSwitcherBar'
 import { MiniBotLauncher } from './MiniBotLauncher'
 import { SupportHandoffPanel } from './SupportHandoffPanel'
 import { SupportMessageBubbleList } from './SupportMessageBubbleList'
+import { attemptAssistantAudioPlay } from './voicePlayback'
 import {
   type AgentDraftFlowState,
   type ChatEntry,
@@ -62,7 +80,9 @@ import {
   cancelHandoffTicket,
   controlGuidanceSession,
   createSupportSession,
+  listSupportSessions,
   observeGuidanceProgress,
+  proposeDraftEdit,
   requestCallback,
   requestHumanHandoff,
   resumeSupportSession,
@@ -205,6 +225,10 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
   const [handoffError, setHandoffError] = useState<string | null>(null)
   const [guidanceState, setGuidanceState] = useState<GuidanceSessionState | null>(null)
   const [draftFlow, setDraftFlow] = useState<AgentDraftFlowState>(INITIAL_DRAFT_FLOW)
+  const draftFlowRef = useRef<AgentDraftFlowState>(draftFlow)
+  useEffect(() => {
+    draftFlowRef.current = draftFlow
+  }, [draftFlow])
   const [draftSummaries, setDraftSummaries] = useState<GrievanceDraftSummary[]>([])
   const [activeDraftId, setActiveDraftId] = useState<string | null>(null)
   const draftEpochRef = useRef(0)
@@ -287,6 +311,49 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
   const draftFileInputRef = useRef<HTMLInputElement | null>(null)
   const latestGpsRef = useRef<AgentGpsPayload | null>(null)
   const gpsRejectedRef = useRef<boolean | null>(null)
+  const evidenceDecisionRef = useRef<'pending' | 'attached' | 'declined'>('pending')
+  const getEffectiveEvidenceDecision = (
+    history: ChatEntry[] = messages,
+  ): 'pending' | 'attached' | 'declined' => {
+    if (evidenceDecisionRef.current !== 'pending') return evidenceDecisionRef.current
+    if (typeof window !== 'undefined' && activeSessionIdRef.current) {
+      const stored = window.sessionStorage.getItem(
+        `loksuno_sahayak_ev_decision:${activeSessionIdRef.current}`,
+      )
+      if (stored === 'declined' || stored === 'attached') {
+        evidenceDecisionRef.current = stored
+        return stored
+      }
+    }
+    if (
+      history.some(
+        (m) => m.role === 'citizen' && /^no,\s*(continue without file|fill form now)/i.test(m.content.trim()),
+      )
+    ) {
+      evidenceDecisionRef.current = 'declined'
+      return 'declined'
+    }
+    if (
+      history.some(
+        (m) => m.role === 'citizen' && /^yes,\s*upload photo/i.test(m.content.trim()),
+      )
+    ) {
+      evidenceDecisionRef.current = 'attached'
+      return 'attached'
+    }
+    return 'pending'
+  }
+  const setEvidenceDecision = (next: 'pending' | 'attached' | 'declined') => {
+    evidenceDecisionRef.current = next
+    if (typeof window !== 'undefined' && activeSessionIdRef.current) {
+      const key = `loksuno_sahayak_ev_decision:${activeSessionIdRef.current}`
+      if (next === 'pending') {
+        window.sessionStorage.removeItem(key)
+      } else {
+        window.sessionStorage.setItem(key, next)
+      }
+    }
+  }
   const pinnedSpeechVoiceNameRef = useRef<string | null>(null)
   const micResumeTimerRef = useRef<number | null>(null)
   const recordingRef = useRef(false)
@@ -304,6 +371,21 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
   const [voiceStatus, setVoiceStatus] = useState<'idle' | 'initializing' | 'listening' | 'speaking'>(
     'idle',
   )
+  const [assistantSpeaking, setAssistantSpeaking] = useState(false)
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false)
+  const [autoSpeakEnabled, setAutoSpeakEnabled] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true
+    try {
+      return window.localStorage.getItem('loksuno_voice_auto_speak') !== 'false'
+    } catch {
+      return true
+    }
+  })
+  const autoSpeakEnabledRef = useRef(autoSpeakEnabled)
+  useEffect(() => {
+    autoSpeakEnabledRef.current = autoSpeakEnabled
+  }, [autoSpeakEnabled])
+  const [showVoiceCallCard, setShowVoiceCallCard] = useState(false)
   const idCounterRef = useRef(0)
   const nextId = (prefix: string) => {
     idCounterRef.current += 1
@@ -335,6 +417,38 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     return getCurrentAccessToken().catch(() => null)
   }, [authToken])
 
+  const micIdleTimeoutRef = useRef<number | null>(null)
+  const voiceSessionActiveRef = useRef(false)
+  const startVoiceTurnRef = useRef<(() => Promise<void>) | null>(null)
+
+  const clearMicIdleTimeout = React.useCallback(() => {
+    if (typeof window !== 'undefined' && micIdleTimeoutRef.current !== null) {
+      window.clearTimeout(micIdleTimeoutRef.current)
+      micIdleTimeoutRef.current = null
+    }
+  }, [])
+
+  const stopVoiceMic = React.useCallback(
+    (endSession = true) => {
+      clearMicIdleTimeout()
+      if (endSession) {
+        voiceSessionActiveRef.current = false
+      }
+      if (typeof window !== 'undefined' && micResumeTimerRef.current !== null) {
+        window.clearTimeout(micResumeTimerRef.current)
+        micResumeTimerRef.current = null
+      }
+      const handle = voiceHandleRef.current
+      voiceHandleRef.current = null
+      if (handle) {
+        void handle.destroy()
+      }
+      setRecording(false)
+      setVoiceStatus('idle')
+    },
+    [clearMicIdleTimeout],
+  )
+
   const pauseVoiceMic = React.useCallback(() => {
     if (typeof window !== 'undefined' && micResumeTimerRef.current !== null) {
       window.clearTimeout(micResumeTimerRef.current)
@@ -354,13 +468,188 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       micResumeTimerRef.current = null
       if (voiceHandleRef.current && recordingRef.current) {
         void voiceHandleRef.current.resume()
+        return
       }
-    }, 220)
+      // Hands-free conversation loop: once the agent finishes speaking,
+      // automatically re-open the mic for the user's next reply (with the
+      // 15s idle safety timeout so it never stays open indefinitely).
+      if (
+        voiceSessionActiveRef.current &&
+        autoSpeakEnabledRef.current &&
+        !voiceHandleRef.current &&
+        startVoiceTurnRef.current
+      ) {
+        void startVoiceTurnRef.current()
+      }
+    }, 300)
   }, [])
+
+  // Restore session on mount so minimize/reopen & page navigation preserve conversation
+  const resumeReqSeqRef = useRef(0)
+
+  const applyAuthoritativeSession = React.useCallback(
+    (
+      res: Awaited<ReturnType<typeof resumeSupportSession>>,
+      tok: string | null,
+    ) => {
+      syncSessionId(res.session_id)
+      setAnonToken(tok)
+      setLocale(res.preferred_language)
+      if (typeof window !== 'undefined') {
+        window.sessionStorage.setItem(
+          SESSION_STORAGE_KEY,
+          JSON.stringify({ sessionId: res.session_id, anonToken: tok }),
+        )
+      }
+      const savedGuidance = res.conversation_state?.guidance_state
+      if (
+        savedGuidance &&
+        ['GUIDING', 'WAITING_FOR_USER', 'REPLANNING', 'PAUSED'].includes(savedGuidance.status)
+      ) {
+        setGuidanceState(savedGuidance)
+      } else {
+        setGuidanceState(null)
+      }
+      const convState = res.conversation_state ?? null
+      const resumedSummaries = Array.isArray(res.draft_summaries)
+        ? res.draft_summaries
+        : []
+      const resolvedActiveDraftId =
+        res.active_draft_id !== undefined
+          ? res.active_draft_id
+          : (convState?.active_draft_id ?? null)
+
+      const activeDraftState =
+        (resolvedActiveDraftId && convState?.drafts?.[resolvedActiveDraftId]) ||
+        convState?.draft_state ||
+        null
+      const activeSummary = resolvedActiveDraftId
+        ? resumedSummaries.find((s) => s.draft_id === resolvedActiveDraftId)
+        : undefined
+      const hasActiveOrNonIdleDraft = Boolean(
+        resolvedActiveDraftId ||
+          activeDraftState?.active ||
+          (activeDraftState?.stage && activeDraftState.stage !== 'idle'),
+      )
+      const resolvedDraftVersion =
+        res.draft_version !== undefined
+          ? res.draft_version
+          : hasActiveOrNonIdleDraft
+            ? (activeDraftState?.version ?? activeSummary?.version ?? null)
+            : null
+      syncDraftMeta(
+        resumedSummaries,
+        resolvedActiveDraftId,
+        typeof resolvedDraftVersion === 'number' && resolvedDraftVersion >= 1
+          ? resolvedDraftVersion
+          : null,
+      )
+
+      if (activeDraftState && hasActiveOrNonIdleDraft) {
+        const { flow, confirmedGps } = buildHydratedDraftFlow(
+          INITIAL_DRAFT_FLOW,
+          activeDraftState,
+        )
+        latestGpsRef.current = confirmedGps
+        setDraftFlow((prev) => ({
+          ...flow,
+          categories: prev.categories,
+          jurisdictions: prev.jurisdictions,
+        }))
+      } else {
+        latestGpsRef.current = null
+        setDraftFlow((prev) => ({
+          ...INITIAL_DRAFT_FLOW,
+          categories: prev.categories,
+          jurisdictions: prev.jurisdictions,
+        }))
+      }
+
+      const lastAssistantIdx = (() => {
+        for (let i = res.messages.length - 1; i >= 0; i -= 1) {
+          if (res.messages[i].role !== 'citizen') return i
+        }
+        return -1
+      })()
+
+      const restoredMessages: ChatEntry[] = res.messages.map((m, idx) => {
+        const isLatestAssistant = idx === lastAssistantIdx
+        const attachActiveCard =
+          isLatestAssistant &&
+          activeDraftState &&
+          hasActiveOrNonIdleDraft &&
+          activeDraftState.lifecycle_stage !== 'submitted' &&
+          activeDraftState.lifecycle_stage !== 'cancelled'
+        const promptKind =
+          attachActiveCard && activeDraftState.stage === 'gathering_info'
+            ? !activeDraftState.location_confirmed &&
+              activeDraftState.missing_fields?.some((f) =>
+                ['locality', 'taluka_name', 'location', 'jurisdiction_id'].includes(f),
+              )
+              ? ('address' as const)
+              : undefined
+            : attachActiveCard &&
+                activeDraftState.stage === 'ready_to_prefill' &&
+                activeDraftState.evidence_status === 'not_decided' &&
+                (activeDraftState.attachment_ids?.length ?? 0) === 0
+              ? ('photo_choice' as const)
+              : undefined
+        return {
+          id: m.message_id,
+          role: m.role === 'citizen' ? 'citizen' : 'assistant',
+          content: m.content,
+          intent: m.intent ?? undefined,
+          citations: m.citations,
+          draftActiveQa: Boolean(
+            attachActiveCard && activeDraftState.stage === 'gathering_info',
+          ),
+          draftPromptKind: promptKind,
+          grievanceDraft:
+            attachActiveCard && activeDraftState.stage === 'ready_to_prefill'
+              ? {
+                  title: !isGenericPlaceholderTitle(activeDraftState.known_facts?.title)
+                    ? (activeDraftState.known_facts?.title as string).trim()
+                    : !isGenericPlaceholderTitle(activeDraftState.label)
+                      ? (activeDraftState.label ?? '').trim()
+                      : '',
+                  description:
+                    activeDraftState.known_facts?.description &&
+                    !isBoilerplateDraftDescription(activeDraftState.known_facts.description)
+                      ? activeDraftState.known_facts.description.trim()
+                      : '',
+                  category_id: activeDraftState.category_id || undefined,
+                  category_name: activeDraftState.category_name || undefined,
+                  category_hint: activeDraftState.category_name || undefined,
+                  department_name: activeDraftState.department_name || undefined,
+                  jurisdiction_id: activeDraftState.jurisdiction_id || undefined,
+                  taluka_name: activeDraftState.taluka_name || undefined,
+                  locality: activeDraftState.locality || undefined,
+                  location_source: activeDraftState.location_source,
+                  location_confirmed: activeDraftState.location_confirmed,
+                  incident_date: activeDraftState.incident_date ?? undefined,
+                  incident_duration: activeDraftState.incident_duration ?? undefined,
+                  reference_number: activeDraftState.reference_number || undefined,
+                  desired_outcome: activeDraftState.desired_outcome || undefined,
+                  ready_to_prefill: true,
+                }
+              : undefined,
+          attachments: m.attachments?.map((att) => ({
+            filename: att.filename,
+            fileKind: att.file_kind,
+            status: att.analysis_status,
+            errorReason: att.error_reason,
+          })),
+        }
+      })
+      setMessages(restoredMessages)
+    },
+    [syncDraftMeta, syncSessionId],
+  )
 
   // Restore session on mount so minimize/reopen & page navigation preserve conversation
   useEffect(() => {
     let cancelled = false
+    const reqSeq = ++resumeReqSeqRef.current
     const raw =
       typeof window !== 'undefined' ? window.sessionStorage.getItem(SESSION_STORAGE_KEY) : null
     if (!raw) return
@@ -376,81 +665,13 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         }
         try {
           const res = await resumeSupportSession(saved.sessionId, jwt, saved.anonToken)
-          if (cancelled) return
-          syncSessionId(res.session_id)
-          setAnonToken(saved.anonToken ?? null)
-          setLocale(res.preferred_language)
-          const savedGuidance = res.conversation_state?.guidance_state
-          if (
-            savedGuidance &&
-            ['GUIDING', 'WAITING_FOR_USER', 'REPLANNING', 'PAUSED'].includes(savedGuidance.status)
-          ) {
-            setGuidanceState(savedGuidance)
-          }
-          // Hydrate authoritative drafts, active draft ID/version, and location provenance on reload
-          const convState = res.conversation_state ?? null
-          const resumedSummaries = Array.isArray(res.draft_summaries)
-            ? res.draft_summaries
-            : []
-          const resolvedActiveDraftId =
-            res.active_draft_id !== undefined
-              ? res.active_draft_id
-              : (convState?.active_draft_id ?? null)
-
-          const activeDraftState =
-            (resolvedActiveDraftId && convState?.drafts?.[resolvedActiveDraftId]) ||
-            convState?.draft_state ||
-            null
-          const activeSummary = resolvedActiveDraftId
-            ? resumedSummaries.find((s) => s.draft_id === resolvedActiveDraftId)
-            : undefined
-          const hasActiveOrNonIdleDraft = Boolean(
-            resolvedActiveDraftId ||
-              activeDraftState?.active ||
-              (activeDraftState?.stage && activeDraftState.stage !== 'idle'),
-          )
-          const resolvedDraftVersion =
-            res.draft_version !== undefined
-              ? res.draft_version
-              : hasActiveOrNonIdleDraft
-                ? (activeDraftState?.version ?? activeSummary?.version ?? null)
-                : null
-          syncDraftMeta(
-            resumedSummaries,
-            resolvedActiveDraftId,
-            typeof resolvedDraftVersion === 'number' && resolvedDraftVersion >= 1
-              ? resolvedDraftVersion
-              : null,
-          )
-
-          if (activeDraftState && hasActiveOrNonIdleDraft) {
-            const { flow, confirmedGps } = buildHydratedDraftFlow(
-              INITIAL_DRAFT_FLOW,
-              activeDraftState,
-            )
-            latestGpsRef.current = confirmedGps
-            setDraftFlow((prev) => ({
-              ...flow,
-              categories: prev.categories,
-              jurisdictions: prev.jurisdictions,
-            }))
-          }
-          setMessages(
-            res.messages.map((m) => ({
-              id: m.message_id,
-              role: m.role === 'citizen' ? 'citizen' : 'assistant',
-              content: m.content,
-              citations: m.citations,
-              attachments: m.attachments?.map((att) => ({
-                filename: att.filename,
-                fileKind: att.file_kind,
-                status: att.analysis_status,
-                errorReason: att.error_reason,
-              })),
-            })),
-          )
+          if (cancelled || reqSeq !== resumeReqSeqRef.current) return
+          currentHistoryIdRef.current = `srv-${res.session_id}`
+          applyAuthoritativeSession(res, saved.anonToken ?? null)
         } catch {
-          window.sessionStorage.removeItem(SESSION_STORAGE_KEY)
+          if (!cancelled && reqSeq === resumeReqSeqRef.current) {
+            window.sessionStorage.removeItem(SESSION_STORAGE_KEY)
+          }
         }
       })()
     } catch {
@@ -459,20 +680,59 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     return () => {
       cancelled = true
     }
-  }, [resolveActiveAuthToken, syncDraftMeta, syncSessionId])
+  }, [applyAuthoritativeSession, resolveActiveAuthToken])
 
   useEffect(() => {
     if (typeof window === 'undefined') return
     const handleOpenEvent = (event: Event) => {
-      const detail = (event as CustomEvent<{ prompt?: string }>).detail
+      const detail = (
+        event as CustomEvent<{
+          prompt?: string
+          draftId?: string | null
+          draftVersion?: number | null
+          sessionId?: string | null
+        }>
+      ).detail
       setIsOpen(true)
+      if (detail?.sessionId && detail.sessionId !== activeSessionIdRef.current) {
+        const reqSeq = ++resumeReqSeqRef.current
+        void resolveActiveAuthToken().then((jwt) => {
+          if (!jwt) return
+          void resumeSupportSession(detail.sessionId!, jwt, null)
+            .then((res) => {
+              if (reqSeq !== resumeReqSeqRef.current) return
+              applyAuthoritativeSession(res, null)
+              if (detail.draftId) {
+                syncDraftMeta(res.draft_summaries ?? [], detail.draftId, detail.draftVersion ?? null)
+              }
+            })
+            .catch(() => {
+              // Keep current state safely
+            })
+        })
+      } else if (detail?.draftId) {
+        syncDraftMeta(
+          undefined,
+          detail.draftId,
+          typeof detail.draftVersion === 'number' ? detail.draftVersion : undefined,
+        )
+      }
       if (detail?.prompt) {
         setInput(detail.prompt)
       }
     }
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && variant !== 'inline' && isOpen) {
+        setIsOpen(false)
+      }
+    }
     window.addEventListener('loksuno:open-sahayak', handleOpenEvent)
-    return () => window.removeEventListener('loksuno:open-sahayak', handleOpenEvent)
-  }, [])
+    window.addEventListener('keydown', handleEscape)
+    return () => {
+      window.removeEventListener('loksuno:open-sahayak', handleOpenEvent)
+      window.removeEventListener('keydown', handleEscape)
+    }
+  }, [applyAuthoritativeSession, isOpen, resolveActiveAuthToken, syncDraftMeta, variant])
 
   const ensureSession = async (
     forceNew = false,
@@ -541,6 +801,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       speechPlaybackRef.current.completed = true
       speechPlaybackRef.current.hasUnspoken = false
     }
+    setAssistantSpeaking(false)
   }, [])
 
   const speakTextWithProgress = React.useCallback(
@@ -574,6 +835,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       activeUtteranceTokenRef.current = token
       try {
         pauseVoiceMic()
+        setAssistantSpeaking(true)
         const utter = new SpeechSynthesisUtterance(slice)
         utter.lang = lang
         if (typeof window.speechSynthesis.getVoices === 'function') {
@@ -620,6 +882,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
             cur.completed = true
             cur.hasUnspoken = false
           }
+          setAssistantSpeaking(false)
           scheduleResumeVoiceMic()
         }
         utter.onerror = () => {
@@ -632,11 +895,13 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
             cur.completed = true
             cur.hasUnspoken = false
           }
+          setAssistantSpeaking(false)
           scheduleResumeVoiceMic()
         }
         window.speechSynthesis.speak(utter)
       } catch {
         speechPlaybackRef.current = null
+        setAssistantSpeaking(false)
         scheduleResumeVoiceMic()
       }
     },
@@ -821,6 +1086,11 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         createdAt: new Date().toISOString(),
         source: 'sahayak_agent',
         ...(activeUserId ? { userId: activeUserId } : {}),
+        ...(activeSessionIdRef.current ? { sessionId: activeSessionIdRef.current } : {}),
+        ...(activeDraftIdRef.current ? { draftId: activeDraftIdRef.current } : {}),
+        ...(typeof activeDraftVersionRef.current === 'number'
+          ? { draftVersion: activeDraftVersionRef.current }
+          : {}),
         title: flow.title,
         description: flow.description,
         categoryName: flow.categoryName,
@@ -883,6 +1153,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     ])
     latestGpsRef.current = null
     gpsRejectedRef.current = null
+    evidenceDecisionRef.current = 'pending'
     sessionAttachableFilesRef.current = []
     setDraftFlow(INITIAL_DRAFT_FLOW)
     if (!onNewGrievancePage) {
@@ -1055,7 +1326,14 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
 
   const buildClientSupportContext = (): ClientSupportContext => {
     const memory = savedAddressDeclinedRef.current ? null : loadCitizenDraftMemory(activeUserId)
-    const activeGps = gpsRejectedRef.current ? null : (latestGpsRef.current ?? draftFlow.gpsLocation)
+    const currentManualGeo =
+      (latestGpsRef.current?.locationSource === 'GEOCODED_SEARCH_CONFIRMED'
+        ? latestGpsRef.current
+        : null) ??
+      (draftFlow.gpsLocation?.locationSource === 'GEOCODED_SEARCH_CONFIRMED'
+        ? draftFlow.gpsLocation
+        : null)
+    const activeGps = currentManualGeo ?? (gpsRejectedRef.current ? null : (latestGpsRef.current ?? draftFlow.gpsLocation))
     const savedLoc = memory ? sanitizeLocalityText(memory.locality) || null : null
     const hasSuggestion = Boolean(memory?.talukaName || savedLoc)
     return {
@@ -1113,14 +1391,19 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     const session = activeUserId ? null : await getCurrentCitizenSession().catch(() => null)
     const effectiveUserId = activeUserId ?? session?.userId ?? null
     const memory = savedAddressDeclinedRef.current ? null : loadCitizenDraftMemory(effectiveUserId)
+    const manualGeo =
+      (latestGpsRef.current?.locationSource === 'GEOCODED_SEARCH_CONFIRMED'
+        ? latestGpsRef.current
+        : null) ??
+      (draftFlow.gpsLocation?.locationSource === 'GEOCODED_SEARCH_CONFIRMED'
+        ? draftFlow.gpsLocation
+        : null)
     const allowStoredGps =
       !gpsRejectedRef.current && draft.location_source === 'live_gps_confirmed'
     const activeGps =
       gpsOverride !== undefined
         ? gpsOverride
-        : allowStoredGps
-          ? (latestGpsRef.current ?? draftFlow.gpsLocation)
-          : null
+        : manualGeo ?? (allowStoredGps ? (latestGpsRef.current ?? draftFlow.gpsLocation) : null)
     const draftLocationIsConfirmedSuggestion =
       !savedAddressDeclinedRef.current &&
       draft.location_confirmed === true &&
@@ -1146,14 +1429,43 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       ? mergeUniqueFiles(draftFlow.stagedFiles, sessionAttachableFilesRef.current)
       : draftFlow.stagedFiles
 
+    // Guard against corrupt location-only strings leaking into title
+    const rawTitle = (draft.title ?? '').trim()
+    const isCorruptTitle =
+      !rawTitle ||
+      /^(issue location:|the issue is located at:|use my live gps location:|location:)/i.test(
+        rawTitle,
+      )
+    const fallbackIssueMsg = messages.find(
+      (m) =>
+        m.role === 'citizen' &&
+        m.content.trim().length >= 4 &&
+        !/^(issue location:|the issue is located at:|use my live gps location:|location:|started today|2–3 days|about a week|more than 2 weeks|yes, upload|no, fill)/i.test(
+          m.content.trim(),
+        ),
+    )
+    const safeTitle = isCorruptTitle
+      ? fallbackIssueMsg?.content.trim().slice(0, 100) ||
+        draft.category_name ||
+        draft.category_hint ||
+        rawTitle
+      : rawTitle
+    const safeCategoryMatch =
+      matchedCategory ??
+      matchCategoryFromCatalog(`${safeTitle} ${draft.description}`, categories, {
+        categoryHint: draft.category_name || draft.category_hint || draft.subcategory,
+        departmentHint: draft.department_name,
+      })
+
     return {
       step: 'idle',
-      title: draft.title,
+      title: safeTitle,
       description: draft.description,
-      categoryName: matchedCategory?.category_name ?? draft.category_name ?? draft.category_hint ?? '',
-      categoryId: matchedCategory?.category_id ?? draft.category_id ?? '',
-      categoryHint: draft.subcategory || draft.category_hint || matchedCategory?.subcategory,
-      departmentHint: draft.department_name || matchedCategory?.responsible_department_name,
+      categoryName:
+        safeCategoryMatch?.category_name ?? draft.category_name ?? draft.category_hint ?? '',
+      categoryId: safeCategoryMatch?.category_id ?? draft.category_id ?? '',
+      categoryHint: draft.subcategory || draft.category_hint || safeCategoryMatch?.subcategory,
+      departmentHint: draft.department_name || safeCategoryMatch?.responsible_department_name,
       jurisdictionId:
         matchedJurisdiction?.id ??
         draft.jurisdiction_id ??
@@ -1177,37 +1489,130 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     }
   }
 
+  const handleOpenInlineReview = (flow: AgentDraftFlowState) => {
+    clearActiveHighlight()
+    setGuidanceState(null)
+    setDraftFlow({ ...flow, step: 'reviewing_draft', photoError: null })
+    setMessages((prev) => {
+      if (prev.length > 0 && prev[prev.length - 1]?.draftPromptKind === 'review_draft') {
+        return prev
+      }
+      return [
+        ...prev,
+        {
+          id: nextId('review-draft'),
+          role: 'assistant',
+          content: 'Please review your grievance details below and confirm to submit.',
+          draftPromptKind: 'review_draft',
+        },
+      ]
+    })
+  }
+
   const handleOpenPrefilledDraft = async (draft: PrefilledGrievanceDraft) => {
     const flow = await buildFlowFromBackendDraft(draft)
-    await finalizeAndFillRaiseGrievance(flow)
+    if (flow.stagedFiles.length === 0 && getEffectiveEvidenceDecision() === 'pending') {
+      setDraftFlow({ ...flow, step: 'asking_photo_choice' })
+      setMessages((prev) => {
+        if (prev.some((m) => m.draftPromptKind === 'photo_choice')) {
+          return prev
+        }
+        return [
+          ...prev,
+          {
+            id: nextId('ask-photo-opt'),
+            role: 'assistant',
+            content:
+              'Before we review your grievance, would you like to attach an optional evidence photo or PDF document?',
+            draftPromptKind: 'photo_choice',
+          },
+        ]
+      })
+      return
+    }
+    handleOpenInlineReview(flow)
+  }
+
+  const handleSubmitManualLocation = async (locationText: string) => {
+    const clean = locationText.trim()
+    if (!clean || loading) return
+    // Explicit manual location overrides any earlier live GPS or cached address.
+    gpsRejectedRef.current = true
+    savedAddressDeclinedRef.current = true
+    latestGpsRef.current = null
+
+    let geocodedPin: AgentGpsPayload | null = null
+    try {
+      const geo = await forwardGeocodeAddress({
+        query: clean,
+        language: locale,
+        limit: 1,
+      })
+      const match = geo.results?.[0]
+      if (
+        match &&
+        Number.isFinite(match.latitude) &&
+        Number.isFinite(match.longitude)
+      ) {
+        geocodedPin = {
+          latitude: match.latitude,
+          longitude: match.longitude,
+          accuracyMetres: null,
+          capturedAt: new Date().toISOString(),
+          displayAddress: match.display_address || clean,
+          locationSource: 'GEOCODED_SEARCH_CONFIRMED',
+        }
+        latestGpsRef.current = geocodedPin
+      }
+    } catch {
+      // Keep manual text gracefully if geocoding is unavailable or returns no match.
+      geocodedPin = null
+    }
+
+    setDraftFlow((prev) => ({
+      ...prev,
+      locality: clean,
+      gpsLocation: geocodedPin,
+    }))
+    await handleSend(`The issue is located at: ${clean}`)
   }
 
   const handleShareLiveLocation = async () => {
     if (loading) return
-    // Explicit user click grants fresh live-location consent (overrides any earlier decline).
+    // Explicit user click always requests a fresh device GPS fix — never reuse an old chat/cached location.
     gpsRejectedRef.current = false
     savedAddressDeclinedRef.current = false
+    latestGpsRef.current = null
+    setDraftFlow((prev) => ({
+      ...prev,
+      gpsLocation: null,
+    }))
     setLoading(true)
     let followUpPrompt: string | null = null
     try {
       const token = await resolveActiveAuthToken()
       const detected = await tryAutoDetectCurrentAddress(locale, Boolean(token))
-      if (detected.locationOn && (detected.addressText || detected.gpsLocation)) {
+      if (detected.locationOn && detected.gpsLocation) {
+        const freshGps = detected.gpsLocation
+        const accuracy =
+          typeof freshGps.accuracyMetres === 'number' &&
+          Number.isFinite(freshGps.accuracyMetres)
+            ? freshGps.accuracyMetres
+            : null
+        const coordFallback = `${freshGps.latitude.toFixed(5)}, ${freshGps.longitude.toFixed(5)}`
+        const autoLocality = detected.addressText || coordFallback
         gpsRejectedRef.current = false
-        const autoLocality =
-          detected.addressText ||
-          `${detected.gpsLocation!.latitude.toFixed(5)}, ${detected.gpsLocation!.longitude.toFixed(5)}`
-        // Only save human-readable addresses into persistent memory (never raw lat, lng).
         if (detected.addressText) {
           saveCitizenDraftMemory({ locality: detected.addressText }, activeUserId)
         }
-        latestGpsRef.current = detected.gpsLocation ?? latestGpsRef.current
+        latestGpsRef.current = freshGps
         setDraftFlow((prev) => ({
           ...prev,
           locality: autoLocality,
-          gpsLocation: detected.gpsLocation ?? prev.gpsLocation,
+          gpsLocation: freshGps,
         }))
-        followUpPrompt = `Use my live GPS location: ${detected.fullDisplayAddress || autoLocality}`
+        const acc = accuracy !== null ? ` (±${Math.round(accuracy)}m)` : ''
+        followUpPrompt = `Use my live GPS location: ${detected.fullDisplayAddress || autoLocality}${acc}`
       } else {
         gpsRejectedRef.current = true
         latestGpsRef.current = null
@@ -1218,8 +1623,8 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
             role: 'assistant',
             content:
               detected.permissionState === 'denied'
-                ? 'You denied location access, so I could not fill your location automatically. Please allow browser location access or enter your Taluka and Locality manually (I will leave Locality blank for you).'
-                : 'Live device location is unavailable. Please type your Taluka and street/landmark, or fill the Locality / Area field manually on the form.',
+                ? 'Location permission is blocked in your browser. Please allow location access in the address bar and click Use Live Location again, or type your Taluka and locality manually.'
+                : 'Could not obtain a fresh live GPS location right now. Please type your Taluka and street/landmark manually.',
           },
         ])
       }
@@ -1251,6 +1656,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       sessionId: string
       epoch: number
     },
+    evidenceAlreadyPrompted = false,
   ): Promise<{ draftPromptKind?: ChatEntry['draftPromptKind'] }> => {
     const isDraftMode = Boolean(
       outcome.draftState?.active ||
@@ -1306,10 +1712,10 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         return {}
       }
       if (detected.locationOn && (detected.addressText || detected.gpsLocation)) {
-        gpsRejectedRef.current = false
         const autoLocality =
           detected.addressText ||
           `${detected.gpsLocation!.latitude.toFixed(5)}, ${detected.gpsLocation!.longitude.toFixed(5)}`
+        gpsRejectedRef.current = false
         // Only save human-readable addresses into persistent memory (never raw lat, lng).
         if (detected.addressText) {
           saveCitizenDraftMemory({ locality: detected.addressText }, activeUserId)
@@ -1374,9 +1780,6 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
               draftActiveQa: Boolean(
                 nextResp.draft_state?.active && nextResp.draft_state.stage === 'gathering_info',
               ),
-              providerLabel: nextResp.provider_used
-                ? `${nextResp.provider_used}${nextResp.fallback_used ? ' (local fallback)' : ''}`
-                : undefined,
             },
           ])
           if (nextResp.grievance_draft?.ready_to_prefill) {
@@ -1483,16 +1886,35 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         undefined,
         outcome.attachUploadedFilesToForm ?? true,
       )
-      if (
-        outcome.clientAction === 'prompt_evidence_upload' &&
-        readyFlow.stagedFiles.length === 0
-      ) {
+      const hasEvidence = readyFlow.stagedFiles.length > 0
+      const currentEvDecision = getEffectiveEvidenceDecision()
+      const alreadyDecided = currentEvDecision !== 'pending' || hasEvidence
+      if (hasEvidence && currentEvDecision === 'pending') {
+        setEvidenceDecision('attached')
+      }
+      if (!alreadyDecided) {
         setDraftFlow({ ...readyFlow, step: 'asking_photo_choice' })
+        if (!evidenceAlreadyPrompted) {
+          setMessages((prev) => {
+            if (prev.length > 0 && prev[prev.length - 1]?.draftPromptKind === 'photo_choice') {
+              return prev
+            }
+            return [
+              ...prev,
+              {
+                id: nextId('ask-photo-opt'),
+                role: 'assistant',
+                content:
+                  'Before we review your grievance, would you like to attach an optional evidence photo or PDF document?',
+                draftPromptKind: 'photo_choice',
+              },
+            ]
+          })
+        }
         return { draftPromptKind: 'photo_choice' }
       }
-      if (outcome.clientAction === 'prefill_grievance_form' || outcome.grievanceDraft.ready_to_prefill) {
-        await finalizeAndFillRaiseGrievance(readyFlow)
-      }
+      handleOpenInlineReview(readyFlow)
+      return { draftPromptKind: 'review_draft' }
     }
 
     return {}
@@ -1630,6 +2052,11 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
               )
               .catch(() => ({ reply: null, draft: null }))
 
+      const hasManualSeedLocation = Boolean(
+        resolvedSeed?.taluka_name?.trim() ||
+          resolvedSeed?.taluka_hint?.trim() ||
+          resolvedSeed?.locality?.trim(),
+      )
       const [categories, jurisdictions, detected, aiDraftRes] = await Promise.all([
         hasToken
           ? fetchCategoryCatalog().catch(() => [] as CategoryMasterItem[])
@@ -1637,15 +2064,18 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         hasToken
           ? fetchJurisdictionCatalog().catch(() => [] as JurisdictionItem[])
           : Promise.resolve([] as JurisdictionItem[]),
-        tryAutoDetectCurrentAddress(locale, hasToken),
+        hasManualSeedLocation
+          ? Promise.resolve({ addressText: undefined as string | undefined, fullDisplayAddress: undefined as string | undefined, gpsLocation: null })
+          : tryAutoDetectCurrentAddress(locale, hasToken),
         fetchAiDraftPromise,
       ])
       const effectiveSeed = resolvedSeed ?? aiDraftRes.draft
       const aiDraftReplyText = aiDraftRes.reply
 
+      // Prioritize citizen-supplied manual locality over auto-detected GPS.
       const locality =
-        detected.addressText?.trim() ||
         effectiveSeed?.locality?.trim() ||
+        detected.addressText?.trim() ||
         ''
 
       const talukaSearchCorpus = [
@@ -1799,11 +2229,12 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       {
         id: nextId('u-photo'),
         role: 'citizen',
-        content: wantsPhoto ? 'Yes, upload photo' : 'No, fill form now',
+        content: wantsPhoto ? 'Yes, upload photo' : 'No, continue without file',
       },
     ])
     if (!wantsPhoto) {
-      await finalizeAndFillRaiseGrievance(draftFlow)
+      setEvidenceDecision('declined')
+      handleOpenInlineReview(draftFlow)
       return
     }
     setDraftFlow((prev) => ({ ...prev, step: 'uploading_photo', photoError: null }))
@@ -1813,7 +2244,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         id: nextId('prompt-upload'),
         role: 'assistant',
         content:
-          'Please upload your photo(s) below (JPG, PNG, or WEBP up to 10 MB). When ready, click "Fill Grievance Form".',
+          'Please upload your photo(s) or PDF document(s) below (JPG, PNG, WEBP, or PDF up to 10 MB). When ready, click "Continue to Review".',
         draftPromptKind: 'upload_photo',
       },
     ])
@@ -1823,6 +2254,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     const chosen = Array.from(event.target.files ?? [])
     event.target.value = ''
     if (chosen.length === 0) return
+    setEvidenceDecision('attached')
 
     setDraftFlow((prev) => {
       const remaining = Math.max(0, MAX_EVIDENCE_FILES_PER_GRIEVANCE - prev.stagedFiles.length)
@@ -1849,8 +2281,57 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     })
   }
 
+  // Keep assistant overlay draft summary title/version in sync with parent form patch & Undo receipts.
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onFormSynced = (ev: Event) => {
+      const d = (
+        ev as CustomEvent<{
+          session_id: string
+          draft_id: string
+          draft_version: number
+          title: string | null
+          changed_fields: string[]
+        }>
+      ).detail
+      if (!d || !d.draft_id) return
+      setDraftSummaries((prev) =>
+        prev.map((item) => {
+          if (item.draft_id !== d.draft_id) return item
+          return {
+            ...item,
+            draft_version: d.draft_version,
+            ...(d.changed_fields.includes('title') && d.title ? { title: d.title } : {}),
+          }
+        }),
+      )
+      setDraftFlow((prev) =>
+        d.changed_fields.includes('title') && d.title ? { ...prev, title: d.title } : prev,
+      )
+    }
+    window.addEventListener('loksuno:draft-form-synced', onFormSynced)
+    return () => window.removeEventListener('loksuno:draft-form-synced', onFormSynced)
+  }, [])
+
   const triggerDraftWorkflowFromButton = (seedDraft?: PrefilledGrievanceDraft | null) => {
     if (loading) return
+    const persistedReady = Boolean(
+      seedDraft &&
+        seedDraft.ready_to_prefill === true &&
+        seedDraft.title &&
+        seedDraft.title.trim().length >= 3 &&
+        seedDraft.description &&
+        seedDraft.description.trim().length >= 20 &&
+        !isBoilerplateDraftDescription(seedDraft.description),
+    )
+    if (persistedReady && seedDraft) {
+      // Reopen exact persisted ready draft directly without calling GPS or re-running the LLM,
+      // preserving Section 3 optional fields, staged session attachments, and catalogs.
+      void buildFlowFromBackendDraft(seedDraft, null).then((flow) =>
+        finalizeAndFillRaiseGrievance(flow),
+      )
+      return
+    }
     const entry: ChatEntry = {
       id: nextId('u-draft'),
       role: 'citizen',
@@ -1920,6 +2401,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       id: nextId('u'),
       role: 'citizen',
       content: displayMessage,
+      draftId: activeDraftIdRef.current,
       attachments:
         filesToSend.length > 0
           ? filesToSend.map((file) => ({
@@ -2017,7 +2499,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                 id: nextId('prompt-upload'),
                 role: 'assistant',
                 content:
-                  'Please upload your photo(s) below (JPG, PNG, or WEBP up to 10 MB). When ready, click "Fill Grievance Form".',
+                  'Please upload your photo(s) or PDF document(s) below (JPG, PNG, WEBP, or PDF up to 10 MB). When ready, click "Fill Grievance Form".',
                 draftPromptKind: 'upload_photo',
               },
             ])
@@ -2074,6 +2556,57 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       let activeSid = sid
       let activeTok = tok
       const liveObs = captureSafePageObservation()
+
+      // When a grievance draft is bound to the open NewGrievanceScreen form, route natural-language
+      // messages through the typed selective edit proposal endpoint FIRST so requested single-field
+      // edits never trigger full re-prefill or overwrite unrequested fields.
+      const boundSnap = getActiveBoundFormSnapshot(activeUserId)
+      const isOnReportForm =
+        typeof window !== 'undefined' &&
+        (window.location.pathname.startsWith('/portal/report') ||
+          new URLSearchParams(window.location.search).get('view') === 'new_grievance')
+      if (
+        isOnReportForm &&
+        boundSnap &&
+        boundSnap.sessionId === activeSid &&
+        filesToSend.length === 0
+      ) {
+        const editRes = await proposeDraftEdit(
+          boundSnap.sessionId,
+          boundSnap.draftId,
+          {
+            expected_version: boundSnap.draftVersion,
+            instruction: trimmed,
+            current_form_snapshot: boundSnap.fields,
+            language_hint: locale,
+          },
+          jwt,
+          activeTok,
+        )
+        if (editRes.is_selective_edit) {
+          syncDraftMeta(editRes.draft_summaries, editRes.draft_id, editRes.draft_version)
+          if (editRes.applied) {
+            window.dispatchEvent(new CustomEvent(DRAFT_PATCHED_EVENT, { detail: editRes }))
+          } else if (editRes.requires_confirmation) {
+            window.dispatchEvent(new CustomEvent(DRAFT_PATCH_CONFIRM_EVENT, { detail: editRes }))
+          }
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: nextId('edit-reply'),
+              role: 'assistant',
+              content:
+                editRes.assistant_reply ||
+                (editRes.applied
+                  ? 'Draft updated selectively.'
+                  : 'No fields were changed.'),
+              intent: 'support.draft_field_patch',
+            },
+          ])
+          return
+        }
+      }
+
       let resp: Awaited<ReturnType<typeof sendSupportMessage>>
       const clientCtx = buildClientSupportContext()
       const requestEpoch = draftEpochRef.current
@@ -2125,9 +2658,20 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
 
       // Reconcile authoritative draft metadata across ALL responses (including stale_ignored),
       // while strictly discarding late responses after a newer local draft/session transition.
+      const prevActiveDraftId = activeDraftIdRef.current
       const reconciled = applyAuthoritativeDraftResponse(resp, requestEpoch, activeSid)
       if (!reconciled.applied) {
         return
+      }
+      // If the backend forked/switched to a brand-new draft, clear any stale inline review card
+      // and photo decision so the previous completed draft never leaks into the new issue.
+      if (
+        prevActiveDraftId &&
+        resp.active_draft_id &&
+        resp.active_draft_id !== prevActiveDraftId
+      ) {
+        setDraftFlow(INITIAL_DRAFT_FLOW)
+        evidenceDecisionRef.current = 'pending'
       }
       if (resp.stale_ignored) {
         setMessages((prev) => [
@@ -2186,12 +2730,35 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           looksLikeDraftOfferReply(resp.reply) ||
           looksLikeCivicProblem(trimmed))
       const entryId = resp.message_id
+      const currentDraftIdForTurn = resp.active_draft_id ?? activeDraftIdRef.current ?? null
+      const draftCitizenMessages = messages
+        .filter((m) => m.role === 'citizen')
+        .filter((m) => !currentDraftIdForTurn || !m.draftId || m.draftId === currentDraftIdForTurn)
+      const citizenHistoryText = `${trimmed} ${draftCitizenMessages
+        .map((m) => m.content)
+        .join(' ')}`
+      const hasDurationAnswer =
+        /\b(started\s+today|2\s*[–-]\s*3\s*days|about\s+a\s+week|more\s+than\s+2\s+weeks|\d+\s*(?:day|week|month|hour)s?\b|yesterday|last\s+(?:night|week|month))\b/i.test(
+          citizenHistoryText,
+        )
+      const draftNeedsDurationFirst = Boolean(
+        resp.grievance_draft?.ready_to_prefill && !hasDurationAnswer,
+      )
+      const shouldPromptEvidence = Boolean(
+        resp.grievance_draft?.ready_to_prefill &&
+          !draftNeedsDurationFirst &&
+          getEffectiveEvidenceDecision() === 'pending' &&
+          sessionAttachableFilesRef.current.length === 0 &&
+          draftFlow.stagedFiles.length === 0,
+      )
       setMessages((prev) => [
         ...prev,
         {
           id: entryId,
           role: 'assistant',
-          content: resp.reply,
+          content: draftNeedsDurationFirst
+            ? 'How long has this issue been happening?'
+            : resp.reply,
           intent: resp.intent,
           citations: resp.citations,
           suggestedActions: resp.suggested_actions,
@@ -2199,22 +2766,22 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           publicInformation: resp.public_information ?? null,
           tourId: detectedTour,
           canDraftGrievance: canOfferDraft,
-          draftActiveQa: isActiveQa,
-          draftOfferLiveLocation: offersLocation,
+          draftActiveQa: draftNeedsDurationFirst ? true : isActiveQa,
+          draftId: currentDraftIdForTurn,
+          draftVersion: resp.draft_state?.version ?? null,
+          draftOfferLiveLocation: draftNeedsDurationFirst ? false : offersLocation,
           attachmentWarning:
             failedAttachmentNotices.length > 0
               ? `Could not attach/process: ${failedAttachmentNotices.join('; ')}. Please upload manually on the grievance form.`
               : undefined,
-          draftPromptKind:
-            resp.client_action === 'prompt_evidence_upload' && resp.grievance_draft?.ready_to_prefill
-              ? 'photo_choice'
-              : undefined,
+          draftPromptKind: shouldPromptEvidence ? 'photo_choice' : undefined,
           errorRetryText: resp.error?.retryable ? trimmed : undefined,
-          providerLabel: resp.provider_used
-            ? `${resp.provider_used}${resp.fallback_used ? ' (local fallback)' : ''}`
-            : undefined,
         },
       ])
+
+      if (draftNeedsDurationFirst) {
+        return
+      }
 
       await handleAgentResponseArbitration(
         {
@@ -2236,6 +2803,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           sessionId: activeSid,
           epoch: requestEpoch,
         },
+        shouldPromptEvidence,
       )
     } catch (err) {
       const detail = err instanceof Error && err.message.trim() ? ` (${err.message.trim()})` : ''
@@ -2254,7 +2822,110 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     }
   }
 
+  const currentHistoryIdRef = useRef<string>(`chat-${Date.now()}`)
+  const [savedChats, setSavedChats] = useState<SavedSahayakConversation[]>([])
+  const [showHistoryMenu, setShowHistoryMenu] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    // Purge previous user's local chat cache on account switch
+    if (prevUserIdRef.current && prevUserIdRef.current !== activeUserId) {
+      purgeUserChatHistory(prevUserIdRef.current)
+    }
+    setSavedChats(loadSavedConversations(activeUserId))
+    // Rehydrate recent conversations from canonical backend even when localStorage is empty
+    void (async () => {
+      const jwt = await resolveActiveAuthToken()
+      if (!jwt || !active) return
+      try {
+        const serverSessions = await listSupportSessions(jwt, 20)
+        if (!active || !Array.isArray(serverSessions)) return
+        setSavedChats((localList) => {
+          const merged: SavedSahayakConversation[] = []
+          for (const s of serverSessions) {
+            merged.push({
+              id: `srv-${s.session_id}`,
+              sessionId: s.session_id,
+              title: s.title || 'Conversation',
+              activeDraftId: s.active_draft_id ?? null,
+              draftVersion: s.draft_version ?? null,
+              messageCount: s.message_count,
+              messages: [],
+              updatedAt: new Date(s.last_activity_at).getTime() || Date.now(),
+              expiresAt: new Date(s.expires_at).getTime() || Date.now() + 86_400_000,
+            })
+          }
+          return dedupeSavedConversations([...merged, ...localList])
+        })
+      } catch {
+        // Offline or unauthenticated; keep expiring local cache only
+      }
+    })()
+    return () => {
+      active = false
+    }
+  }, [activeUserId, resolveActiveAuthToken])
+
+  useEffect(() => {
+    if (messages.length === 0) return
+    if (sessionId) {
+      currentHistoryIdRef.current = `srv-${sessionId}`
+    }
+    const updated = upsertSavedConversation(activeUserId, {
+      id: currentHistoryIdRef.current,
+      sessionId: sessionId,
+      activeDraftId: activeDraftIdRef.current,
+      draftVersion: activeDraftVersionRef.current,
+      messages,
+    })
+    setSavedChats(updated)
+  }, [activeUserId, activeDraftId, messages, sessionId])
+
+  const handleResumeConversation = async (conv: SavedSahayakConversation) => {
+    const reqSeq = ++resumeReqSeqRef.current
+    cancelSpeechWithState(true)
+    currentHistoryIdRef.current = conv.id
+    setShowHandoff(false)
+    setShowHistoryMenu(false)
+
+    if (conv.sessionId) {
+      setLoading(true)
+      try {
+        const jwt = await resolveActiveAuthToken()
+        const res = await resumeSupportSession(conv.sessionId, jwt, null)
+        if (reqSeq !== resumeReqSeqRef.current) return
+        currentHistoryIdRef.current = `srv-${res.session_id}`
+        applyAuthoritativeSession(res, null)
+        return
+      } catch {
+        if (reqSeq !== resumeReqSeqRef.current) return
+        // Fall back honestly to preview cache if server resume fails temporarily
+      } finally {
+        if (reqSeq === resumeReqSeqRef.current) {
+          setLoading(false)
+        }
+      }
+    }
+
+    syncSessionId(conv.sessionId)
+    setMessages(conv.messages)
+    latestGpsRef.current = null
+    gpsRejectedRef.current = null
+    evidenceDecisionRef.current = 'pending'
+    setDraftFlow(INITIAL_DRAFT_FLOW)
+  }
+
   const handleNewConversation = () => {
+    if (messages.length > 0) {
+      const updated = upsertSavedConversation(activeUserId, {
+        id: currentHistoryIdRef.current,
+        sessionId: sessionId,
+        messages,
+      })
+      setSavedChats(updated)
+    }
+    currentHistoryIdRef.current = `chat-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+    setShowHistoryMenu(false)
     cancelSpeechWithState(true)
     speechPlaybackRef.current = null
     audioPlaybackRef.current = null
@@ -2266,6 +2937,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     setAudioUrl(null)
     latestGpsRef.current = null
     gpsRejectedRef.current = null
+    evidenceDecisionRef.current = 'pending'
     savedAddressDeclinedRef.current = false
     sessionAttachableFilesRef.current = []
     setPendingAttachments([])
@@ -2441,14 +3113,15 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           { id: nextId('vu'), role: 'citizen', content: voiceRes.transcript },
         ])
         // Handle voice confirmation during local photo prompt using unified negation-aware parser (B01)
-        if (draftFlow.step === 'asking_photo_choice') {
+        const liveDraftFlow = draftFlowRef.current
+        if (liveDraftFlow.step === 'asking_photo_choice') {
           const decision = classifyEvidenceChoice(voiceRes.transcript)
           if (decision === 'accept') {
             await handlePhotoChoice(true)
             return
           }
           if (decision === 'decline') {
-            await finalizeAndFillRaiseGrievance(draftFlow)
+            await finalizeAndFillRaiseGrievance(liveDraftFlow)
             return
           }
           if (decision === 'question_or_edit') {
@@ -2456,10 +3129,10 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           }
         }
         if (
-          draftFlow.step === 'uploading_photo' &&
+          liveDraftFlow.step === 'uploading_photo' &&
           isEvidenceUploadDoneIntent(voiceRes.transcript)
         ) {
-          await finalizeAndFillRaiseGrievance(draftFlow)
+          await finalizeAndFillRaiseGrievance(liveDraftFlow)
           return
         }
       }
@@ -2469,7 +3142,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       )
       const offersVoiceLocation = Boolean(
         isActiveVoiceQa &&
-          !draftFlow.gpsLocation &&
+          !draftFlowRef.current.gpsLocation &&
           voiceRes.draft_state?.missing_fields?.some((f) => /loc|gps|address|taluka/i.test(f)),
       )
       if (voiceRes.assistant_reply) {
@@ -2504,22 +3177,41 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       if (voiceRes.audio_base64 && voiceRes.audio_content_type) {
         cancelSpeechWithState(true)
         const nextUrl = `data:${voiceRes.audio_content_type};base64,${voiceRes.audio_base64}`
+        const lang = locale === 'hi' ? 'hi-IN' : locale === 'mr' ? 'mr-IN' : 'en-IN'
+        const shouldAutoSpeak = autoSpeakEnabledRef.current
         audioPlaybackRef.current = {
           messageKey: nextId('vaud'),
           url: nextUrl,
           currentTime: 0,
           duration: 0,
-          hasUnspoken: true,
-          completed: false,
+          hasUnspoken: shouldAutoSpeak,
+          completed: !shouldAutoSpeak,
+          fallbackText: voiceRes.assistant_reply || undefined,
+          fallbackLang: lang,
         }
-        startedSpeech = true
+        setAutoplayBlocked(false)
         setAudioUrl(nextUrl)
-        setAudioTurnId((prev) => prev + 1)
+        if (shouldAutoSpeak) {
+          startedSpeech = true
+          setAudioTurnId((prev) => prev + 1)
+        }
       } else if (voiceRes.assistant_reply) {
         audioPlaybackRef.current = null
+        setAutoplayBlocked(false)
         const lang = locale === 'hi' ? 'hi-IN' : locale === 'mr' ? 'mr-IN' : 'en-IN'
-        startedSpeech = true
-        speakTextWithProgress(voiceRes.assistant_reply, lang, 0, nextId('vtts'))
+        if (autoSpeakEnabledRef.current) {
+          startedSpeech = true
+          speakTextWithProgress(voiceRes.assistant_reply, lang, 0, nextId('vtts'))
+        } else {
+          speechPlaybackRef.current = {
+            messageKey: nextId('vtts'),
+            fullText: voiceRes.assistant_reply,
+            lang,
+            spokenCharOffset: 0,
+            hasUnspoken: true,
+            completed: false,
+          }
+        }
       }
 
       await handleAgentResponseArbitration(
@@ -2599,11 +3291,139 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     st.currentTime = dur || el.currentTime || st.currentTime
     st.completed = true
     st.hasUnspoken = false
+    setAssistantSpeaking(false)
     scheduleResumeVoiceMic()
   }
 
+  const handleAudioError = () => {
+    const st = audioPlaybackRef.current
+    if (st) {
+      st.completed = true
+      st.hasUnspoken = false
+    }
+    setAssistantSpeaking(false)
+    setAutoplayBlocked(false)
+    if (st?.fallbackText && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      speakTextWithProgress(
+        st.fallbackText,
+        st.fallbackLang ?? 'en-IN',
+        0,
+        `${st.messageKey}-fallback`,
+      )
+      return
+    }
+    scheduleResumeVoiceMic()
+  }
+
+  const playAssistantAudioElement = React.useCallback(
+    (el: HTMLAudioElement, st: VoiceAudioPlaybackState) => {
+      pauseVoiceMic()
+      void attemptAssistantAudioPlay({
+        element: el,
+        onStarted: () => {
+          setAutoplayBlocked(false)
+          setAssistantSpeaking(true)
+        },
+        onAutoplayBlocked: () => {
+          // Never silently swallow NotAllowedError: keep unspoken flag so explicit
+          // "Enable voice playback" replays the reply inside a real user gesture.
+          setAutoplayBlocked(true)
+          setAssistantSpeaking(false)
+          scheduleResumeVoiceMic()
+        },
+        onPlaybackError: () => {
+          setAutoplayBlocked(false)
+          setAssistantSpeaking(false)
+          if (st.fallbackText && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+            speakTextWithProgress(
+              st.fallbackText,
+              st.fallbackLang ?? 'en-IN',
+              0,
+              `${st.messageKey}-fallback`,
+            )
+            return
+          }
+          scheduleResumeVoiceMic()
+        },
+      })
+    },
+    [pauseVoiceMic, scheduleResumeVoiceMic, speakTextWithProgress],
+  )
+
+  const handleEnableAudioPlayback = React.useCallback(() => {
+    const el = audioPlayerRef.current
+    const st = audioPlaybackRef.current
+    if (!el || !st) {
+      setAutoplayBlocked(false)
+      return
+    }
+    st.hasUnspoken = true
+    st.completed = false
+    playAssistantAudioElement(el, st)
+  }, [playAssistantAudioElement])
+
+  const handleInterruptAssistantSpeech = React.useCallback(() => {
+    if (audioPlayerRef.current && !audioPlayerRef.current.paused) {
+      audioPlayerRef.current.pause()
+    }
+    if (audioPlaybackRef.current) {
+      audioPlaybackRef.current.hasUnspoken = false
+      audioPlaybackRef.current.completed = true
+    }
+    setAutoplayBlocked(false)
+    cancelSpeechWithState(true)
+    scheduleResumeVoiceMic()
+  }, [cancelSpeechWithState, scheduleResumeVoiceMic])
+
+  const handleToggleAutoSpeak = React.useCallback(() => {
+    const next = !autoSpeakEnabledRef.current
+    autoSpeakEnabledRef.current = next
+    setAutoSpeakEnabled(next)
+    try {
+      window.localStorage.setItem('loksuno_voice_auto_speak', next ? 'true' : 'false')
+    } catch {
+      // Ignore storage quota / privacy mode failures
+    }
+    if (!next) {
+      // Pause active speech immediately, end any active auto-listen loop,
+      // and keep subsequent replies paused until toggled back to Play.
+      stopVoiceMic(true)
+      if (audioPlayerRef.current && !audioPlayerRef.current.paused) {
+        audioPlayerRef.current.pause()
+      }
+      if (audioPlaybackRef.current) {
+        audioPlaybackRef.current.hasUnspoken = false
+      }
+      setAutoplayBlocked(false)
+      cancelSpeechWithState(false)
+      return
+    }
+    // Resume / play current reply immediately inside user click gesture
+    setAutoplayBlocked(false)
+    const el = audioPlayerRef.current
+    const st = audioPlaybackRef.current
+    if (el && st && audioUrl && st.url === audioUrl) {
+      if (st.completed && el.duration > 0 && st.currentTime >= el.duration - 0.1) {
+        st.currentTime = 0
+        try {
+          el.currentTime = 0
+        } catch {
+          // Ignore seek errors before ready
+        }
+      }
+      st.hasUnspoken = true
+      st.completed = false
+      playAssistantAudioElement(el, st)
+      return
+    }
+    const sp = speechPlaybackRef.current
+    if (sp && sp.fullText) {
+      speakTextWithProgress(sp.fullText, sp.lang, sp.completed ? 0 : sp.spokenCharOffset, sp.messageKey)
+    }
+  }, [audioUrl, cancelSpeechWithState, playAssistantAudioElement, speakTextWithProgress, stopVoiceMic])
+
   useEffect(() => {
-    const panelVisible = isOpen && !showHandoff
+    const panelVisible = (variant === 'inline' || isOpen) && !showHandoff
     const panelJustOpened = panelVisible && !prevPanelVisibleRef.current
     const newAudioArrived = audioTurnId !== prevAudioTurnIdRef.current
     prevPanelVisibleRef.current = panelVisible
@@ -2615,18 +3435,15 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     const st = audioPlaybackRef.current
     if (el && audioUrl && st && st.url === audioUrl && st.hasUnspoken && !st.completed) {
       if (newAudioArrived) {
-        if (typeof el.load === 'function') {
-          el.load()
+        if (el.getAttribute('src') !== audioUrl) {
+          el.src = audioUrl
         }
         try {
           el.currentTime = 0
         } catch {
           // Ignore seek errors on initial load
         }
-        pauseVoiceMic()
-        void el.play?.().catch(() => {
-          scheduleResumeVoiceMic()
-        })
+        playAssistantAudioElement(el, st)
       } else if (panelJustOpened) {
         if (st.currentTime > 0 && el.readyState >= 1) {
           try {
@@ -2635,10 +3452,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
             // Will sync in loadedmetadata
           }
         }
-        pauseVoiceMic()
-        void el.play?.().catch(() => {
-          scheduleResumeVoiceMic()
-        })
+        playAssistantAudioElement(el, st)
       }
     }
 
@@ -2649,24 +3463,26 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       }
     }
   }, [
+    variant,
     isOpen,
     showHandoff,
     audioUrl,
     audioTurnId,
+    playAssistantAudioElement,
     speakTextWithProgress,
-    pauseVoiceMic,
-    scheduleResumeVoiceMic,
   ])
 
   useEffect(() => {
     return () => {
+      voiceSessionActiveRef.current = false
+      clearMicIdleTimeout()
       cancelSpeechWithState(false)
       if (voiceHandleRef.current) {
         void voiceHandleRef.current.destroy()
         voiceHandleRef.current = null
       }
     }
-  }, [cancelSpeechWithState])
+  }, [cancelSpeechWithState, clearMicIdleTimeout])
 
   const handleToggleOpen = () => {
     if (isOpen) {
@@ -2679,10 +3495,8 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
 
   const handleToggleVoice = async () => {
     if (voiceHandleRef.current) {
-      await voiceHandleRef.current.destroy()
-      voiceHandleRef.current = null
-      setRecording(false)
-      setVoiceStatus('idle')
+      stopVoiceMic()
+      setAutoplayBlocked(false)
       audioPlayerRef.current?.pause()
       if (audioPlaybackRef.current) {
         audioPlaybackRef.current.hasUnspoken = false
@@ -2708,23 +3522,86 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       return
     }
     try {
+      // Unlock HTMLAudioElement playback inside the real click gesture so async
+      // assistant audio replies can auto-play without browser NotAllowedError.
+      if (autoSpeakEnabledRef.current && audioPlayerRef.current) {
+        const el = audioPlayerRef.current
+        const prevSrc = el.currentSrc
+        if (!prevSrc) {
+          const silentWav =
+            'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA'
+          el.src = silentWav
+          const unlockPromise = el.play?.()
+          if (unlockPromise && typeof unlockPromise.then === 'function') {
+            unlockPromise
+              .then(() => {
+                el.pause()
+                el.currentTime = 0
+              })
+              .catch(() => {})
+          }
+        }
+      }
       const handle = await createHandsFreeVoiceAgent({
         onStatusChange: (st) => {
           setVoiceStatus(st === 'error' ? 'idle' : st)
         },
         onUserSpeechStart: () => {
+          // User started speaking — cancel the idle no-speech auto-stop timer.
+          clearMicIdleTimeout()
           if (audioPlayerRef.current && !audioPlayerRef.current.paused) {
             audioPlayerRef.current.pause()
           }
+          if (audioPlaybackRef.current) {
+            audioPlaybackRef.current.hasUnspoken = false
+          }
+          setAutoplayBlocked(false)
+          cancelSpeechWithState(true)
         },
         onUserUtterance: async (wavBlob) => {
+          // Stop & release the mic while the agent thinks and speaks so zero
+          // echo or background noise is picked up; keep voiceSessionActiveRef
+          // true so the mic automatically re-arms after the agent finishes speaking.
+          stopVoiceMic(false)
           await processVoiceBlob(wavBlob)
         },
       })
       voiceHandleRef.current = handle
+      voiceSessionActiveRef.current = true
       setRecording(true)
+      // Safety net: auto-stop AND end the voice loop if no human speech is
+      // detected within 15 seconds so the mic never stays open indefinitely.
+      clearMicIdleTimeout()
+      if (typeof window !== 'undefined') {
+        micIdleTimeoutRef.current = window.setTimeout(() => {
+          micIdleTimeoutRef.current = null
+          if (voiceHandleRef.current === handle) {
+            stopVoiceMic(true)
+          }
+        }, 15_000)
+      }
       return
-    } catch {
+    } catch (err) {
+      const errName = err instanceof Error ? err.name : ''
+      // Do NOT re-prompt microphone permission on explicit denial or missing device!
+      if (
+        errName === 'NotAllowedError' ||
+        errName === 'PermissionDeniedError' ||
+        errName === 'NotFoundError'
+      ) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: nextId('mic-deny'),
+            role: 'assistant',
+            content:
+              errName === 'NotFoundError'
+                ? 'No microphone was detected. You can continue using text chat.'
+                : 'Microphone permission was declined. You can continue using text chat.',
+          },
+        ])
+        return
+      }
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
@@ -2754,6 +3631,11 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         ])
       }
     }
+  }
+
+  startVoiceTurnRef.current = async () => {
+    if (voiceHandleRef.current || !voiceSessionActiveRef.current) return
+    await handleToggleVoice()
   }
 
   const handleJoinHumanQueue = async () => {
@@ -2914,7 +3796,9 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       <div
         data-support-companion-root="true"
         data-private-content="true"
-        className="notranslate mx-auto w-full max-w-[780px] space-y-6"
+        className={`notranslate mx-auto w-full space-y-4 ${
+          hasConversation && showHistoryMenu ? 'max-w-[1060px]' : 'max-w-[780px]'
+        }`}
       >
         {!hasConversation ? (
           <>
@@ -2989,7 +3873,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                     }
                   }}
                   placeholder="Describe your issue..."
-                  className="w-full resize-none bg-transparent text-sm text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:outline-none sm:text-base"
+                  className="ls-no-inner-outline w-full resize-none bg-transparent text-sm text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:outline-none sm:text-base"
                 />
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ls-divider)] pt-2.5">
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -3039,6 +3923,13 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                     </button>
                     <button
                       type="button"
+                      onClick={() => setShowVoiceCallCard((prev) => !prev)}
+                      className="ml-1 text-xs font-medium text-[var(--ls-muted)] underline-offset-2 hover:text-[#24586D] hover:underline"
+                    >
+                      {showVoiceCallCard ? 'Hide voice call' : 'Voice call'}
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => {
                         snapshotVoicePlaybackBeforeHide()
                         setShowHandoff(true)
@@ -3062,6 +3953,39 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
               </form>
             </div>
 
+            {showVoiceCallCard ? (
+              <div className="w-full">
+                <CitizenVoiceActionCard modeOverride="inbound_intake" compact />
+              </div>
+            ) : null}
+
+            <div
+              role="group"
+              aria-label="Quick start civic issues"
+              className="flex flex-wrap items-center justify-center gap-2"
+            >
+              {[
+                { label: 'Water Supply', prompt: 'I want to report a water supply issue' },
+                { label: 'Roads & Potholes', prompt: 'I want to report a road or pothole issue' },
+                { label: 'Electricity / Streetlight', prompt: 'I want to report an electricity or streetlight issue' },
+                { label: 'Drainage & Sewer', prompt: 'I want to report a drainage or sewer issue' },
+                { label: 'Garbage & Sanitation', prompt: 'I want to report a garbage or sanitation issue' },
+                { label: 'Public Health', prompt: 'I want to report a public health or mosquito issue' },
+                { label: 'Encroachment / Noise', prompt: 'I want to report an encroachment or noise issue' },
+                { label: 'Billing / Certificate', prompt: 'I want to report a billing or certificate issue' },
+              ].map((item) => (
+                <button
+                  key={item.label}
+                  type="button"
+                  disabled={loading}
+                  onClick={() => void handleSend(item.prompt)}
+                  className="rounded-full border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] shadow-2xs transition hover:border-[var(--ls-brand)] hover:bg-[#E3F1FC] hover:text-[var(--ls-brand)] disabled:opacity-50"
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+
             <div className="flex flex-wrap items-center justify-center gap-4 text-sm">
               <button
                 type="button"
@@ -3081,60 +4005,161 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
             {belowComposerSlot}
           </>
         ) : (
-          <section aria-label="Sahayak AI Assistant" className="space-y-4">
-            <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ls-divider)] pb-3">
-              <div className="flex items-center gap-2.5">
-                <span
-                  aria-hidden="true"
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#D4E2E7] bg-[#F2F7F9] text-sm font-semibold text-[#24586D]"
-                >
-                  ✦
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div
+                role="group"
+                aria-label="Grievance filing mode"
+                className="inline-flex items-center rounded-full border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-1 shadow-2xs"
+              >
+                <span className="rounded-full bg-[var(--ls-brand)] px-3.5 py-1 text-xs font-semibold text-[var(--ls-on-brand)]">
+                  Automated (Sahayak AI)
                 </span>
-                <div>
-                  <h1 className="text-base font-semibold text-[var(--ls-ink)]">
-                    Sahayak <span className="font-normal text-[var(--ls-muted)]">· AI assistant</span>
-                  </h1>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <select
-                  aria-label="Assistant language"
-                  value={locale}
-                  onChange={(e) => setLocale(e.target.value as SupportedLocale)}
-                  className="rounded-lg border border-[var(--ls-divider)] bg-white px-2.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] focus:border-[#24586D] focus:outline-none"
-                >
-                  <option value="en">EN</option>
-                  <option value="hi">HI</option>
-                  <option value="mr">MR</option>
-                </select>
-                {onOpenManualForm ? (
-                  <button
-                    type="button"
-                    onClick={onOpenManualForm}
-                    className="rounded-lg border border-[var(--ls-divider)] bg-white px-2.5 py-1.5 text-xs font-medium text-[#24586D] hover:bg-[var(--ls-hover)]"
-                  >
-                    Fill a grievance form instead
-                  </button>
-                ) : null}
                 <button
                   type="button"
                   onClick={() => {
-                    snapshotVoicePlaybackBeforeHide()
-                    setShowHandoff((s) => !s)
+                    if (onOpenManualForm) {
+                      onOpenManualForm()
+                      return
+                    }
+                    requestCitizenPortalNewGrievance(onNavigateRoute)
                   }}
-                  className="rounded-lg border border-[var(--ls-divider)] bg-white px-2.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+                  className="rounded-full px-3.5 py-1 text-xs font-medium text-[var(--ls-ink-secondary)] transition hover:text-[var(--ls-brand)]"
                 >
-                  {showHandoff ? 'Back to Sahayak' : 'Human Support'}
+                  Manual Form
                 </button>
+              </div>
+            </div>
+
+          <section
+            aria-label="Sahayak AI Assistant"
+            className="flex flex-col gap-3 md:flex-row md:items-start md:gap-4"
+          >
+            {showHistoryMenu ? (
+              <aside
+                aria-label="Conversation history"
+                className="w-full shrink-0 rounded-2xl border border-[var(--ls-border)] bg-white p-2.5 shadow-xs md:w-64"
+              >
                 <button
                   type="button"
                   onClick={handleNewConversation}
-                  className="rounded-lg border border-[var(--ls-divider)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+                  className="mb-2.5 flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#24586D] px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#1E4B5D]"
                 >
-                  + New conversation
+                  <span aria-hidden="true">+</span>
+                  <span>New chat</span>
                 </button>
-              </div>
-            </header>
+                <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--ls-muted)]">
+                  Recent chats ({savedChats.length})
+                </p>
+                {savedChats.length === 0 ? (
+                  <p className="px-2 py-4 text-center text-xs text-[var(--ls-muted)]">
+                    No previous chats yet.
+                  </p>
+                ) : (
+                  <ul className="max-h-[420px] space-y-1 overflow-y-auto pr-0.5">
+                    {savedChats.map((conv) => {
+                      const isActive = conv.id === currentHistoryIdRef.current
+                      return (
+                        <li
+                          key={conv.id}
+                          className={`group flex items-center justify-between gap-1 rounded-lg px-2 py-1.5 transition ${
+                            isActive
+                              ? 'bg-[#EDF3F5] text-[#1E4B5D]'
+                              : 'text-[var(--ls-ink)] hover:bg-stone-50'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleResumeConversation(conv)}
+                            className="min-w-0 flex-1 text-left"
+                          >
+                            <span className="block truncate text-xs font-medium">
+                              {conv.title}
+                            </span>
+                            <span className="text-[10px] text-[var(--ls-muted)]">
+                              {conv.messages.length} msgs ·{' '}
+                              {new Date(conv.updatedAt).toLocaleDateString()}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="Delete saved conversation"
+                            onClick={() =>
+                              setSavedChats(deleteSavedConversation(activeUserId, conv.id, conv.sessionId))
+                            }
+                            className="rounded px-1.5 py-0.5 text-[11px] text-[var(--ls-muted)] opacity-70 hover:bg-red-50 hover:text-red-700 group-hover:opacity-100"
+                          >
+                            ×
+                          </button>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
+              </aside>
+            ) : null}
+
+            <div className="min-w-0 flex-1 space-y-4">
+              <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ls-divider)] pb-3">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowHistoryMenu((open) => !open)}
+                    aria-label={showHistoryMenu ? 'Hide chat history' : 'Show chat history'}
+                    title={showHistoryMenu ? 'Hide chat history' : 'Show chat history'}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                      showHistoryMenu
+                        ? 'border-[#24586D] bg-[#EDF3F5] text-[#1E4B5D]'
+                        : 'border-[var(--ls-divider)] bg-white text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]'
+                    }`}
+                  >
+                    <svg viewBox="0 0 20 20" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
+                      <rect x="2.5" y="3.5" width="15" height="13" rx="2" />
+                      <path d="M7.5 3.5v13" />
+                    </svg>
+                    <span>Chats{savedChats.length > 0 ? ` (${savedChats.length})` : ''}</span>
+                  </button>
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#D4E2E7] bg-[#F2F7F9] text-sm font-semibold text-[#24586D]"
+                  >
+                    ✦
+                  </span>
+                  <h1 className="text-base font-semibold text-[var(--ls-ink)]">
+                    Sahayak <span className="hidden font-normal text-[var(--ls-muted)] sm:inline">· AI assistant</span>
+                  </h1>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <select
+                    aria-label="Assistant language"
+                    value={locale}
+                    onChange={(e) => setLocale(e.target.value as SupportedLocale)}
+                    className="rounded-lg border border-[var(--ls-divider)] bg-white px-2 py-1.5 text-xs font-medium text-[var(--ls-ink)] focus:border-[#24586D] focus:outline-none"
+                  >
+                    <option value="en">EN</option>
+                    <option value="hi">HI</option>
+                    <option value="mr">MR</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      snapshotVoicePlaybackBeforeHide()
+                      setShowHandoff((s) => !s)
+                    }}
+                    className="rounded-lg border border-[var(--ls-divider)] bg-white px-2.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+                  >
+                    {showHandoff ? 'Back to Sahayak' : 'Human Support'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleNewConversation}
+                    title="Start a new conversation"
+                    className="rounded-lg bg-[#24586D] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1E4B5D]"
+                  >
+                    + New
+                  </button>
+                </div>
+              </header>
 
             {showHandoff ? (
               <div className="rounded-xl border border-[var(--ls-border)] bg-white p-2">
@@ -3158,6 +4183,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                 <ActiveDraftSwitcherBar
                   drafts={draftSummaries}
                   activeDraftId={activeDraftId}
+                  messages={messages}
                   disabled={loading}
                   onTransition={(t, id) => { void handleDraftTransition(t, id) }}
                   onRequestLocation={() => { void handleRetryLocationForAddress() }}
@@ -3175,16 +4201,25 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                   onAudioLoadedMetadata={handleAudioLoadedMetadata}
                   onAudioTimeUpdate={handleAudioTimeUpdate}
                   onAudioEnded={handleAudioEnded}
+                  onAudioError={handleAudioError}
                   voiceStatus={voiceStatus}
+                  assistantSpeaking={assistantSpeaking}
+                  autoplayBlocked={autoplayBlocked}
+                  autoSpeakEnabled={autoSpeakEnabled}
+                  onToggleAutoSpeak={handleToggleAutoSpeak}
+                  onEnableAudioPlayback={handleEnableAudioPlayback}
+                  onInterruptSpeech={handleInterruptAssistantSpeech}
                   onNavigateSafe={navigateSafe}
                   onTriggerDraftWorkflow={triggerDraftWorkflowFromButton}
                   onOpenPrefilledDraft={handleOpenPrefilledDraft}
                   onShareLiveLocation={handleShareLiveLocation}
+                  onSubmitManualLocation={handleSubmitManualLocation}
                   onSelectTaluka={handleSelectTalukaAnswer}
                   onRetryLocationForAddress={handleRetryLocationForAddress}
                   onPhotoChoice={handlePhotoChoice}
                   onDraftPhotoSelected={handleDraftPhotoSelected}
                   onFinalizeAndFillRaiseGrievance={finalizeAndFillRaiseGrievance}
+                  onOpenInlineReview={handleOpenInlineReview}
                   onSendMessage={handleSend}
                 />
 
@@ -3239,7 +4274,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
                       placeholder="Reply to Sahayak..."
-                      className="w-full bg-transparent px-1 py-1 text-sm text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:outline-none"
+                      className="ls-no-inner-outline w-full bg-transparent px-1 py-1 text-sm text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:outline-none"
                     />
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -3301,7 +4336,9 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                 </div>
               </>
             )}
+            </div>
           </section>
+          </div>
         )}
       </div>
     )
@@ -3310,26 +4347,34 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
   return (
     <div
       data-support-companion-root="true"
-      className="fixed bottom-[4.5rem] right-3 z-40 flex flex-col items-end gap-2 sm:bottom-5 sm:right-5"
+      className={
+        isOpen
+          ? 'fixed inset-x-0 bottom-0 z-40 flex flex-col items-end lg:inset-y-0 lg:left-auto lg:right-0 lg:w-[400px]'
+          : 'fixed bottom-[4.5rem] right-3 z-40 flex flex-col items-end gap-2 sm:bottom-5 sm:right-5'
+      }
     >
       {isOpen && (
         <section
+          role="dialog"
+          aria-modal="false"
           aria-label="LokSuno Citizen Support Companion"
-          className="flex w-[calc(100vw-2rem)] max-h-[78vh] flex-col overflow-hidden rounded-2xl border border-[#e5e5e5] bg-white shadow-2xl sm:w-[396px]"
+          className="flex h-[78dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl lg:h-dvh lg:w-[400px] lg:rounded-none lg:border-y-0 lg:border-r-0 lg:border-l"
         >
           {/* Header */}
-          <header className="flex items-center justify-between border-b border-[#fca311]/30 bg-[#14213d] px-4 py-3.5 text-white">
+          <header className="flex items-center justify-between border-b border-slate-200 bg-slate-900 px-4 py-3 text-white">
             <div className="flex items-center gap-2.5">
-              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#fca311] text-[#000000] shadow-xs">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4" aria-hidden="true">
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#24586D] text-white">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4" aria-hidden="true">
                   <path d="M12 3a7 7 0 0 1 7 7v4a3 3 0 0 1-3 3h-1l-3 3-3-3H8a3 3 0 0 1-3-3v-4a7 7 0 0 1 7-7Z" />
                   <circle cx="9.5" cy="10.5" r="1" fill="currentColor" />
                   <circle cx="14.5" cy="10.5" r="1" fill="currentColor" />
                 </svg>
               </span>
-              <div>
-                <h2 className="text-sm font-semibold tracking-tight leading-tight">LokSuno Sahayak</h2>
-                <p className="text-[11px] text-[#e5e5e5]/85">{pageMeta.context.page_title}</p>
+              <div className="min-w-0">
+                <h2 className="text-sm font-semibold leading-tight tracking-tight">LokSuno Sahayak</h2>
+                <p className="truncate text-[11px] text-slate-300">
+                  {activeDraftId ? `Draft bound · ${pageMeta.context.page_title}` : pageMeta.context.page_title}
+                </p>
               </div>
             </div>
 
@@ -3460,7 +4505,14 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                 onAudioLoadedMetadata={handleAudioLoadedMetadata}
                 onAudioTimeUpdate={handleAudioTimeUpdate}
                 onAudioEnded={handleAudioEnded}
+                onAudioError={handleAudioError}
                 voiceStatus={voiceStatus}
+                assistantSpeaking={assistantSpeaking}
+                autoplayBlocked={autoplayBlocked}
+                autoSpeakEnabled={autoSpeakEnabled}
+                onToggleAutoSpeak={handleToggleAutoSpeak}
+                onEnableAudioPlayback={handleEnableAudioPlayback}
+                onInterruptSpeech={handleInterruptAssistantSpeech}
                 onNavigateSafe={navigateSafe}
                 onTriggerDraftWorkflow={triggerDraftWorkflowFromButton}
                 onOpenPrefilledDraft={handleOpenPrefilledDraft}
@@ -3527,7 +4579,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                     disabled={loading}
                     aria-label="Attach photos or PDF"
                     title="Attach photos or PDF receipt (up to 5 files, 10 MB each)"
-                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#e5e5e5] bg-white text-[#14213d] transition hover:border-[#fca311] hover:bg-[#fffbeb] disabled:opacity-45"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition-colors hover:border-[#24586D] hover:text-[#24586D] disabled:opacity-45"
                   >
                     <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
                       <path
@@ -3535,6 +4587,23 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                         strokeLinecap="round"
                         strokeLinejoin="round"
                       />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleShareLiveLocation()}
+                    disabled={loading}
+                    aria-label="Use Live Location"
+                    title="Share live device GPS location (explicit consent required)"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition-colors hover:border-[#24586D] hover:text-[#24586D] disabled:opacity-45"
+                  >
+                    <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
+                      <path
+                        d="M10 2.5a5.5 5.5 0 0 1 5.5 5.5c0 4-5.5 9.5-5.5 9.5S4.5 12 4.5 8A5.5 5.5 0 0 1 10 2.5Z"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      <circle cx="10" cy="8" r="2" />
                     </svg>
                   </button>
                   <input
@@ -3593,8 +4662,10 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         </section>
       )}
 
-      {/* Minimal contextual Sahayak trigger (hidden when page provides a dedicated contextual button) */}
-      {!hideLauncherButton && <MiniBotLauncher isOpen={isOpen} onClick={handleToggleOpen} />}
+      {/* Minimal contextual Sahayak trigger (hidden while docked/open or when page provides a dedicated button) */}
+      {!hideLauncherButton && !isOpen && (
+        <MiniBotLauncher isOpen={isOpen} onClick={handleToggleOpen} />
+      )}
     </div>
   )
 }

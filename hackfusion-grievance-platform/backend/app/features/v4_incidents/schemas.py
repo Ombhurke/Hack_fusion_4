@@ -39,7 +39,6 @@ TaskExecutionState = Literal[
 AudienceScope = Literal[
     "citizen_owner",
     "department_staff",
-    "supervisor_metadata_only",
     "restricted",
 ]
 

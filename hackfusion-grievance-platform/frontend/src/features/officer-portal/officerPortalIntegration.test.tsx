@@ -65,27 +65,34 @@ afterEach(() => {
 })
 
 describe('Officer Portal unified abstraction & Admin Ops separation', () => {
-  it('streamlines officer sidebar into unified canonical items and gates Supervisor Team link', () => {
+  it('streamlines officer sidebar into unified canonical items and gates Agent Ops for admins only', () => {
     const items = getOfficerNavItems('/officer/escalations')
     const hrefs = items.map((i) => i.href)
-    expect(hrefs).toEqual(['/officer', '/officer/grievances', '/officer/ai', '/officer/insights'])
-    expect(items.find((i) => i.id === 'inbox')?.active).toBe(true)
-
-    const supervisorItems = getOfficerNavItems('/officer/team', { isSupervisor: true })
-    expect(supervisorItems.map((i) => i.href)).toEqual([
+    expect(hrefs).toEqual([
       '/officer',
+      '/officer/inbox',
       '/officer/grievances',
+      '/officer/calendar',
+      '/officer/work-orders',
       '/officer/ai',
       '/officer/insights',
-      '/officer/team',
+    ])
+    expect(items.find((i) => i.id === 'inbox')?.active).toBe(true)
+    expect(getOfficerNavItems('/officer').find((i) => i.id === 'command_center')?.active).toBe(true)
+
+    const adminItems = getOfficerNavItems('/officer/ai/operations', { isAdmin: true })
+    expect(adminItems.map((i) => i.href)).toEqual([
+      '/officer',
+      '/officer/inbox',
+      '/officer/grievances',
+      '/officer/calendar',
+      '/officer/work-orders',
+      '/officer/ai',
+      '/officer/insights',
       '/officer/ai/operations',
     ])
-    expect(supervisorItems.find((i) => i.id === 'team')?.active).toBe(true)
-    expect(
-      getOfficerNavItems('/officer/ai/operations', { isSupervisor: true }).find(
-        (i) => i.id === 'agent_ops',
-      )?.active,
-    ).toBe(true)
+    expect(adminItems.some((i) => i.id === 'team')).toBe(false)
+    expect(adminItems.find((i) => i.id === 'agent_ops')?.active).toBe(true)
 
     const analyticsItems = getOfficerNavItems('/officer/trends')
     expect(analyticsItems.find((i) => i.id === 'insights')?.active).toBe(true)

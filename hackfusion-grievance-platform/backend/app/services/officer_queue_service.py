@@ -21,12 +21,14 @@ from app.schemas.citizen import (
 from app.schemas.officer_queue import (
     AssignmentFilterScope,
     CanonicalStatus,
+    CardSlaState,
     OfficerQueueAppliedFilters,
     OfficerQueueCaseCard,
     OfficerQueueFilterOptions,
     OfficerWorkQueueResponse,
     PriorityCountsSummary,
     PriorityLevel,
+    QueueSlaState,
     QueueSortOption,
     StaffScopeDepartment,
 )
@@ -70,6 +72,8 @@ SORT_ORDER_SQL: dict[QueueSortOption, str] = {
     "newest": "g.created_at DESC, g.id DESC",
     "oldest": "g.created_at ASC, g.id ASC",
     "recently_updated": "g.updated_at DESC, g.id DESC",
+    "priority": f"{PRIORITY_RANK_CASE_SQL}, g.created_at DESC, g.id DESC",
+    "sla_deadline": "g.sla_due_at ASC NULLS LAST, g.created_at ASC, g.id ASC",
     "priority_oldest": f"{PRIORITY_RANK_CASE_SQL}, g.created_at ASC, g.id ASC",
     "priority_newest": f"{PRIORITY_RANK_CASE_SQL}, g.created_at DESC, g.id DESC",
     "priority_recently_updated": f"{PRIORITY_RANK_CASE_SQL}, g.updated_at DESC, g.id DESC",
@@ -78,7 +82,8 @@ SORT_ORDER_SQL: dict[QueueSortOption, str] = {
     ),
 }
 
-ALLOWED_QUEUE_ROLES = ("officer", "supervisor")
+ALLOWED_QUEUE_ROLES = ("officer", "admin")
+TERMINAL_STATUSES = frozenset({"RESOLVED", "CLOSED"})
 
 
 @dataclass(frozen=True)
@@ -94,6 +99,7 @@ class OfficerQueueQuery:
     unassigned: bool = False
     assigned_scope: AssignmentFilterScope = "all"
     priority: PriorityLevel | None = None
+    sla_state: QueueSlaState = "all"
     date_from: date | None = None
     date_to: date | None = None
     search: str | None = None
@@ -102,10 +108,29 @@ class OfficerQueueQuery:
     offset: int = 0
 
 
+def _compute_card_sla_state(
+    canonical_status: str,
+    sla_due_at: datetime | None,
+    now_utc: datetime,
+) -> tuple[CardSlaState, int | None, int | None]:
+    """Compute honest SLA remaining/overdue state from verified timestamp."""
+    if canonical_status in TERMINAL_STATUSES:
+        return "terminal", None, None
+    if sla_due_at is None:
+        return "no_sla", None, None
+    aware_due = sla_due_at if sla_due_at.tzinfo is not None else sla_due_at.replace(tzinfo=UTC)
+    delta_secs = int((aware_due - now_utc).total_seconds())
+    if delta_secs < 0:
+        return "overdue", 0, abs(delta_secs)
+    if delta_secs <= 24 * 3600:
+        return "due_soon", delta_secs, 0
+    return "on_track", delta_secs, 0
+
+
 def _load_active_staff_scope(
     conn: Connection, actor_user_id: uuid.UUID
 ) -> list[StaffScopeDepartment]:
-    """Load verified active officer/supervisor department scope from app.staff_assignments."""
+    """Load verified active officer/admin department scope from app.staff_assignments."""
     rows = conn.execute(
         """
         SELECT
@@ -120,7 +145,7 @@ def _load_active_staff_scope(
         LEFT JOIN app.jurisdictions j ON j.id = sa.jurisdiction_id
         WHERE sa.user_id = %s
           AND sa.is_active = true
-          AND sa.role IN ('officer', 'supervisor')
+          AND sa.role IN ('officer', 'admin')
           AND sa.department_id IS NOT NULL
         ORDER BY d.department_name ASC, sa.role ASC;
         """,
@@ -130,7 +155,7 @@ def _load_active_staff_scope(
     if not rows:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Active officer or supervisor department assignment is required.",
+            detail="Active officer or admin department assignment is required.",
         )
 
     return [
@@ -204,7 +229,9 @@ def _build_scope_predicates(
                 "("
                 "g.department_id = %s AND ("
                 "g.assigned_officer_id = %s OR ("
-                "g.is_sensitive = false AND %s::uuid IS NOT NULL AND g.jurisdiction_id = %s::uuid"
+                "g.is_sensitive = false AND ("
+                "%s::uuid IS NULL OR g.jurisdiction_id = %s::uuid"
+                ")"
                 ")"
                 ")"
                 ")"
@@ -217,10 +244,10 @@ def _build_scope_predicates(
                     scope.jurisdiction_id,
                 ]
             )
-        elif scope.role == "supervisor":
+        elif scope.role == "admin":
             branches.append(
                 "("
-                "g.department_id = %s AND g.is_sensitive = false AND ("
+                "g.department_id = %s AND ("
                 "%s::uuid IS NULL OR g.jurisdiction_id = %s::uuid"
                 ")"
                 ")"
@@ -285,6 +312,27 @@ def list_department_work_queue(
         if query.priority is not None:
             where_clauses.append("g.priority = %s")
             where_params.append(query.priority)
+
+        if query.sla_state == "overdue":
+            where_clauses.append(
+                "(g.status NOT IN ('RESOLVED', 'CLOSED') "
+                "AND g.sla_due_at IS NOT NULL AND g.sla_due_at < now())"
+            )
+        elif query.sla_state == "due_soon":
+            where_clauses.append(
+                "(g.status NOT IN ('RESOLVED', 'CLOSED') "
+                "AND g.sla_due_at IS NOT NULL AND g.sla_due_at >= now() "
+                "AND g.sla_due_at <= now() + interval '24 hours')"
+            )
+        elif query.sla_state == "on_track":
+            where_clauses.append(
+                "(g.status NOT IN ('RESOLVED', 'CLOSED') "
+                "AND g.sla_due_at IS NOT NULL AND g.sla_due_at > now() + interval '24 hours')"
+            )
+        elif query.sla_state == "no_sla":
+            where_clauses.append(
+                "(g.status NOT IN ('RESOLVED', 'CLOSED') AND g.sla_due_at IS NULL)"
+            )
 
         if query.date_from is not None:
             where_clauses.append("g.created_at >= %s")
@@ -403,32 +451,82 @@ def list_department_work_queue(
             """
         ).fetchall()
 
-    items = [
-        OfficerQueueCaseCard(
-            id=row[0],
-            tracking_ref=row[1],
-            title=row[2],
-            public_summary=row[3],
-            category_id=row[4],
-            category_name=row[5],
-            subcategory=row[6],
-            department_id=row[7],
-            department_name=row[8],
-            jurisdiction_id=row[9],
-            taluka_name=row[10],
-            locality=row[11],
-            canonical_status=row[12],
-            status_label=status_to_label(row[12]),
-            priority=row[13] if row[13] in VALID_PRIORITIES else None,
-            sla_due_at=row[14],
-            assigned_officer_id=row[15],
-            is_assigned_to_me=(row[15] == actor.user_id),
-            is_sensitive=bool(row[16]),
-            created_at=row[17],
-            updated_at=row[18],
+        triage_recs: dict[uuid.UUID, tuple[PriorityLevel | None, str | None]] = {}
+        grievance_ids = [row[0] for row in list_rows]
+        if grievance_ids and isinstance(conn, Connection):
+            from psycopg import errors as pg_errors
+
+            try:
+                with conn.cursor() as cur:
+                    cur.execute("SAVEPOINT o7_queue_triage_recs")
+                    cur.execute(
+                        """
+                        SELECT DISTINCT ON (grievance_id)
+                            grievance_id,
+                            recommended_priority,
+                            urgency_rationale
+                        FROM app.grievance_triage_runs
+                        WHERE grievance_id = ANY(%s)
+                          AND classification_status = 'COMPLETED'
+                        ORDER BY grievance_id, created_at DESC;
+                        """,
+                        (grievance_ids,),
+                    )
+                    for tr in cur.fetchall():
+                        rec_p = tr[1] if tr[1] in VALID_PRIORITIES else None
+                        triage_recs[tr[0]] = (rec_p, str(tr[2]) if tr[2] else None)
+                    cur.execute("RELEASE SAVEPOINT o7_queue_triage_recs")
+            except (
+                pg_errors.UndefinedTable,
+                pg_errors.UndefinedColumn,
+                pg_errors.InsufficientPrivilege,
+            ):
+                with conn.cursor() as cur:
+                    cur.execute("ROLLBACK TO SAVEPOINT o7_queue_triage_recs")
+
+    now_utc = datetime.now(UTC)
+    items: list[OfficerQueueCaseCard] = []
+    for row in list_rows:
+        card_sla_state, rem_secs, overdue_secs = _compute_card_sla_state(
+            str(row[12]), row[14], now_utc
         )
-        for row in list_rows
-    ]
+        rec_priority, rec_reason = triage_recs.get(row[0], (None, None))
+        ai_risk = (
+            "OVERDUE"
+            if card_sla_state == "overdue"
+            else ("APPROACHING" if card_sla_state == "due_soon" else None)
+        )
+        items.append(
+            OfficerQueueCaseCard(
+                id=row[0],
+                tracking_ref=row[1],
+                title=row[2],
+                public_summary=row[3],
+                category_id=row[4],
+                category_name=row[5],
+                subcategory=row[6],
+                department_id=row[7],
+                department_name=row[8],
+                jurisdiction_id=row[9],
+                taluka_name=row[10],
+                locality=row[11],
+                canonical_status=row[12],
+                status_label=status_to_label(row[12]),
+                priority=row[13] if row[13] in VALID_PRIORITIES else None,
+                sla_due_at=row[14],
+                sla_state=card_sla_state,
+                sla_remaining_seconds=rem_secs,
+                overdue_seconds=overdue_secs,
+                recommended_priority=rec_priority,
+                ai_risk_level=ai_risk,
+                ai_recommendation_reason=rec_reason,
+                assigned_officer_id=row[15],
+                is_assigned_to_me=(row[15] == actor.user_id),
+                is_sensitive=bool(row[16]),
+                created_at=row[17],
+                updated_at=row[18],
+            )
+        )
 
     categories = [
         CategoryMasterItem(
@@ -477,6 +575,7 @@ def list_department_work_queue(
             unassigned=(effective_scope == "unassigned"),
             assigned_scope=effective_scope,
             priority=query.priority,
+            sla_state=query.sla_state,
             date_from=query.date_from,
             date_to=query.date_to,
             search=clean_search,

@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
-import { AccessibilitySettingsPanel } from '../../components/AccessibilitySettingsPanel'
 import { LanguageSelector } from '../../components/LanguageSelector'
 import { ProfilePhotoUploader } from '../../components/ProfilePhotoUploader'
 import { ErrorStateCard, LoadingStateCard } from '../../components/SystemStates'
@@ -20,7 +19,7 @@ import {
 export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings' }> = ({
   mode = 'profile',
 }) => {
-  const { isSupervisor } = useStaffScope()
+  const { isAdmin } = useStaffScope()
   const [context, setContext] = useState<OfficerContextResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [errorCode, setErrorCode] = useState<401 | 403 | 500 | null>(null)
@@ -71,10 +70,9 @@ export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings
       <LocaleProvider>
         <WorkspaceShell
           workspaceLabel="OFFICER WORKSPACE"
-          breadcrumb="LOKSUNO / OFFICER"
           title={mode === 'settings' ? 'Officer Settings' : 'Officer Profile'}
-          subtitle="Manage your queue preferences, SLA alerts, language, accessibility, and review active department assignments."
-          navItems={getOfficerNavItems('/officer/settings', { isSupervisor })}
+          subtitle="Tune your queue layout, alerts, language, and accessibility in one place."
+          navItems={getOfficerNavItems('/officer/settings', { isAdmin })}
           userLabel={context?.email ?? context?.display_name ?? null}
           showEmergencyCall={false}
           onSignOut={() => void signOutAndRedirectToLogin()}
@@ -312,7 +310,7 @@ export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings
                     <span className="text-sm text-[var(--ls-muted)]">Interface Language</span>
                     <LanguageSelector />
                   </div>
-                  <AccessibilitySettingsPanel />
+                  <div className="hidden" aria-hidden="true" />
                 </section>
               </div>
             </div>

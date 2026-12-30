@@ -3,6 +3,7 @@ import { clearGoogleTranslation } from '../i18n/googleTranslate'
 import {
   clearAllCitizenDraftBridges,
 } from '../features/ai-support/grievanceDraftBridge'
+import { purgeAllChatHistory } from '../features/ai-support/chatHistoryStorage'
 import { clearAllStoredAvatars } from './avatarStorage'
 import {
   getMagicLinkRedirectUrl,
@@ -21,6 +22,8 @@ export interface CitizenAuthSession {
   needsPasswordSetup?: boolean
   /** Suggested display name from OAuth profile metadata (used only when profile name is empty). */
   suggestedDisplayName?: string | null
+  /** ISO timestamp of the user's most recent sign-in event for session-level welcome rotation. */
+  lastSignInAt?: string | null
 }
 
 export type AuthErrorCode =
@@ -120,6 +123,10 @@ export function sessionToCitizenAuth(
 ): CitizenAuthSession | null {
   if (!session?.user) return null
   const { needsPasswordSetup, suggestedDisplayName } = deriveOAuthOnboardingInfo(session.user)
+  const lastSignInAt =
+    typeof session.user.last_sign_in_at === 'string' && session.user.last_sign_in_at.trim()
+      ? session.user.last_sign_in_at.trim()
+      : null
   return {
     isAuthenticated: true,
     userId: session.user.id,
@@ -128,6 +135,7 @@ export function sessionToCitizenAuth(
     restoredFromStorage,
     ...(needsPasswordSetup ? { needsPasswordSetup: true } : {}),
     ...(suggestedDisplayName ? { suggestedDisplayName } : {}),
+    ...(lastSignInAt ? { lastSignInAt } : {}),
   }
 }
 
@@ -800,10 +808,12 @@ export async function signOutCitizenSession(): Promise<{ ok: boolean; error?: Au
   inFlightCallbackPromise = null
   clearGoogleTranslation()
   clearAllCitizenDraftBridges()
+  purgeAllChatHistory()
   clearAllStoredAvatars()
   if (typeof window !== 'undefined') {
     try {
       window.sessionStorage.removeItem('loksuno_pending_auth_return_to')
+      window.sessionStorage.removeItem('loksuno_officer_welcome_session_seen')
     } catch {
       // ignore storage access issues
     }

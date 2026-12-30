@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 
 from app.core.auth import AuthenticatedCitizen, get_current_citizen
+from app.features.ai_support.config import AiSupportSettings, get_ai_support_settings
 from app.features.public_info.dependencies import (
+    get_olostep_client,
     get_policy_monitor_service,
     get_public_information_service,
     require_policy_reviewer,
+)
+from app.features.public_info.olostep_source import (
+    OlostepClient,
+    OlostepError,
+    discover_notices,
 )
 from app.features.public_info.policy_monitor import (
     PolicyMonitorConflictError,
@@ -19,6 +26,7 @@ from app.features.public_info.policy_monitor import (
 )
 from app.features.public_info.schemas import (
     NotificationQueueEntry,
+    PolicyDiscoveryResponse,
     PolicyMonitorDecisionRequest,
     PolicyReviewItemRecord,
     PolicyRollbackRequest,
@@ -40,12 +48,18 @@ router = APIRouter(prefix="/public-info", tags=["public-info"])
 def get_public_info_health(
     service: PublicInformationService = Depends(get_public_information_service),
     monitor: PolicyMonitorService = Depends(get_policy_monitor_service),
+    ai_settings: AiSupportSettings = Depends(get_ai_support_settings),
 ) -> PublicInfoMetricsSnapshot:
     pending = len(monitor.repo.list_reviews(status="pending"))
     published = len(monitor.repo.list_published_versions())
     return service.metrics_snapshot(
         pending_review_count=pending,
         published_versions_count=published,
+    ).model_copy(
+        update={
+            "olostep_enabled": ai_settings.olostep_ready and ai_settings.policy_monitoring_enabled,
+            "lab_dataset_authoritative": ai_settings.policy_lab_dataset_authoritative,
+        }
     )
 
 
@@ -74,6 +88,31 @@ async def trigger_policy_poll(
         "polled": results,
         "scheduled_published_count": len(due_published),
     }
+
+
+@router.post(
+    "/policy-monitor/sources/{source_id}/discover",
+    response_model=PolicyDiscoveryResponse,
+    summary="Search one official site for notices and send new ones to review",
+)
+async def discover_policy_notices(
+    source_id: str = Path(min_length=2, max_length=64, pattern=r"^[a-z0-9:-]+$"),
+    _reviewer: AuthenticatedCitizen = Depends(require_policy_reviewer),
+    monitor: PolicyMonitorService = Depends(get_policy_monitor_service),
+    client: OlostepClient | None = Depends(get_olostep_client),
+    ai_settings: AiSupportSettings = Depends(get_ai_support_settings),
+) -> PolicyDiscoveryResponse:
+    if client is None or not ai_settings.policy_monitoring_enabled:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Notice search with Olostep is turned off.")
+    try:
+        return await discover_notices(
+            monitor, client, source_id, limit=ai_settings.policy_olostep_max_notices
+        )
+    except PolicyMonitorNotFoundError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown policy source.") from exc
+    except OlostepError as exc:
+        busy = exc.code in {"budget_reached", "rate_limited"}
+        raise HTTPException(429 if busy else 502, str(exc)) from exc
 
 
 @router.get(

@@ -159,6 +159,35 @@ def test_nominatim_forward_and_reverse_normalization_headers_and_caching() -> No
     assert len(seen_requests) == 2
 
 
+def test_forward_search_prefers_the_served_district_and_falls_back_to_india() -> None:
+    """A bare place name is looked up in Nanded first; the rest of India only when that is empty."""
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.params["q"])
+        if asked[-1] in ("bus stand, Nanded", "Pune station"):
+            return httpx.Response(200, json=[{"display_name": asked[-1], "lat": "19", "lon": "77"}])
+        return httpx.Response(200, json=[])
+
+    provider = NominatimGeocodingProvider(
+        Settings(app_env="test"),
+        GlobalRateLimiter(0.0),
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    assert [r.display_address for r in provider.forward_geocode("bus stand")] == [
+        "bus stand, Nanded"
+    ]
+    assert asked == ["bus stand, Nanded"]
+
+    asked.clear()
+    assert [r.display_address for r in provider.forward_geocode("Pune station")] == ["Pune station"]
+    assert asked == ["Pune station, Nanded", "Pune station"]
+
+    asked.clear()
+    assert provider.forward_geocode("Itwara NANDED") == []
+    assert asked == ["Itwara NANDED"]
+
+
 def test_geocoding_error_handling_pii_blocking_and_provider_switching() -> None:
     """Verify timeout, 429, 503, malformed JSON, PII rejection, cache failure, and provider swap."""
     settings = Settings(app_env="test", geocoding_min_interval_seconds=0.0)

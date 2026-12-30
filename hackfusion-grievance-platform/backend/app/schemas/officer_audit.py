@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-AuditActorType = Literal["citizen", "officer", "supervisor", "agent", "system"]
+AuditActorType = Literal["citizen", "officer", "admin", "agent", "system"]
 AuditProviderStatus = Literal["available", "unavailable"]
 AuditDiffChangeKind = Literal["added", "removed", "modified"]
 

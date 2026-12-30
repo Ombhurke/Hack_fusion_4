@@ -12,11 +12,6 @@ import {
   fetchCitizenResolutionEvidence,
   requestCitizenLifecycleSignedUrl,
 } from '../../services/loksunoApi'
-import {
-  getCurrentAccessToken,
-  getCurrentCitizenSession,
-} from '../../services/authService'
-import { V4CaseWorkspaceHost } from '../v4-portals'
 import type {
   CitizenResolutionViewResponse,
   ConversationPageResponse,
@@ -31,6 +26,8 @@ import {
   type ResolutionVerificationResult,
 } from '../ai-case'
 import { CitizenCorrectionSection } from './CitizenCorrectionSection'
+import { LiveWardQueueCard } from './LiveWardQueueCard'
+import { CitizenVoiceActionCard } from '../voice/VoicePortalWidgets'
 
 interface GrievanceDetailScreenProps {
   detail: GrievanceDetail | null
@@ -82,25 +79,6 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
     items: GrievanceAttachmentItem[]
   } | null>(null)
   const [resolutionView, setResolutionView] = useState<CitizenResolutionViewResponse | null>(null)
-  const [v4Auth, setV4Auth] = useState<{ userId: string; token: string } | null>(null)
-
-  useEffect(() => {
-    let cancelled = false
-    void Promise.all([getCurrentCitizenSession(), getCurrentAccessToken()])
-      .then(([sess, token]) => {
-        if (!cancelled && sess?.userId && token) {
-          setV4Auth({ userId: sess.userId, token })
-        } else if (!cancelled) {
-          setV4Auth(null)
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setV4Auth(null)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [detail?.id])
 
   const currentDetailRef = detail?.tracking_ref
   const currentDetailStatus = detail?.canonical_status
@@ -407,7 +385,7 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
               <div className="space-y-3 rounded-xl border border-[var(--ls-border)] bg-white p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-[var(--ls-ink)]">
-                    Resolution Comparison Checklist
+                    {t('citizenPortalExtra.resolutionChecklist')}
                   </span>
                   <button
                     type="button"
@@ -429,7 +407,7 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
                       onClick={triggerVerify}
                       className="rounded border border-red-300 bg-white px-2.5 py-1 text-[11px] font-medium text-red-900 hover:bg-red-100"
                     >
-                      Retry Verification
+                      {t('citizenPortalExtra.retryVerification')}
                     </button>
                   </div>
                 ) : null}
@@ -568,126 +546,115 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
         ) : null}
       </header>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+      <section className="space-y-4 rounded-2xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-5 shadow-xs sm:p-6">
+        <div>
+          <h2 className="text-xs font-semibold uppercase tracking-wide text-[var(--ls-muted)]">
+            {t('grievanceDetail.descriptionHeading')}
+          </h2>
+          <p
+            translate="no"
+            data-private-content="true"
+            className="notranslate mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-[var(--ls-ink)]"
+          >
+            {detail.description}
+          </p>
+        </div>
+
+        <dl className="grid grid-cols-1 gap-x-6 gap-y-3 border-t border-[var(--ls-divider)] pt-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
+          <div>
+            <dt className="text-xs text-[var(--ls-muted)]">
+              {t('grievanceDetail.categorySubcategory')}
+            </dt>
+            <dd translate="no" className="notranslate mt-0.5 font-medium text-[var(--ls-ink)]">
+              {categoryDisplay} — {subcategoryDisplay}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-[var(--ls-muted)]">
+              {t('grievanceDetail.responsibleDepartment')}
+            </dt>
+            <dd translate="no" className="notranslate mt-0.5 font-medium text-[var(--ls-ink)]">
+              {detail.department_name}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-[var(--ls-muted)]">
+              {t('grievanceDetail.talukaLocality')}
+            </dt>
+            <dd translate="no" className="notranslate mt-0.5 font-medium text-[var(--ls-ink)]">
+              {[detail.taluka_name, detail.locality].filter(Boolean).join(', ')}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-[var(--ls-muted)]">
+              {t('grievanceDetail.currentStatus')}
+            </dt>
+            <dd className="mt-0.5 font-medium text-[var(--ls-ink)]">{localizedStatus}</dd>
+          </div>
+          {detail.incident_date ? (
+            <div>
+              <dt className="text-xs text-[var(--ls-muted)]">
+                {t('grievanceDetail.incidentDate')}
+              </dt>
+              <dd translate="no" className="notranslate mt-0.5 font-mono text-xs text-[var(--ls-ink)]">
+                {detail.incident_date}
+              </dd>
+            </div>
+          ) : null}
+          {detail.incident_duration ? (
+            <div>
+              <dt className="text-xs text-[var(--ls-muted)]">
+                {t('grievanceDetail.incidentDuration')}
+              </dt>
+              <dd className="mt-0.5 font-medium text-[var(--ls-ink)]">
+                {t(`newGrievance.durationOptions.${detail.incident_duration}` as Parameters<typeof t>[0])}
+              </dd>
+            </div>
+          ) : null}
+          {detail.reference_number ? (
+            <div>
+              <dt className="text-xs text-[var(--ls-muted)]">
+                {t('grievanceDetail.referenceNumber')}
+              </dt>
+              <dd translate="no" className="notranslate mt-0.5 font-mono text-xs text-[var(--ls-ink)]">
+                {detail.reference_number}
+              </dd>
+            </div>
+          ) : null}
+          {detail.desired_outcome ? (
+            <div className="sm:col-span-2 lg:col-span-3">
+              <dt className="text-xs text-[var(--ls-muted)]">
+                {t('grievanceDetail.desiredOutcome')}
+              </dt>
+              <dd
+                translate="no"
+                data-private-content="true"
+                className="notranslate mt-0.5 whitespace-pre-wrap text-sm text-[var(--ls-ink)]"
+              >
+                {detail.desired_outcome}
+              </dd>
+            </div>
+          ) : null}
+        </dl>
+      </section>
+
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
         <div className="space-y-6 lg:col-span-5">
+          <LiveWardQueueCard trackingRef={detail.tracking_ref} />
+
+          <CitizenVoiceActionCard
+            trackingRef={detail.tracking_ref}
+            canonicalStatus={detail.canonical_status}
+          />
+
           <CitizenActivityTimeline
             trackingRef={detail.tracking_ref}
             fallbackHistory={detail.status_history}
           />
-
-          <section className="rounded-xl border border-[var(--ls-border)] bg-white p-5">
-            <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
-              {t('grievanceDetail.caseInfoHeading')}
-            </h2>
-            <dl className="mt-3 divide-y divide-[var(--ls-divider)] text-sm">
-              <div className="py-2.5 first:pt-0">
-                <dt className="text-xs text-[var(--ls-muted)]">
-                  {t('grievanceDetail.categorySubcategory')}
-                </dt>
-                <dd translate="no" className="notranslate mt-0.5 font-medium text-[var(--ls-ink)]">
-                  {categoryDisplay} — {subcategoryDisplay}
-                </dd>
-              </div>
-              <div className="py-2.5">
-                <dt className="text-xs text-[var(--ls-muted)]">
-                  {t('grievanceDetail.responsibleDepartment')}
-                </dt>
-                <dd translate="no" className="notranslate mt-0.5 font-medium text-[var(--ls-ink)]">
-                  {detail.department_name}
-                </dd>
-              </div>
-              <div className="py-2.5">
-                <dt className="text-xs text-[var(--ls-muted)]">
-                  {t('grievanceDetail.talukaLocality')}
-                </dt>
-                <dd translate="no" className="notranslate mt-0.5 font-medium text-[var(--ls-ink)]">
-                  {[detail.taluka_name, detail.locality].filter(Boolean).join(', ')}
-                </dd>
-              </div>
-              <div className="py-2.5">
-                <dt className="text-xs text-[var(--ls-muted)]">
-                  {t('grievanceDetail.currentStatus')}
-                </dt>
-                <dd className="mt-0.5 font-medium text-[var(--ls-ink)]">{localizedStatus}</dd>
-              </div>
-              {detail.incident_date ? (
-                <div className="py-2.5">
-                  <dt className="text-xs text-[var(--ls-muted)]">
-                    {t('grievanceDetail.incidentDate')}
-                  </dt>
-                  <dd
-                    translate="no"
-                    className="notranslate mt-0.5 font-mono text-xs text-[var(--ls-ink)]"
-                  >
-                    {detail.incident_date}
-                  </dd>
-                </div>
-              ) : null}
-              {detail.incident_duration ? (
-                <div className="py-2.5">
-                  <dt className="text-xs text-[var(--ls-muted)]">
-                    {t('grievanceDetail.incidentDuration')}
-                  </dt>
-                  <dd className="mt-0.5 font-medium text-[var(--ls-ink)]">
-                    {t(`newGrievance.durationOptions.${detail.incident_duration}` as Parameters<typeof t>[0])}
-                  </dd>
-                </div>
-              ) : null}
-              {detail.reference_number ? (
-                <div className="py-2.5">
-                  <dt className="text-xs text-[var(--ls-muted)]">
-                    {t('grievanceDetail.referenceNumber')}
-                  </dt>
-                  <dd
-                    translate="no"
-                    className="notranslate mt-0.5 font-mono text-xs text-[var(--ls-ink)]"
-                  >
-                    {detail.reference_number}
-                  </dd>
-                </div>
-              ) : null}
-              {detail.desired_outcome ? (
-                <div className="py-2.5 last:pb-0">
-                  <dt className="text-xs text-[var(--ls-muted)]">
-                    {t('grievanceDetail.desiredOutcome')}
-                  </dt>
-                  <dd
-                    translate="no"
-                    data-private-content="true"
-                    className="notranslate mt-0.5 whitespace-pre-wrap text-sm text-[var(--ls-ink)]"
-                  >
-                    {detail.desired_outcome}
-                  </dd>
-                </div>
-              ) : null}
-            </dl>
-          </section>
         </div>
 
         <div className="space-y-6 lg:col-span-7">
-          <section className="rounded-xl border border-[var(--ls-border)] bg-white p-5">
-            <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
-              {t('grievanceDetail.descriptionHeading')}
-            </h2>
-            <p
-              translate="no"
-              data-private-content="true"
-              className="notranslate mt-2 whitespace-pre-wrap text-sm leading-relaxed text-[var(--ls-ink)]"
-            >
-              {detail.description}
-            </p>
-          </section>
-
           {isResolutionPriority ? resolutionSection : null}
-
-          {showCommunication ? (
-            <GrievanceCommunicationThread
-              key={detail.tracking_ref}
-              grievanceRefOrId={detail.tracking_ref}
-              departmentName={detail.department_name}
-              initialPage={initialCommunicationPage}
-            />
-          ) : null}
 
           <EvidenceAttachmentSection
             mode="detail"
@@ -698,22 +665,21 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
             }
           />
 
+          {showCommunication ? (
+            <GrievanceCommunicationThread
+              key={detail.tracking_ref}
+              grievanceRefOrId={detail.tracking_ref}
+              departmentName={detail.department_name}
+              initialPage={initialCommunicationPage}
+            />
+          ) : null}
+
           {!isResolutionPriority ? resolutionSection : null}
 
           {!justSubmitted ? (
             <CitizenCorrectionSection
               trackingRef={detail.tracking_ref}
               canonicalStatus={detail.canonical_status}
-            />
-          ) : null}
-
-          {v4Auth ? (
-            <V4CaseWorkspaceHost
-              caseId={detail.id}
-              accountId={v4Auth.userId}
-              serverRole="citizen"
-              authToken={v4Auth.token}
-              locale={nativeLanguage}
             />
           ) : null}
         </div>

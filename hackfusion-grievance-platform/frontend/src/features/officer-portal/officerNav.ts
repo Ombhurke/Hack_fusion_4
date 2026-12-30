@@ -1,24 +1,36 @@
 import React from 'react'
 import {
   NavIconActivity,
+  NavIconHome,
   NavIconInbox,
   NavIconPerformance,
   NavIconPriority,
   NavIconScorecard,
   NavIconSettings,
   NavIconUser,
-  NavIconWorkload,
 } from '../../components/NavIcons'
 import type { WorkspaceNavItem } from '../../components/WorkspaceShell'
 
+import type { Translator } from '../../i18n/i18n'
+
 export interface OfficerNavOptions {
-  isSupervisor?: boolean
+  isAdmin?: boolean
+  t?: Translator['tDynamic']
+}
+
+function defaultLabel(
+  t: Translator['tDynamic'] | undefined,
+  key: string,
+  fallback: string,
+): string {
+  return t ? t(key, undefined, fallback) : fallback
 }
 
 export function getOfficerNavItems(
   activePath: string,
   options: OfficerNavOptions = {},
 ): WorkspaceNavItem[] {
+  const tr = options.t
   const isGrievances =
     activePath.startsWith('/officer/grievances') ||
     activePath === '/officer/priority' ||
@@ -42,61 +54,81 @@ export function getOfficerNavItems(
     activePath === '/officer/map' ||
     activePath === '/officer/workload'
 
-  const isTeam =
-    activePath.startsWith('/officer/team') || activePath.startsWith('/officer/ai-supervisor')
-
   const isInbox =
     !isGrievances &&
     !isAgentOps &&
     !isAi &&
     !isInsights &&
-    !isTeam &&
-    (activePath === '/officer' ||
-      activePath === '/officer/escalations' ||
-      activePath === '/officer/corrections')
+    !activePath.startsWith('/officer/work-orders') &&
+    (activePath.startsWith('/officer/inbox') ||
+      activePath.startsWith('/officer/escalations') ||
+      activePath.startsWith('/officer/corrections'))
+
+  const isCommandCenter =
+    !isGrievances &&
+    !isAgentOps &&
+    !isAi &&
+    !isInsights &&
+    !isInbox &&
+    !activePath.startsWith('/officer/work-orders') &&
+    (activePath === '/officer' || activePath.startsWith('/officer/agentic'))
 
   const items: WorkspaceNavItem[] = [
     {
-      id: 'inbox',
-      label: 'Inbox',
+      id: 'command_center',
+      label: defaultLabel(tr, 'officerNav.commandCenter', 'Command Center'),
       href: '/officer',
+      active: isCommandCenter,
+      icon: React.createElement(NavIconHome),
+    },
+    {
+      id: 'inbox',
+      label: defaultLabel(tr, 'officerNav.inbox', 'Inbox'),
+      href: '/officer/inbox',
       active: isInbox,
       icon: React.createElement(NavIconInbox),
     },
     {
       id: 'grievances',
-      label: 'Grievances',
+      label: defaultLabel(tr, 'officerNav.grievances', 'Grievances'),
       href: '/officer/grievances',
-      active: isGrievances,
+      active: isGrievances && activePath !== '/officer/calendar',
       icon: React.createElement(NavIconPriority),
     },
     {
+      id: 'scheduling',
+      label: defaultLabel(tr, 'officerNav.scheduling', 'Scheduling'),
+      href: '/officer/calendar',
+      active: activePath === '/officer/calendar',
+      icon: React.createElement(NavIconScorecard),
+    },
+    {
+      id: 'work_orders',
+      label: defaultLabel(tr, 'officerNav.workOrders', 'Work Orders'),
+      href: '/officer/work-orders',
+      active: activePath.startsWith('/officer/work-orders'),
+      icon: React.createElement(NavIconActivity),
+    },
+    {
       id: 'ai',
-      label: 'AI Companion',
+      label: defaultLabel(tr, 'officerNav.aiCompanion', 'AI Companion'),
       href: '/officer/ai',
       active: isAi,
       icon: React.createElement(NavIconScorecard),
     },
     {
       id: 'insights',
-      label: 'Insights',
+      label: defaultLabel(tr, 'officerNav.insights', 'Insights'),
       href: '/officer/insights',
       active: isInsights,
       icon: React.createElement(NavIconPerformance),
     },
   ]
 
-  if (options.isSupervisor) {
-    items.push({
-      id: 'team',
-      label: 'Team',
-      href: '/officer/team',
-      active: isTeam,
-      icon: React.createElement(NavIconWorkload),
-    })
+  if (options.isAdmin) {
     items.push({
       id: 'agent_ops',
-      label: 'Agent Ops',
+      label: defaultLabel(tr, 'officerNav.agentOps', 'Agent Ops'),
       href: '/officer/ai/operations',
       active: isAgentOps,
       icon: React.createElement(NavIconActivity),
@@ -106,17 +138,41 @@ export function getOfficerNavItems(
   return items
 }
 
-export function getOfficerUserMenuItems(): WorkspaceNavItem[] {
+export function getAgenticNavItems(
+  activePath: string,
+  options: OfficerNavOptions = {},
+): WorkspaceNavItem[] {
+  const tr = options.t
+  const isGrievances = activePath.startsWith('/officer/grievances')
+  return [
+    {
+      id: 'agentic_city',
+      label: defaultLabel(tr, 'officerNav.cityOperations', 'City operations'),
+      href: '/officer/agentic',
+      active: !isGrievances,
+      icon: React.createElement(NavIconHome),
+    },
+    {
+      id: 'grievances',
+      label: defaultLabel(tr, 'officerNav.grievances', 'Grievances'),
+      href: '/officer/grievances?mode=agentic',
+      active: isGrievances,
+      icon: React.createElement(NavIconPriority),
+    },
+  ]
+}
+
+export function getOfficerUserMenuItems(t?: Translator['tDynamic']): WorkspaceNavItem[] {
   return [
     {
       id: 'officer_profile',
-      label: 'Profile',
+      label: defaultLabel(t, 'officerNav.profile', 'Profile'),
       href: '/officer/settings?section=profile',
       icon: React.createElement(NavIconUser),
     },
     {
       id: 'officer_settings',
-      label: 'Settings',
+      label: defaultLabel(t, 'officerNav.settings', 'Settings'),
       href: '/officer/settings',
       icon: React.createElement(NavIconSettings),
     },

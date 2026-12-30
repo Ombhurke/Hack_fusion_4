@@ -168,7 +168,7 @@ def test_i5_rejects_unapproved_fields_and_aborts_on_p1_failure() -> None:
         ),
         patch(
             "app.services.report_export_service._load_active_staff_scope",
-            return_value=_staff_scope("supervisor"),
+            return_value=_staff_scope("admin"),
         ),
         patch(
             "app.services.report_export_service.officer_performance_service."
@@ -207,7 +207,7 @@ def test_i5_csv_xlsx_pdf_formula_protection_audit_and_ttl_download_security() ->
         ),
         patch(
             "app.services.report_export_service._load_active_staff_scope",
-            return_value=_staff_scope("supervisor"),
+            return_value=_staff_scope("admin"),
         ),
         patch(
             "app.services.report_export_service.officer_performance_service."

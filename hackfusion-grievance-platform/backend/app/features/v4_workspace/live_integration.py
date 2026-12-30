@@ -100,7 +100,7 @@ from app.features.v4_workspace.router import router as v4_workspace_router
 from app.services.evidence_service import StorageGateway, SupabaseStorageGateway
 from contracts.v4 import ContractRejectionError
 
-_ROLE_RANK = {"admin": 3, "supervisor": 2, "officer": 1}
+_ROLE_RANK = {"admin": 2, "officer": 1}
 
 
 def _require_database_url(settings: Settings) -> str:
@@ -127,7 +127,7 @@ def _resolve_actor_scope_from_db(
             WHERE sa.user_id = %s
               AND sa.is_active = true
               AND (sa.expires_at IS NULL OR sa.expires_at > now())
-              AND sa.role IN ('officer', 'supervisor', 'admin')
+              AND sa.role IN ('officer', 'admin')
             """,
             (citizen.user_id,),
         ).fetchall()
@@ -173,8 +173,8 @@ def _resolve_proof_scope(
 ) -> ProofCallerScope:
     top_role, cases, _, _ = _resolve_actor_scope_from_db(citizen, settings)
     scope: AudienceScope = (
-        "supervisor"
-        if top_role in {"supervisor", "admin"}
+        "admin"
+        if top_role == "admin"
         else ("officer" if top_role == "officer" else "citizen_owner")
     )
     return ProofCallerScope(
@@ -248,12 +248,12 @@ def _resolve_review_scope(
     settings: Settings = Depends(get_settings),
 ) -> ReviewCallerScope:
     top_role, cases, _, _ = _resolve_actor_scope_from_db(citizen, settings)
-    if top_role not in {"supervisor", "admin"}:
+    if top_role not in {"officer", "admin"}:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Independent review desk requires supervisor or admin authority.",
+            detail="Independent review desk requires officer or admin authority.",
         )
-    rev_role: ReviewRole = "platform_admin" if top_role == "admin" else "supervisor"
+    rev_role: ReviewRole = "platform_admin" if top_role == "admin" else "independent_reviewer"
     return ReviewCallerScope(
         actor_id=str(citizen.user_id),
         reviewer_role=rev_role,
@@ -506,8 +506,8 @@ class PostgresWorkspaceDataProvider(WorkspaceCaseDataProvider):
 
         from app.core.email_delivery_policy import describe_email_delivery_mode
 
-        is_staff = role in {"officer", "supervisor", "admin"}
-        is_reviewer = role in {"supervisor", "admin"}
+        is_staff = role in {"officer", "admin"}
+        is_reviewer = role in {"officer", "admin"}
         canonical_assigned = str(g_row[5]) if g_row[5] is not None else None
         delivery_notice = (
             describe_email_delivery_mode(self._settings)
@@ -647,7 +647,7 @@ class PostgresWorkspaceDataProvider(WorkspaceCaseDataProvider):
                 )
             elif t_cursor == "b07:ESCALATED_FOR_INDEPENDENT_REVIEW":
                 next_action = (
-                    "Escalated for independent supervisor/admin review"
+                    "Escalated for independent officer/admin review"
                     if is_staff
                     else "Escalated for senior department review"
                 )
@@ -692,11 +692,19 @@ class PostgresWorkspaceDataProvider(WorkspaceCaseDataProvider):
             elif t_status == "READY" and is_staff:
                 next_action = f"Queued for V4 step ({t_cursor or 'pending'})"
             elif not is_staff:
-                next_action = (
-                    "Department verification and resolution work in progress"
-                    if str(g_row[2]) not in {"RESOLVED", "CLOSED"}
-                    else "Review resolution details and provide feedback"
-                )
+                canon_st = str(g_row[2] or "").upper()
+                if canon_st in {"RESOLVED", "CLOSED"}:
+                    next_action = "Review resolution details and provide feedback"
+                elif canon_st == "SUBMITTED":
+                    next_action = "Submitted — awaiting initial department routing"
+                elif canon_st == "TRIAGE_PENDING":
+                    next_action = "Under initial review — awaiting department routing and officer review"
+                    if not blocker_summary:
+                        blocker_summary = (
+                            "Initial automated routing is pending or requires manual officer review."
+                        )
+                else:
+                    next_action = "Department verification and resolution work in progress"
 
             if wo_row is not None and is_staff and wo_row[8]:
                 if canonical_assigned:
@@ -763,7 +771,7 @@ class PostgresWorkspaceDataProvider(WorkspaceCaseDataProvider):
             proofPackage=proof_view,
             workOrder=work_order_view,
             capabilities=WorkspaceCapabilities(
-                canUploadProof=(role in {"citizen", "officer", "supervisor"}),
+                canUploadProof=(role in {"citizen", "officer", "admin"}),
                 canSubmitConsultation=(role == "citizen" and consultation_view is not None),
                 canViewNotices=True,
                 canViewCoverage=is_staff and consultation_view is not None,
@@ -784,7 +792,7 @@ class PostgresWorkspaceDataProvider(WorkspaceCaseDataProvider):
         """Atomically approve, request changes, or cancel a work order and wake the thread."""
         from app.core.email_delivery_policy import describe_email_delivery_mode
 
-        if role not in {"officer", "supervisor", "admin"}:
+        if role not in {"officer", "admin"}:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Only authorized staff may decide work orders.",

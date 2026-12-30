@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 from app.core.auth import AuthenticatedCitizen, get_current_citizen
 from app.core.config import Settings
 from app.features.department_ai.action_policy_and_execution import (
+    APPROVAL_TTL_MINUTES,
     ClaimedWorkItemExecution,
     compute_action_digest,
     sanitize_action_payload,
@@ -64,7 +65,6 @@ from tests.test_department_ai_phase3_classification import (
     _DEPT_WATER,
     _JUR_CENTRAL,
     _JUR_WARDHA,
-    _ROADS_OFFICER_ID,
     _StatefulPhase3Repo,
 )
 
@@ -165,7 +165,7 @@ class _StatefulPhase4Repo:
         self._lock = threading.RLock()
         self.p3 = phase3_repo
         self.p3.staff_roles[_SUPERVISOR_ROADS_ID] = {
-            "role": "supervisor",
+            "role": "officer",
             "department_id": _DEPT_ROADS,
             "jurisdiction_id": None,
         }
@@ -486,7 +486,7 @@ class _StatefulPhase4Repo:
         scope_snapshot: dict[str, Any],
         rationale: str,
         execution_idempotency_key: str,
-        ttl_minutes: int = 120,
+        ttl_minutes: int = APPROVAL_TTL_MINUTES,
         is_system_worker: bool = False,
     ) -> AiActionApprovalRecord:
         with self._lock:
@@ -587,10 +587,10 @@ class _StatefulPhase4Repo:
     ) -> tuple[AiActionApprovalRecord, bool, DepartmentWorkExecutionRecord | None]:
         with self._lock:
             staff = self.p3.staff_roles.get(actor_user_id)
-            if not staff or staff["role"] not in {"supervisor", "admin"}:
+            if not staff or staff["role"] not in {"officer", "admin"}:
                 raise HTTPException(
                     status_code=403,
-                    detail="Supervisor or admin authority required to decide AI approvals.",
+                    detail="Officer or admin authority required to decide AI approvals.",
                 )
             app = self.get_approval(actor_user_id, approval_id)
             g = self.p3.grievances[app.grievance_id]
@@ -705,9 +705,9 @@ class _StatefulPhase4Repo:
     ) -> AiTaskAssignmentRecord:
         with self._lock:
             staff = self.p3.staff_roles.get(actor_user_id)
-            if not staff or staff["role"] not in {"supervisor", "admin"}:
+            if not staff or staff["role"] not in {"officer", "admin"}:
                 raise HTTPException(
-                    status_code=403, detail="Supervisor or admin authority required."
+                    status_code=403, detail="Officer or admin authority required."
                 )
             g = self.p3._locate_grievance(actor_user_id, grievance_ref_or_id)
             for existing in self.assignments:
@@ -720,7 +720,7 @@ class _StatefulPhase4Repo:
                 root_id=rid,
                 parent_id=None,
                 depth=0,
-                assignment_kind="supervisor_root",
+                assignment_kind="department_work",
                 grievance_id=g.id,
                 tracking_ref=g.tracking_ref,
                 requester_user_id=actor_user_id,
@@ -933,6 +933,36 @@ class _ScriptedTransport:
         return self._handler(self.call_count, messages, tools)
 
 
+class _AllowAllBudgetManager:
+    """Isolated offline test double for PostgresProviderBudgetManager (no hosted DB needed)."""
+
+    def check_and_reserve(self, provider_name: str, *, estimated_tokens: int = 0) -> Any:
+        from types import SimpleNamespace
+
+        return SimpleNamespace(
+            allowed=True,
+            reason="ok",
+            provider_name=provider_name,
+            retry_after_seconds=0.0,
+        )
+
+    def record_outcome(self, *_args: Any, **_kwargs: Any) -> None:
+        return None
+
+
+def _scripted_work_svc(
+    p4: Any,
+    p3: Any,
+    transport: Any,
+) -> DepartmentWorkExecutionService:
+    return DepartmentWorkExecutionService(
+        repo=p4,
+        transport=transport,
+        tool_executor=Phase2ToolExecutor(_FakeCaseReader(p3)),  # type: ignore[arg-type]
+        budget_manager=_AllowAllBudgetManager(),
+    )
+
+
 def test_submitted_grievance_triggers_work_item_and_pinned_employee_execution() -> None:
     p3 = _StatefulPhase3Repo()
     p3.add_dynamic_parks_catalogue()
@@ -962,11 +992,7 @@ def test_submitted_grievance_triggers_work_item_and_pinned_employee_execution() 
         )
 
     transport = _ScriptedTransport(_model_handler)
-    work_svc = DepartmentWorkExecutionService(
-        repo=p4,
-        transport=transport,
-        tool_executor=Phase2ToolExecutor(_FakeCaseReader(p3)),  # type: ignore[arg-type]
-    )
+    work_svc = _scripted_work_svc(p4, p3, transport)
     classifier = GrievanceClassificationService(
         repo=p3,
         transport=_ScriptedTransport(
@@ -1051,40 +1077,17 @@ def test_supervisor_cross_department_delegation_and_unauthorized_refusal() -> No
         call_n: int, msgs: list[ModelTurnMessage], tools: list[ToolSchemaSpec]
     ) -> ModelTurnResponse:
         tool_names = {t.name for t in tools}
-        if "supervisor.delegate" in tool_names:
-            if any(m.role == "tool" for m in msgs):
-                return ModelTurnResponse(
-                    text="Delegated inspection to Parks AI completed and summarized."
-                )
-            user_obj = json.loads(msgs[1].content)
+        assert "supervisor.delegate" not in tool_names
+        if "supervisor.inspect_work" in tool_names:
             return ModelTurnResponse(
-                text=None,
-                tool_calls=[
-                    ModelToolCall(
-                        call_id=f"del-{user_obj['grievance_ref']}",
-                        tool_name="supervisor.delegate",
-                        arguments={
-                            "grievance_ref_or_id": user_obj["grievance_ref"],
-                            "target_department_code": user_obj.get(
-                                "requested_target_department_code"
-                            )
-                            or "DEPT-PARKS",
-                            "brief": "Inspect boundary park trees beside road culvert.",
-                            "mode": "work",
-                        },
-                    )
-                ],
+                text="Coordinated joint boundary check with authorized department."
             )
         return ModelTurnResponse(
             text="Parks employee inspected boundary and found two loose branches."
         )
 
     transport = _ScriptedTransport(_sup_and_emp_transport)
-    work_svc = DepartmentWorkExecutionService(
-        repo=p4,
-        transport=transport,
-        tool_executor=Phase2ToolExecutor(_FakeCaseReader(p3)),  # type: ignore[arg-type]
-    )
+    work_svc = _scripted_work_svc(p4, p3, transport)
     sup_svc = SupervisorCoordinationService(
         phase4_repo=p4,
         catalogue_repo=p3,
@@ -1111,16 +1114,32 @@ def test_supervisor_cross_department_delegation_and_unauthorized_refusal() -> No
     assert res.child_assignments[0].pinned_revision_number == 1
     assert "Parks employee inspected" in (res.child_assignments[0].result_summary or "")
 
-    # 1. Plain officer is refused (403)
-    with pytest.raises(HTTPException) as exc_off:
+    # 1. Citizen and removed 'supervisor' role are refused (403)
+    with pytest.raises(HTTPException) as exc_cit:
         sup_svc.coordinate_task(
-            AuthenticatedCitizen(user_id=_ROADS_OFFICER_ID, email="off@roads.gov.in"),
+            AuthenticatedCitizen(user_id=_CITIZEN_ID, email="cit@e.com"),
             SupervisorCoordinateRequest(
                 grievance_ref_or_id=g_ok.tracking_ref,
                 objective="Attempt unauthorized coordination",
             ),
         )
-    assert exc_off.value.status_code == 403
+    assert exc_cit.value.status_code == 403
+
+    removed_sup_id = uuid.uuid4()
+    p3.staff_roles[removed_sup_id] = {
+        "role": "supervisor",
+        "department_id": _DEPT_ROADS,
+        "jurisdiction_id": None,
+    }
+    with pytest.raises(HTTPException) as exc_removed_sup:
+        sup_svc.coordinate_task(
+            AuthenticatedCitizen(user_id=removed_sup_id, email="sup-old@roads.gov.in"),
+            SupervisorCoordinateRequest(
+                grievance_ref_or_id=g_ok.tracking_ref,
+                objective="Attempt coordination with removed supervisor role",
+            ),
+        )
+    assert exc_removed_sup.value.status_code == 403
 
     # 2. Cross-department delegation outside target department's jurisdiction fails cleanly (403)
     with pytest.raises(HTTPException) as exc_jur:
@@ -1191,11 +1210,7 @@ def test_human_approval_pause_single_exec_duplicate_stale_expired_and_policy_blo
             ],
         )
 
-    work_svc = DepartmentWorkExecutionService(
-        repo=p4,
-        transport=_ScriptedTransport(_propose_handler),
-        tool_executor=Phase2ToolExecutor(_FakeCaseReader(p3)),  # type: ignore[arg-type]
-    )
+    work_svc = _scripted_work_svc(p4, p3, _ScriptedTransport(_propose_handler))
     sup = AuthenticatedCitizen(user_id=_SUPERVISOR_ROADS_ID, email="sup@roads.gov.in")
     wi_exec = work_svc.execute_work_item(sup, wi.id)
     assert wi_exec.work_item.status == "WAITING_FOR_REVIEW"
@@ -1390,10 +1405,10 @@ def test_human_approval_pause_single_exec_duplicate_stale_expired_and_policy_blo
             ],
         )
 
-    sens_exec = DepartmentWorkExecutionService(
-        repo=p4,
-        transport=_ScriptedTransport(_forbidden_actions_model),
-        tool_executor=Phase2ToolExecutor(_FakeCaseReader(p3)),  # type: ignore[arg-type]
+    sens_exec = _scripted_work_svc(
+        p4,
+        p3,
+        _ScriptedTransport(_forbidden_actions_model),
     ).execute_work_item(
         AuthenticatedCitizen(user_id=_SUPERVISOR_ADMIN_ID, email="adm@gov.in"), wi_sens.id
     )
@@ -1433,9 +1448,10 @@ def test_worker_crash_during_write_halts_safely_on_recovery() -> None:
     store.record_tool_invocation(run_id, "call-write-crash", "status.propose", False, "started")
     p4.checkpoint_stores[run_id] = store
 
-    work_svc = DepartmentWorkExecutionService(
-        repo=p4,
-        transport=_ScriptedTransport(
+    work_svc = _scripted_work_svc(
+        p4,
+        p3,
+        _ScriptedTransport(
             lambda _n, _m, _t: ModelTurnResponse(
                 text=None,
                 tool_calls=[
@@ -1451,7 +1467,6 @@ def test_worker_crash_during_write_halts_safely_on_recovery() -> None:
                 ],
             )
         ),
-        tool_executor=Phase2ToolExecutor(_FakeCaseReader(p3)),  # type: ignore[arg-type]
     )
     out = work_svc.execute_work_item(
         AuthenticatedCitizen(user_id=_SUPERVISOR_ROADS_ID, email="sup@g.in"),
@@ -1497,11 +1512,7 @@ def test_phase4_api_routes_rbac_and_end_to_end_overview() -> None:
             )
         )
     )
-    work_svc = DepartmentWorkExecutionService(
-        repo=p4,
-        transport=transport,
-        tool_executor=Phase2ToolExecutor(_FakeCaseReader(p3)),  # type: ignore[arg-type]
-    )
+    work_svc = _scripted_work_svc(p4, p3, transport)
     sup_svc = SupervisorCoordinationService(
         phase4_repo=p4,
         catalogue_repo=p3,
@@ -1519,43 +1530,42 @@ def test_phase4_api_routes_rbac_and_end_to_end_overview() -> None:
     app.dependency_overrides[get_ai_approval_service] = lambda: app_svc
     client = TestClient(app)
 
-    # Citizen blocked (403)
+    # Citizen blocked (403); removed /officer/ai/supervisor/coordinate endpoint stays 404
     assert client.get("/api/v1/officer/ai/overview").status_code == 403
     assert (
         client.post(
             "/api/v1/officer/ai/supervisor/coordinate",
             json={"grievance_ref_or_id": g.tracking_ref, "objective": "Coordinate"},
         ).status_code
-        == 403
+        == 404
     )
 
-    # Plain officer cannot start supervisor coordination (403)
-    actor_holder["user"] = AuthenticatedCitizen(user_id=_ROADS_OFFICER_ID, email="off@roads.gov.in")
-    assert (
-        client.post(
-            "/api/v1/officer/ai/supervisor/coordinate",
-            json={"grievance_ref_or_id": g.tracking_ref, "objective": "Officer attempt"},
-        ).status_code
-        == 403
-    )
+    # Authorized staff coordinates via SupervisorCoordinationService & overview reflects it
+    sup_actor = AuthenticatedCitizen(user_id=_SUPERVISOR_ROADS_ID, email="sup@roads.gov.in")
+    p3.staff_roles[_SUPERVISOR_ROADS_ID] = {
+        "role": "admin",
+        "department_id": next(
+            d.department_id
+            for d in p3.departments
+            if d.source_department_id == "DEPT-ROADS"
+        ),
+        "jurisdiction_id": None,
+        "is_active": True,
+    }
+    from app.features.department_ai.phase4_schemas import SupervisorCoordinateRequest
 
-    # Supervisor coordinates across departments -> succeeds & shows up in overview
-    actor_holder["user"] = AuthenticatedCitizen(
-        user_id=_SUPERVISOR_ROADS_ID, email="sup@roads.gov.in"
+    coord_res = sup_svc.coordinate_task(
+        sup_actor,
+        SupervisorCoordinateRequest(
+            grievance_ref_or_id=g.tracking_ref,
+            objective="Delegate boundary culvert inspection to Parks dept.",
+            target_department_code="DEPT-PARKS",
+        ),
     )
-    resp = client.post(
-        "/api/v1/officer/ai/supervisor/coordinate",
-        json={
-            "grievance_ref_or_id": g.tracking_ref,
-            "objective": "Delegate boundary culvert inspection to Parks dept.",
-            "target_department_code": "DEPT-PARKS",
-        },
-    )
-    assert resp.status_code == 200
-    body = resp.json()
-    assert len(body["child_assignments"]) == 1
-    assert body["child_assignments"][0]["target_department_code"] == "DEPT-PARKS"
+    assert len(coord_res.child_assignments) == 1
+    assert coord_res.child_assignments[0].target_department_code == "DEPT-PARKS"
 
+    actor_holder["user"] = sup_actor
     ov = client.get("/api/v1/officer/ai/overview")
     assert ov.status_code == 200
     assert len(ov.json()["assignments"]) >= 2

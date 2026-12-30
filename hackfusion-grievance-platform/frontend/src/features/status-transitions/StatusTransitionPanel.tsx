@@ -313,7 +313,7 @@ export const StatusTransitionPanel: React.FC<StatusTransitionPanelProps> = ({
         <form onSubmit={handleFormSubmit} className="mt-3 space-y-3">
           <p className="text-sm text-[var(--ls-ink)]">
             {t('statusTransitions.currentStatusLabel')}:{' '}
-            <strong>{data.current_label}</strong> (v{data.version})
+            <strong>{data.current_label}</strong>
           </p>
 
           {allowedTransitions.length === 0 ? (
@@ -360,7 +360,7 @@ export const StatusTransitionPanel: React.FC<StatusTransitionPanelProps> = ({
               <div>
                 <label htmlFor={noteId} className="block text-sm font-medium text-[var(--ls-ink)]">
                   {isResolutionTarget
-                    ? 'Resolution explanation (shown to supervisor and citizen on approval)'
+                    ? 'Resolution explanation (shown to citizen on completion)'
                     : t('statusTransitions.noteLabel')}
                 </label>
                 <textarea
@@ -519,7 +519,7 @@ export const StatusTransitionPanel: React.FC<StatusTransitionPanelProps> = ({
                     ) : null}
                     {att.review_note ? (
                       <p className="text-[11px] text-[var(--ls-muted)]">
-                        Supervisor review: {att.review_note}
+                        Review note: {att.review_note}
                       </p>
                     ) : null}
                     <LifecycleEvidenceGallery

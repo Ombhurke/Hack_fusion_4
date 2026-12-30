@@ -3,6 +3,7 @@ import { Button, InlineNotice, StatusBadge } from '../../components/ui'
 import { createTranslator } from '../../i18n/i18n'
 import type { LanguageCode } from '../../types/citizen'
 import {
+  discoverPolicyNotices,
   fetchPolicyReviews,
   fetchPolicySources,
   fetchPublicInfoHealth,
@@ -10,11 +11,43 @@ import {
   rollbackPolicyReview,
   submitPolicyReviewDecision,
   triggerPolicyPoll,
+  type PolicyCandidateFactsView,
   type PolicyMonitorHealthSnapshot,
   type PolicyReviewItemView,
   type PolicySourceView,
   type PublishedPolicyVersionView,
 } from './PolicyMonitorApi'
+
+type Translate = ReturnType<typeof createTranslator>['t']
+
+const CandidateFacts: React.FC<{ facts: PolicyCandidateFactsView; t: Translate }> = ({ facts, t }) => {
+  const rows: [string, string][] = [
+    [t('policyMonitor.authorityLabel'), facts.issuing_authority],
+    [t('policyMonitor.publishedOnLabel'), facts.publication_date ?? t('policyMonitor.notFound')],
+    [t('policyMonitor.effectiveOnLabel'), facts.effective_date ?? t('policyMonitor.notFound')],
+    [t('policyMonitor.factsFoundLabel'), `${Math.round(facts.confidence * 100)}%`],
+    [t('policyMonitor.hashLabel'), facts.document_hash.slice(0, 16)],
+  ]
+  return (
+    <div className="space-y-1.5 rounded border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] p-2 text-[11px]">
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+        {rows.map(([label, value]) => (
+          <React.Fragment key={label}>
+            <dt className="text-[var(--ls-muted)]">{label}</dt>
+            <dd className="break-words font-medium text-[var(--ls-ink)]">{value}</dd>
+          </React.Fragment>
+        ))}
+      </dl>
+      {facts.blocking_issues.map((issue) => (
+        <p key={issue} className="font-medium text-[var(--ls-state-danger-fg)]">{issue}</p>
+      ))}
+      {facts.warnings.map((warning) => (
+        <p key={warning} className="text-[var(--ls-state-warning-fg)]">{warning}</p>
+      ))}
+      <p className="text-[var(--ls-muted)]">{t('policyMonitor.unverifiedNote')}</p>
+    </div>
+  )
+}
 
 interface PolicyMonitorPanelProps {
   locale?: LanguageCode
@@ -29,6 +62,7 @@ export const PolicyMonitorPanel: React.FC<PolicyMonitorPanelProps> = ({ locale =
   const [loading, setLoading] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [discovery, setDiscovery] = useState<string | null>(null)
   const [scheduleDateByReview, setScheduleDateByReview] = useState<Record<string, string>>({})
 
   const loadAll = useCallback(async () => {
@@ -69,6 +103,33 @@ export const PolicyMonitorPanel: React.FC<PolicyMonitorPanelProps> = ({ locale =
       await loadAll()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Policy poll failed.')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  // The server refuses these too. This only avoids offering a button that cannot work.
+  const cannotPublish = (item: PolicyReviewItemView) =>
+    Boolean(item.facts && (health?.lab_dataset_authoritative || item.facts.blocking_issues.length))
+
+  const handleDiscover = async (sourceId: string) => {
+    setBusyId(sourceId)
+    setError(null)
+    setDiscovery(null)
+    try {
+      const result = await discoverPolicyNotices(sourceId)
+      await loadAll()
+      setDiscovery(
+        t('policyMonitor.findNoticesResult', {
+          created: result.created_review_ids.length,
+          known: result.already_known,
+          unreadable: result.unreadable,
+          used: result.credits_used_today,
+          limit: result.daily_credit_limit,
+        }),
+      )
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Notice search failed.')
     } finally {
       setBusyId(null)
     }
@@ -128,6 +189,10 @@ export const PolicyMonitorPanel: React.FC<PolicyMonitorPanelProps> = ({ locale =
       </div>
 
       {error && <InlineNotice tone="danger" description={error} />}
+      {discovery && <InlineNotice tone="info" description={discovery} />}
+      {health?.olostep_enabled && health.lab_dataset_authoritative ? (
+        <InlineNotice tone="warning" description={t('policyMonitor.labNotice')} />
+      ) : null}
 
       {health && (
         <div className="flex flex-wrap gap-2 text-xs">
@@ -188,16 +253,32 @@ export const PolicyMonitorPanel: React.FC<PolicyMonitorPanelProps> = ({ locale =
                             : 'warning'
                       }
                     />
+                    {item.facts && (
+                      <StatusBadge
+                        label={t(
+                          item.facts.change_kind === 'new'
+                            ? 'policyMonitor.changeNew'
+                            : item.facts.change_kind === 'updated'
+                              ? 'policyMonitor.changeUpdated'
+                              : 'policyMonitor.changeWithdrawn',
+                        )}
+                        tone={item.facts.change_kind === 'withdrawn' ? 'danger' : 'info'}
+                      />
+                    )}
                     {item.low_confidence_ocr && (
                       <StatusBadge label={t('policyMonitor.ocrWarningBadge')} tone="danger" />
                     )}
                   </div>
                 </div>
 
-                <p className="text-[11px] text-[var(--ls-muted)]">
-                  {t('policyMonitor.affectedCountLabel')}: {item.affected_active_grievance_count} ·{' '}
-                  {item.impact_summary}
-                </p>
+                {item.facts ? (
+                  <CandidateFacts facts={item.facts} t={t} />
+                ) : (
+                  <p className="text-[11px] text-[var(--ls-muted)]">
+                    {t('policyMonitor.affectedCountLabel')}: {item.affected_active_grievance_count} ·{' '}
+                    {item.impact_summary}
+                  </p>
+                )}
 
                 {item.added_lines.length > 0 && (
                   <pre className="max-h-28 overflow-y-auto rounded bg-slate-50 p-2 text-[11px] text-slate-800 whitespace-pre-wrap">
@@ -219,13 +300,14 @@ export const PolicyMonitorPanel: React.FC<PolicyMonitorPanelProps> = ({ locale =
                     <>
                       <Button
                         size="sm"
-                        disabled={busyId === item.review_id}
+                        disabled={busyId === item.review_id || cannotPublish(item)}
                         onClick={() => void handleDecision(item, 'approved')}
                       >
                         {t('policyMonitor.approvePublishAction')}
                       </Button>
                       <input
                         type="datetime-local"
+                        disabled={cannotPublish(item)}
                         aria-label={t('policyMonitor.schedulePublishAction')}
                         value={scheduleDateByReview[item.review_id] ?? ''}
                         onChange={(e) =>
@@ -294,10 +376,24 @@ export const PolicyMonitorPanel: React.FC<PolicyMonitorPanelProps> = ({ locale =
                     {src.jurisdiction} · Tier {src.authority_tier}
                   </div>
                 </div>
-                <StatusBadge
-                  label={src.health_status}
-                  tone={src.health_status === 'healthy' ? 'success' : 'warning'}
-                />
+                <div className="flex shrink-0 items-center gap-2">
+                  {health?.olostep_enabled && !src.parent_source_id ? (
+                    <Button
+                      size="sm"
+                      title={t('policyMonitor.findNoticesHint')}
+                      aria-label={`${t('policyMonitor.findNoticesAction')}: ${src.name}`}
+                      loading={busyId === src.source_id}
+                      disabled={busyId !== null}
+                      onClick={() => void handleDiscover(src.source_id)}
+                    >
+                      {t('policyMonitor.findNoticesAction')}
+                    </Button>
+                  ) : null}
+                  <StatusBadge
+                    label={src.health_status}
+                    tone={src.health_status === 'healthy' ? 'success' : 'warning'}
+                  />
+                </div>
               </div>
             ))}
           </div>

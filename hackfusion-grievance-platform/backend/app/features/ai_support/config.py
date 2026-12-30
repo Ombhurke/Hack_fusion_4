@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Literal
 
 from dotenv import dotenv_values
-from pydantic import Field, model_validator
+from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -24,7 +24,7 @@ def _read_shared_env_fallback() -> dict[str, str]:
             for k, v in dotenv_values(env_path).items():
                 if v is not None and v.strip():
                     merged[k] = v.strip()
-    for key in ("LLM_PROVIDER", "LLM_API_KEY", "LLM_MODEL"):
+    for key in ("LLM_PROVIDER", "LLM_API_KEY", "LLM_MODEL", "GEMINI_API_KEY"):
         val = os.environ.get(key)
         if val is not None and val.strip():
             merged[key] = val.strip()
@@ -81,6 +81,16 @@ class AiSupportSettings(BaseSettings):
     policy_monitoring_enabled: bool = False
     policy_publication_enabled: bool = False
     policy_notifications_enabled: bool = False
+    # While true, a notice found on the web can be reviewed and rejected but never published.
+    policy_lab_dataset_authoritative: bool = True
+    policy_olostep_enabled: bool = False
+    policy_olostep_max_notices: int = Field(default=5, ge=1, le=10)
+    policy_olostep_daily_credit_limit: int = Field(default=100, ge=1, le=10_000)
+    olostep_api_key: str | None = Field(
+        default=None,
+        repr=False,
+        validation_alias=AliasChoices("OLOSTEP_API_KEY", "olostep_api_key"),
+    )
     public_info_model: str = "gemini-2.5-flash"
     public_info_timeout_seconds: float = Field(default=12.0, gt=0.5, le=30.0)
     public_info_max_requests_per_turn: int = Field(default=2, ge=1, le=2)
@@ -108,9 +118,15 @@ class AiSupportSettings(BaseSettings):
             self.model = shared["LLM_MODEL"]
         if not self.api_key and shared.get("LLM_API_KEY"):
             self.api_key = shared["LLM_API_KEY"]
+        elif not self.api_key and self.provider == "gemini" and shared.get("GEMINI_API_KEY"):
+            self.api_key = shared["GEMINI_API_KEY"]
         if self.provider == "gemini" and self.base_url == OPENAI_DEFAULT_BASE_URL:
             self.base_url = GEMINI_OPENAI_BASE_URL
         return self
+
+    @property
+    def olostep_ready(self) -> bool:
+        return bool(self.policy_olostep_enabled and (self.olostep_api_key or "").strip())
 
     @property
     def effective_base_url(self) -> str:

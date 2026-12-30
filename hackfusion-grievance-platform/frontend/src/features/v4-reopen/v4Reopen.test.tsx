@@ -43,7 +43,7 @@ describe('V4ReopenAndReassignmentPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start Fresh Consultation Round' }));
     expect(onConsult).toHaveBeenCalledWith('case-a09-1', 2);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Open Supervisor Queue' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open Escalated Queue' }));
     expect(onEscalate).toHaveBeenCalledWith('case-a09-1', 'supervisor-queue:roads:ward-2');
   });
 });

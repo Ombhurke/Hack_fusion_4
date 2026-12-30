@@ -175,10 +175,10 @@ def _derive_safe_actor_identity(
 
     if actor_id:
         digest = hashlib.sha256(actor_id.encode("utf-8")).hexdigest()[:10]
-        prefix = "Supervisor" if actor_type == "supervisor" else "Department Officer"
+        prefix = "Department Admin" if actor_type == "admin" else "Department Officer"
         return f"off-{digest}", f"{prefix} {digest[:6].upper()}"
 
-    return None, "Authorized Supervisor" if actor_type == "supervisor" else "Department Officer"
+    return None, "Department Admin" if actor_type == "admin" else "Department Officer"
 
 
 def _build_field_diffs(record: P1AuditEventRecord, *, is_sensitive: bool) -> list[AuditFieldDiff]:

@@ -35,7 +35,7 @@ from app.features.audit.service import (
 from app.features.communications.outbox_publisher import try_emit_domain_event_in_tx
 from app.features.notifications.service import emit_operational_notification_in_tx
 
-_ROLE_PRIORITY: dict[str, int] = {"admin": 3, "supervisor": 2, "officer": 1}
+_ROLE_PRIORITY: dict[str, int] = {"admin": 2, "officer": 1}
 
 
 @dataclass(frozen=True)
@@ -90,7 +90,7 @@ def _resolve_staff_role(
                     FROM app.staff_assignments
                     WHERE user_id = %s
                       AND is_active = true
-                      AND role IN ('officer', 'supervisor', 'admin')
+                      AND role IN ('officer', 'admin')
                     """,
                     (user_id,),
                 )
@@ -105,7 +105,7 @@ def _resolve_staff_role(
                     FROM app.staff_assignments
                     WHERE user_id = %s
                       AND is_active = true
-                      AND role IN ('officer', 'supervisor', 'admin')
+                      AND role IN ('officer', 'admin')
                     """,
                     (user_id,),
                 )
@@ -118,7 +118,7 @@ def _resolve_staff_role(
                 FROM app.staff_assignments
                 WHERE user_id = %s
                   AND is_active = true
-                  AND role IN ('officer', 'supervisor', 'admin')
+                  AND role IN ('officer', 'admin')
                 """,
                 (user_id,),
             )
@@ -126,7 +126,7 @@ def _resolve_staff_role(
     if not rows:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Active officer or supervisor role required.",
+            detail="Active officer or admin role required.",
         )
 
     valid: list[tuple[str, uuid.UUID | None, uuid.UUID | None]] = []
@@ -147,7 +147,7 @@ def _resolve_staff_role(
             detail=(
                 "Staff role assignment has expired."
                 if saw_expired
-                else "Active officer or supervisor role required."
+                else "Active officer or admin role required."
             ),
         )
 
@@ -424,7 +424,7 @@ def list_department_staff(
                     """
                     SELECT
                         sa.user_id,
-                        COALESCE(up.display_name, %s, sa.user_id::text),
+                        COALESCE(NULLIF(btrim(up.display_name), ''), NULLIF(btrim(%s), ''), sa.user_id::text),
                         sa.role,
                         sa.department_id,
                         sa.jurisdiction_id,
@@ -482,7 +482,7 @@ def assign_grievance(
                 _assert_receipt_matches_ref(prior, ref_or_id)
                 prior["replayed"] = True
                 return AssignGrievanceResponse.model_validate(prior)
-        actor_kind = "supervisor" if actor_role in {"supervisor", "admin"} else "officer"
+        actor_kind = "admin" if actor_role == "admin" else "officer"
 
         with conn.cursor() as cur:
             cur.execute(
@@ -515,7 +515,7 @@ def assign_grievance(
                 department_id=department_id,
                 jurisdiction_id=jurisdiction_id,
             )
-            actor_kind = "supervisor" if actor_role in {"supervisor", "admin"} else "officer"
+            actor_kind = "admin" if actor_role == "admin" else "officer"
 
         if (
             payload.expected_version is not None
@@ -559,6 +559,8 @@ def assign_grievance(
         try:
             if strict_db and next_status != current_status:
                 # Explicitly preserve sla_due_at / critical_ack_due_at; transition status via O3.
+                # Capture the locked post-update version so the trigger's bump doesn't cause a
+                # false 409 inside apply_status_transition_in_tx (client lock already passed above).
                 with conn.cursor() as cur:
                     cur.execute(
                         """
@@ -566,8 +568,15 @@ def assign_grievance(
                         SET assigned_officer_id = %s,
                             updated_at = %s
                         WHERE id = %s
+                        RETURNING version
                         """,
                         (payload.assigned_officer_id, now, grievance_id),
+                    )
+                    post_upd_row = cur.fetchone()
+                    post_update_version = (
+                        int(post_upd_row[0])
+                        if (post_upd_row and post_upd_row[0] is not None)
+                        else current_version
                     )
                     cur.execute(
                         """
@@ -619,8 +628,9 @@ def assign_grievance(
                         to_status=next_status,  # type: ignore[arg-type]
                         reason_code="OFFICER_ASSIGNED",
                         safe_note=reason,
-                        expected_version=current_version,
+                        expected_version=post_update_version,
                     ),
+                    settings=settings,
                 )
             else:
                 with conn.cursor() as cur:
@@ -770,7 +780,7 @@ def assign_grievance(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=(
                     "Database migration O2_staff_directory_and_assign.sql / "
-                    "O3_supervisor_transitions.sql required for this assignment role."
+                    "Database migration required for this assignment role."
                 ),
             ) from exc
 
@@ -980,10 +990,10 @@ def delegate_field_task(
 
     with open_rls_transaction(actor.user_id, settings=settings) as conn:
         pre_role = _resolve_staff_role(conn, actor.user_id)
-        if pre_role not in {"supervisor", "admin"}:
+        if pre_role not in {"officer", "admin"}:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Active supervisor or admin authority is required for field delegation.",
+                detail="Active officer or admin authority is required for field delegation.",
             )
         if payload.idempotency_key:
             prior = _lookup_receipt(conn, payload.idempotency_key)
@@ -1024,17 +1034,17 @@ def delegate_field_task(
         current_version = int(row[5])
         sla_due_at = row[6] if len(row) > 6 else None
 
-        # Only active unexpired supervisor/admin within case scope may delegate.
+        # Active unexpired officer/admin within case scope may delegate.
         actor_role = _resolve_staff_role(
             conn,
             actor.user_id,
             department_id=department_id,
             jurisdiction_id=jurisdiction_id,
         )
-        if actor_role not in {"supervisor", "admin"}:
+        if actor_role not in {"officer", "admin"}:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Active supervisor or admin authority is required for field delegation.",
+                detail="Active officer or admin authority is required for field delegation.",
             )
 
         if payload.expected_version is not None and payload.expected_version != current_version:

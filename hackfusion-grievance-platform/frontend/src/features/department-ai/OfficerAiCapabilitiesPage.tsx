@@ -1,12 +1,9 @@
-import { useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Button,
-  ContextualSelector,
   InlineNotice,
   StatusBadge,
-  Toolbar,
   type BadgeTone,
-  type ContextualOption,
 } from '../../components/ui'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { mapOfficerAiTab } from '../../routes/routeRegistry'
@@ -19,30 +16,40 @@ import {
   fetchOfficerAiCapabilities,
   fetchOfficerAiThreadDetail,
   fetchOfficerAiThreads,
+  fetchStaffAiOverview,
+  fetchWorkItemsPaged,
   resumeOfficerAiRun,
   sendOfficerAiMessage,
 } from './api'
 import { DepartmentEmailIntakePanel } from './components/DepartmentEmailIntakePanel'
+import { DepartmentWorkItemsPanel } from './components/DepartmentWorkItemsPanel'
 import { OfficerKnowledgeCitationsPanel } from './components/OfficerKnowledgeCitationsPanel'
 import { RunActivityPanel } from './components/RunActivityPanel'
-import { SupervisorWorkAndDelegationSection } from './components/SupervisorOverviewPanels'
 import { ToolActivityList } from './components/ToolActivityList'
 import type {
+  AiActionApprovalRecord,
   DepartmentAiThreadDetailResponse,
   DepartmentAiThreadSummary,
   DepartmentCapabilityView,
+  DepartmentWorkExecutionRecord,
   OfficerAiCapabilitiesResponse,
 } from './types'
 
 type AiWorkspaceTab = 'assistant' | 'email_inbox' | 'work_delegation' | 'knowledge'
+type InspectorTab = 'activity' | 'queue' | 'approvals' | 'scope'
+
+const STARTER_PROMPTS = [
+  'Summarize open cases and SLA risks in my department',
+  'Which grievances have pending approvals or waits?',
+  'Check active policy & precedents for the linked case',
+  'Draft a contact follow-up proposal for officer review',
+  'Summarize evidence and citizen feedback status',
+]
 
 function formatHealthStatus(
   status: DepartmentCapabilityView['runtime_health']['status'],
   source?: string,
-): {
-  label: string
-  tone: BadgeTone
-} {
+): { label: string; tone: BadgeTone } {
   if (status === 'healthy' && source === 'persisted_health_check') {
     return { label: 'Verified Healthy', tone: 'success' }
   }
@@ -58,7 +65,7 @@ function formatHealthStatus(
 
 export function OfficerAiCapabilitiesPage() {
   const staffScope = useContext(StaffScopeContext)
-  const isSupervisor = Boolean(staffScope?.isSupervisor)
+  const isAdmin = Boolean(staffScope?.isAdmin)
   const [userEmail, setUserEmail] = useState<string | null>(null)
 
   const [data, setData] = useState<OfficerAiCapabilitiesResponse | null>(null)
@@ -68,14 +75,7 @@ export function OfficerAiCapabilitiesPage() {
 
   const [threads, setThreads] = useState<DepartmentAiThreadSummary[]>([])
   const [selectedThreadId, setSelectedThreadId] = useState<string>('')
-  const [showRunActivity, setShowRunActivity] = useState(false)
   const [threadDetail, setThreadDetail] = useState<DepartmentAiThreadDetailResponse | null>(null)
-  const hasAttentionRun = Boolean(
-    threadDetail?.runs?.some(
-      (r) => r.status === 'failed' || r.status === 'interrupted' || Boolean(r.resumable),
-    ),
-  )
-  const activityPanelOpen = showRunActivity || hasAttentionRun
   const [threadsLoading, setThreadsLoading] = useState(false)
   const [historyError, setHistoryError] = useState<string | null>(null)
   const [refreshingDetail, setRefreshingDetail] = useState(false)
@@ -83,7 +83,15 @@ export function OfficerAiCapabilitiesPage() {
   const [resumingRunId, setResumingRunId] = useState<string | null>(null)
   const [chatError, setChatError] = useState<string | null>(null)
 
-  const [newThreadTitle, setNewThreadTitle] = useState('')
+  const [historyOpen, setHistoryOpen] = useState(true)
+  const [inspectorOpen, setInspectorOpen] = useState(true)
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('scope')
+  const [expandedToolsByMsg, setExpandedToolsByMsg] = useState<Record<string, boolean>>({})
+
+  const [queueItems, setQueueItems] = useState<DepartmentWorkExecutionRecord[]>([])
+  const [pendingApprovals, setPendingApprovals] = useState<AiActionApprovalRecord[]>([])
+  const [signalsLoading, setSignalsLoading] = useState(false)
+
   const [grievanceRefInput, setGrievanceRefInput] = useState(() => {
     if (typeof window === 'undefined') return ''
     return new URLSearchParams(window.location.search).get('trackingRef')?.trim() ?? ''
@@ -91,11 +99,10 @@ export function OfficerAiCapabilitiesPage() {
   const [activeTab, setActiveTab] = useState<AiWorkspaceTab>(() => {
     if (typeof window === 'undefined') return 'assistant'
     const params = new URLSearchParams(window.location.search)
-    const tabParam = params.get('view') ?? params.get('tab')
-    return mapOfficerAiTab(tabParam)
+    return mapOfficerAiTab(params.get('view') ?? params.get('tab'))
   })
   const [composerText, setComposerText] = useState('')
-  const [showNewSessionForm, setShowNewSessionForm] = useState(false)
+  const messagesEndRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     let active = true
@@ -107,35 +114,60 @@ export function OfficerAiCapabilitiesPage() {
     }
   }, [])
 
-  const loadThreadsForDepartment = useCallback(async (departmentId: string, preferredThreadId?: string) => {
-    setThreadsLoading(true)
-    setHistoryError(null)
-    try {
-      const list = await fetchOfficerAiThreads(departmentId)
-      const safeList = Array.isArray(list) ? list : []
-      setThreads(safeList)
-      const nextId =
-        (preferredThreadId && safeList.some((t) => t.id === preferredThreadId)
-          ? preferredThreadId
-          : safeList[0]?.id) ?? ''
-      setSelectedThreadId(nextId)
-      if (nextId) {
-        const detail = await fetchOfficerAiThreadDetail(nextId)
+  const loadThreadsForDepartment = useCallback(
+    async (departmentId: string, preferredThreadId?: string) => {
+      setThreadsLoading(true)
+      setHistoryError(null)
+      try {
+        const list = await fetchOfficerAiThreads(departmentId)
+        const safeList = Array.isArray(list) ? list : []
+        setThreads(safeList)
+        const nextId =
+          (preferredThreadId && safeList.some((t) => t.id === preferredThreadId)
+            ? preferredThreadId
+            : safeList[0]?.id) ?? ''
+        setSelectedThreadId(nextId)
+        if (nextId) {
+          const detail = await fetchOfficerAiThreadDetail(nextId)
+          if (detail.runs.length > 0) {
+          setInspectorTab('activity')
+        }
         setThreadDetail(detail)
-      } else {
+        } else {
+          setThreadDetail(null)
+        }
+      } catch (err) {
+        setThreads([])
+        setSelectedThreadId('')
         setThreadDetail(null)
+        setHistoryError(
+          err instanceof Error
+            ? err.message
+            : 'Could not load saved conversation history. You can start a new chat below.',
+        )
+      } finally {
+        setThreadsLoading(false)
       }
-    } catch (err) {
-      setThreads([])
-      setSelectedThreadId('')
-      setThreadDetail(null)
-      setHistoryError(
-        err instanceof Error
-          ? err.message
-          : 'Could not load saved conversation history. You can still start a new conversation below.',
-      )
+    },
+    [],
+  )
+
+  const loadDepartmentSignals = useCallback(async (refFilter?: string) => {
+    setSignalsLoading(true)
+    try {
+      const [overviewRes, workRes] = await Promise.allSettled([
+        fetchStaffAiOverview(refFilter || undefined),
+        fetchWorkItemsPaged({ bucket: 'all', limit: 12 }),
+      ])
+      if (overviewRes.status === 'fulfilled') {
+        const apps = overviewRes.value?.approvals ?? []
+        setPendingApprovals(apps.filter((a) => a.status === 'PENDING'))
+      }
+      if (workRes.status === 'fulfilled') {
+        setQueueItems(workRes.value?.items ?? [])
+      }
     } finally {
-      setThreadsLoading(false)
+      setSignalsLoading(false)
     }
   }, [])
 
@@ -153,6 +185,7 @@ export function OfficerAiCapabilitiesPage() {
             void loadThreadsForDepartment(initialDept.department_id)
           }
         }
+        void loadDepartmentSignals(grievanceRefInput.trim() || undefined)
       } catch (err) {
         if (!active) return
         setError(
@@ -168,7 +201,7 @@ export function OfficerAiCapabilitiesPage() {
     return () => {
       active = false
     }
-  }, [loadThreadsForDepartment])
+  }, [loadThreadsForDepartment, loadDepartmentSignals]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleDepartmentChange = async (departmentId: string) => {
     setSelectedDeptId(departmentId)
@@ -188,6 +221,7 @@ export function OfficerAiCapabilitiesPage() {
         setSelectedThreadId('')
         setThreadDetail(null)
       }
+      void loadDepartmentSignals(grievanceRefInput.trim() || undefined)
     } catch (err) {
       setError(
         err instanceof Error
@@ -215,6 +249,9 @@ export function OfficerAiCapabilitiesPage() {
     try {
       const detail = await fetchOfficerAiThreadDetail(threadId)
       setThreadDetail(detail)
+      if (detail.thread.grievance_ref) {
+        setGrievanceRefInput(detail.thread.grievance_ref)
+      }
     } catch (err) {
       setChatError(err instanceof Error ? err.message : 'Unable to load thread details.')
     } finally {
@@ -228,12 +265,13 @@ export function OfficerAiCapabilitiesPage() {
     try {
       const detail = await fetchOfficerAiThreadDetail(selectedThreadId)
       setThreadDetail(detail)
+      void loadDepartmentSignals(grievanceRefInput.trim() || undefined)
     } catch (err) {
       setChatError(err instanceof Error ? err.message : 'Unable to refresh run state.')
     } finally {
       setRefreshingDetail(false)
     }
-  }, [selectedThreadId])
+  }, [selectedThreadId, grievanceRefInput, loadDepartmentSignals])
 
   const hasInFlightRun = Boolean(
     threadDetail?.runs.some((r) => r.status === 'running' || r.status === 'queued'),
@@ -244,34 +282,25 @@ export function OfficerAiCapabilitiesPage() {
     const timer = window.setInterval(() => {
       void handleRefreshDetail()
     }, 2000)
-    return () => {
-      window.clearInterval(timer)
-    }
+    return () => window.clearInterval(timer)
   }, [hasInFlightRun, selectedThreadId, handleRefreshDetail])
 
-  const handleCreateThread = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!activeDepartmentView) return
-    setChatError(null)
-    setThreadsLoading(true)
-    try {
-      const created = await createOfficerAiThread({
-        department_id: activeDepartmentView.department_id,
-        title: newThreadTitle.trim() || `${activeDepartmentView.department_name} Inquiry`,
-        grievance_ref_or_id: grievanceRefInput.trim() || null,
-      })
-      setNewThreadTitle('')
-      setShowNewSessionForm(false)
-      await loadThreadsForDepartment(activeDepartmentView.department_id, created.id)
-    } catch (err) {
-      setChatError(err instanceof Error ? err.message : 'Unable to create conversation thread.')
-      setThreadsLoading(false)
+  useEffect(() => {
+    if (typeof messagesEndRef.current?.scrollIntoView === 'function') {
+      messagesEndRef.current.scrollIntoView({ behavior: 'smooth' })
     }
+  }, [threadDetail?.messages.length])
+
+  const handleNewChat = () => {
+    setSelectedThreadId('')
+    setThreadDetail(null)
+    setChatError(null)
+    setActiveTab('assistant')
   }
 
-  const handleSendMessage = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!activeDepartmentView || !composerText.trim() || sendingMessage) return
+  const sendPromptText = async (rawText: string) => {
+    const text = rawText.trim()
+    if (!activeDepartmentView || !text || sendingMessage) return
     setChatError(null)
     setSendingMessage(true)
     try {
@@ -279,10 +308,9 @@ export function OfficerAiCapabilitiesPage() {
       if (!targetThreadId) {
         const created = await createOfficerAiThread({
           department_id: activeDepartmentView.department_id,
-          title:
-            grievanceRefInput.trim()
-              ? `Case ${grievanceRefInput.trim()}`
-              : `${activeDepartmentView.department_name} Session`,
+          title: grievanceRefInput.trim()
+            ? `Case ${grievanceRefInput.trim()}`
+            : text.slice(0, 60),
           grievance_ref_or_id: grievanceRefInput.trim() || null,
         })
         targetThreadId = created.id
@@ -295,7 +323,7 @@ export function OfficerAiCapabilitiesPage() {
           : `turn-${Date.now()}`
 
       await sendOfficerAiMessage(targetThreadId, {
-        content: composerText.trim(),
+        content: text,
         grievance_ref_or_id: grievanceRefInput.trim() || null,
         idempotency_key: idempotencyKey,
       })
@@ -304,6 +332,11 @@ export function OfficerAiCapabilitiesPage() {
       setThreads(Array.isArray(refreshedList) ? refreshedList : [])
       const updatedDetail = await fetchOfficerAiThreadDetail(targetThreadId)
       setThreadDetail(updatedDetail)
+      if (updatedDetail.runs.length > 0) {
+        setInspectorTab('activity')
+        setInspectorOpen(true)
+      }
+      void loadDepartmentSignals(grievanceRefInput.trim() || undefined)
     } catch (err) {
       setChatError(
         err instanceof Error
@@ -323,6 +356,11 @@ export function OfficerAiCapabilitiesPage() {
     }
   }
 
+  const handleSendMessage = async (e: React.FormEvent) => {
+    e.preventDefault()
+    await sendPromptText(composerText)
+  }
+
   const handleResumeRun = async (runId: string) => {
     if (!activeDepartmentView || resumingRunId) return
     setChatError(null)
@@ -339,14 +377,6 @@ export function OfficerAiCapabilitiesPage() {
       setChatError(
         err instanceof Error ? err.message : 'Unable to resume the interrupted AI run.',
       )
-      if (selectedThreadId) {
-        try {
-          const updatedDetail = await fetchOfficerAiThreadDetail(selectedThreadId)
-          setThreadDetail(updatedDetail)
-        } catch {
-          // Keep existing error alert
-        }
-      }
     } finally {
       setResumingRunId(null)
     }
@@ -356,110 +386,193 @@ export function OfficerAiCapabilitiesPage() {
     navigateSpa(`/officer/grievances/${encodeURIComponent(ref)}`)
   }
 
-  const selectorOptions = useMemo<ContextualOption[]>(() => {
-    const opts: ContextualOption[] = [
-      { value: 'assistant', label: 'Assistant' },
-      { value: 'work_delegation', label: 'AI Work & Delegations' },
-      { value: 'knowledge', label: 'Knowledge Base' },
-      { value: 'email_inbox', label: 'Department Mail' },
-    ]
-    return opts
-  }, [])
-
-  // Hide unimplemented mock tools so only verified backend capabilities are displayed
   const implementedToolGrants = useMemo(() => {
     return (activeDepartmentView?.tool_grants ?? []).filter(
       (g) => g.tool_name !== 'recommend_triage',
     )
   }, [activeDepartmentView])
 
+  const healthBadge = activeDepartmentView
+    ? formatHealthStatus(
+        activeDepartmentView.runtime_health.status,
+        activeDepartmentView.runtime_health.source,
+      )
+    : null
+
+  const attentionCount = useMemo(
+    () =>
+      queueItems.filter((w) =>
+        ['FAILED', 'BLOCKED', 'NEEDS_OFFICER_REVIEW', 'AWAITING_APPROVAL'].includes(
+          String(w.work_item?.status || '').toUpperCase(),
+        ),
+      ).length,
+    [queueItems],
+  )
+
   return (
     <WorkspaceShell
-      workspaceLabel={isSupervisor ? 'OFFICER & SUPERVISOR WORKSPACE' : 'OFFICER WORKSPACE'}
-      breadcrumb="LOKSUNO / OFFICER / AI COMPANION"
-      title="AI Companion"
-      subtitle="Consult your department AI assistant with grievance context, review work items, and search SOP knowledge."
-      navItems={getOfficerNavItems('/officer/ai', { isSupervisor })}
+      workspaceLabel="OFFICER WORKSPACE"
+      title="AI Employee"
+      subtitle="Department-scoped review workspace for case analysis, approvals, policy checks, and outreach drafts."
+      navItems={getOfficerNavItems('/officer/ai', { isAdmin })}
       userLabel={userEmail}
       onSignOut={() => void signOutAndRedirectToLogin()}
     >
-      <div className="space-y-4">
-        <Toolbar
-          leading={
-            <ContextualSelector
-              label="AI Companion view"
-              value={activeTab}
-              options={selectorOptions}
-              onChange={(next) => setActiveTab(next as AiWorkspaceTab)}
-            />
-          }
-          actions={
-            <div className="flex flex-wrap items-center gap-2">
-              {data && data.staff_departments.length > 1 && (
-                <select
-                  id="officer-dept-select"
-                  aria-label="Authorized Department"
-                  value={activeDepartmentView?.department_id ?? ''}
-                  onChange={(e) => {
-                    void handleDepartmentChange(e.target.value)
-                  }}
-                  className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs"
-                >
-                  {data.staff_departments.map((d) => (
-                    <option key={d.department_id} value={d.department_id}>
-                      {d.department_name} ({d.source_department_id})
-                    </option>
-                  ))}
-                </select>
-              )}
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => navigateSpa('/officer?view=mail')}
-              >
-                Open Mail in Inbox
-              </Button>
-            </div>
-          }
-        />
+      {loading && (
+        <div className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-6 text-sm text-[var(--ls-muted)]">
+          Loading department AI Employee workspace…
+        </div>
+      )}
 
-        {loading && (
-          <div className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-5 text-xs text-[var(--ls-muted)]">
-            Loading department AI workspace…
+      {error && (
+        <div className="mb-4">
+          <InlineNotice tone="danger" title="Unable to load AI Employee" description={error} />
+        </div>
+      )}
+
+      {!loading && activeTab === 'email_inbox' && (
+        <div className="space-y-4">
+          <div className="flex items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={() => setActiveTab('assistant')}>
+              ← Back to AI Employee
+            </Button>
           </div>
-        )}
-
-        {error && (
-          <InlineNotice tone="danger" title="Unable to load AI Companion" description={error} />
-        )}
-
-        {/* Department Mail stays accessible even when AI employee is unpublished (F-51) */}
-        {!loading && activeTab === 'email_inbox' && (
           <DepartmentEmailIntakePanel
             departmentId={activeDepartmentView?.department_id}
             onOpenGrievance={openGrievance}
           />
-        )}
+        </div>
+      )}
 
-        {!loading && !error && activeTab !== 'email_inbox' && activeDepartmentView && (
-          !activeDepartmentView.published ? (
-            <div className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-6 space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-base font-semibold text-[var(--ls-ink)]">
-                  {activeDepartmentView.department_name}
-                </h2>
-                <StatusBadge label="AI Employee Not Published" tone="neutral" />
-              </div>
-              <p className="text-xs text-[var(--ls-muted)]">
-                {activeDepartmentView.runtime_health.detail} Department Mail availability is managed independently from AI employee publishing; verify live mailbox connection status in your Inbox.
-              </p>
+      {!loading && !error && activeTab === 'work_delegation' && activeDepartmentView && (
+        <div className="space-y-4">
+          <div className="flex items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={() => setActiveTab('assistant')}>
+              ← Back to AI Employee
+            </Button>
+          </div>
+          <DepartmentWorkItemsPanel onOpenGrievance={openGrievance} />
+        </div>
+      )}
+
+      {!loading && !error && activeTab === 'knowledge' && activeDepartmentView && (
+        <div className="space-y-4">
+          <div className="flex items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={() => setActiveTab('assistant')}>
+              ← Back to AI Employee
+            </Button>
+          </div>
+          <OfficerKnowledgeCitationsPanel departmentId={activeDepartmentView.department_id} />
+        </div>
+      )}
+
+      {!loading && !error && activeTab === 'assistant' && activeDepartmentView && (
+        !activeDepartmentView.published ? (
+          <div className="space-y-3 rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-lg font-semibold text-[var(--ls-ink)]">
+                {activeDepartmentView.department_name}
+              </h2>
+              <StatusBadge label="AI Employee Not Published" tone="neutral" />
             </div>
-          ) : (
-            <div className="space-y-4">
-              {/* Compact header strip replacing card wall */}
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-4 py-3 text-xs">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-semibold text-sm text-[var(--ls-ink)]">
+            <p className="text-sm text-[var(--ls-muted)]">
+              {activeDepartmentView.runtime_health.detail} Department Mail stays available independently from AI employee publishing.
+            </p>
+            <Button size="sm" variant="secondary" onClick={() => setActiveTab('email_inbox')}>
+              Open Department Mail
+            </Button>
+          </div>
+        ) : (
+          <div
+            data-testid="officer-ai-employee-shell"
+            className="flex h-[calc(100vh-196px)] min-h-[580px] overflow-hidden rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)]"
+          >
+            {/* LEFT: Collapsible Saved Chats & View Switcher */}
+            {historyOpen && (
+              <aside
+                aria-label="Conversation history"
+                className="flex w-64 shrink-0 flex-col border-r border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)]"
+              >
+                <div className="border-b border-[var(--ls-divider)] p-3">
+                  <button
+                    type="button"
+                    onClick={handleNewChat}
+                    className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 text-sm font-medium text-[var(--ls-ink)] transition hover:bg-white"
+                  >
+                    <span>+ New chat</span>
+                  </button>
+                </div>
+
+                <div className="flex-1 overflow-y-auto p-2 space-y-1">
+                  {threadsLoading && threads.length === 0 ? (
+                    <p className="px-2 py-3 text-xs text-[var(--ls-muted)]">Loading chats…</p>
+                  ) : threads.length === 0 ? (
+                    <p className="px-2 py-3 text-xs text-[var(--ls-muted)]">
+                      No saved chats yet. Start a conversation to inspect cases or policies.
+                    </p>
+                  ) : (
+                    threads.map((t) => {
+                      const active = t.id === selectedThreadId
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => void handleSelectThread(t.id)}
+                          className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition ${
+                            active
+                              ? 'bg-[var(--ls-surface)] font-medium text-[var(--ls-ink)] shadow-[0_0_0_1px_var(--ls-divider)]'
+                              : 'text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-surface)]/70'
+                          }`}
+                        >
+                          <span className="min-w-0 flex-1 truncate">
+                            {t.title}
+                            {t.grievance_ref ? (
+                              <span className="ml-1 font-mono text-[10px] text-[var(--ls-muted)]">
+                                {t.grievance_ref}
+                              </span>
+                            ) : null}
+                          </span>
+                        </button>
+                      )
+                    })
+                  )}
+                </div>
+
+                <div className="border-t border-[var(--ls-divider)] p-2 space-y-1">
+                  {(
+                    [
+                      ['work_delegation', 'AI Work Items'],
+                      ['knowledge', 'Knowledge Base'],
+                      ['email_inbox', 'Department Mail'],
+                    ] as const
+                  ).map(([tabKey, label]) => (
+                    <button
+                      key={tabKey}
+                      type="button"
+                      onClick={() => setActiveTab(tabKey)}
+                      className="flex h-8 w-full items-center justify-between rounded-md px-2.5 text-left text-xs text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-surface)]"
+                    >
+                      <span>{label}</span>
+                      <span className="text-[11px] text-[var(--ls-muted)]">→</span>
+                    </button>
+                  ))}
+                </div>
+              </aside>
+            )}
+
+            {/* CENTRE: Spacious Conversational Workspace + Sticky Composer */}
+            <div className="flex min-w-0 flex-1 flex-col bg-[var(--ls-surface)]">
+              <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[var(--ls-divider)] px-4">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <button
+                    type="button"
+                    aria-label={historyOpen ? 'Hide chat history' : 'Show chat history'}
+                    onClick={() => setHistoryOpen((v) => !v)}
+                    className="flex h-8 w-8 items-center justify-center rounded-md border border-[var(--ls-divider)] text-xs text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-surface-subtle)]"
+                  >
+                    ☰
+                  </button>
+                  <span className="truncate text-sm font-semibold text-[var(--ls-ink)]">
                     {activeDepartmentView.employee_name}
                   </span>
                   <StatusBadge
@@ -469,284 +582,383 @@ export function OfficerAiCapabilitiesPage() {
                   <span className="font-mono text-[11px] text-[var(--ls-muted)]">
                     {activeDepartmentView.source_department_id}
                   </span>
-                  <span className="text-[var(--ls-muted)] hidden sm:inline">
-                    · {activeDepartmentView.model_name}
-                  </span>
+                  {healthBadge && <StatusBadge label={healthBadge.label} tone={healthBadge.tone} />}
+                  {grievanceRefInput.trim() && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-2.5 py-0.5 text-[11px] text-[var(--ls-ink)]">
+                      <button
+                        type="button"
+                        onClick={() => openGrievance(grievanceRefInput.trim())}
+                        className="font-mono hover:underline"
+                      >
+                        {grievanceRefInput.trim()}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Clear case context"
+                        onClick={() => setGrievanceRefInput('')}
+                        className="text-[var(--ls-muted)] hover:text-[var(--ls-ink)]"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  )}
                 </div>
-                <StatusBadge
-                  label={
-                    formatHealthStatus(
-                      activeDepartmentView.runtime_health.status,
-                      activeDepartmentView.runtime_health.source,
-                    ).label
-                  }
-                  tone={
-                    formatHealthStatus(
-                      activeDepartmentView.runtime_health.status,
-                      activeDepartmentView.runtime_health.source,
-                    ).tone
-                  }
-                />
+
+                <div className="flex items-center gap-2">
+                  {/* Only show department picker if officer has multiple authorized assignments */}
+                  {data && data.staff_departments.length > 1 && (
+                    <select
+                      id="officer-dept-select"
+                      aria-label="Authorized Department"
+                      value={activeDepartmentView.department_id}
+                      onChange={(e) => void handleDepartmentChange(e.target.value)}
+                      className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs text-[var(--ls-ink)]"
+                    >
+                      {data.staff_departments.map((d) => (
+                        <option key={d.department_id} value={d.department_id}>
+                          {d.department_name} ({d.source_department_id})
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setInspectorOpen((v) => !v)}
+                    className="h-8 rounded-md border border-[var(--ls-divider)] px-2.5 text-xs font-medium text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-surface-subtle)]"
+                  >
+                    {inspectorOpen
+                      ? 'Hide panel'
+                      : `Signals (${pendingApprovals.length + attentionCount})`}
+                  </button>
+                </div>
+              </header>
+
+              {historyError && (
+                <div className="px-6 pt-3">
+                  <InlineNotice
+                    tone="warning"
+                    title="Conversation history unavailable"
+                    description={historyError}
+                    actionLabel="Retry"
+                    onAction={() => void loadThreadsForDepartment(activeDepartmentView.department_id)}
+                  />
+                </div>
+              )}
+
+              {chatError && (
+                <div className="px-6 pt-3">
+                  <InlineNotice tone="danger" title="AI Employee run error" description={chatError} />
+                </div>
+              )}
+
+              <div
+                className="flex-1 overflow-y-auto"
+                aria-label={`Consult ${activeDepartmentView.employee_name}`}
+              >
+                <h2 className="sr-only">Consult {activeDepartmentView.employee_name}</h2>
+                <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-6 py-6">
+                  {threadsLoading && !threadDetail ? (
+                    <p className="text-sm text-[var(--ls-muted)]">Loading conversation…</p>
+                  ) : threadDetail && threadDetail.messages.length > 0 ? (
+                    threadDetail.messages.map((msg) => {
+                      const isOfficer = msg.role === 'officer'
+                      const toolCount = msg.tool_calls_summary?.length ?? 0
+                      const toolsExpanded = Boolean(expandedToolsByMsg[msg.id])
+                      return isOfficer ? (
+                        <div key={msg.id} className="flex justify-end">
+                          <div className="max-w-[78%] rounded-2xl bg-[var(--ls-surface-subtle)] px-4 py-3 text-[15px] leading-relaxed text-[var(--ls-ink)]">
+                            <p className="whitespace-pre-wrap">{msg.content}</p>
+                            <p className="mt-1 text-right text-[11px] text-[var(--ls-muted)]">
+                              {new Date(msg.created_at).toLocaleTimeString()}
+                            </p>
+                          </div>
+                        </div>
+                      ) : (
+                        <article key={msg.id} className="space-y-2.5 text-[15px] leading-7 text-[var(--ls-ink)]">
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--ls-muted)]">
+                            <span className="font-semibold text-[var(--ls-ink)]">
+                              {activeDepartmentView.employee_name}
+                            </span>
+                            <span>{new Date(msg.created_at).toLocaleTimeString()}</span>
+                            {toolCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedToolsByMsg((prev) => ({
+                                    ...prev,
+                                    [msg.id]: !prev[msg.id],
+                                  }))
+                                }
+                                className="rounded-full border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-2.5 py-0.5 text-[11px] text-[var(--ls-ink-secondary)] hover:bg-white"
+                              >
+                                {toolsExpanded ? 'Hide tools' : `${toolCount} tool receipt(s)`}
+                              </button>
+                            )}
+                          </div>
+                          {toolsExpanded && toolCount > 0 && (
+                            <div className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] p-3">
+                              <ToolActivityList items={msg.tool_calls_summary} />
+                            </div>
+                          )}
+                          <div className="whitespace-pre-wrap">{msg.content}</div>
+                        </article>
+                      )
+                    })
+                  ) : (
+                    <div className="flex min-h-[340px] flex-col items-center justify-center text-center">
+                      <h2 className="text-xl font-medium tracking-[-0.01em] text-[var(--ls-ink)]">
+                        Review {activeDepartmentView.department_name} with AI
+                      </h2>
+                      <p className="mt-2 max-w-md text-sm text-[var(--ls-muted)]">
+                        Strictly scoped to your authorized department and talukas. Status changes, assignments, and external outreach require approval.
+                      </p>
+                      <div className="mt-5 flex max-w-xl flex-wrap justify-center gap-2">
+                        {STARTER_PROMPTS.map((prompt) => (
+                          <button
+                            key={prompt}
+                            type="button"
+                            onClick={() => void sendPromptText(prompt)}
+                            className="rounded-full border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-3.5 py-1.5 text-xs font-medium text-[var(--ls-ink-secondary)] transition hover:border-[var(--ls-ink-secondary)] hover:text-[var(--ls-ink)]"
+                          >
+                            {prompt}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  <div ref={messagesEndRef} />
+                </div>
               </div>
 
-              {activeTab === 'work_delegation' && (
-                <SupervisorWorkAndDelegationSection onOpenGrievance={openGrievance} />
-              )}
-
-              {activeTab === 'knowledge' && (
-                <OfficerKnowledgeCitationsPanel departmentId={activeDepartmentView.department_id} />
-              )}
-
-              {activeTab === 'assistant' && (
-                <>
-                  <div className="space-y-4">
-                    <section
-                      className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4"
-                      aria-label="Officer AI Employee Conversation"
+              {/* Sticky bottom composer */}
+              <div className="shrink-0 border-t border-[var(--ls-divider)] bg-[var(--ls-surface)] px-4 py-3">
+                <form
+                  onSubmit={(e) => void handleSendMessage(e)}
+                  className="mx-auto max-w-3xl space-y-2"
+                >
+                  <div className="flex items-end gap-2 rounded-2xl border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-3.5 py-2 focus-within:border-[var(--ls-ink-secondary)]">
+                    <textarea
+                      aria-label="Ask department AI employee"
+                      rows={1}
+                      value={composerText}
+                      onChange={(e) => setComposerText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.shiftKey) {
+                          e.preventDefault()
+                          void sendPromptText(composerText)
+                        }
+                      }}
+                      placeholder={
+                        grievanceRefInput.trim()
+                          ? `Ask about ${grievanceRefInput.trim()} or request an approval-gated draft…`
+                          : 'Ask about cases, SLA risks, policies, precedents, or contact drafts…'
+                      }
+                      className="max-h-32 min-h-[28px] flex-1 resize-none bg-transparent text-[15px] leading-6 text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:outline-none"
+                    />
+                    <Button
+                      type="submit"
+                      size="sm"
+                      aria-label="Ask AI Employee"
+                      loading={sendingMessage}
+                      disabled={!composerText.trim()}
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ls-divider)] pb-3">
-                        <div>
-                          <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
-                            Consult {activeDepartmentView.employee_name}
-                          </h2>
-                          <p className="text-xs text-[var(--ls-muted)]">
-                            Scoped to authorized grievances, SLA deadlines, and approved SOPs.
-                          </p>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          {threads.length > 0 && (
-                            <select
-                              aria-label="Conversation Thread"
-                              value={selectedThreadId}
-                              onChange={(e) => {
-                                void handleSelectThread(e.target.value)
-                              }}
-                              className="max-w-[220px] rounded border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs text-[var(--ls-ink)]"
-                            >
-                              {threads.map((t) => (
-                                <option key={t.id} value={t.id}>
-                                  {t.title}
-                                  {t.grievance_ref ? ` (${t.grievance_ref})` : ''}
-                                </option>
-                              ))}
-                            </select>
-                          )}
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            aria-expanded={activityPanelOpen}
-                            onClick={() => setShowRunActivity((prev) => !prev)}
-                          >
-                            {activityPanelOpen
-                              ? 'Hide Activity'
-                              : `Activity & Traces (${threadDetail?.runs.length ?? 0})`}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => setShowNewSessionForm((prev) => !prev)}
-                          >
-                            {showNewSessionForm ? 'Cancel' : 'New Session'}
-                          </Button>
-                        </div>
-                      </div>
-
-                      {showNewSessionForm && (
-                        <form
-                          onSubmit={(e) => {
-                            void handleCreateThread(e)
-                          }}
-                          className="mt-3 grid grid-cols-1 gap-2 rounded border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] p-3 text-xs sm:grid-cols-3"
-                        >
-                          <input
-                            type="text"
-                            placeholder="Session title"
-                            value={newThreadTitle}
-                            onChange={(e) => setNewThreadTitle(e.target.value)}
-                            className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs"
-                          />
-                          <input
-                            type="text"
-                            placeholder="Grievance ref (optional)"
-                            value={grievanceRefInput}
-                            onChange={(e) => setGrievanceRefInput(e.target.value)}
-                            className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs"
-                          />
-                          <Button type="submit" size="sm" loading={threadsLoading}>
-                            Create Session
-                          </Button>
-                        </form>
-                      )}
-
-                      {historyError && (
-                        <div className="mt-3">
-                          <InlineNotice
-                            tone="warning"
-                            title="Conversation history unavailable"
-                            description={historyError}
-                            actionLabel="Retry History"
-                            onAction={() => {
-                              if (activeDepartmentView) {
-                                void loadThreadsForDepartment(activeDepartmentView.department_id)
-                              }
-                            }}
-                          />
-                        </div>
-                      )}
-
-                      {chatError && (
-                        <div className="mt-3">
-                          <InlineNotice tone="danger" title="Run error" description={chatError} />
-                        </div>
-                      )}
-
-                      <div className="mt-3 max-h-[380px] space-y-3 overflow-y-auto pr-1">
-                        {threadsLoading && !threadDetail ? (
-                          <div className="rounded border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] p-4 text-xs text-[var(--ls-muted)]">
-                            Loading saved conversation history…
-                          </div>
-                        ) : threadDetail && threadDetail.messages.length > 0 ? (
-                          threadDetail.messages.map((msg) => (
-                            <div
-                              key={msg.id}
-                              className={`rounded-md border p-3 text-xs ${
-                                msg.role === 'officer'
-                                  ? 'border-[var(--ls-brand-200)] bg-white'
-                                  : 'border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)]'
-                              }`}
-                            >
-                              <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-[var(--ls-muted)]">
-                                <span className="font-semibold text-[var(--ls-ink)]">
-                                  {msg.role === 'officer'
-                                    ? 'Officer'
-                                    : activeDepartmentView.employee_name ?? 'AI Employee'}
-                                </span>
-                                <span>{new Date(msg.created_at).toLocaleTimeString()}</span>
-                              </div>
-                              <div className="whitespace-pre-wrap text-[var(--ls-ink)]">
-                                {msg.content}
-                              </div>
-                              {(msg.tool_calls_summary?.length ?? 0) > 0 && (
-                                <div className="mt-2.5">
-                                  <ToolActivityList items={msg.tool_calls_summary} />
-                                </div>
-                              )}
-                            </div>
-                          ))
-                        ) : (
-                          <div className="rounded border border-dashed border-[var(--ls-divider)] bg-white p-4 text-xs text-[var(--ls-muted)]">
-                            Ask a question below to inspect an authorized grievance or department SLA policy.
-                          </div>
-                        )}
-                      </div>
-
-                      <form
-                        onSubmit={(e) => {
-                          void handleSendMessage(e)
-                        }}
-                        className="mt-3 space-y-2 border-t border-[var(--ls-divider)] pt-3"
-                      >
-                        <div className="flex flex-wrap items-center gap-2">
-                          <label
-                            htmlFor="officer-grievance-ref"
-                            className="text-[11px] font-medium text-[var(--ls-muted)]"
-                          >
-                            Grievance Ref (optional):
-                          </label>
-                          <input
-                            id="officer-grievance-ref"
-                            type="text"
-                            placeholder="e.g. LS-2026-00012 or UUID"
-                            value={grievanceRefInput}
-                            onChange={(e) => setGrievanceRefInput(e.target.value)}
-                            className="w-56 rounded border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs"
-                          />
-                        </div>
-                        <textarea
-                          aria-label="Ask department AI employee"
-                          rows={3}
-                          value={composerText}
-                          onChange={(e) => setComposerText(e.target.value)}
-                          placeholder="What is the current status of grievance LS-2026-00012?"
-                          className="w-full rounded border border-[var(--ls-border)] bg-white p-2.5 text-xs text-[var(--ls-ink)]"
-                        />
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] text-[var(--ls-muted)]">
-                            Human approval required for status, assignment, or email replies.
-                          </span>
-                          <Button
-                            type="submit"
-                            size="sm"
-                            loading={sendingMessage}
-                            disabled={!composerText.trim()}
-                          >
-                            Ask AI Employee
-                          </Button>
-                        </div>
-                      </form>
-                    </section>
-
-                    {activityPanelOpen && (
-                      <RunActivityPanel
-                        runs={threadDetail?.runs ?? []}
-                        executionEvents={threadDetail?.execution_events ?? []}
-                        refreshing={refreshingDetail}
-                        resumingRunId={resumingRunId}
-                        onRefresh={() => {
-                          void handleRefreshDetail()
-                        }}
-                        onResumeRun={(runId) => {
-                          void handleResumeRun(runId)
-                        }}
+                      Send
+                    </Button>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-[var(--ls-muted)]">
+                    <span>
+                      Human approval required for assignment, status transitions, and external sends.
+                    </span>
+                    {!grievanceRefInput.trim() && (
+                      <input
+                        id="officer-grievance-ref"
+                        type="text"
+                        aria-label="Grievance Ref (optional)"
+                        placeholder="Optional case ref (LS-…)"
+                        value={grievanceRefInput}
+                        onChange={(e) => setGrievanceRefInput(e.target.value)}
+                        className="w-44 rounded border border-[var(--ls-divider)] bg-white px-2 py-0.5 font-mono text-[11px] text-[var(--ls-ink)]"
                       />
                     )}
                   </div>
+                </form>
+              </div>
+            </div>
 
-                  {/* Advanced capabilities tucked cleanly into progressive disclosure */}
-                  <details className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4">
-                    <summary className="cursor-pointer text-xs font-semibold text-[var(--ls-ink)]">
-                      Published Scope, Tools ({implementedToolGrants.length}) &amp; Connections ({activeDepartmentView.configured_connections.length})
-                    </summary>
-                    <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2 text-xs">
-                      <div className="space-y-2">
-                        <h3 className="font-semibold text-[var(--ls-ink)]">Authorized Tools</h3>
-                        {implementedToolGrants.length > 0 ? (
-                          <ul className="space-y-1.5">
-                            {implementedToolGrants.map((g) => (
-                              <li
-                                key={g.tool_name}
-                                className="flex items-center justify-between gap-2 rounded border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-2.5 py-1.5"
+            {/* RIGHT: Collapsible Tabbed Signals Inspector (NO long scrolling) */}
+            {inspectorOpen && (
+              <aside
+                aria-label="Activity and signals panel"
+                className="flex w-[340px] shrink-0 flex-col border-l border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)]"
+              >
+                <div className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--ls-divider)] px-3">
+                  <div className="flex items-center gap-1" role="tablist" aria-label="Inspector tabs">
+                    {(
+                      [
+                        ['activity', 'Activity'],
+                        ['queue', `Queue (${queueItems.length})`],
+                        ['approvals', `Approvals (${pendingApprovals.length})`],
+                        ['scope', 'Scope'],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        role="tab"
+                        aria-selected={inspectorTab === key}
+                        onClick={() => setInspectorTab(key)}
+                        className={`rounded-md px-2 py-1 text-[11px] font-medium transition ${
+                          inspectorTab === key
+                            ? 'bg-[var(--ls-surface)] text-[var(--ls-ink)] shadow-[0_0_0_1px_var(--ls-divider)]'
+                            : 'text-[var(--ls-muted)] hover:text-[var(--ls-ink)]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Close signals panel"
+                    onClick={() => setInspectorOpen(false)}
+                    className="rounded px-1.5 py-0.5 text-sm text-[var(--ls-muted)] hover:text-[var(--ls-ink)]"
+                  >
+                    ×
+                  </button>
+                </div>
+
+                <div className="flex-1 overflow-y-auto p-3 space-y-3 text-xs">
+                  {inspectorTab === 'activity' && (
+                    <RunActivityPanel
+                      runs={threadDetail?.runs ?? []}
+                      executionEvents={threadDetail?.execution_events ?? []}
+                      refreshing={refreshingDetail}
+                      resumingRunId={resumingRunId}
+                      onRefresh={() => void handleRefreshDetail()}
+                      onResumeRun={(runId) => void handleResumeRun(runId)}
+                    />
+                  )}
+
+                  {inspectorTab === 'queue' && (
+                    <div className="space-y-2">
+                      {signalsLoading && queueItems.length === 0 ? (
+                        <p className="text-[var(--ls-muted)]">Loading work queue…</p>
+                      ) : queueItems.length === 0 ? (
+                        <p className="rounded-lg border border-dashed border-[var(--ls-divider)] bg-[var(--ls-surface)] p-3 text-[var(--ls-muted)]">
+                          No department AI work items recorded yet.
+                        </p>
+                      ) : (
+                        queueItems.map((wi) => (
+                          <div
+                            key={wi.work_item.id}
+                            className="space-y-1 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-3"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="truncate font-medium text-[var(--ls-ink)]">
+                                {wi.work_item.safe_summary || wi.tracking_ref || wi.work_item.grievance_id}
+                              </span>
+                              <StatusBadge
+                                label={String(wi.work_item.status || 'OPEN')}
+                                tone={
+                                  String(wi.work_item.status || '').toUpperCase().includes('FAIL') ||
+                                  String(wi.work_item.status || '').toUpperCase().includes('BLOCK')
+                                    ? 'danger'
+                                    : String(wi.work_item.status || '').toUpperCase().includes('WAIT') ||
+                                        String(wi.work_item.status || '').toUpperCase().includes('APPROV')
+                                      ? 'warning'
+                                      : 'neutral'
+                                }
+                              />
+                            </div>
+                            {(wi.tracking_ref || wi.work_item.grievance_id) && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openGrievance(wi.tracking_ref || wi.work_item.grievance_id)
+                                }
+                                className="font-mono text-[11px] text-[var(--ls-brand)] hover:underline"
                               >
-                                <span className="font-medium text-[var(--ls-ink)]">{g.display_name}</span>
-                                <StatusBadge
-                                  label={g.requires_human_approval ? 'Approval gated' : 'Read / Propose'}
-                                  tone={g.requires_human_approval ? 'warning' : 'success'}
-                                />
-                              </li>
-                            ))}
-                          </ul>
-                        ) : (
-                          <p className="text-[var(--ls-muted)]">No active tools configured.</p>
-                        )}
+                                {wi.tracking_ref || wi.work_item.grievance_id.slice(0, 8)} →
+                              </button>
+                            )}
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
+
+                  {inspectorTab === 'approvals' && (
+                    <div className="space-y-2">
+                      {pendingApprovals.length === 0 ? (
+                        <p className="rounded-lg border border-dashed border-[var(--ls-divider)] bg-[var(--ls-surface)] p-3 text-[var(--ls-muted)]">
+                          No pending approvals right now.
+                        </p>
+                      ) : (
+                        pendingApprovals.map((ap) => (
+                          <div
+                            key={ap.id}
+                            className="space-y-1.5 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-3"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-[var(--ls-ink)]">
+                                {ap.action_type}
+                              </span>
+                              <StatusBadge label="PENDING" tone="warning" />
+                            </div>
+                            <p className="text-[11px] text-[var(--ls-muted)]">{ap.rationale}</p>
+                            {ap.tracking_ref && (
+                              <button
+                                type="button"
+                                onClick={() => openGrievance(ap.tracking_ref!)}
+                                className="font-mono text-[11px] text-[var(--ls-brand)] hover:underline"
+                              >
+                                Review {ap.tracking_ref} →
+                              </button>
+                            )}
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
+
+                  {inspectorTab === 'scope' && (
+                    <div className="space-y-3">
+                      <div className="space-y-1.5">
+                        <h3 className="font-semibold text-[var(--ls-ink)]">
+                          Authorized Tools ({implementedToolGrants.length})
+                        </h3>
+                        <ul className="space-y-1">
+                          {implementedToolGrants.map((g) => (
+                            <li
+                              key={g.tool_name}
+                              className="flex items-center justify-between gap-2 rounded-md border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2.5 py-1.5"
+                            >
+                              <span className="truncate font-medium text-[var(--ls-ink)]">
+                                {g.display_name}
+                              </span>
+                              <StatusBadge
+                                label={g.requires_human_approval ? 'Approval' : 'Read'}
+                                tone={g.requires_human_approval ? 'warning' : 'success'}
+                              />
+                            </li>
+                          ))}
+                        </ul>
                       </div>
-
-                      <div className="space-y-2">
-                        <h3 className="font-semibold text-[var(--ls-ink)]">Connections &amp; Limits</h3>
+                      <div className="space-y-1.5">
+                        <h3 className="font-semibold text-[var(--ls-ink)]">
+                          Connections ({activeDepartmentView.configured_connections.length})
+                        </h3>
                         {activeDepartmentView.configured_connections.length > 0 ? (
-                          <ul className="space-y-1.5">
-                            {activeDepartmentView.configured_connections.map((conn) => (
+                          <ul className="space-y-1">
+                            {activeDepartmentView.configured_connections.map((c) => (
                               <li
-                                key={conn.connector_key}
-                                className="flex items-center justify-between gap-2 rounded border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-2.5 py-1.5"
+                                key={c.connector_key}
+                                className="flex items-center justify-between gap-2 rounded-md border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2.5 py-1.5"
                               >
-                                <span>{conn.display_name}</span>
+                                <span className="truncate">{c.display_name}</span>
                                 <StatusBadge
-                                  label={
-                                    conn.verification_status === 'verified'
-                                      ? 'Verified'
-                                      : 'Unverified'
-                                  }
-                                  tone={conn.verification_status === 'verified' ? 'success' : 'warning'}
+                                  label={c.verification_status === 'verified' ? 'Verified' : 'Unverified'}
+                                  tone={c.verification_status === 'verified' ? 'success' : 'warning'}
                                 />
                               </li>
                             ))}
@@ -756,13 +968,13 @@ export function OfficerAiCapabilitiesPage() {
                         )}
                       </div>
                     </div>
-                  </details>
-                </>
-              )}
-            </div>
-          )
-        )}
-      </div>
+                  )}
+                </div>
+              </aside>
+            )}
+          </div>
+        )
+      )}
     </WorkspaceShell>
   )
 }

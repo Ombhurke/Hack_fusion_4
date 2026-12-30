@@ -225,7 +225,7 @@ export async function createFieldWorkTask(payload: {
   action_required: string
   reason?: string
   required_evidence?: string
-  owner_role?: 'officer' | 'supervisor' | 'field_team' | 'contractor'
+  owner_role?: 'officer' | 'field_team' | 'contractor'
   priority?: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'
   contact_id?: string | null
 }): Promise<FieldWorkTask> {

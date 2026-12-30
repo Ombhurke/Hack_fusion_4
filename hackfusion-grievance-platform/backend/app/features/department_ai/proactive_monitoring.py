@@ -193,15 +193,15 @@ def evaluate_proactive_triggers(
         risk_level = "MEDIUM"
 
     if snapshot.is_sensitive or snapshot.identity_hiding:
-        intervention = "Route immediately to authorized supervisor for restricted human review."
+        intervention = "Route immediately to authorized officer or admin for restricted human review."
     elif "employee_unavailable" in triggers:
         intervention = (
             "Flag queue for manual officer assignment (department AI employee unavailable)."
         )
     elif "sla_breach_risk" in triggers:
-        intervention = "Investigate bottleneck and propose supervisor escalation or reassignment."
+        intervention = "Investigate bottleneck and propose escalation or reassignment."
     elif "unassigned_threshold" in triggers:
-        intervention = "Prepare assignment recommendation for authorized supervisor review."
+        intervention = "Prepare assignment recommendation for authorized officer review."
     elif "missing_evidence" in triggers:
         intervention = "Draft citizen clarification request for missing evidence."
     else:
@@ -320,7 +320,7 @@ def assess_sla_risk(
         else f"Insufficient historical evidence ({len(durations)} comparable record(s); need >=3)."
     )
     intervention = (
-        "Escalate to supervisor for immediate triage."
+        "Escalate to department officer or admin for immediate triage."
         if risk in {"CRITICAL", "HIGH"}
         else (
             "Verify authoritative SLA configuration before automated risk ranking."

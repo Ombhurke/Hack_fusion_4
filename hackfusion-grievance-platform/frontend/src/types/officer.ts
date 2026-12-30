@@ -4,10 +4,14 @@ import type {
   PriorityLevel,
 } from './citizen'
 
+export type QueueSlaState = 'all' | 'overdue' | 'due_soon' | 'on_track' | 'no_sla'
+export type CardSlaState = 'overdue' | 'due_soon' | 'on_track' | 'no_sla' | 'terminal'
 export type QueueSortOption =
   | 'newest'
   | 'oldest'
   | 'recently_updated'
+  | 'priority'
+  | 'sla_deadline'
   | 'priority_oldest'
   | 'priority_newest'
   | 'priority_recently_updated'
@@ -49,6 +53,12 @@ export interface OfficerQueueCaseCardItem {
   status_label: string
   priority: PriorityLevel | null
   sla_due_at: string | null
+  sla_state?: CardSlaState
+  sla_remaining_seconds?: number | null
+  overdue_seconds?: number | null
+  recommended_priority?: PriorityLevel | null
+  ai_risk_level?: string | null
+  ai_recommendation_reason?: string | null
   assigned_officer_id: string | null
   is_assigned_to_me: boolean
   is_sensitive: boolean
@@ -66,6 +76,7 @@ export interface OfficerQueueFilters {
   unassigned?: boolean
   assigned_scope?: AssignmentFilterScope
   priority?: PriorityLevel | ''
+  sla_state?: QueueSlaState
   date_from?: string
   date_to?: string
   search?: string
@@ -101,6 +112,7 @@ export interface OfficerWorkQueueResponse {
     unassigned: boolean
     assigned_scope: AssignmentFilterScope
     priority: PriorityLevel | null
+    sla_state?: QueueSlaState
     date_from: string | null
     date_to: string | null
     search: string | null
@@ -125,6 +137,9 @@ export interface DepartmentWorkloadSummary {
   unassigned_grievances: number
   active_grievances: number
   resolved_grievances: number
+  pending_review_grievances?: number
+  in_progress_grievances?: number
+  completed_grievances?: number
   overdue_grievances: number
   on_track_grievances: number
   missing_sla_grievances: number
@@ -138,6 +153,9 @@ export interface OfficerWorkloadBucket {
   assigned_total: number
   active_assigned: number
   resolved_assigned: number
+  pending_review_count?: number
+  in_progress_count?: number
+  completed_count?: number
   critical_count: number
   high_count: number
   medium_count: number
@@ -145,6 +163,15 @@ export interface OfficerWorkloadBucket {
   unspecified_priority_count: number
   overdue_count: number
   share_of_total_percent: number
+}
+
+export interface WorkloadAssignmentRecommendation {
+  officer_key: string
+  display_label: string
+  active_assigned: number
+  overdue_count: number
+  is_advisory: boolean
+  recommendation_reason: string
 }
 
 export interface UnassignedWorkloadSummary {
@@ -172,6 +199,8 @@ export interface WorkloadDataAvailability {
   has_active_staff_assignments: boolean
   staff_directory_available: boolean
   sla_data_present: boolean
+  recommendation_available?: boolean
+  recommendation_note?: string
   note: string
 }
 
@@ -211,6 +240,7 @@ export interface OfficerWorkloadResponse {
   }
   filter_options: OfficerQueueFilterOptions
   officer_filter_options: OfficerFilterOption[]
+  assignment_recommendations?: WorkloadAssignmentRecommendation[]
   metric_definitions: Record<string, string>
   data_availability: WorkloadDataAvailability
 }
@@ -453,7 +483,7 @@ export interface OfficerWorkloadCalendarResponse {
   is_empty: boolean
 }
 
-export type AuditActorType = 'citizen' | 'officer' | 'supervisor' | 'agent' | 'system'
+export type AuditActorType = 'citizen' | 'officer' | 'agent' | 'system'
 export type AuditProviderStatus = 'available' | 'unavailable'
 export type AuditDiffChangeKind = 'added' | 'removed' | 'modified'
 

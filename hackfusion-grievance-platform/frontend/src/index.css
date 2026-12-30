@@ -14,32 +14,32 @@
 html[data-theme="staff"] {
   color-scheme: light;
 
-  /* Core Surfaces & Neutrals (Linear Neutral — DESIGN.md §2.1) */
-  --ls-canvas: #ffffff;
-  --ls-surface: #ffffff;
-  --ls-surface-subtle: #f5f6f7;
-  --ls-hover: #eef0f2;
-  --ls-selected: #e5ecef;
-  --ls-ink: #232429;
-  --ls-ink-secondary: #4b5563;
-  --ls-muted: #646c77;
-  --ls-divider: #e2e5e8;
-  --ls-border-strong: #87939d;
+  /* Core Surfaces & Neutrals (Alice Blue #F0F8FF theme) */
+  --ls-canvas: #f0f8ff;
+  --ls-surface: #f7fbff;
+  --ls-surface-subtle: #e4f0fb;
+  --ls-hover: #dbeaf8;
+  --ls-selected: #cde1f4;
+  --ls-ink: #12263a;
+  --ls-ink-secondary: #2e4a66;
+  --ls-muted: #526f8c;
+  --ls-divider: #cde0f2;
+  --ls-border-strong: #7fa2c2;
 
-  /* Brand & Action Roles (Civic Teal Accent) */
-  --ls-brand: #24586d;
-  --ls-brand-hover: #1c4759;
-  --ls-on-brand: #ffffff;
-  --ls-focus-ring: #24586d;
+  /* Brand & Action Roles (Deep Coastal Blue-Teal standing out on Alice Blue) */
+  --ls-brand: #1d5b79;
+  --ls-brand-hover: #15465e;
+  --ls-on-brand: #f0f8ff;
+  --ls-focus-ring: #1d5b79;
 
   /* Semantic State Tokens (Light, WCAG >= 4.5:1 text / >= 3:1 boundary) */
-  --ls-state-neutral-fg: #4b5563;
-  --ls-state-neutral-bg: #f0f2f4;
-  --ls-state-neutral-border: #cfd5dc;
+  --ls-state-neutral-fg: #2e4a66;
+  --ls-state-neutral-bg: #e6f0fa;
+  --ls-state-neutral-border: #c2d7ec;
 
-  --ls-state-info-fg: #24586d;
-  --ls-state-info-bg: #e8f2f5;
-  --ls-state-info-border: #b3d2dc;
+  --ls-state-info-fg: #1d5b79;
+  --ls-state-info-bg: #e1eff9;
+  --ls-state-info-border: #a8cce3;
 
   --ls-state-success-fg: #206444;
   --ls-state-success-bg: #e8f4ec;
@@ -53,13 +53,15 @@ html[data-theme="staff"] {
   --ls-state-danger-bg: #fcebed;
   --ls-state-danger-border: #edb4ba;
 
+  --ls-external-reply-fg: #5b21b6;
+
   /* Legacy Variable Compatibility Aliases */
   --ls-surface-paper: var(--ls-surface-subtle);
   --ls-border: var(--ls-divider);
   --ls-brand-900: var(--ls-ink);
-  --ls-brand-800: #24586d;
-  --ls-brand-700: #1c4759;
-  --ls-brand-600: #24586d;
+  --ls-brand-800: #1d5b79;
+  --ls-brand-700: #15465e;
+  --ls-brand-600: #1d5b79;
   --ls-brand-100: var(--ls-selected);
   --ls-brand-50: var(--ls-hover);
   --ls-warning: var(--ls-state-warning-fg);
@@ -109,23 +111,25 @@ html[data-theme="staff"] {
   -webkit-font-smoothing: antialiased;
 }
 
-/* Civic Modern Light Appearance (Public & Citizen) */
+/* Alice Blue Light Appearance (Public & Citizen) */
 html[data-theme="citizen"] {
   color-scheme: light;
-  --ls-canvas: #fdfcf9;
-  --ls-surface: #ffffff;
-  --ls-surface-subtle: #f0f3f1;
-  --ls-hover: #e9efed;
-  --ls-selected: #dce8e5;
-  --ls-ink: #172d3b;
-  --ls-ink-secondary: #465d63;
-  --ls-muted: #56696e;
-  --ls-divider: #dde2df;
-  --ls-border-strong: #809297;
-  --ls-brand: #24586d;
-  --ls-brand-hover: #1c4759;
-  --ls-on-brand: #ffffff;
-  --ls-focus-ring: #24586d;
+  --ls-canvas: #f0f8ff;
+  --ls-surface: #f7fbff;
+  --ls-surface-subtle: #e4f0fb;
+  --ls-hover: #dbeaf8;
+  --ls-selected: #cde1f4;
+  --ls-ink: #12263a;
+  --ls-ink-secondary: #2e4a66;
+  --ls-muted: #526f8c;
+  --ls-divider: #cde0f2;
+  --ls-border-strong: #7fa2c2;
+  --ls-brand: #1d5b79;
+  --ls-brand-hover: #15465e;
+  --ls-on-brand: #f0f8ff;
+  --ls-focus-ring: #1d5b79;
+  --ls-shadow-popover: 0 10px 26px -4px rgb(18 38 58 / 0.12), 0 0 0 1px var(--ls-divider);
+  --ls-shadow-dialog: 0 22px 48px -8px rgb(18 38 58 / 0.18), 0 0 0 1px var(--ls-divider);
 }
 
 /* Graphite Dark Appearance (Optional Low-Glare Operational Theme) */
@@ -167,6 +171,8 @@ html[data-theme="graphite"] {
   --ls-state-danger-bg: #41282d;
   --ls-state-danger-border: #703d46;
 
+  --ls-external-reply-fg: #c4b5fd;
+
   --ls-shadow-popover: 0 12px 28px -6px rgb(0 0 0 / 0.45), 0 0 0 1px var(--ls-divider);
   --ls-shadow-dialog: 0 24px 52px -8px rgb(0 0 0 / 0.6), 0 0 0 1px var(--ls-divider);
 }
@@ -195,6 +201,18 @@ body {
   overflow-x: clip;
 }
 
+/* Case pages are read for long stretches, so no text in them is smaller than 14px at the normal size. */
+.ls-readable {
+  --text-xs: 0.875rem;
+  --text-xs--line-height: 1.45;
+  --text-sm: 0.9375rem;
+}
+
+.ls-readable :is(.text-\[11px\], .text-\[10px\]) {
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
 /* Tabular figures for tracking IDs, counts, timestamps, and metrics */
 .ls-tabular {
   font-variant-numeric: tabular-nums;
@@ -209,6 +227,13 @@ body {
 :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--ls-focus-ring);
   outline-offset: 2px;
+}
+
+.ls-no-inner-outline:focus,
+.ls-no-inner-outline:focus-visible {
+  outline: none !important;
+  outline-offset: 0 !important;
+  box-shadow: none !important;
 }
 
 :where(h1, h2, h3, [id], button, input, select, textarea, a) {

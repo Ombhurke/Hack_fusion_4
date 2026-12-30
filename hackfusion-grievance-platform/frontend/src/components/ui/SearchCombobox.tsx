@@ -50,7 +50,9 @@ export const SearchInput: React.FC<SearchInputProps> = ({
         placeholder={placeholder}
         aria-label={ariaLabel}
         disabled={disabled}
-        className="min-h-9 w-full min-w-0 rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] py-1.5 pl-9 pr-9 text-sm text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] transition-colors duration-[var(--ls-duration-hover)] hover:border-[var(--ls-ink)] disabled:cursor-not-allowed disabled:opacity-65"
+        className={`min-h-9 w-full min-w-0 rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] py-1.5 pl-9 text-sm text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] transition-colors duration-[var(--ls-duration-hover)] hover:border-[var(--ls-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-focus-ring)]/25 focus:border-[var(--ls-brand)] disabled:cursor-not-allowed disabled:opacity-65 ${
+          value && !disabled ? 'pr-9' : 'pr-3'
+        }`}
       />
       {value && !disabled && (
         <span className="absolute right-1">

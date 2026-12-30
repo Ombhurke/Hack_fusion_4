@@ -55,7 +55,7 @@ export async function fetchAdminSummary(signal?: AbortSignal): Promise<AdminSumm
 }
 
 export interface FetchAdminUsersParams {
-  user_type?: 'all' | 'staff' | 'citizen' | 'officer' | 'supervisor' | 'dept_admin' | 'admin'
+  user_type?: 'all' | 'staff' | 'citizen' | 'officer' | 'dept_admin' | 'admin'
   officer_status?: 'all' | 'active' | 'expired' | 'inactive' | 'pending'
   department_id?: string
   jurisdiction_id?: string

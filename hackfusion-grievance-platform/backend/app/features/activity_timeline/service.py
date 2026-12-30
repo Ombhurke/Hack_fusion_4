@@ -20,7 +20,7 @@ from app.schemas.citizen import status_to_label
 
 
 def _normalize_actor_role(raw: str) -> TimelineActorRole:
-    if raw in ("citizen", "officer", "supervisor", "agent", "system"):
+    if raw in ("citizen", "officer", "admin", "agent", "system"):
         return raw  # type: ignore[return-value]
     return "system"
 

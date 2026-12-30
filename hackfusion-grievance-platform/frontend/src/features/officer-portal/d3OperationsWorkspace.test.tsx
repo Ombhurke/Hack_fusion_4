@@ -67,10 +67,10 @@ describe('D3 Day 4 Officer Workspace, Policy, SLA Risk & B6 Events', () => {
 
     render(
       <LocaleProvider>
-        <B6EventFeedPanel events={adapted} canViewRestricted={false} isFixturePreview />
+        <B6EventFeedPanel events={adapted} canViewRestricted={false} />
       </LocaleProvider>,
     )
-    expect(screen.getByText('Test Fixture Mode')).toBeInTheDocument()
+    expect(screen.queryByText('Test Fixture Mode')).not.toBeInTheDocument()
     expect(screen.getByTestId('b6-event-1')).toBeInTheDocument()
     expect(screen.queryByTestId('b6-event-2')).not.toBeInTheDocument()
   })

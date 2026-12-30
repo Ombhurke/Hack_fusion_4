@@ -10,7 +10,7 @@ export type PermissionMode = 'allow' | 'require_approval' | 'deny'
 export type ConnectorType = 'mcp' | 'gmail' | 'webhook' | 'knowledge_base' | 'database'
 export type VerificationStatus = 'unverified' | 'verified' | 'failed' | 'unavailable'
 export type ApprovalMode = 'strict_human_approval' | 'low_risk_auto_propose'
-export type EscalationRole = 'supervisor' | 'admin'
+export type EscalationRole = 'officer' | 'admin'
 
 export interface OperationalLimits {
   max_steps_per_run: number
@@ -707,7 +707,7 @@ export interface AiTaskAssignmentRecord {
   root_id: string
   parent_id: string | null
   depth: number
-  assignment_kind: 'supervisor_root' | 'department_work' | 'consult'
+  assignment_kind: 'department_work' | 'consult'
   grievance_id: string | null
   tracking_ref: string | null
   work_item_id: string | null

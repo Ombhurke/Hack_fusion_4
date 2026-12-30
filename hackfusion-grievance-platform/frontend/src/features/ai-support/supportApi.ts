@@ -7,6 +7,10 @@ import type {
   PageContext,
   SupportedLocale,
   SupportMessageResponse,
+  DraftFieldPatchRequest,
+  DraftFieldPatchResponse,
+  ProposeDraftEditRequest,
+  SupportSessionListItem,
   SupportSessionResponse,
   TaskTransitionKind,
   VoiceTurnResponse,
@@ -352,4 +356,54 @@ export async function sendVoiceTurn(
     60000,
   )
   return parseJsonOrThrow<VoiceTurnResponse>(res)
+}
+
+export async function listSupportSessions(
+  authToken?: string | null,
+  limit = 20,
+): Promise<SupportSessionListItem[]> {
+  const res = await fetch(
+    `${API_BASE}/api/v1/ai/support/sessions?limit=${encodeURIComponent(String(limit))}`,
+    {
+      method: 'GET',
+      headers: buildHeaders(authToken, null),
+    },
+  )
+  return parseJsonOrThrow<SupportSessionListItem[]>(res)
+}
+
+export async function patchSupportDraft(
+  sessionId: string,
+  draftId: string,
+  payload: DraftFieldPatchRequest,
+  authToken?: string | null,
+  anonToken?: string | null,
+): Promise<DraftFieldPatchResponse> {
+  const res = await fetch(
+    `${API_BASE}/api/v1/ai/support/sessions/${encodeURIComponent(sessionId)}/drafts/${encodeURIComponent(draftId)}/patch`,
+    {
+      method: 'POST',
+      headers: buildHeaders(authToken, anonToken),
+      body: JSON.stringify(payload),
+    },
+  )
+  return parseJsonOrThrow<DraftFieldPatchResponse>(res)
+}
+
+export async function proposeDraftEdit(
+  sessionId: string,
+  draftId: string,
+  payload: ProposeDraftEditRequest,
+  authToken?: string | null,
+  anonToken?: string | null,
+): Promise<DraftFieldPatchResponse> {
+  const res = await fetch(
+    `${API_BASE}/api/v1/ai/support/sessions/${encodeURIComponent(sessionId)}/drafts/${encodeURIComponent(draftId)}/propose-edit`,
+    {
+      method: 'POST',
+      headers: buildHeaders(authToken, anonToken),
+      body: JSON.stringify(payload),
+    },
+  )
+  return parseJsonOrThrow<DraftFieldPatchResponse>(res)
 }

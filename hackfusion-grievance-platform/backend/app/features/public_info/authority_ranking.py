@@ -82,6 +82,11 @@ class RawClaimCandidate:
     source_urls: tuple[str, ...] = ()
 
 
+def contains_source_instructions(text: str) -> bool:
+    """True when external text tries to instruct an AI. `sanitize_external_snippet` removes it."""
+    return bool(_SOURCE_INJECTION_RE.search(text))
+
+
 def sanitize_external_snippet(text: str | None, *, max_len: int = 400) -> str:
     """Strip prompt-injection lines and HTML tags from untrusted external source text."""
     if not text:

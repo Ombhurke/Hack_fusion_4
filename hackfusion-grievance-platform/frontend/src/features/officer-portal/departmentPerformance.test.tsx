@@ -250,9 +250,8 @@ describe('DepartmentPerformanceDashboard (O15)', () => {
     expect(screen.getByText(/Working-day SLA compliance \(O5 pending\)/i)).toBeTruthy()
     expect(screen.getByText('Unavailable')).toBeTruthy()
 
-    // Synthetic historical baseline is separated & tagged SYNTHETIC_DEMO
-    expect(screen.getByText('SYNTHETIC_DEMO')).toBeTruthy()
-    expect(screen.getByText('50')).toBeTruthy()
+    // Synthetic historical demo section is intentionally not rendered in live UI
+    expect(screen.queryByText('SYNTHETIC_DEMO')).toBeNull()
 
     // Small-count suppression badge rendered
     expect(screen.getByText('< 5 suppressed')).toBeTruthy()

@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.features.department_ai.catalog import CapabilityId, ModelProviderId
 
@@ -16,7 +16,11 @@ PermissionMode = Literal["allow", "require_approval", "deny"]
 ConnectorType = Literal["mcp", "gmail", "webhook", "knowledge_base", "database"]
 VerificationStatus = Literal["unverified", "verified", "failed", "unavailable"]
 ApprovalMode = Literal["strict_human_approval", "low_risk_auto_propose"]
-EscalationRole = Literal["supervisor", "admin"]
+EscalationRole = Literal["officer", "admin"]
+
+
+def _normalize_escalation_role(value: Any) -> str:
+    return "officer" if str(value or "").strip().lower() == "supervisor" else str(value or "officer")
 
 
 class OperationalLimits(BaseModel):
@@ -40,11 +44,16 @@ class EscalationPolicy(BaseModel):
             "copilot_draft_reply",
         ]
     )
-    escalation_role: EscalationRole = "supervisor"
+    escalation_role: EscalationRole = "officer"
     sla_breach_escalate_minutes: int = Field(default=120, ge=5, le=1440)
     allow_auto_close_sensitive: bool = False
     allow_auto_reject: bool = False
     bypass_human_review_on_sensitive: bool = False
+
+    @field_validator("escalation_role", mode="before")
+    @classmethod
+    def _normalize_esc_role(cls, value: Any) -> Any:
+        return _normalize_escalation_role(value)
 
 
 class ToolGrantInput(BaseModel):

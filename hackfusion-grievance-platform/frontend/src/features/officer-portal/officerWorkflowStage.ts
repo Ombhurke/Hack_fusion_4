@@ -65,8 +65,8 @@ export function deriveOfficerWorkflowStage(params: {
         label: 'Failed',
         tone: 'danger',
         actor: 'Officer review needed',
-        blocker: 'Workflow step failed and halted.',
-        nextAction: 'Inspect Activity Timeline and continue manually or escalate.',
+        blocker: 'An automatic step stopped.',
+        nextAction: 'Continue by hand: decide below, or escalate. Details are in Work Orders & Timeline.',
         source: 'v4',
       }
     }
@@ -90,9 +90,9 @@ export function deriveOfficerWorkflowStage(params: {
         tone: 'warning',
         actor: 'Assigned officer',
         blocker: !snap.workOrderOwningOfficerId
-          ? 'No responsible officer assigned.'
+          ? 'No officer assigned.'
           : 'Work order awaiting approval.',
-        nextAction: 'Review and approve the internal work order in Overview.',
+        nextAction: snap.workOrderOwningOfficerId ? 'Approve the work order in Final Review.' : 'Assign an officer, then approve the work order in Final Review.',
         source: 'v4',
       }
     }
@@ -152,7 +152,7 @@ export function deriveOfficerWorkflowStage(params: {
         key: 'action_required',
         label: 'Action required',
         tone: 'danger',
-        actor: 'Officer / supervisor',
+        actor: 'Officer review',
         blocker: `Citizen reported '${activeCycle?.latestOutcome ?? 'dispute'}'.`,
         nextAction: 'Request rework or escalate for independent review.',
         source: 'v4',
@@ -164,7 +164,7 @@ export function deriveOfficerWorkflowStage(params: {
         key: 'action_required',
         label: 'Action required',
         tone: 'warning',
-        actor: 'Supervisor review',
+        actor: 'Officer review',
         blocker: 'Citizen verification timed out without reply.',
         nextAction: 'Complete independent review (no auto-closure on silence).',
         source: 'v4',

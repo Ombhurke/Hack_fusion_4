@@ -51,9 +51,104 @@ class Settings(BaseSettings):
     api_port: int = 8000
     cors_origins: Annotated[list[str], NoDecode] = _DEFAULT_CORS_ORIGINS
 
-    # Authoritative deployment geographic metadata (statewide Maharashtra scope; no fixed district)
-    deployment_district_name: str = ""
+    # Authoritative deployment geographic metadata (strictly Nanded district & its 16 talukas)
+    deployment_district_name: str = "Nanded"
     deployment_state_name: str = "Maharashtra"
+    # When True, enforces strict HackFusion 4.0 compliance profile:
+    # - disables admin department_routing_overrides (category_master is strictly canonical)
+    # - restricts active intake/routing geography to the 16 supplied Nanded talukas
+    hackfusion_strict_profile: bool = True
+
+    # Citizen Phone OTP Verification & Staged Rollout Policy
+    # Fail-closed by default: no Twilio credit spent or SMS sent unless BOTH
+    # phone_otp_enabled=True and phone_otp_send_enabled=True with real credentials.
+    phone_otp_enabled: bool = False
+    phone_otp_send_enabled: bool = False
+    phone_otp_provider: Literal["unavailable", "twilio_verify", "supabase_auth"] = "unavailable"
+    twilio_verify_service_sid: str | None = None
+    phone_otp_ttl_seconds: int = 600
+    phone_otp_resend_cooldown_seconds: int = 60
+    phone_otp_max_attempts: int = 5
+    phone_otp_hourly_limit: int = 5
+    phone_otp_per_number_hourly_limit: int = 3
+    # Optional persistent global cap on outbound OTP attempts across all accounts/numbers.
+    # Counts reserved, accepted, and uncertain (timeout) sends; never resets at midnight.
+    phone_otp_max_total_attempts: int | None = None
+    # Optional comma-separated exact E.164 test recipient allowlist (fail-closed when non-empty).
+    phone_otp_recipient_allowlist: str = ""
+
+    # Shared WhatsApp Integration (fail-closed defaults; NEVER spends credits or sends unless BOTH
+    # whatsapp_enabled=True and whatsapp_send_enabled=True with real server-side credentials).
+    # Provider: "twilio" (default for compatibility) or "meta_cloud" (Meta Cloud API; "meta" works too).
+    whatsapp_enabled: bool = False
+    whatsapp_send_enabled: bool = False
+    whatsapp_provider: Literal["twilio", "meta_cloud"] = "twilio"
+    twilio_webhook_auth_token: str | None = None
+    twilio_whatsapp_sender: str | None = None
+    twilio_whatsapp_webhook_base_url: str | None = None
+    twilio_whatsapp_template_contractor_sid: str | None = None
+    twilio_whatsapp_template_verification_sid: str | None = None
+    twilio_whatsapp_template_status_sid: str | None = None
+    # Meta WhatsApp Cloud API (server-side only; never expose secrets to frontend or logs)
+    # Graph API v27.0 is the current latest supported version (v21.0 retires Jan 21, 2027).
+    meta_whatsapp_access_token: str | None = None
+    meta_whatsapp_phone_number_id: str | None = None
+    meta_whatsapp_display_number: str | None = None
+    meta_whatsapp_app_secret: str | None = None
+    meta_whatsapp_verify_token: str | None = None
+    meta_whatsapp_graph_api_version: str = "v27.0"
+    meta_whatsapp_business_account_id: str | None = None
+    meta_whatsapp_template_contractor_name: str | None = None
+    meta_whatsapp_template_verification_name: str | None = None
+    meta_whatsapp_template_status_name: str | None = None
+    meta_whatsapp_template_language: str = "en"
+    meta_whatsapp_media_allowed_hosts: str = "lookaside.fbsbx.com,graph.facebook.com"
+    meta_whatsapp_estimated_unit_cost_usd: float = 0.0040
+    # Shared WhatsApp guardrails & budgets
+    whatsapp_max_messages_per_day: int = 50
+    whatsapp_max_messages_per_case_per_day: int = 5
+    # Optional hard total outbound cap across a controlled test run (never resets at midnight UTC).
+    whatsapp_max_total_outbound_messages: int | None = None
+    # Optional comma-separated exact E.164 recipient allowlist (fail-closed when non-empty).
+    whatsapp_recipient_allowlist: str = ""
+    # Explicit narrow opt-in permitting allowlisted WhatsApp delivery while keeping
+    # HACKFUSION_STRICT_PROFILE=true (16 Nanded talukas only; Voice PSTN still blocked).
+    whatsapp_allow_allowlisted_in_strict_profile: bool = False
+    # Optional allowlisted E.164 WhatsApp number notified whenever a new grievance is submitted.
+    whatsapp_submission_alert_number: str = ""
+    # Optional allowlisted E.164 WhatsApp number receiving a copy of SENT contractor emails.
+    whatsapp_contractor_email_mirror_number: str = ""
+    whatsapp_media_max_bytes: int = 10_485_760
+    whatsapp_media_allowed_hosts: str = "api.twilio.com,media.twiliocdn.com"
+    whatsapp_spend_cap_usd: float = 1.50
+    whatsapp_estimated_unit_cost_usd: float = 0.0085
+
+    # Stage 7 Voice Integration (fail-closed defaults; never places live calls unless explicitly enabled)
+    # Browser voice (free/interactive WebRTC/WS Sahayak) is gated separately from paid outbound PSTN calls.
+    voice_integration_enabled: bool = False
+    voice_browser_enabled: bool = False
+    voice_live_calls_enabled: bool = False
+    voice_webhook_secret: str | None = None
+    voice_elevenlabs_api_key: str | None = None
+    voice_elevenlabs_agent_id: str | None = None
+    voice_elevenlabs_phone_number_id: str | None = None
+    # Single predefined E.164 destination allowed for the citizen portal "Call me" control.
+    voice_predefined_call_number: str = ""
+    voice_token_ttl_seconds: int = 900
+    voice_bridge_store_backend: Literal["sqlite", "postgres"] = "sqlite"
+    voice_bridge_db_path: str = ""
+    voice_daily_call_cap: int = 3
+    voice_cooldown_seconds: int = 60
+    # Staged enrollment rollout:
+    # - "optional": existing & new citizens can submit once profile fields + email are complete;
+    #               phone_verified stays strictly false until real OTP is completed.
+    # - "new_users_only": accounts created before citizen_enrollment_cutoff_at retain access;
+    #                     new enrollments MUST verify phone OTP before submitting.
+    # - "required": strict gate — all citizens MUST verify phone OTP before submitting.
+    citizen_phone_verification_policy: Literal["optional", "new_users_only", "required"] = (
+        "optional"
+    )
+    citizen_enrollment_cutoff_at: str | None = None
 
     # Hosted Supabase & database separation (POC-01 / M1)
     supabase_project_ref: str | None = None
@@ -187,6 +282,28 @@ class Settings(BaseSettings):
     # Development / Demo Outbound Email Delivery Override (disabled by default; fail-closed)
     email_delivery_mode: Literal["disabled", "sandbox", "live"] = "disabled"
     email_sandbox_allowlist: str = ""
+    # Explicit narrow opt-in permitting allowlisted SANDBOX Gmail delivery while keeping
+    # HACKFUSION_STRICT_PROFILE=true (16 Nanded talukas only, WhatsApp/Voice still blocked).
+    email_allow_sandbox_in_strict_profile: bool = False
+
+    # Group 3: Twilio WhatsApp Business API & Programmable Voice Call Fallback
+    twilio_provider_enabled: bool = False
+    twilio_sandbox_mode: bool = True
+    twilio_account_sid: str | None = None
+    twilio_auth_token: str | None = None
+    twilio_api_key_sid: str | None = None
+    twilio_api_key_secret: str | None = None
+    twilio_whatsapp_from: str | None = None
+    twilio_pilot_recipient: str | None = None
+    twilio_voice_from: str | None = None
+    twilio_voice_enabled: bool = True
+    twilio_request_timeout_seconds: float = 10.0
+    twilio_webhook_inbound_url: str | None = None
+    twilio_webhook_status_url: str | None = None
+    twilio_media_public_base_url: str | None = None
+    contractor_portal_base_url: str = "http://127.0.0.1:5173"
+    contractor_call_max_retries: int = 2
+    contractor_call_retry_cooldown_minutes: int = 30
 
     # Phase 6 Department Knowledge RAG & Related-Incident Matching
     embedding_provider: str = ""
@@ -253,6 +370,11 @@ class Settings(BaseSettings):
     elevenlabs_agent_phone_number_id: str | None = None
     elevenlabs_webhook_secret: str | None = None
     elevenlabs_api_key: str | None = None
+
+    @field_validator("whatsapp_provider", mode="before")
+    @classmethod
+    def _normalize_whatsapp_provider(cls, value: Any) -> Any:
+        return "meta_cloud" if str(value).strip().lower() == "meta" else value
 
     @field_validator("cors_origins", mode="before")
     @classmethod

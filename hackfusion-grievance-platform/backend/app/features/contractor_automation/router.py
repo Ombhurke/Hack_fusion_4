@@ -1,0 +1,255 @@
+"""API routes for Group 3 Contractor Assignment, Portal, Webhook & Verification."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
+
+from app.core.auth import AuthenticatedCitizen, get_current_citizen
+from app.core.config import Settings, get_settings
+from app.core.database import open_rls_transaction
+from app.features.contractor_automation import service
+from app.features.contractor_automation.schemas import (
+    ContractorAssignmentItem,
+    ContractorCompletionEvidenceItem,
+    ContractorPortalAssignmentView,
+    ContractorRespondRequest,
+    ContractorWorkspaceResponse,
+    CreateContractorAssignmentRequest,
+    OfficerVerifyEvidenceRequest,
+    ReassignContractorRequest,
+    SweepTimeoutsResponse,
+)
+from app.features.contractor_automation.transports import validate_twilio_signature
+from app.features.officer_dashboard.service import resolve_staff_scopes
+
+router = APIRouter(tags=["contractor-automation"])
+
+
+@router.get("/officer/contractor-assignments", response_model=ContractorWorkspaceResponse)
+def read_contractor_workspace(
+    department_id: uuid.UUID | None = Query(default=None),
+    grievance_ref_or_id: str | None = Query(default=None),
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> ContractorWorkspaceResponse:
+    """Officer/Admin workspace summary, channel readiness, assignments, and delivery logs."""
+    return service.get_contractor_workspace(
+        actor,
+        settings,
+        department_id=department_id,
+        grievance_ref_or_id=grievance_ref_or_id,
+    )
+
+
+@router.post(
+    "/officer/contractor-assignments",
+    response_model=ContractorAssignmentItem,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_assignment_route(
+    payload: CreateContractorAssignmentRequest,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> ContractorAssignmentItem:
+    """Assign an active contractor and trigger multi-channel Email+WhatsApp dispatch."""
+    return service.create_contractor_assignment(actor, payload, settings)
+
+
+@router.post(
+    "/officer/contractor-assignments/{assignment_id}/reassign",
+    response_model=ContractorAssignmentItem,
+)
+def reassign_contractor_route(
+    assignment_id: uuid.UUID,
+    payload: ReassignContractorRequest,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> ContractorAssignmentItem:
+    """Reassign an assignment to another eligible contractor & update notifications."""
+    return service.reassign_contractor(actor, assignment_id, payload, settings)
+
+
+@router.post(
+    "/officer/contractor-assignments/{assignment_id}/respond",
+    response_model=ContractorAssignmentItem,
+)
+def staff_respond_assignment_route(
+    assignment_id: uuid.UUID,
+    payload: ContractorRespondRequest,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> ContractorAssignmentItem:
+    """Authorized staff endpoint to record confirmation/progress on an assignment."""
+    return service.respond_with_token_or_staff(
+        assignment_id=assignment_id, payload=payload, settings=settings, actor=actor
+    )
+
+
+@router.post(
+    "/officer/contractor-assignments/{assignment_id}/evidence",
+    response_model=ContractorCompletionEvidenceItem,
+)
+async def officer_upload_completion_evidence(
+    assignment_id: uuid.UUID,
+    file: UploadFile = File(...),
+    completion_notes: str = Form(default=""),
+    device_latitude: float | None = Form(default=None),
+    device_longitude: float | None = Form(default=None),
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> ContractorCompletionEvidenceItem:
+    """Upload completion photograph with EXIF GPS extraction under officer scope."""
+    raw = await file.read()
+    return service.upload_completion_evidence(
+        assignment_id=assignment_id,
+        filename=file.filename,
+        content_type=file.content_type,
+        raw_bytes=raw,
+        completion_notes=completion_notes,
+        device_latitude=device_latitude,
+        device_longitude=device_longitude,
+        settings=settings,
+        actor=actor,
+    )
+
+
+@router.post(
+    "/officer/contractor-evidence/{evidence_id}/verify",
+    response_model=ContractorCompletionEvidenceItem,
+)
+def verify_evidence_route(
+    evidence_id: uuid.UUID,
+    payload: OfficerVerifyEvidenceRequest,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> ContractorCompletionEvidenceItem:
+    """Officer verification: approve (resolving grievance + citizen alert) or reject to rework."""
+    return service.verify_completion_evidence(actor, evidence_id, payload, settings)
+
+
+@router.post("/officer/contractor-evidence/{evidence_id}/signed-url")
+def sign_contractor_evidence_url(
+    evidence_id: uuid.UUID,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    """Issue short-lived signed URL for inspecting contractor completion photographs."""
+    return service.get_evidence_signed_url(actor, evidence_id, settings)
+
+
+@router.post("/officer/contractor-assignments/sweep-timeouts", response_model=SweepTimeoutsResponse)
+def manual_sweep_timeouts(
+    department_id: uuid.UUID | None = Query(default=None),
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> SweepTimeoutsResponse:
+    """Authorized trigger to evaluate due confirmation deadlines & voice fallbacks."""
+    with open_rls_transaction(actor.user_id, settings=settings) as conn:
+        scopes = resolve_staff_scopes(conn, actor.user_id)
+        if department_id is not None and department_id not in {s.department_id for s in scopes}:
+            raise HTTPException(status_code=403, detail="Unauthorized department sweep.")
+    return service.sweep_confirmation_timeouts_and_calls(settings, department_id=department_id)
+
+
+# === Secure Tokenized Contractor Confirmation & Upload Portal ===
+
+
+@router.get(
+    "/contractor-portal/assignments/{assignment_id}",
+    response_model=ContractorPortalAssignmentView,
+)
+def read_contractor_portal_assignment(
+    assignment_id: uuid.UUID,
+    token: str = Query(..., min_length=8, max_length=256),
+    settings: Settings = Depends(get_settings),
+) -> ContractorPortalAssignmentView:
+    """Fetch assignment details & evidence for contractor holding the cryptographic token."""
+    return service.get_contractor_portal_assignment(assignment_id, token, settings)
+
+
+@router.post(
+    "/contractor-portal/assignments/{assignment_id}/respond",
+    response_model=ContractorAssignmentItem,
+)
+def contractor_token_respond(
+    assignment_id: uuid.UUID,
+    payload: ContractorRespondRequest,
+    settings: Settings = Depends(get_settings),
+) -> ContractorAssignmentItem:
+    """Contractor confirms (ACCEPT), rejects (REJECT), or starts work using scoped token."""
+    return service.respond_with_token_or_staff(
+        assignment_id=assignment_id, payload=payload, settings=settings, actor=None
+    )
+
+
+@router.post(
+    "/contractor-portal/assignments/{assignment_id}/evidence",
+    response_model=ContractorCompletionEvidenceItem,
+)
+async def contractor_token_upload_evidence(
+    assignment_id: uuid.UUID,
+    token: str = Form(..., min_length=8, max_length=256),
+    file: UploadFile = File(...),
+    completion_notes: str = Form(default=""),
+    device_latitude: float | None = Form(default=None),
+    device_longitude: float | None = Form(default=None),
+    settings: Settings = Depends(get_settings),
+) -> ContractorCompletionEvidenceItem:
+    """Contractor uploads genuine completion photograph & GPS metadata using scoped token."""
+    raw = await file.read()
+    return service.upload_completion_evidence(
+        assignment_id=assignment_id,
+        filename=file.filename,
+        content_type=file.content_type,
+        raw_bytes=raw,
+        completion_notes=completion_notes,
+        device_latitude=device_latitude,
+        device_longitude=device_longitude,
+        settings=settings,
+        token=token,
+    )
+
+
+# === Twilio Inbound WhatsApp Webhook (HMAC-SHA1 Verified) ===
+
+
+@router.post("/webhooks/twilio/whatsapp/inbound")
+async def twilio_whatsapp_inbound_webhook(
+    request: Request,
+    x_twilio_signature: str | None = Header(default=None, alias="X-Twilio-Signature"),
+    settings: Settings = Depends(get_settings),
+) -> Response:
+    """Verify Twilio HMAC-SHA1 signature and process contractor ACCEPT/REJECT WhatsApp reply."""
+    form = await request.form()
+    params = {str(k): str(v) for k, v in form.items()}
+    public_url = (settings.twilio_webhook_inbound_url or str(request.url)).strip()
+    if not validate_twilio_signature(
+        settings, public_url=public_url, form_params=params, signature=x_twilio_signature
+    ):
+        raise HTTPException(status_code=403, detail="Invalid Twilio webhook signature.")
+
+    service.handle_inbound_whatsapp_reply(
+        from_address=params.get("From", ""),
+        body_text=params.get("Body", ""),
+        message_sid=params.get("MessageSid", ""),
+        settings=settings,
+    )
+    return Response(
+        content='<?xml version="1.0" encoding="UTF-8"?><Response></Response>',
+        media_type="application/xml",
+    )

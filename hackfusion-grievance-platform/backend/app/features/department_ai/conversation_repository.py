@@ -779,7 +779,7 @@ class PostgresDepartmentAiConversationRepository:
             FROM app.staff_assignments
             WHERE user_id = %s
               AND is_active = true
-              AND role IN ('officer', 'supervisor', 'admin')
+              AND role IN ('officer', 'admin')
               AND department_id = %s
             """,
             (str(actor_user_id), str(dept_id)),

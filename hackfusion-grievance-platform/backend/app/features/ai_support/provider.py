@@ -852,6 +852,7 @@ class FailoverSupportProvider:
     async def generate_support_turn_with_meta(
         self, request: SupportLLMRequest
     ) -> ProviderTurnResult:
+        primary_exc: SupportRuntimeError | None = None
         if self._breaker.allow_primary():
             try:
                 res = await self._primary.generate_support_turn(request)
@@ -865,6 +866,7 @@ class FailoverSupportProvider:
             except SupportRuntimeError as exc:
                 if exc.code == SupportErrorCode.INVALID_PROVIDER_RESPONSE:
                     raise
+                primary_exc = exc
                 self._breaker.record_failure()
                 if self._fallback is None:
                     raise
@@ -875,13 +877,23 @@ class FailoverSupportProvider:
                 locale=request.preferred_language,
             )
 
-        res = await self._fallback.generate_support_turn(request)
-        return ProviderTurnResult(
-            response=res,
-            provider_used="ollama",
-            model_used=self._fallback.last_selected_model or "ollama",
-            fallback_used=True,
-        )
+        try:
+            res = await self._fallback.generate_support_turn(request)
+            return ProviderTurnResult(
+                response=res,
+                provider_used="ollama",
+                model_used=self._fallback.last_selected_model or "ollama",
+                fallback_used=True,
+            )
+        except SupportRuntimeError:
+            if primary_exc is not None:
+                logger.warning(
+                    "Both primary %s provider (%s) and local Ollama fallback failed.",
+                    self._primary.provider_label,
+                    primary_exc.detail or primary_exc.code.value,
+                )
+                raise primary_exc
+            raise
 
     async def generate_raw_json(self, request: SupportLLMRequest) -> dict[str, Any]:
         """Run a raw JSON call using the primary provider with circuit-broken Ollama fallback."""

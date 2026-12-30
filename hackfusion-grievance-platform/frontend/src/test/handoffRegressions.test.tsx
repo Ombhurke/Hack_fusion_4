@@ -14,7 +14,6 @@ import {
 } from '../services/authService'
 import { LokSunoApiError } from '../services/loksunoApi'
 import * as loksunoApi from '../services/loksunoApi'
-import { SupervisorDisputesPanel } from '../features/supervisor-review'
 import type { CitizenProfile, GrievanceDetail, ResolutionFeedbackOverviewResponse } from '../types/citizen'
 
 function makeMockAuthClient(overrides: Partial<MinimalAuthClient> = {}): MinimalAuthClient {
@@ -285,6 +284,10 @@ describe('LokSuno Handoff Regressions (U/O/A)', () => {
     vi.spyOn(adminApi, 'verifyAdminMe').mockRejectedValue(
       new LokSunoApiError(403, 'Not admin'),
     )
+    vi.spyOn(loksunoApi, 'fetchPortalRoleFlags').mockResolvedValue({
+      is_admin: false,
+      is_officer: false,
+    })
     vi.spyOn(loksunoApi, 'checkIsActiveOfficer').mockResolvedValue(false)
     vi.spyOn(loksunoApi, 'fetchCategoryCatalog').mockResolvedValue([])
     vi.spyOn(loksunoApi, 'fetchJurisdictionCatalog').mockResolvedValue([])
@@ -414,88 +417,5 @@ describe('LokSuno Handoff Regressions (U/O/A)', () => {
       expect(clearSpy).toHaveBeenCalled()
     })
     expect(activateSpy).not.toHaveBeenCalled()
-  })
-
-  it('U05: SupervisorDisputesPanel fetches disputes and adjudicates ACCEPT_REOPEN via backend endpoints', async () => {
-    setAuthClientForTests(
-      makeMockAuthClient({
-        getSession: vi.fn().mockResolvedValue({
-          data: { session: { access_token: 'sup-tok', user: { id: 'sup-1', email: 'sup@gov.in' } } },
-          error: null,
-        }),
-      }),
-    )
-
-    const fetchSpy = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            filter_mode: 'pending',
-            total: 1,
-            items: [
-              {
-                dispute_id: 'disp-1',
-                grievance_id: 'g-1',
-                tracking_ref: 'LS-2026-DISP9',
-                title: 'Leak continues near ward 4',
-                grievance_status: 'RESOLVED',
-                grievance_status_at_dispute: 'RESOLVED',
-                dispute_reason: 'WORK_NOT_DONE',
-                supporting_explanation: 'Water still pooling at gate.',
-                review_status: 'PENDING',
-                department_id: 'dept-water',
-                department_name: 'Water Supply',
-                taluka_name: 'Nanded',
-                review_decision_note: null,
-                related_status_history_id: null,
-                reviewed_at: null,
-                created_at: '2026-12-06T09:00:00Z',
-              },
-            ],
-          }),
-          { status: 200 },
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            dispute_id: 'disp-1',
-            grievance_id: 'g-1',
-            tracking_ref: 'LS-2026-DISP9',
-            decision: 'ACCEPT_REOPEN',
-            review_status: 'ACCEPTED_REOPENED',
-            from_status: 'RESOLVED',
-            to_status: 'REOPENED',
-            status_label: 'Reopened',
-            status_history_id: 'hist-9',
-            reviewed_at: '2026-12-06T10:00:00Z',
-            updated_at: '2026-12-06T10:00:00Z',
-          }),
-          { status: 200 },
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ filter_mode: 'pending', total: 0, items: [] }), {
-          status: 200,
-        }),
-      )
-
-    render(
-      <LocaleProvider isAuthenticated>
-        <SupervisorDisputesPanel />
-      </LocaleProvider>,
-    )
-
-    expect(await screen.findByText('Leak continues near ward 4')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Adjudicate dispute/i }))
-    fireEvent.change(screen.getByLabelText(/Decision rationale/i), {
-      target: { value: 'Verified recurring leakage during field call.' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: /Accept & reopen grievance/i }))
-
-    expect(await screen.findByRole('status')).toHaveTextContent(/LS-2026-DISP9/)
-    expect(String(fetchSpy.mock.calls[0][0])).toContain('/api/v1/supervisor/disputes')
-    expect(String(fetchSpy.mock.calls[1][0])).toContain('/api/v1/supervisor/disputes/disp-1/decision')
   })
 })

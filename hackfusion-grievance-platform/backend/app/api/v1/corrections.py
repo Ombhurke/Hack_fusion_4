@@ -78,7 +78,7 @@ def list_officer_correction_requests(
     actor: AuthenticatedCitizen = Depends(get_current_citizen),
     settings: Settings = Depends(get_settings),
 ) -> OfficerCorrectionQueueResponse:
-    """List correction requests scoped to the officer/supervisor's authorized departments."""
+    """List correction requests scoped to the officer/admin's authorized departments."""
     return correction_service.list_officer_correction_requests(
         actor, status_filter=status_filter, limit=limit, offset=offset, settings=settings
     )

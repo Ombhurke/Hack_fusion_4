@@ -209,6 +209,17 @@ class _EmailOutboundRepoMixin:
                 raise HTTPException(status_code=404, detail="Outbound email record not found.")
             return self._row_to_outbound(row)
 
+    def get_outbound_email_system(self, outbound_id: UUID) -> OutboundEmailView:
+        """System-role lookup for policy-authorized autonomous V4 dispatch (zero fabricated actor)."""
+        with self._open_svc(self._settings) as conn:
+            row = conn.execute(
+                self._OUTBOUND_SELECT + " WHERE o.id = %s LIMIT 1",
+                (str(outbound_id),),
+            ).fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail="Outbound email record not found.")
+            return self._row_to_outbound(row)
+
     def get_outbound_by_approval(
         self, actor_user_id: UUID, approval_id: UUID
     ) -> OutboundEmailView | None:
@@ -217,6 +228,17 @@ class _EmailOutboundRepoMixin:
             row = conn.execute(
                 self._OUTBOUND_SELECT + " WHERE o.approval_id = %s LIMIT 1",
                 (str(approval_id),),
+            ).fetchone()
+            return self._row_to_outbound(row) if row else None
+
+    def get_outbound_by_idempotency_key(
+        self, actor_user_id: UUID, idempotency_key: str
+    ) -> OutboundEmailView | None:
+        with self._open_rls(actor_user_id, self._settings) as conn:
+            self._require_department_staff(conn, actor_user_id)
+            row = conn.execute(
+                self._OUTBOUND_SELECT + " WHERE o.idempotency_key = %s LIMIT 1",
+                (idempotency_key,),
             ).fetchone()
             return self._row_to_outbound(row) if row else None
 

@@ -1,5 +1,4 @@
 import React, { useMemo, useState } from 'react'
-import { AccessibilitySettingsPanel } from '../../components/AccessibilitySettingsPanel'
 import { EmergencyCallButton } from '../../components/EmergencyCallButton'
 import { HumanSupportQueueCard } from '../../components/SystemStates'
 import { PublicLayout } from '../../layouts/PublicLayout'
@@ -20,7 +19,7 @@ const FAQ_ITEMS = [
   },
   {
     q: 'What if my issue is still unresolved?',
-    a: 'Once a resolution is submitted, you can review the officer notes and evidence, provide feedback, or lodge a formal dispute for supervisor review.',
+    a: 'Once a resolution is submitted, you can review the officer notes and evidence, provide feedback, or lodge a formal dispute for department review.',
   },
   {
     q: 'How is my information kept private?',
@@ -333,7 +332,7 @@ export const TermsOfUsePage: React.FC = () => (
           <h2 className="text-base font-semibold text-[var(--ls-ink)]">2. Acceptable Use</h2>
           <p className="text-sm leading-relaxed text-[var(--ls-muted)]">
             Citizens agree to submit accurate civic grievances in good faith. Authorized officers
-            and supervisors use the portal strictly for official duties while protecting private PII.
+            and administrators use the portal strictly for official duties while protecting private PII.
           </p>
         </section>
 
@@ -368,7 +367,7 @@ export const AccessibilityStatementPage: React.FC = () => (
         </div>
 
         <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-6">
-          <AccessibilitySettingsPanel />
+          <div className="hidden" aria-hidden="true" />
         </div>
       </article>
     </div>

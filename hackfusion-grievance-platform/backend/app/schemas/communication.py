@@ -15,7 +15,7 @@ MessageSenderType = Literal["CITIZEN", "DEPARTMENT_OFFICER", "SYSTEM"]
 CitizenMessageKind = Literal["REPLY", "CLARIFICATION"]
 DepartmentMessageKind = Literal["REPLY", "INFO_REQUEST", "CLARIFICATION"]
 MessageKind = Literal["REPLY", "INFO_REQUEST", "CLARIFICATION", "STATUS_NOTE"]
-StaffAuthorRole = Literal["officer", "supervisor", "admin"]
+StaffAuthorRole = Literal["officer", "admin"]
 
 
 def _validate_non_empty_text(value: str, max_length: int, field_label: str) -> str:

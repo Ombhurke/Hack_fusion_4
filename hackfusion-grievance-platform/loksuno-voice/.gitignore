@@ -1,0 +1,13 @@
+# Private local voice credentials (NEVER commit)
+.env.local
+.env
+.env.*
+!.env.example
+
+# Local SQLite ledgers & runtime files
+*.sqlite3
+*.sqlite3-*
+*.db
+__pycache__/
+*.py[cod]
+.pytest_cache/

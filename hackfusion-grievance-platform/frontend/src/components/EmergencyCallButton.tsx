@@ -23,17 +23,18 @@ export const EmergencyCallButton: React.FC<EmergencyCallButtonProps> = ({
   ariaLabel = 'Call 112 emergency services directly',
 }) => {
   const sizeClasses =
-    size === 'sm' ? 'px-3 py-1.5 text-xs' : 'px-4 py-2 text-sm'
+    size === 'sm' ? 'h-8 rounded-full px-2.5 text-xs' : 'rounded-md px-4 py-2 text-sm'
   const toneClasses =
     variant === 'solid'
       ? 'bg-[var(--ls-brand-800)] text-white border border-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-700)]'
-      : 'bg-white text-[var(--ls-brand-800)] border border-[var(--ls-brand-800)]/45 hover:bg-[var(--ls-brand-50)] hover:border-[var(--ls-brand-800)]'
+      : 'bg-[var(--ls-surface)] text-[var(--ls-brand-800)] border border-[var(--ls-divider)] hover:bg-[var(--ls-hover)] hover:border-[var(--ls-brand-800)]/50'
 
   return (
     <a
       href="tel:112"
       data-support-target="citizen.emergency_112"
-      className={`inline-flex items-center justify-center gap-1.5 rounded-md font-semibold transition-colors ${toneClasses} ${sizeClasses} ${
+      title={ariaLabel}
+      className={`inline-flex items-center justify-center gap-1 font-semibold transition-colors ${toneClasses} ${sizeClasses} ${
         fullWidth ? 'w-full' : ''
       } ${className}`}
       aria-label={ariaLabel}

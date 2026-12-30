@@ -32,6 +32,7 @@ from app.features.ai_case.router import router as ai_case_router
 from app.features.ai_support.router import router as ai_support_router
 from app.features.assignments.router import router as assignments_router
 from app.features.audit.router import router as audit_router
+from app.features.browser_extension.router import router as browser_extension_router
 from app.features.bulk_assignment.router import router as bulk_assignment_router
 from app.features.communications.router import (
     internal_router as communications_internal_router,
@@ -40,23 +41,30 @@ from app.features.communications.router import (
     public_router as communications_public_router,
 )
 from app.features.consent.router import router as consent_router
+from app.features.contractor_automation.router import router as contractor_automation_router
 from app.features.department_ai.router import router as department_ai_router
 from app.features.event_replay.router import router as event_replay_router
 from app.features.evidence_derivatives.router import router as evidence_derivatives_router
 from app.features.evidence_redaction.router import router as evidence_redaction_router
 from app.features.identity_anonymisation.router import router as identity_anonymisation_router
 from app.features.internal_notes.router import router as internal_notes_router
+from app.features.nearby_support.router import router as nearby_support_router
 from app.features.notifications.router import router as notifications_router
 from app.features.officer_dashboard.router import router as officer_dashboard_router
+from app.features.officer_scheduling.router import router as officer_scheduling_router
 from app.features.open311.router import router as open311_router
+from app.features.operations_intelligence.router import operations_router
+from app.features.priority_intelligence.router import router as priority_intelligence_router
 from app.features.public_info.router import router as public_info_router
 from app.features.reassignment.router import router as reassignment_router
 from app.features.retention_policies.router import router as retention_policies_router
 from app.features.sla.router import router as sla_router
 from app.features.sla_escalation.router import router as sla_escalation_router
 from app.features.status_transitions.router import router as status_transitions_router
-from app.features.supervisor_review.router import router as supervisor_review_router
 from app.features.v4_workspace.live_integration import register_v4_integrated_routes
+from app.features.voice_bridge import router as voice_bridge_router
+from app.features.whatsapp.router import router as whatsapp_router
+from app.features.work_orders.router import router as work_orders_router
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -147,9 +155,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(health_router, prefix="/api/v1")
     application.include_router(health_router)
     application.include_router(citizen_router, prefix="/api/v1")
+    application.include_router(browser_extension_router, prefix="/api/v1")
     application.include_router(audit_router, prefix="/api/v1")
     application.include_router(consent_router, prefix="/api/v1")
     application.include_router(officer_dashboard_router, prefix="/api/v1")
+    application.include_router(contractor_automation_router, prefix="/api/v1")
+    application.include_router(work_orders_router, prefix="/api/v1")
+    application.include_router(priority_intelligence_router, prefix="/api/v1")
+    application.include_router(officer_scheduling_router, prefix="/api/v1")
     application.include_router(assignments_router, prefix="/api/v1")
     application.include_router(status_transitions_router, prefix="/api/v1")
     application.include_router(sla_router, prefix="/api/v1")
@@ -176,7 +189,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(sla_escalation_router, prefix="/api/v1")
     application.include_router(reassignment_router, prefix="/api/v1")
     application.include_router(internal_notes_router, prefix="/api/v1")
-    application.include_router(supervisor_review_router, prefix="/api/v1")
+    application.include_router(nearby_support_router, prefix="/api/v1")
     application.include_router(notifications_router, prefix="/api/v1")
     application.include_router(communications_internal_router)
     application.include_router(communications_internal_router, prefix="/api/v1")
@@ -188,6 +201,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(ai_support_router, prefix="/api/v1")
     application.include_router(department_ai_router, prefix="/api/v1")
     application.include_router(public_info_router, prefix="/api/v1")
+    application.include_router(whatsapp_router, prefix="/api/v1")
+    application.include_router(voice_bridge_router, prefix="/api/v1")
+    application.include_router(operations_router, prefix="/api/v1")
     register_v4_integrated_routes(application)
 
     return application

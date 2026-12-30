@@ -142,7 +142,7 @@ def build_work_execution_system_prompt(
         "SLA risks, or policy restrictions.",
         "Never fabricate references, citations, deadlines, or unseen records.",
         "Sensitive grievances cannot be auto-closed and grievances cannot be rejected.",
-        "Operational writes require human supervisor approval; treat proposals honestly "
+        "Operational writes require human officer review; treat proposals honestly "
         "as pending approval until executed.",
     ]
     if is_sensitive or identity_hiding:
@@ -380,9 +380,9 @@ def build_investigation_plan_snapshot(
                     revision_reasons.append("new_evidence_inspected")
 
     if approval_outcome == "REJECTED":
-        revision_reasons.append("approval_rejected_by_supervisor")
+        revision_reasons.append("approval_rejected_by_staff")
         recommended_actions.append(
-            "Supervisor rejected proposed action; revise briefing or request officer guidance."
+            "Staff rejected proposed action; revise briefing or apply manual direction."
         )
     if run_status == "failed":
         revision_reasons.append("tool_or_model_execution_failed")
@@ -395,9 +395,9 @@ def build_investigation_plan_snapshot(
     if is_sensitive or identity_hiding:
         next_step = "Human officer review required (sensitive/restricted policy)."
     elif approval_outcome == "REJECTED":
-        next_step = "Proposed action rejected by supervisor; follow manual officer direction."
+        next_step = "Proposed action rejected; follow manual officer direction."
     elif run_status == "waiting_for_approval":
-        next_step = "Await human supervisor approval before executing pending actions."
+        next_step = "Await human officer review before executing pending actions."
     elif run_status == "failed":
         next_step = "Inspect failed execution error and retry safely."
     elif missing_information:
@@ -460,12 +460,144 @@ class DepartmentWorkExecutionService:
         tool_executor: Phase2ToolExecutor,
         settings: Settings | None = None,
         memory_repo: Any | None = None,
+        budget_manager: Any | None = None,
+        comm_context_loader: Any | None = None,
     ) -> None:
         self._repo = repo
         self._transport = transport
         self._tool_executor = tool_executor
         self._settings = settings or get_settings()
         self._memory_repo = memory_repo
+        self._budget_manager = budget_manager
+        self._comm_context_loader = comm_context_loader
+
+    def _load_live_comm_context(
+        self, claim: ClaimedWorkItemExecution
+    ) -> dict[str, Any]:
+        """Load real approved contacts, active policy version, epoch & work-order revision."""
+        if callable(self._comm_context_loader):
+            return dict(self._comm_context_loader(claim))
+        from app.core.database import open_backend_service_transaction
+        from app.features.department_ai.employee_comm_orchestrator import (
+            ApprovedDirectoryContact,
+        )
+        from app.features.work_orders.policy_incident_adapter import (
+            load_active_policy_pointer_safely,
+        )
+
+        contacts: list[ApprovedDirectoryContact] = []
+        policy_ver = ""
+        wf_epoch = 1
+        wo_task_id: str | None = None
+        wo_rev: int | None = None
+        wa_window_open = False
+        email_ready = False
+        wa_template_ready = bool(
+            (self._settings.meta_whatsapp_template_contractor_name or "").strip()
+            if (self._settings.whatsapp_provider or "").strip().lower() == "meta_cloud"
+            else (self._settings.twilio_whatsapp_template_contractor_sid or "").strip()
+        )
+        with open_backend_service_transaction(self._settings) as conn:
+            ptr, _ = load_active_policy_pointer_safely(conn)
+            if ptr is not None:
+                policy_ver = str(ptr.version_tag)
+            t_row = conn.execute(
+                """
+                SELECT epoch FROM app.v4_workflow_threads
+                WHERE grievance_id = %s::uuid OR case_id = %s
+                ORDER BY updated_at DESC LIMIT 1;
+                """,
+                (str(claim.grievance_id), str(claim.grievance_id)),
+            ).fetchone()
+            if t_row is not None:
+                wf_epoch = int(t_row[0] or 1)
+            wo_row = conn.execute(
+                """
+                SELECT task_id, task_revision FROM app.v4_work_order_tasks
+                WHERE case_id = %s ORDER BY updated_at DESC LIMIT 1;
+                """,
+                (str(claim.grievance_id),),
+            ).fetchone()
+            if wo_row is not None:
+                wo_task_id = str(wo_row[0])
+                wo_rev = int(wo_row[1] or 1)
+            mb_row = conn.execute(
+                """
+                SELECT 1 FROM app.department_mailbox_connections
+                WHERE department_id = %s::uuid AND status = 'connected' LIMIT 1;
+                """,
+                (str(claim.department_id),),
+            ).fetchone()
+            email_ready = mb_row is not None
+            try:
+                conn.execute("SAVEPOINT emp_fc_voice_sp;")
+                fc_rows = conn.execute(
+                    """
+                    SELECT id::text, document_version_id::text, full_name,
+                           department_id::text, email, whatsapp_phone,
+                           whatsapp_phone_valid, whatsapp_opt_in_status,
+                           allowed_channels, preferred_channel,
+                           voice_opt_in_status
+                    FROM app.field_contacts
+                    WHERE department_id = %s::uuid AND is_active = true
+                    LIMIT 25;
+                    """,
+                    (str(claim.department_id),),
+                ).fetchall()
+                conn.execute("RELEASE SAVEPOINT emp_fc_voice_sp;")
+            except Exception:
+                conn.execute("ROLLBACK TO SAVEPOINT emp_fc_voice_sp;")
+                fc_rows = conn.execute(
+                    """
+                    SELECT id::text, document_version_id::text, full_name,
+                           department_id::text, email, whatsapp_phone,
+                           whatsapp_phone_valid, whatsapp_opt_in_status,
+                           allowed_channels, preferred_channel,
+                           'unknown'::text
+                    FROM app.field_contacts
+                    WHERE department_id = %s::uuid AND is_active = true
+                    LIMIT 25;
+                    """,
+                    (str(claim.department_id),),
+                ).fetchall()
+            for r in fc_rows:
+                raw_ch = r[8]
+                ch_tuple = (
+                    tuple(str(x) for x in json.loads(raw_ch))
+                    if isinstance(raw_ch, str)
+                    else (tuple(str(x) for x in raw_ch) if isinstance(raw_ch, list) else ("email",))
+                )
+                contacts.append(
+                    ApprovedDirectoryContact(
+                        contact_id=str(r[0]),
+                        contact_version=str(r[1] or "v1"),
+                        full_name=str(r[2] or ""),
+                        department_id=str(r[3]),
+                        jurisdiction_id=None,
+                        is_active=True,
+                        email=str(r[4]) if r[4] else None,
+                        whatsapp_phone=str(r[5]) if r[5] else None,
+                        whatsapp_phone_valid=bool(r[6]),
+                        whatsapp_opt_in_status=str(r[7] or "unknown"),
+                        allowed_channels=ch_tuple,
+                        preferred_channel=str(r[9] or "email"),
+                        voice_consent_confirmed=(str(r[10] or "unknown").lower() == "opted_in"),
+                    )
+                )
+        return {
+            "contacts": contacts,
+            "policy_version": policy_ver,
+            "current_policy_version": policy_ver,
+            "workflow_epoch": wf_epoch,
+            "current_workflow_epoch": wf_epoch,
+            "work_order_task_id": wo_task_id,
+            "work_order_revision": wo_rev,
+            "current_order_version": wo_rev,
+            "email_provider_ready": email_ready,
+            "whatsapp_window_open": wa_window_open,
+            "whatsapp_template_ready": wa_template_ready,
+            "daily_voice_calls_used": 0,
+        }
 
     def list_work_items(
         self, actor: AuthenticatedCitizen, *, department_id: UUID | None = None
@@ -554,7 +686,7 @@ class DepartmentWorkExecutionService:
             for name, mode in tool_ctx.granted_tools.items()
             if mode in {"allow", "require_approval"}
             and name in PHASE4_TOOL_SCHEMAS
-            and name not in {"supervisor.delegate", "email_send"}
+            and name != "email_send"
         ]
         from app.features.department_ai.scoped_memory_service import (
             ScopedDepartmentMemoryService,
@@ -569,7 +701,7 @@ class DepartmentWorkExecutionService:
                     "and pending follow-ups for this grievance/department. Subordinate to "
                     "official policy. Returns conflicts or outage status honestly."
                 ),
-                input_schema={
+                parameters_schema={
                     "type": "object",
                     "properties": {
                         "query": {
@@ -588,10 +720,10 @@ class DepartmentWorkExecutionService:
                     name="propose_department_memory",
                     description=(
                         "Propose a scoped candidate memory from verified tool findings in this "
-                        "run. Always saved as pending_review for supervisor approval; never "
+                        "run. Always saved as pending_review for admin approval; never "
                         "modifies official policy or permissions."
                     ),
-                    input_schema={
+                    parameters_schema={
                         "type": "object",
                         "properties": {
                             "content": {"type": "string"},
@@ -738,7 +870,11 @@ class DepartmentWorkExecutionService:
 
             from app.jobs.provider_budget import PostgresProviderBudgetManager
 
-            budget_mgr = PostgresProviderBudgetManager(self._settings)
+            budget_mgr = (
+                self._budget_manager
+                if self._budget_manager is not None
+                else PostgresProviderBudgetManager(self._settings)
+            )
             budget_checked = False
             est_tokens = max(
                 400,
@@ -1079,6 +1215,130 @@ class DepartmentWorkExecutionService:
                         )
                         continue
 
+                    # Real runtime communication proposal orchestration (never invents contacts or bypasses blockers).
+                    approval_payload: dict[str, Any] = dict(args)
+                    if t_name == "communication.propose":
+                        from app.features.department_ai.employee_comm_orchestrator import (
+                            build_employee_communication_proposal,
+                            select_approved_department_contact,
+                        )
+
+                        comm_ctx = self._load_live_comm_context(claim)
+                        req_chs = tuple(
+                            str(c).strip().lower()
+                            for c in (args.get("requested_channels") or ["whatsapp"])
+                            if str(c).strip().lower() in {"email", "whatsapp", "voice"}
+                        )
+                        sel = select_approved_department_contact(
+                            self._settings,
+                            contacts=list(comm_ctx.get("contacts") or []),
+                            department_id=str(claim.department_id),
+                            jurisdiction_id=(
+                                str(claim.work_item.work_item.jurisdiction_id)
+                                if claim.work_item.work_item.jurisdiction_id
+                                else None
+                            ),
+                            requested_contact_id=args.get("contact_id"),
+                            requested_channels=req_chs,  # type: ignore[arg-type]
+                            email_provider_ready=bool(comm_ctx.get("email_provider_ready", False)),
+                            whatsapp_window_open=bool(comm_ctx.get("whatsapp_window_open", False)),
+                            whatsapp_template_ready=bool(comm_ctx.get("whatsapp_template_ready", False)),
+                            daily_voice_calls_used=int(comm_ctx.get("daily_voice_calls_used", 0)),
+                        )
+                        proposal = build_employee_communication_proposal(
+                            self._settings,
+                            grievance_id=str(claim.grievance_id),
+                            tracking_ref=str(claim.work_item.tracking_ref or claim.grievance_id),
+                            case_version=claim.grievance_version,
+                            current_case_version=int(comm_ctx.get("current_case_version", claim.grievance_version)),
+                            workflow_epoch=int(comm_ctx.get("workflow_epoch", 1)),
+                            current_workflow_epoch=int(comm_ctx.get("current_workflow_epoch", 1)),
+                            policy_version=str(comm_ctx.get("policy_version") or ""),
+                            current_policy_version=str(comm_ctx.get("current_policy_version") or ""),
+                            work_order_task_id=args.get("work_order_task_id") or comm_ctx.get("work_order_task_id"),
+                            work_order_revision=comm_ctx.get("work_order_revision"),
+                            current_order_version=comm_ctx.get("current_order_version"),
+                            selection=sel,
+                            requested_channels=req_chs,  # type: ignore[arg-type]
+                            subject=str(args.get("subject") or ""),
+                            body_text=str(args.get("body_text") or ""),
+                            sensitive_or_identity_hiding=bool(state["is_sensitive"] or state["identity_hiding"]),
+                            voice_objective=args.get("voice_objective"),
+                            voice_cycle_id=args.get("voice_cycle_id"),
+                        )
+                        if not proposal.allowed_to_queue:
+                            blk_payload = {
+                                "allowed": False,
+                                "status": "BLOCKED",
+                                "proposal_id": proposal.proposal_id,
+                                "content_digest": proposal.content_digest,
+                                "blockers": [
+                                    {
+                                        "channel": b.channel,
+                                        "code": b.code,
+                                        "detail": b.detail,
+                                        "actionable_next_step": b.actionable_next_step,
+                                    }
+                                    for b in proposal.blockers
+                                ],
+                            }
+                            rec = {
+                                "call_id": c_id,
+                                "tool_name": t_name,
+                                "step": state["steps_used"],
+                                "allowed": False,
+                                "policy_outcome": "BLOCKED",
+                                "visibility": "staff_restricted",
+                                "summary": (
+                                    f"Communication proposal blocked ({len(proposal.blockers)} blocker(s)): "
+                                    f"{', '.join(b.code for b in proposal.blockers[:3])}"
+                                ),
+                                "output_preview": blk_payload,
+                            }
+                            store.record_tool_invocation(
+                                run_id,
+                                c_id,
+                                t_name,
+                                False,
+                                "denied",
+                                receipt_json=rec,
+                                result_json=blk_payload,
+                            )
+                            receipts.append(rec)
+                            new_msgs.append(
+                                _serialize_msg(
+                                    ModelTurnMessage(
+                                        role="tool",
+                                        content=json.dumps(blk_payload, default=str),
+                                        tool_call_id=c_id,
+                                        tool_name=t_name,
+                                    )
+                                )
+                            )
+                            continue
+                        approval_payload = {
+                            "proposal_id": proposal.proposal_id,
+                            "initiated_by": proposal.initiated_by,
+                            "grievance_id": proposal.grievance_id,
+                            "tracking_ref": proposal.tracking_ref,
+                            "case_version": proposal.case_version,
+                            "workflow_epoch": proposal.workflow_epoch,
+                            "policy_version": proposal.policy_version,
+                            "work_order_task_id": proposal.work_order_task_id,
+                            "work_order_revision": proposal.work_order_revision,
+                            "contact_id": proposal.contact_id,
+                            "contact_version": proposal.contact_version,
+                            "selected_channels": list(sel.available_channels),
+                            "requested_channels": list(proposal.selected_channels),
+                            "subject": proposal.subject,
+                            "body_text": proposal.body_text,
+                            "content_digest": proposal.content_digest,
+                            "voice_objective": proposal.voice_objective,
+                            "voice_cycle_id": proposal.voice_cycle_id,
+                            "sensitive_or_identity_hiding": proposal.sensitive_or_identity_hiding,
+                            "rationale": str(args.get("rationale") or decision.reason),
+                        }
+
                     # Permitted proposal needing approval -> persist approval & pause
                     assert decision.action_type is not None
                     approval = self._repo.request_action_approval(
@@ -1094,7 +1354,7 @@ class DepartmentWorkExecutionService:
                         tool_name=t_name,
                         action_type=decision.action_type,
                         target_id=str(claim.grievance_id),
-                        action_payload=args,
+                        action_payload=approval_payload,
                         expected_case_version=claim.grievance_version,
                         scope_snapshot={
                             "department_id": str(claim.department_id),
@@ -1159,7 +1419,7 @@ class DepartmentWorkExecutionService:
                         "tool_receipts": receipts,
                         "pending_tool_calls": remaining_calls,
                         "result_summary": (
-                            f"Paused awaiting human supervisor approval ({approval.action_type})."
+                            f"Paused awaiting human officer approval ({approval.action_type})."
                             f"{pause_suffix}"
                         ),
                         "run_status": "waiting_for_approval",
@@ -1196,7 +1456,9 @@ class DepartmentWorkExecutionService:
                         "step": state["steps_used"],
                         "duration_ms": t_ms,
                         "allowed": True,
-                        "policy_outcome": "ALLOWED" if mem_res.status != "unavailable" else "UNAVAILABLE",
+                        "policy_outcome": (
+                            "ALLOWED" if mem_res.status != "unavailable" else "UNAVAILABLE"
+                        ),
                         "visibility": "department_safe",
                         "summary": (
                             f"Memory recall {mem_res.status}: {len(mem_res.items)} item(s), "
@@ -1268,7 +1530,8 @@ class DepartmentWorkExecutionService:
                         "tool_name": t_name,
                         "step": state["steps_used"],
                         "duration_ms": t_ms,
-                        "allowed": prop_res.status not in {"rejected_invalid", "rejected_stale_epoch"},
+                        "allowed": prop_res.status
+                        not in {"rejected_invalid", "rejected_stale_epoch"},
                         "policy_outcome": prop_res.status.upper(),
                         "visibility": "department_safe",
                         "summary": prop_res.reason[:240],
@@ -1492,9 +1755,9 @@ class DepartmentWorkExecutionService:
                                     isinstance(parsed_tool, dict)
                                     and parsed_tool.get("status") == "PENDING_HUMAN_APPROVAL"
                                 ):
-                                    parsed_tool["status"] = "EXECUTED_AFTER_SUPERVISOR_APPROVAL"
+                                    parsed_tool["status"] = "EXECUTED_AFTER_APPROVAL"
                                     parsed_tool["message"] = (
-                                        "Human supervisor approved and executed this action; "
+                                        "Human officer approved and executed this action; "
                                         "continue remaining workflow steps."
                                     )
                                     copied["content"] = json.dumps(parsed_tool, default=str)

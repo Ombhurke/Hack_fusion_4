@@ -35,18 +35,18 @@ MilestoneKind = Literal[
     "recurrence",
 ]
 
-AudienceRole = Literal["citizen_owner", "assigned_officer", "supervisor", "admin"]
+AudienceRole = Literal["citizen_owner", "assigned_officer", "admin"]
 
 RECIPIENT_MATRIX: dict[MilestoneKind, tuple[AudienceRole, ...]] = {
     "assignment": ("assigned_officer", "citizen_owner"),
     "acknowledgement": ("citizen_owner",),
-    "proof_review": ("assigned_officer", "supervisor"),
+    "proof_review": ("assigned_officer", "admin"),
     "consultation": ("citizen_owner",),
-    "additional_work": ("assigned_officer", "supervisor"),
+    "additional_work": ("assigned_officer", "admin"),
     "decision": ("citizen_owner", "assigned_officer"),
-    "dispute": ("supervisor", "assigned_officer"),
-    "reassignment": ("assigned_officer", "supervisor"),
-    "recurrence": ("supervisor",),
+    "dispute": ("admin", "assigned_officer"),
+    "reassignment": ("assigned_officer", "admin"),
+    "recurrence": ("assigned_officer", "admin"),
 }
 
 TEMPLATE_REVISION_V1 = "v4-notice-tpl-1.0.0"

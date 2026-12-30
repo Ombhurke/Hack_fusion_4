@@ -1,5 +1,4 @@
-import React, { useContext, useEffect, useState } from 'react'
-import { StaffScopeContext } from '../../../services/staffScopeContext'
+import React, { useEffect, useState } from 'react'
 import {
   decideStaffIncidentLink,
   detectStaffRelatedIncidents,
@@ -31,8 +30,6 @@ export const RelatedIncidentsReviewPanel: React.FC<RelatedIncidentsReviewPanelPr
   departmentId,
   onOpenGrievance,
 }) => {
-  const staffScope = useContext(StaffScopeContext)
-  const isSupervisor = Boolean(staffScope?.isSupervisor)
   const [refInput, setRefInput] = useState(initialGrievanceRef)
   const [searchResult, setSearchResult] = useState<ServerRelatedIncidentSearchResult | null>(null)
   const [overview, setOverview] = useState<StaffIncidentsOverviewResponse | null>(null)
@@ -288,7 +285,7 @@ export const RelatedIncidentsReviewPanel: React.FC<RelatedIncidentsReviewPanelPr
                 >
                   {lk.link_status}
                 </span>
-                {isSupervisor && lk.link_status === 'PROPOSED' && (
+                {lk.link_status === 'PROPOSED' && (
                   <>
                     <button
                       type="button"
@@ -308,7 +305,7 @@ export const RelatedIncidentsReviewPanel: React.FC<RelatedIncidentsReviewPanelPr
                     </button>
                   </>
                 )}
-                {isSupervisor && lk.link_status === 'LINKED' && (
+                {lk.link_status === 'LINKED' && (
                   <button
                     type="button"
                     disabled={busy}
@@ -317,9 +314,6 @@ export const RelatedIncidentsReviewPanel: React.FC<RelatedIncidentsReviewPanelPr
                   >
                     Unlink
                   </button>
-                )}
-                {!isSupervisor && (lk.link_status === 'PROPOSED' || lk.link_status === 'LINKED') && (
-                  <span className="text-[11px] text-[var(--ls-ink-muted)]">Supervisor review</span>
                 )}
               </div>
             </div>

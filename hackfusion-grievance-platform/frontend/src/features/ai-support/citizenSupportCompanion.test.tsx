@@ -350,7 +350,7 @@ describe('CitizenSupportCompanion (A07)', () => {
       fireEvent.ended(resumedAudio)
 
       mediaMock.playMock.mockClear()
-      fireEvent.click(screen.getByRole('button', { name: /Close LokSuno Support Assistant/i }))
+      fireEvent.click(screen.getByRole('button', { name: /Minimise assistant/i }))
       fireEvent.click(screen.getByRole('button', { name: /Open LokSuno Support Assistant/i }))
       expect(mediaMock.playMock).not.toHaveBeenCalled()
     } finally {

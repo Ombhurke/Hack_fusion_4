@@ -11,9 +11,13 @@ from app.core.config import Settings, get_settings
 from app.features.ai_case.contracts import EvidenceAnalysisResult
 from app.features.officer_dashboard import service
 from app.features.officer_dashboard.schemas import (
+    ForwardDepartmentRequest,
     OfficerAssignedCasesResponse,
+    OfficerCommandCenterResponse,
     OfficerContextResponse,
+    OfficerDecisionResult,
     OfficerGrievanceDetailResponse,
+    RejectGrievanceRequest,
 )
 from app.schemas.citizen import EvidenceSignedUrlResponse, GrievanceAttachmentItem
 from app.schemas.lifecycle_evidence import (
@@ -34,6 +38,38 @@ def read_officer_context(
 ) -> OfficerContextResponse:
     """Return active staff assignment scopes and assigned workload summary."""
     return service.get_officer_context(actor, settings)
+
+
+@router.get("/command-center", response_model=OfficerCommandCenterResponse)
+def read_officer_command_center(
+    department_id: uuid.UUID | None = Query(default=None),
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> OfficerCommandCenterResponse:
+    """Return full SQL-backed Officer Command Center dashboard metrics and attention feeds."""
+    return service.get_officer_command_center(actor, settings, department_id=department_id)
+
+
+@router.post("/grievances/{ref_or_id}/reject", response_model=OfficerDecisionResult)
+def reject_invalid_grievance(
+    ref_or_id: str,
+    payload: RejectGrievanceRequest,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> OfficerDecisionResult:
+    """Reject an invalid grievance with a mandatory reason and append audit history."""
+    return service.reject_grievance_invalid(actor, ref_or_id, payload, settings)
+
+
+@router.post("/grievances/{ref_or_id}/forward-department", response_model=OfficerDecisionResult)
+def forward_grievance_department(
+    ref_or_id: str,
+    payload: ForwardDepartmentRequest,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> OfficerDecisionResult:
+    """Forward a grievance to the appropriate department with mandatory reason and audit trail."""
+    return service.forward_grievance_department(actor, ref_or_id, payload, settings)
 
 
 @router.get("/assigned-cases", response_model=OfficerAssignedCasesResponse)

@@ -55,7 +55,7 @@ def get_summary(
 @router.get("/users", response_model=AdminUserListResponse)
 def list_users(
     user_type: Literal[
-        "all", "staff", "citizen", "officer", "supervisor", "dept_admin", "admin"
+        "all", "staff", "citizen", "officer", "dept_admin", "admin"
     ] = Query(default="all"),
     officer_status: Literal["all", "active", "expired", "inactive", "pending"] = Query(
         default="all"

@@ -149,13 +149,14 @@ def _resolve_authorized_staff_grievance(
             continue
         if role == "officer":
             if assigned_officer_id == actor_user_id or (
-                not is_sensitive and sa_jur_id is not None and sa_jur_id == jurisdiction_id
+                not is_sensitive and (sa_jur_id is None or sa_jur_id == jurisdiction_id)
             ):
                 matched_role = "officer"
                 break
-        elif role == "supervisor" and not require_officer_reply:
-            if not is_sensitive and (sa_jur_id is None or sa_jur_id == jurisdiction_id):
-                matched_role = "supervisor"
+        elif role == "admin" and not require_officer_reply:
+            if sa_jur_id is None or sa_jur_id == jurisdiction_id:
+                matched_role = "admin"
+                break
 
     if matched_role is None:
         raise HTTPException(

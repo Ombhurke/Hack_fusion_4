@@ -11,7 +11,6 @@ from contracts.v4.common import V4_CONTRACT_VERSION, ForwardCompatibleV4Model, S
 
 ReopenOutcomeKind = Literal[
     "REOPENED_NEW_EPOCH",
-    "ROUTED_TO_SUPERVISOR_REVIEW",
     "REJECTED_STALE_OR_DUPLICATE",
     "ESCALATED_UNSTAFFED_QUEUE",
 ]

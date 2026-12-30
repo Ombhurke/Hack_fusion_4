@@ -135,10 +135,17 @@ def test_scoped_memory_isolation_sensitivity_and_promotion_gate() -> None:
             approver_role="officer",
             source_ref="approved:m2",
         )
+    with pytest.raises(PermissionError):
+        store.promote_approved_feedback(
+            memory_id="m2",
+            department_id="D002",
+            approver_role="supervisor",
+            source_ref="approved:m2",
+        )
     promoted = store.promote_approved_feedback(
         memory_id="m2",
         department_id="D002",
-        approver_role="supervisor",
+        approver_role="admin",
         source_ref="approved:m2",
     )
     assert promoted is not None
@@ -218,9 +225,11 @@ def test_feedback_store_intelligence_and_safe_playground() -> None:
     with pytest.raises(PermissionError):
         fb.promote(feedback_id=rec.feedback_id, approver_role="officer", department_id="D002")
     with pytest.raises(PermissionError):
-        fb.promote(feedback_id=rec.feedback_id, approver_role="supervisor", department_id="D001")
+        fb.promote(feedback_id=rec.feedback_id, approver_role="supervisor", department_id="D002")
+    with pytest.raises(PermissionError):
+        fb.promote(feedback_id=rec.feedback_id, approver_role="admin", department_id="D001")
     promoted = fb.promote(
-        feedback_id=rec.feedback_id, approver_role="supervisor", department_id="D002"
+        feedback_id=rec.feedback_id, approver_role="admin", department_id="D002"
     )
     assert promoted.promoted_to_memory_id is not None
 

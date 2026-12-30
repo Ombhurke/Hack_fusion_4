@@ -55,7 +55,7 @@ def _evaluate_candidate_ineligibility(
         return "INACTIVE"
     if cand.expired:
         return "EXPIRED_TARGET"
-    if cand.role not in {"officer", "supervisor", "admin"}:
+    if cand.role not in {"officer", "admin"}:
         return "INELIGIBLE_ROLE"
     if cand.department_id != department_id or cand.area_id != area_id:
         return "OUT_OF_SCOPE"
@@ -128,7 +128,7 @@ def select_reassignment_target(
             ),
         )
 
-    queue_name = escalated_supervisor_queue or f"supervisor-queue:{department_id}:{area_id}"
+    queue_name = escalated_supervisor_queue or f"unstaffed-queue:{department_id}:{area_id}"
     return ReassignmentSelectionResult(
         selected_owner_id=None,
         prior_owner_id=prior_owner_id,
@@ -140,6 +140,6 @@ def select_reassignment_target(
         excluded_reasons=excluded_reasons,
         rationale=(
             "No active unconflicted officer available in scope; escalated to named "
-            f"supervisor queue '{queue_name}'."
+            f"queue '{queue_name}'."
         ),
     )

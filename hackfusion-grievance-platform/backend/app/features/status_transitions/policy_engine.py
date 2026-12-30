@@ -43,13 +43,11 @@ DEFAULT_CONFIDENCE_THRESHOLD = 0.70
 DecisionOutcome = Literal[
     "ELIGIBLE",
     "DENIED",
-    "REQUIRES_SUPERVISOR_REVIEW",
     "OUT_OF_SCOPE",
     "UNCERTAIN_NEEDS_REVIEW",
 ]
 PolicyQueue = Literal[
     "DEPARTMENT_QUEUE",
-    "SUPERVISOR_QUEUE",
     "SENSITIVE_REVIEW_QUEUE",
     "SAFE_HUMAN_REVIEW_QUEUE",
     "UNASSIGNED_SAFE_QUEUE",
@@ -67,7 +65,7 @@ RequestedActionKind = Literal[
     "REJECT",
     "FIELD_DELEGATION",
 ]
-PolicyActorKind = Literal["citizen", "officer", "supervisor", "admin", "agent", "system"]
+PolicyActorKind = Literal["citizen", "officer", "admin", "agent", "system"]
 
 
 @dataclass(frozen=True)
@@ -84,6 +82,10 @@ class CategoryPolicySnapshot:
     auto_resolution_allowed: bool
     policy_note: str | None = None
     is_active: bool = True
+    local_rule_applied: bool = False
+    local_rule_require_review: bool = False
+    required_fields: tuple[str, ...] = ()
+    evidence_mode: str | None = None
 
 
 @dataclass(frozen=True)
@@ -216,7 +218,7 @@ class EligibilityEvaluationApiRequest(BaseModel):
     in_scope: bool = True
 
 
-_ROLE_RANK: dict[str, int] = {"citizen": 0, "officer": 1, "supervisor": 2, "admin": 3}
+_ROLE_RANK: dict[str, int] = {"citizen": 0, "officer": 1, "admin": 2}
 _REVIEW_DECISION_ACTIONS = frozenset(
     {"APPROVE_RESOLUTION", "CLOSE_CASE", "ACCEPT_REOPEN", "REJECT_DISPUTE"}
 )
@@ -325,7 +327,7 @@ def evaluate_operational_eligibility(
             eligible=False,
             outcome="DENIED",
             authority="FORBIDDEN",
-            queue="SUPERVISOR_QUEUE",
+            queue="SAFE_HUMAN_REVIEW_QUEUE",
             rule_code="AUTO_REJECT_FORBIDDEN",
             reason=(
                 "Mandatory policy prohibits rejecting grievances automatically or via AI action."
@@ -379,7 +381,7 @@ def evaluate_operational_eligibility(
             eligible=False,
             outcome="DENIED",
             authority="CITIZEN_READ_OR_REQUEST_ONLY",
-            queue="SUPERVISOR_QUEUE",
+            queue="SAFE_HUMAN_REVIEW_QUEUE",
             rule_code="CITIZEN_MUTATION_FORBIDDEN",
             reason=(
                 "Citizens may submit feedback or formal disputes, but cannot directly execute "
@@ -408,10 +410,10 @@ def evaluate_operational_eligibility(
                 eligible=False,
                 outcome="DENIED",
                 authority="EXPIRED",
-                queue="SUPERVISOR_QUEUE",
+                queue="SAFE_HUMAN_REVIEW_QUEUE",
                 rule_code="ROLE_EXPIRED",
                 reason="Staff role assignment has expired and cannot authorize this action.",
-                review_reason="Renew staff role or reassign case to an active officer/supervisor.",
+                review_reason="Renew staff role or reassign case to an active officer.",
                 requires_human_review=True,
             )
         if not unexpired_rows:
@@ -509,13 +511,13 @@ def evaluate_operational_eligibility(
             eligible=False,
             outcome="DENIED",
             authority=effective_authority,
-            queue="SUPERVISOR_QUEUE",
+            queue="SAFE_HUMAN_REVIEW_QUEUE",
             rule_code="SELF_REVIEW_FORBIDDEN",
             reason=(
                 "Independent review policy prohibits a staff member from approving or "
                 "adjudicating their own assigned or submitted resolution."
             ),
-            review_reason="Escalate to a different supervisor or platform administrator.",
+            review_reason="Escalate to a different officer or platform administrator.",
             requires_human_review=True,
         )
 
@@ -523,62 +525,35 @@ def evaluate_operational_eligibility(
     is_closing_action = req.requested_action in {"AUTO_RESOLVE", "CLOSE_CASE"} or (
         target_status in {"RESOLVED", "CLOSED"}
     )
-    if effective_sensitive and is_closing_action:
-        if is_automated_actor:
-            return _decision(
-                eligible=False,
-                outcome="REQUIRES_SUPERVISOR_REVIEW",
-                authority="POLICY_LOCKED_SENSITIVE",
-                queue="SENSITIVE_REVIEW_QUEUE",
-                rule_code="SENSITIVE_AUTO_CLOSE_FORBIDDEN",
-                reason=(
-                    "Sensitive grievances must NEVER be automatically resolved or closed, "
-                    "regardless of model confidence."
-                ),
-                review_reason="Route to authorized human supervisor for confidential review.",
-                requires_human_review=True,
-            )
-        if effective_authority not in {"supervisor", "admin"}:
-            return _decision(
-                eligible=False,
-                outcome="REQUIRES_SUPERVISOR_REVIEW",
-                authority=effective_authority,
-                queue="SENSITIVE_REVIEW_QUEUE",
-                rule_code="SENSITIVE_HUMAN_REVIEW_REQUIRED",
-                reason="Sensitive grievances require supervisor or administrator review.",
-                review_reason="Escalate sensitive case to supervisor review queue.",
-                requires_human_review=True,
-            )
+    if effective_sensitive and is_closing_action and is_automated_actor:
+        return _decision(
+            eligible=False,
+            outcome="UNCERTAIN_NEEDS_REVIEW",
+            authority="POLICY_LOCKED_SENSITIVE",
+            queue="SENSITIVE_REVIEW_QUEUE",
+            rule_code="SENSITIVE_AUTO_CLOSE_FORBIDDEN",
+            reason=(
+                "Sensitive grievances must NEVER be automatically resolved or closed, "
+                "regardless of model confidence."
+            ),
+            review_reason="Route to authorized human officer for confidential review.",
+            requires_human_review=True,
+        )
 
-    if effective_identity_hiding and is_closing_action:
-        if is_automated_actor:
-            return _decision(
-                eligible=False,
-                outcome="REQUIRES_SUPERVISOR_REVIEW",
-                authority="POLICY_LOCKED_IDENTITY_HIDING",
-                queue="SENSITIVE_REVIEW_QUEUE",
-                rule_code="IDENTITY_HIDING_AUTO_CLOSE_FORBIDDEN",
-                reason=(
-                    "Identity-hiding grievances must remain under human review and cannot be "
-                    "automatically resolved or closed."
-                ),
-                review_reason="Preserve complainant anonymity and route to human reviewer.",
-                requires_human_review=True,
-            )
-        if effective_authority not in {"supervisor", "admin"}:
-            return _decision(
-                eligible=False,
-                outcome="REQUIRES_SUPERVISOR_REVIEW",
-                authority=effective_authority,
-                queue="SENSITIVE_REVIEW_QUEUE",
-                rule_code="IDENTITY_HIDING_HUMAN_REVIEW_REQUIRED",
-                reason=(
-                    "Identity-hiding grievances require supervisor or administrator review "
-                    "before resolution or closure."
-                ),
-                review_reason="Route to confidential supervisor review queue.",
-                requires_human_review=True,
-            )
+    if effective_identity_hiding and is_closing_action and is_automated_actor:
+        return _decision(
+            eligible=False,
+            outcome="UNCERTAIN_NEEDS_REVIEW",
+            authority="POLICY_LOCKED_IDENTITY_HIDING",
+            queue="SENSITIVE_REVIEW_QUEUE",
+            rule_code="IDENTITY_HIDING_AUTO_CLOSE_FORBIDDEN",
+            reason=(
+                "Identity-hiding grievances must remain under human review and cannot be "
+                "automatically resolved or closed."
+            ),
+            review_reason="Preserve complainant anonymity and route to human officer.",
+            requires_human_review=True,
+        )
 
     # 8. Automated / AI action restrictions: confidence, evidence, jurisdiction, CLOSED guard.
     if is_automated_actor and req.jurisdiction_id is None and is_closing_action:
@@ -596,15 +571,15 @@ def evaluate_operational_eligibility(
     if is_automated_actor and target_status == "CLOSED":
         return _decision(
             eligible=False,
-            outcome="REQUIRES_SUPERVISOR_REVIEW",
+            outcome="UNCERTAIN_NEEDS_REVIEW",
             authority="AI_PROPOSE_ONLY",
-            queue="SUPERVISOR_QUEUE",
+            queue="SAFE_HUMAN_REVIEW_QUEUE",
             rule_code="AI_CLOSE_REQUIRES_CONFIRMATION",
             reason=(
                 "Per DEC-024, CLOSED remains a separate citizen-confirmed or authorized human "
                 "approval step."
             ),
-            review_reason="Queue for explicit confirmation or supervisor closure approval.",
+            review_reason="Queue for explicit citizen confirmation or officer closure action.",
             requires_human_review=True,
         )
 
@@ -641,7 +616,7 @@ def evaluate_operational_eligibility(
             eligible=False,
             outcome="UNCERTAIN_NEEDS_REVIEW",
             authority=effective_authority,
-            queue="SUPERVISOR_QUEUE",
+            queue="SAFE_HUMAN_REVIEW_QUEUE",
             rule_code="INSUFFICIENT_EVIDENCE_REVIEW_REQUIRED",
             reason=(
                 "Evidence requirements are not satisfied for resolution or closure; "
@@ -658,14 +633,14 @@ def evaluate_operational_eligibility(
             req.requested_action == "ACCEPT_REOPEN"
             and current_status == "CLOSED"
             and target_status == "REOPENED"
-            and effective_authority in {"supervisor", "admin"}
+            and effective_authority in {"officer", "admin"}
         )
         if target_status not in allowed_next and not is_dispute_reopen:
             return _decision(
                 eligible=False,
                 outcome="DENIED",
                 authority=effective_authority,
-                queue="SUPERVISOR_QUEUE",
+                queue="SAFE_HUMAN_REVIEW_QUEUE",
                 rule_code="INVALID_STATUS_TRANSITION",
                 reason=(
                     f"Status transition from '{current_status}' to '{target_status}' is not "
@@ -673,37 +648,25 @@ def evaluate_operational_eligibility(
                 ),
             )
 
-    # 10. Category auto_resolution_allowed check.
-    if is_closing_action and not auto_res_allowed:
-        if is_automated_actor:
-            return _decision(
-                eligible=False,
-                outcome="REQUIRES_SUPERVISOR_REVIEW",
-                authority="AI_PROPOSE_ONLY",
-                queue="SUPERVISOR_QUEUE",
-                rule_code="AUTO_RESOLUTION_DISALLOWED",
-                reason=(
-                    "Category policy marks auto_resolution_allowed=false; human supervisor "
-                    "sign-off is required."
-                ),
-                review_reason="Route proposed resolution to supervisor review queue.",
-                requires_human_review=True,
-            )
-        if effective_authority not in {"supervisor", "admin"}:
-            return _decision(
-                eligible=False,
-                outcome="REQUIRES_SUPERVISOR_REVIEW",
-                authority=effective_authority,
-                queue="SUPERVISOR_QUEUE",
-                rule_code="SUPERVISOR_APPROVAL_REQUIRED",
-                reason="Supervisor approval is required before resolving/closing this category.",
-                review_reason="Submit for supervisor review.",
-                requires_human_review=True,
-            )
+    # 10. Category auto_resolution_allowed check for automated actors.
+    if is_closing_action and not auto_res_allowed and is_automated_actor:
+        return _decision(
+            eligible=False,
+            outcome="UNCERTAIN_NEEDS_REVIEW",
+            authority="AI_PROPOSE_ONLY",
+            queue="SAFE_HUMAN_REVIEW_QUEUE",
+            rule_code="AUTO_RESOLUTION_DISALLOWED",
+            reason=(
+                "Category policy marks auto_resolution_allowed=false; human officer "
+                "action is required."
+            ),
+            review_reason="Route proposed resolution to department officer review queue.",
+            requires_human_review=True,
+        )
 
     # 11. Reuse canonical O3 transition policy for final human-role check.
     if target_status is not None and not is_automated_actor:
-        allowed, _, deny_detail = _check_transition_policy(
+        allowed, deny_detail = _check_transition_policy(
             current_status=current_status,
             target_status=target_status,
             actor_role=effective_authority,
@@ -718,11 +681,11 @@ def evaluate_operational_eligibility(
         if not allowed:
             return _decision(
                 eligible=False,
-                outcome="REQUIRES_SUPERVISOR_REVIEW",
+                outcome="DENIED",
                 authority=effective_authority,
                 queue="SENSITIVE_REVIEW_QUEUE"
                 if (effective_sensitive or effective_identity_hiding)
-                else "SUPERVISOR_QUEUE",
+                else "SAFE_HUMAN_REVIEW_QUEUE",
                 rule_code="TRANSITION_POLICY_BLOCKED",
                 reason=deny_detail or "Transition blocked by category policy.",
                 review_reason=deny_detail,
@@ -738,11 +701,7 @@ def evaluate_operational_eligibility(
     target_queue: PolicyQueue = (
         "SENSITIVE_REVIEW_QUEUE"
         if (effective_sensitive or effective_identity_hiding)
-        else (
-            "SUPERVISOR_QUEUE"
-            if req.requested_action in _REVIEW_DECISION_ACTIONS
-            else "DEPARTMENT_QUEUE"
-        )
+        else "DEPARTMENT_QUEUE"
     )
     return _decision(
         eligible=True,
@@ -765,7 +724,13 @@ def evaluate_operational_eligibility(
     )
 
 
-def _load_category_policy(conn: Connection[Any], category_id: str) -> CategoryPolicySnapshot | None:
+def _load_category_policy(
+    conn: Connection[Any],
+    category_id: str,
+    *,
+    jurisdiction_id: uuid.UUID | None = None,
+    taluka_name: str | None = None,
+) -> CategoryPolicySnapshot | None:
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -788,17 +753,84 @@ def _load_category_policy(conn: Connection[Any], category_id: str) -> CategoryPo
         row = cur.fetchone()
     if row is None:
         return None
+    eff_dept_id = row[2] if isinstance(row[2], uuid.UUID) else None
+    eff_sla_days = int(row[3] or 1)
+    sensitive = bool(row[4])
+    identity_hiding = bool(row[5])
+    master_auto = bool(row[7])
+    eff_auto = master_auto and not sensitive and not identity_hiding
+    local_applied = False
+    local_require_review = False
+    req_fields: tuple[str, ...] = ()
+    ev_mode: str | None = None
+
+    if jurisdiction_id is not None or (taluka_name and taluka_name.strip()):
+        try:
+            conn.execute("SAVEPOINT sp_d3_local_policy")
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT required_fields, evidence_mode
+                    FROM app.category_master
+                    WHERE category_id = %s
+                    LIMIT 1
+                    """,
+                    (category_id,),
+                )
+                ext_row = cur.fetchone()
+                if ext_row and len(ext_row) >= 2:
+                    req_fields = tuple(str(x) for x in (ext_row[0] or []) if str(x).strip())
+                    ev_mode = str(ext_row[1]) if ext_row[1] else None
+                cur.execute(
+                    """
+                    SELECT department_id, sla_days, require_review
+                    FROM app.policy_local_rules
+                    WHERE category_id = %s
+                      AND (
+                          (%s::uuid IS NOT NULL AND jurisdiction_id = %s::uuid)
+                          OR (%s::text IS NOT NULL AND LOWER(taluka_name) = LOWER(%s::text))
+                      )
+                    ORDER BY (jurisdiction_id IS NOT NULL) DESC
+                    LIMIT 1
+                    """,
+                    (
+                        category_id,
+                        str(jurisdiction_id) if jurisdiction_id else None,
+                        str(jurisdiction_id) if jurisdiction_id else None,
+                        taluka_name.strip() if taluka_name else None,
+                        taluka_name.strip() if taluka_name else None,
+                    ),
+                )
+                lr_row = cur.fetchone()
+                if lr_row and len(lr_row) >= 3:
+                    eff_dept_id = lr_row[0] if isinstance(lr_row[0], uuid.UUID) else eff_dept_id
+                    eff_sla_days = int(lr_row[1] or eff_sla_days)
+                    local_require_review = bool(lr_row[2])
+                    # Local require_review=True adds review; False NEVER removes master protections.
+                    eff_auto = eff_auto and not local_require_review
+                    local_applied = True
+            conn.execute("RELEASE SAVEPOINT sp_d3_local_policy")
+        except Exception:
+            try:
+                conn.execute("ROLLBACK TO SAVEPOINT sp_d3_local_policy")
+            except Exception:
+                pass
+
     return CategoryPolicySnapshot(
         category_id=str(row[0]),
         category_name=str(row[1]),
-        responsible_department_id=row[2] if isinstance(row[2], uuid.UUID) else None,
-        sla_days=int(row[3] or 1),
-        sensitive=bool(row[4]),
-        identity_hiding=bool(row[5]),
+        responsible_department_id=eff_dept_id,
+        sla_days=eff_sla_days,
+        sensitive=sensitive,
+        identity_hiding=identity_hiding,
         default_priority=str(row[6] or "MEDIUM"),
-        auto_resolution_allowed=bool(row[7]),
+        auto_resolution_allowed=eff_auto,
         policy_note=str(row[8]) if len(row) > 8 and row[8] is not None else None,
         is_active=True,
+        local_rule_applied=local_applied,
+        local_rule_require_review=local_require_review,
+        required_fields=req_fields,
+        evidence_mode=ev_mode,
     )
 
 
@@ -980,9 +1012,9 @@ def evaluate_eligibility_for_grievance(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Grievance not found or outside your operational scope.",
             )
-        cat_policy = _load_category_policy(conn, str(row[2]))
         case_dept = row[3] if isinstance(row[3], uuid.UUID) else None
         case_jur = row[4] if isinstance(row[4], uuid.UUID) else None
+        cat_policy = _load_category_policy(conn, str(row[2]), jurisdiction_id=case_jur)
         effective_actor_kind: PolicyActorKind = payload.actor_kind or (
             _select_role_for_case(assignments, department_id=case_dept, jurisdiction_id=case_jur)  # type: ignore[assignment]
         )
@@ -1028,7 +1060,7 @@ def _verify_approval_for_action(
     grievance_id: uuid.UUID,
     now: datetime,
 ) -> tuple[bool, str | None]:
-    """Validate an independent human supervisor approval record for B4 gated execution."""
+    """Validate an independent human staff approval record for B4 gated execution."""
     try:
         with conn.cursor() as cur:
             cur.execute("SAVEPOINT d3_verify_approval")
@@ -1179,7 +1211,7 @@ def execute_proposed_operational_action(
                 detail="Action digest mismatch: proposed payload does not match signed digest.",
             )
 
-        cat_policy = _load_category_policy(conn, category_id)
+        cat_policy = _load_category_policy(conn, category_id, jurisdiction_id=case_jur)
         decision = evaluate_operational_eligibility(
             OperationalEligibilityRequest(
                 grievance_id=grievance_id,
@@ -1224,7 +1256,6 @@ def execute_proposed_operational_action(
                     "AI_CLOSE_REQUIRES_CONFIRMATION",
                     "LOW_CONFIDENCE_REVIEW_REQUIRED",
                     "MISSING_CONFIDENCE_REVIEW_REQUIRED",
-                    "SUPERVISOR_APPROVAL_REQUIRED",
                 }
                 and not decision.sensitive_protected
                 and not decision.identity_hiding_protected
@@ -1313,7 +1344,7 @@ def execute_proposed_operational_action(
             grievance_lookup_sql="g.id = %s",
             grievance_lookup_val=grievance_id,
             actor_user_id=actor.user_id,
-            actor_role="supervisor" if payload.approval_id else None,
+            actor_role="officer" if payload.approval_id else None,
             actor_kind=(
                 "agent" if payload.actor_kind == "agent" and not payload.approval_id else None
             ),

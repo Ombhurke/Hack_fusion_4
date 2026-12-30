@@ -2,12 +2,10 @@ import React, { useCallback, useContext, useEffect, useMemo, useState } from 're
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import {
   Button,
-  ContextualSelector,
   DataTable,
   Drawer,
   InlineNotice,
   StatusBadge,
-  Toolbar,
   type BadgeTone,
   type ContextualOption,
   type DataTableColumn,
@@ -31,7 +29,6 @@ import type { OfficerQueueCaseCardItem } from '../../types/officer'
 import { navigateSpa } from '../ai-support/tourEngine'
 import {
   fetchOfficerOperations,
-  fetchStaffAiOverview,
   fetchStaffIncidentsOverview,
   fetchStaffMailboxOverview,
   fetchStaffTriageQueue,
@@ -40,14 +37,7 @@ import { DepartmentEmailIntakePanel } from '../department-ai/components/Departme
 import { OperationsControlPanel } from '../department-ai/components/OperationsControlPanel'
 import { RelatedIncidentsReviewPanel } from '../department-ai/components/RelatedIncidentsReviewPanel'
 import { StaffTriageQueueSection } from '../department-ai/components/StaffTriageQueueSection'
-import { SupervisorApprovalsSection } from '../department-ai/components/SupervisorOverviewPanels'
 import { fetchEscalations, SlaEscalationPanel } from '../sla-escalation'
-import {
-  fetchSupervisorDisputes,
-  fetchSupervisorReviewQueue,
-  SupervisorDisputesPanel,
-  SupervisorReviewQueue,
-} from '../supervisor-review'
 import { OfficerCaseWorkspace } from './OfficerCaseWorkspace'
 import { OfficerCorrectionQueueSection } from './OfficerCorrectionQueuePage'
 import { getOfficerNavItems } from './officerNav'
@@ -60,8 +50,6 @@ export type InboxSectionKey =
   | 'corrections'
   | 'mail'
   | 'jobs'
-  | 'approvals'
-  | 'disputes'
 
 type InboxItemKind =
   | 'triage'
@@ -71,9 +59,6 @@ type InboxItemKind =
   | 'mail'
   | 'case_reply'
   | 'job'
-  | 'closure_review'
-  | 'dispute'
-  | 'ai_approval'
 
 interface InboxActionItem {
   key: string
@@ -94,7 +79,7 @@ interface FeedFailure {
   reason: string
 }
 
-function mapUrlToInboxSection(rawView: string | null, isSupervisor: boolean): InboxSectionKey {
+function mapUrlToInboxSection(rawView: string | null): InboxSectionKey {
   const key = (rawView ?? '').trim().toLowerCase()
   if (key === 'messages' || key === 'replies' || key === 'citizen_replies') return 'replies'
   if (key === 'mail' || key === 'email' || key === 'email_inbox') return 'mail'
@@ -102,12 +87,6 @@ function mapUrlToInboxSection(rawView: string | null, isSupervisor: boolean): In
   if (key === 'corrections') return 'corrections'
   if (key === 'triage' || key === 'incidents' || key === 'reviews') return 'triage'
   if (key === 'jobs' || key === 'operations') return 'jobs'
-  if (isSupervisor && (key === 'approvals' || key === 'ai_approvals' || key === 'closure_disputes')) {
-    return 'approvals'
-  }
-  if (isSupervisor && key === 'disputes') {
-    return 'disputes'
-  }
   return 'all'
 }
 
@@ -144,7 +123,7 @@ export interface OfficerInboxPageProps {
 const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection = 'all' }) => {
   const { formatDateTime } = useLocale()
   const staffScope = useContext(StaffScopeContext)
-  const isSupervisor = Boolean(staffScope?.isSupervisor)
+  const isAdmin = Boolean(staffScope?.isAdmin)
   const [userEmail, setUserEmail] = useState<string | null>(null)
 
   const [section, setSection] = useState<InboxSectionKey>(() => {
@@ -153,11 +132,11 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
     if (path.startsWith('/officer/corrections')) return 'corrections'
     if (path.startsWith('/officer/escalations')) {
       const p = new URLSearchParams(window.location.search)
-      return mapUrlToInboxSection(p.get('tab') ?? p.get('view') ?? 'escalations', isSupervisor)
+      return mapUrlToInboxSection(p.get('tab') ?? p.get('view') ?? 'escalations')
     }
     const params = new URLSearchParams(window.location.search)
     const explicit = params.get('tab') ?? params.get('view')
-    return explicit ? mapUrlToInboxSection(explicit, isSupervisor) : initialSection
+    return explicit ? mapUrlToInboxSection(explicit) : initialSection
   })
 
   const [feedItems, setFeedItems] = useState<InboxActionItem[]>([])
@@ -168,6 +147,12 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
   const [drawerLoading, setDrawerLoading] = useState(false)
   const [drawerError, setDrawerError] = useState<string | null>(null)
   const [selectedCase, setSelectedCase] = useState<OfficerQueueCaseCardItem | null>(null)
+  const drawerRequestSeqRef = React.useRef(0)
+  const selectedCaseRefRef = React.useRef<string | null>(null)
+
+  useEffect(() => {
+    selectedCaseRefRef.current = selectedCase?.tracking_ref ?? null
+  }, [selectedCase])
 
   useEffect(() => {
     let active = true
@@ -183,20 +168,35 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
     }
   }, [])
 
-  const openGrievanceCase = useCallback(async (trackingRefOrId: string) => {
-    setDrawerOpen(true)
-    setDrawerLoading(true)
-    setDrawerError(null)
-    try {
-      const detail = await fetchOfficerGrievanceDetail(trackingRefOrId)
-      setSelectedCase(mapDetailToQueueCard(detail))
-    } catch (err) {
-      setSelectedCase(null)
-      setDrawerError(err instanceof Error ? err.message : 'Unable to load authorized case detail.')
-    } finally {
-      setDrawerLoading(false)
-    }
-  }, [])
+  const openGrievanceCase = useCallback(
+    async (trackingRefOrId: string, opts?: { silent?: boolean }) => {
+      const seq = ++drawerRequestSeqRef.current
+      if (!opts?.silent) {
+        setDrawerOpen(true)
+        setDrawerLoading(true)
+        setDrawerError(null)
+      }
+      try {
+        const detail = await fetchOfficerGrievanceDetail(trackingRefOrId)
+        if (seq !== drawerRequestSeqRef.current) return
+        setSelectedCase(mapDetailToQueueCard(detail))
+        setDrawerError(null)
+      } catch (err) {
+        if (seq !== drawerRequestSeqRef.current) return
+        if (!opts?.silent) {
+          setSelectedCase(null)
+          setDrawerError(
+            err instanceof Error ? err.message : 'Unable to load authorized case detail.',
+          )
+        }
+      } finally {
+        if (seq === drawerRequestSeqRef.current && !opts?.silent) {
+          setDrawerLoading(false)
+        }
+      }
+    },
+    [],
+  )
 
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -382,7 +382,10 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
             kindLabel: 'Workflow Job',
             tone: j.status === 'DEAD_LETTER' ? ('danger' as const) : ('warning' as const),
             reference: j.tracking_ref || j.id.slice(0, 8),
-            title: j.job_type,
+            title:
+              j.last_error_code === 'V4_EMPLOYEE_NOT_PUBLISHED'
+                ? 'Department AI employee not published yet (Admin → AI Studio)'
+                : j.plain_cause || j.job_type,
             detail: j.last_error_code ? `Error: ${j.last_error_code}` : `${j.attempt_count} attempts`,
             statusLabel: j.status,
             timestamp: j.updated_at,
@@ -392,70 +395,6 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
         },
       },
     ]
-
-    if (isSupervisor) {
-      tasks.push(
-        {
-          name: 'Closure Reviews',
-          run: async () => {
-            const res = await fetchSupervisorReviewQueue('pending_review')
-            return (res.items ?? []).map((item) => ({
-              key: `closure:${item.id}`,
-              kind: 'closure_review' as const,
-              kindLabel: 'Closure Review',
-              tone: 'warning' as const,
-              reference: item.tracking_ref,
-              title: item.title,
-              detail: `${item.department_name || 'Department'} · ${item.priority}`,
-              statusLabel: item.status_label,
-              timestamp: item.updated_at,
-              trackingRef: item.tracking_ref,
-              targetSection: 'approvals' as const,
-            }))
-          },
-        },
-        {
-          name: 'Citizen Disputes',
-          run: async () => {
-            const res = await fetchSupervisorDisputes('pending')
-            return (res.items ?? []).map((item) => ({
-              key: `dispute:${item.dispute_id}`,
-              kind: 'dispute' as const,
-              kindLabel: 'Dispute',
-              tone: 'danger' as const,
-              reference: item.tracking_ref,
-              title: item.title,
-              detail: item.dispute_reason,
-              statusLabel: item.review_status,
-              timestamp: item.created_at,
-              trackingRef: item.tracking_ref,
-              targetSection: 'disputes' as const,
-            }))
-          },
-        },
-        {
-          name: 'AI Approvals',
-          run: async () => {
-            const res = await fetchStaffAiOverview()
-            return (res.approvals ?? [])
-              .filter((a) => a.status === 'PENDING')
-              .map((a) => ({
-                key: `approval:${a.id}`,
-                kind: 'ai_approval' as const,
-                kindLabel: 'AI Approval',
-                tone: 'warning' as const,
-                reference: a.tracking_ref || a.action_type,
-                title: a.rationale || a.tool_name || a.action_type || 'Pending AI approval',
-                detail: [a.department_name || a.department_id, a.action_type].filter(Boolean).join(' · ') || 'Supervisor approval required',
-                statusLabel: a.status,
-                timestamp: a.created_at,
-                trackingRef: a.tracking_ref,
-                targetSection: 'approvals' as const,
-              }))
-          },
-        },
-      )
-    }
 
     const results = await Promise.allSettled(tasks.map((task) => task.run()))
     const seenKeys = new Set<string>()
@@ -485,7 +424,7 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
     setFeedItems(collected)
     setFeedFailures(failures)
     setFeedLoading(false)
-  }, [isSupervisor])
+  }, [])
 
   useEffect(() => {
     if (section !== 'all' && section !== 'replies') return
@@ -495,8 +434,8 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
     return () => window.clearTimeout(timer)
   }, [section, loadUnifiedInboxFeeds])
 
-  const selectorOptions = useMemo<ContextualOption[]>(() => {
-    const base: ContextualOption[] = [
+  const selectorOptions = useMemo<ContextualOption[]>(
+    () => [
       { value: 'all', label: 'All Actionable' },
       { value: 'replies', label: 'Assigned & Citizen Replies' },
       { value: 'triage', label: 'Triage & Related Incidents' },
@@ -504,15 +443,9 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
       { value: 'corrections', label: 'Corrections' },
       { value: 'mail', label: 'Department Mail' },
       { value: 'jobs', label: 'Job Recovery' },
-    ]
-    if (isSupervisor) {
-      base.push(
-        { value: 'approvals', label: 'Closure & AI Approvals' },
-        { value: 'disputes', label: 'Citizen Disputes' },
-      )
-    }
-    return base
-  }, [isSupervisor])
+    ],
+    [],
+  )
 
   const columns: DataTableColumn<InboxActionItem>[] = useMemo(
     () => [
@@ -525,7 +458,7 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
         id: 'ref',
         header: 'Reference',
         renderCell: (row) => (
-          <span className="font-mono text-xs font-medium text-[var(--ls-ink)]">
+          <span className="font-mono text-sm font-medium text-[var(--ls-ink)]">
             {row.reference}
           </span>
         ),
@@ -535,8 +468,7 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
         header: 'Summary',
         renderCell: (row) => (
           <div className="min-w-0 max-w-xl">
-            <div className="truncate text-sm font-medium text-[var(--ls-ink)]">{row.title}</div>
-            <div className="truncate text-xs text-[var(--ls-muted)]">{row.detail}</div>
+            <div className="truncate text-base font-medium text-[var(--ls-ink)]">{row.title}</div>
           </div>
         ),
       },
@@ -549,7 +481,7 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
         id: 'updated',
         header: 'Activity',
         renderCell: (row) => (
-          <span className="whitespace-nowrap text-xs text-[var(--ls-muted)] tabular-nums">
+          <span className="whitespace-nowrap text-sm text-[var(--ls-muted)] tabular-nums">
             {row.timestamp ? formatDateTime(row.timestamp) : 'Active'}
           </span>
         ),
@@ -576,48 +508,65 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
 
   return (
     <WorkspaceShell
-      workspaceLabel={isSupervisor ? 'OFFICER & SUPERVISOR WORKSPACE' : 'OFFICER WORKSPACE'}
-      breadcrumb="LOKSUNO / OFFICER / INBOX"
+      workspaceLabel="OFFICER WORKSPACE"
       title="Inbox"
-      subtitle="Actionable items across your authorized queues. Select a source view or open any item."
-      navItems={getOfficerNavItems('/officer', { isSupervisor })}
+      subtitle="Everything needing your decision—triage, alerts, and replies—in one calm queue."
+      navItems={getOfficerNavItems('/officer/inbox', { isAdmin })}
       userLabel={userEmail}
       onSignOut={() => void signOutAndRedirectToLogin()}
       showEmergencyCall={false}
+      lockedViewport
       headerAction={
-        section === 'all' ? (
+        <div className="flex flex-wrap items-center gap-2">
+          {section === 'all' && (
+            <Button
+              size="md"
+              variant="secondary"
+              loading={feedLoading}
+              onClick={() => void loadUnifiedInboxFeeds()}
+            >
+              Refresh
+            </Button>
+          )}
           <Button
-            size="sm"
-            variant="secondary"
-            loading={feedLoading}
-            onClick={() => void loadUnifiedInboxFeeds()}
+            size="md"
+            variant="primary"
+            onClick={() => navigateSpa('/officer/grievances')}
           >
-            Refresh
+            Browse Grievances
           </Button>
-        ) : undefined
+        </div>
       }
     >
-      <div className="space-y-4">
-        <Toolbar
-          leading={
-            <ContextualSelector
-              label="Inbox source filter"
-              value={section}
-              options={selectorOptions}
-              onChange={(next) => setSection(next as InboxSectionKey)}
-            />
-          }
-          actions={
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => navigateSpa('/officer/grievances')}
-            >
-              Browse All Grievances
-            </Button>
-          }
-        />
+      <div className="flex min-h-0 flex-1 flex-col gap-3">
+        {/* Readable horizontal source tabs (keeps all sources discoverable without scrolling) */}
+        <div
+          role="tablist"
+          aria-label="Inbox source filter"
+          className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[var(--ls-divider)] pb-px"
+        >
+          {selectorOptions.map((opt) => {
+            const active = section === opt.value
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setSection(opt.value as InboxSectionKey)}
+                className={`inline-flex min-h-[44px] shrink-0 items-center whitespace-nowrap border-b-2 px-3.5 py-2 text-sm font-medium transition-colors ${
+                  active
+                    ? 'border-[var(--ls-brand)] bg-[var(--ls-surface)] text-[var(--ls-brand)]'
+                    : 'border-transparent text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            )
+          })}
+        </div>
 
+        <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
         {(section === 'all' || section === 'replies') && (
           <div className="space-y-3">
             {feedFailures.length > 0 && (
@@ -628,7 +577,7 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
               />
             )}
 
-            {/* Mobile stacked card presentation preventing horizontal cutoff on 320px-430px */}
+            {/* Mobile stacked card presentation preventing horizontal cutoff on narrow screens */}
             {!feedLoading &&
             (section === 'replies'
               ? feedItems.filter((item) => item.kind === 'case_reply')
@@ -636,7 +585,7 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
             ).length > 0 ? (
               <ul
                 aria-label="Unified actionable officer inbox cards"
-                className="space-y-2 md:hidden"
+                className="space-y-2.5 md:hidden"
               >
                 {(section === 'replies'
                   ? feedItems.filter((item) => item.kind === 'case_reply')
@@ -646,17 +595,16 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
                     <button
                       type="button"
                       onClick={() => handleRowActivate(row)}
-                      className="w-full space-y-1.5 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-3 text-left transition-colors hover:bg-[var(--ls-hover)]"
+                      className="min-h-[44px] w-full space-y-2 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4 text-left transition-colors hover:bg-[var(--ls-hover)]"
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <StatusBadge label={row.kindLabel} tone={row.tone} />
                         <StatusBadge label={row.statusLabel} tone={row.tone} />
                       </div>
-                      <p className="text-sm font-medium text-[var(--ls-ink)] break-words">
+                      <p className="break-words text-base font-medium text-[var(--ls-ink)]">
                         {row.title}
                       </p>
-                      <p className="text-xs text-[var(--ls-muted)] break-words">{row.detail}</p>
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-[var(--ls-muted)]">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-sm text-[var(--ls-muted)]">
                         <span className="font-mono font-medium text-[var(--ls-ink)]">
                           {row.reference}
                         </span>
@@ -693,26 +641,26 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
                 onRowActivate={handleRowActivate}
                 loading={feedLoading}
                 loadingState={
-                  <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-6 text-xs text-[var(--ls-muted)]">
+                  <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-6 text-base text-[var(--ls-muted)]">
                     Checking authorized queues, escalations, corrections, and mail…
                   </div>
                 }
                 emptyState={
                   feedFailures.length > 0 ? (
                     <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-8 text-center">
-                      <p className="text-sm font-medium text-[var(--ls-ink)]">
+                      <p className="text-base font-medium text-[var(--ls-ink)]">
                         Unable to confirm inbox items
                       </p>
-                      <p className="mt-1 text-xs text-[var(--ls-muted)]">
+                      <p className="mt-1.5 text-sm text-[var(--ls-muted)]">
                         {feedFailures.length} source(s) failed to load above. Retry after resolving the connectivity or permission issue.
                       </p>
                     </div>
                   ) : (
                     <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-8 text-center">
-                      <p className="text-sm font-medium text-[var(--ls-ink)]">
+                      <p className="text-base font-medium text-[var(--ls-ink)]">
                         No pending items in your inbox
                       </p>
-                      <p className="mt-1 text-xs text-[var(--ls-muted)]">
+                      <p className="mt-1.5 text-sm text-[var(--ls-muted)]">
                         Authorized triage items, SLA alerts, citizen corrections, and inbound emails appear here when action is needed.
                       </p>
                     </div>
@@ -754,19 +702,7 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
             }}
           />
         )}
-
-        {isSupervisor && section === 'approvals' && (
-          <div className="space-y-6">
-            <SupervisorReviewQueue />
-            <SupervisorApprovalsSection
-              onOpenGrievance={(ref) => {
-                void openGrievanceCase(ref)
-              }}
-            />
-          </div>
-        )}
-
-        {isSupervisor && section === 'disputes' && <SupervisorDisputesPanel />}
+        </div>
       </div>
 
       <Drawer
@@ -777,7 +713,7 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
         description="Inspect details, update status, reply to the citizen, or open full-screen case view."
       >
         {drawerLoading && (
-          <div className="p-4 text-xs text-[var(--ls-muted)]">Loading grievance record…</div>
+          <div className="p-4 text-base text-[var(--ls-muted)]">Loading grievance record…</div>
         )}
         {drawerError && (
           <InlineNotice tone="danger" title="Unable to open grievance" description={drawerError} />
@@ -800,7 +736,13 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
             <OfficerCaseWorkspace
               item={selectedCase}
               onClose={() => setDrawerOpen(false)}
-              onCaseUpdated={() => void loadUnifiedInboxFeeds()}
+              onCaseUpdated={() => {
+                const activeRef = selectedCaseRefRef.current
+                if (activeRef) {
+                  void openGrievanceCase(activeRef, { silent: true })
+                }
+                void loadUnifiedInboxFeeds()
+              }}
             />
           </div>
         )}

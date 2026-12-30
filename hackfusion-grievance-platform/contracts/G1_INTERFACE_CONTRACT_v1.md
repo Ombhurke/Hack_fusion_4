@@ -152,7 +152,7 @@
 
 **Code source:** `app.features.department_ai.action_policy_and_execution`, `app.features.department_ai.phase4_schemas` (`ApprovalActionType`, `ApprovalStatus`, `AiActionApprovalRecord`)
 
-**Allowed `tool_name` values:** `status.propose`, `assignment.propose`, `copilot_draft_reply`, `verify_resolution`, `supervisor.delegate`
+**Allowed `tool_name` values:** `status.propose`, `assignment.propose`, `copilot_draft_reply`, `verify_resolution`
 
 **Allowed `action_type` values:** `PROPOSE_STATUS_TRANSITION`, `PROPOSE_ASSIGNMENT`, `DRAFT_CITIZEN_REPLY`, `VERIFY_RESOLUTION`, `CROSS_DEPT_DELEGATION`, `SEND_DEPARTMENT_EMAIL`
 

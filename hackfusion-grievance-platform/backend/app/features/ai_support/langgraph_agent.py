@@ -854,6 +854,217 @@ def _explicit_correction_intent_in_text(text: str) -> bool:
     return bool(_EXPLICIT_CORRECTION_RE.search(text or ""))
 
 
+_UMBRELLA_ISSUE_TOKENS = frozenset(
+    {
+        "water",
+        "road",
+        "power",
+        "electric",
+        "electricity",
+        "street",
+        "issue",
+        "issues",
+        "problem",
+        "problems",
+        "complaint",
+        "grievance",
+        "service",
+        "services",
+        "department",
+        "area",
+        "near",
+        "from",
+        "with",
+        "this",
+        "that",
+        "have",
+        "having",
+        "there",
+        "here",
+        "very",
+        "much",
+        "more",
+        "also",
+        "please",
+        "help",
+        "want",
+        "report",
+        "coming",
+        "going",
+        "getting",
+        "making",
+        "been",
+        "since",
+        "today",
+        "yesterday",
+        "started",
+        "days",
+        "week",
+        "weeks",
+        "month",
+        "months",
+        "nanded",
+        "maharashtra",
+        "india",
+        "district",
+        "taluka",
+        "ward",
+        "nagar",
+        "chowk",
+        "colony",
+        "village",
+        "city",
+    }
+)
+
+_CONTROL_OR_CONFIRM_TURN_RE = re.compile(
+    r"^\s*(?:yes|yeah|yup|no|nope|ok|okay|sure|confirm|confirmed|submit|skip|done|cancel|"
+    r"continue|proceed|haan|ha|nahi|ho|review|edit|photo|photos|image|pdf|"
+    r"no\s*,?\s*(?:photo|thanks|continue|skip|file)|"
+    r"started\s+today|today|yesterday|this\s+week|last\s+week|ongoing|"
+    r"use\s+(?:my\s+)?live\s+gps|detected\s+live\s+gps|i\s+have\s+no\s+photo)\b",
+    re.IGNORECASE,
+)
+
+_QUESTION_TURN_RE = re.compile(
+    r"^\s*(?:how|what|where|when|who|why|which|can\s+you|could\s+you|do\s+i|is\s+there|"
+    r"check\s+my|find\s+my|track\s+|show\s+me|explain)\b|\?\s*$",
+    re.IGNORECASE,
+)
+
+_CONCRETE_SYMPTOM_TOKENS = frozenset(
+    {
+        "sink",
+        "pipe",
+        "pipeline",
+        "leak",
+        "leaking",
+        "leakage",
+        "burst",
+        "overflow",
+        "overflowing",
+        "drain",
+        "drainage",
+        "sewage",
+        "gutter",
+        "clogged",
+        "choked",
+        "blocked",
+        "dirty",
+        "muddy",
+        "contaminated",
+        "smell",
+        "foul",
+        "stink",
+        "pothole",
+        "potholes",
+        "crack",
+        "cracked",
+        "broken",
+        "damaged",
+        "collapse",
+        "collapsed",
+        "fallen",
+        "wire",
+        "wires",
+        "cable",
+        "pole",
+        "streetlight",
+        "lamp",
+        "outage",
+        "voltage",
+        "transformer",
+        "meter",
+        "bill",
+        "billing",
+        "garbage",
+        "waste",
+        "trash",
+        "dump",
+        "dog",
+        "dogs",
+        "mosquito",
+        "mosquitoes",
+        "flood",
+        "flooding",
+        "waterlog",
+        "waterlogging",
+        "toilet",
+        "pressure",
+        "nozzle",
+        "valve",
+        "tap",
+        "tank",
+        "sewer",
+        "manhole",
+        "encroachment",
+        "footpath",
+        "bridge",
+        "culvert",
+        "signal",
+        "tree",
+    }
+)
+
+
+def _extract_specific_issue_tokens(text: str, extra_ignore: set[str] | None = None) -> set[str]:
+    ignore = set(_UMBRELLA_ISSUE_TOKENS)
+    if extra_ignore:
+        ignore.update(extra_ignore)
+    return {
+        tok
+        for tok in _stemmed_tokens(text or "")
+        if len(tok) >= 3 and tok not in ignore and not tok.isdigit()
+    }
+
+
+def _looks_like_distinct_new_issue_after_ready_draft(
+    prev_draft: GrievanceDraftProgressState,
+    current_turn_text: str,
+) -> bool:
+    """Detect when a citizen sends a brand-new civic symptom right after a draft is ready."""
+    if prev_draft.stage != "ready_to_prefill" and prev_draft.lifecycle_stage != "ready_to_review":
+        return False
+    clean = (current_turn_text or "").strip()
+    if len(clean) < 10:
+        return False
+    if _CONTROL_OR_CONFIRM_TURN_RE.search(clean):
+        return False
+    if _QUESTION_TURN_RE.search(clean):
+        return False
+    if _explicit_correction_intent_in_text(clean):
+        return False
+
+    place_ignore = {
+        tok
+        for tok in _stemmed_tokens(
+            f"{prev_draft.taluka_name} {prev_draft.district_name} {prev_draft.locality}"
+        )
+        if tok
+    }
+    prev_specific = _extract_specific_issue_tokens(
+        " ".join(
+            [
+                prev_draft.subcategory,
+                prev_draft.known_facts.get("title", ""),
+                prev_draft.label,
+            ]
+        ),
+        extra_ignore=place_ignore,
+    )
+    if not prev_specific:
+        return False
+    new_specific = _extract_specific_issue_tokens(clean, extra_ignore=place_ignore)
+    if not new_specific:
+        return False
+    if prev_specific & new_specific:
+        return False
+
+    raw_words = {w.lower() for w in re.findall(r"[a-zA-Z]{3,}", clean)}
+    has_concrete_symptom = bool(raw_words & _CONCRETE_SYMPTOM_TOKENS)
+    return has_concrete_symptom
+
+
 @dataclass(frozen=True)
 class DraftIdentityResolution:
     """Authoritative resolution outcome for any explicit or legacy draft mutation."""
@@ -2510,15 +2721,40 @@ class SupportTurnLangGraphRunner:
         rejected_patch_events: list[DraftIdentityResolution] = []
         patches = list(llm_response.draft_patches[:3])
         created_fresh_draft_this_turn = False
+        auto_forked_new_issue = False
+        auto_fork_prev_label = ""
         applied_patch_to_active = False
         applied_patch_to_inactive = False
         suppressed_source_preview_for_new_draft = False
+        current_msg_id = str(getattr(payload, "client_message_id", None) or "").strip() or (
+            f"msg:{uuid.uuid4().hex[:10]}"
+        )
 
         # Ensure explicit update_existing patches are applied BEFORE suspend/create_new
         # so the source draft always keeps its grounded updates before being suspended.
         ui_forces_non_create = bool(
             payload.task_transition in {"switch_draft", "suspend_current", "cancel_current"}
         )
+
+        # Deterministic guard: if the active draft is ALREADY ready_to_prefill and the citizen
+        # sends a clearly different civic symptom (e.g. "water is coming out of sink" after
+        # "Irregular water supply"), automatically fork into a brand-new draft instead of
+        # re-emitting the completed draft.
+        if (
+            not ui_forces_non_create
+            and not patches
+            and transition in {"none", "continue"}
+            and _looks_like_distinct_new_issue_after_ready_draft(prev_draft_state, current_turn_text)
+        ):
+            auto_fork_prev_label = (
+                prev_draft_state.known_facts.get("title")
+                or prev_draft_state.label
+                or prev_draft_state.subcategory
+                or "previous draft"
+            ).strip()
+            transition = "new_draft"
+            auto_forked_new_issue = True
+            suppressed_source_preview_for_new_draft = True
         if patches and not ui_forces_non_create:
             ordered_patches = (
                 [p for p in patches if p.action == "update_existing"]
@@ -2864,10 +3100,20 @@ class SupportTurnLangGraphRunner:
                 prev_draft_state = GrievanceDraftProgressState(
                     draft_id=fresh_id,
                     version=1,
-                    label=(llm_response.new_draft_label or "")[:120],
+                    label=(
+                        current_turn_text.strip()[:80]
+                        if auto_forked_new_issue
+                        else (llm_response.new_draft_label or "")[:120]
+                    ),
                     active=True,
                     stage="gathering_info",
                     lifecycle_stage="gathering_info",
+                    source_message_ids=[current_msg_id],
+                    known_facts=(
+                        {"title": current_turn_text.strip()[:160]}
+                        if auto_forked_new_issue and current_turn_text.strip()
+                        else {}
+                    ),
                 )
                 # Explicit cross-draft location reuse ONLY when citizen explicitly requested it.
                 reuse_id = llm_response.reuse_location_from_draft_id
@@ -2947,10 +3193,19 @@ class SupportTurnLangGraphRunner:
             )
             next_active_draft_id = fresh_id
 
+        merged_msg_ids = list(
+            dict.fromkeys([*prev_draft_state.source_message_ids, current_msg_id])
+        )[-40:]
+        if auto_forked_new_issue:
+            merged_msg_ids = [current_msg_id]
         merged_facts = dict(prev_draft_state.known_facts)
         # Never dump flat source-draft known_facts into a freshly created draft or when
         # explicit per-draft patches carry each draft's own grounded known_facts.
-        if not suppressed_source_preview_for_new_draft and not patches:
+        if (
+            not suppressed_source_preview_for_new_draft
+            and not auto_forked_new_issue
+            and not patches
+        ):
             for k, v in llm_response.known_facts.items():
                 clean_k = str(k).strip()[:64]
                 clean_v = str(v).strip()[:300]
@@ -3526,6 +3781,28 @@ class SupportTurnLangGraphRunner:
                 next_cat_name = grievance_draft.category_name or next_cat_name
                 next_subcat = grievance_draft.subcategory or next_subcat
                 next_dept_name = grievance_draft.department_name or next_dept_name
+                gd_title = (grievance_draft.title or "").strip()
+                gd_desc = (grievance_draft.description or "").strip()
+                generic_labels = {
+                    "",
+                    "new grievance draft",
+                    "untitled grievance",
+                    "grievance draft",
+                    "civic grievance draft",
+                    "new grievance",
+                    "civic grievance",
+                    "grievance",
+                }
+                if gd_title and gd_title.lower() not in generic_labels:
+                    merged_facts["title"] = gd_title[:200]
+                    if next_label_val.strip().lower() in generic_labels:
+                        next_label_val = gd_title[:120]
+                if gd_desc and not re.search(
+                    r"has been (?:fully )?prepared and is ready (?:for you )?to (?:review and )?submit",
+                    gd_desc,
+                    re.IGNORECASE,
+                ):
+                    merged_facts["description"] = gd_desc[:2000]
 
             if patched_inactive_only:
                 # Active draft was NOT targeted by any patch in this turn — preserve it verbatim.
@@ -3602,6 +3879,7 @@ class SupportTurnLangGraphRunner:
                     submission_ref=prev_draft_state.submission_ref,
                     missing_fields=[],
                     known_facts=merged_facts,
+                    source_message_ids=merged_msg_ids,
                 )
                 recomputed_missing = recompute_draft_missing_fields(
                     next_draft_state,
@@ -3664,6 +3942,29 @@ class SupportTurnLangGraphRunner:
         )
         if next_active_draft_id and next_active_draft_id in next_drafts:
             next_draft_state = next_drafts[next_active_draft_id]
+        if auto_forked_new_issue:
+            grievance_draft = None
+            client_action = "none"
+            short_issue = current_turn_text.strip()[:160]
+            if llm_response.language == "hi":
+                final_reply = (
+                    f"मैंने आपका पिछला ड्राफ्ट ('{auto_fork_prev_label}') अलग सहेज लिया है और "
+                    f"नई समस्या \"{short_issue}\" के लिए नया ड्राफ्ट शुरू किया है। "
+                    "कृपया बताएं कि यह नई समस्या कहाँ है और कब से हो रही है?"
+                )
+            elif llm_response.language == "mr":
+                final_reply = (
+                    f"मी तुमचा मागील मसुदा ('{auto_fork_prev_label}') वेगळा जतन केला आहे आणि "
+                    f"नवीन समस्येसाठी (\"{short_issue}\") नवीन मसुदा सुरू केला आहे. "
+                    "कृपया ही नवीन समस्या नेमकी कुठे आहे आणि कधीपासून सुरू आहे ते सांगा?"
+                )
+            else:
+                final_reply = (
+                    f"I kept your earlier draft ('{auto_fork_prev_label}') saved separately "
+                    f"and started a new draft for: \"{short_issue}\". "
+                    "Please tell me the exact location (or confirm if it is the same place) "
+                    "and how long this new issue has been happening."
+                )
         if force_clarify_ambiguous:
             grievance_draft = None
             client_action = "none"

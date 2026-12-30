@@ -1,0 +1,2770 @@
+"""Group 3 Service: Contractor Assignments, Multi-Channel Automation, Citizen Updates & Evidence."""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import re
+import secrets
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from fastapi import HTTPException, status
+from psycopg import Connection, errors
+
+from app.core.auth import AuthenticatedCitizen
+from app.core.config import Settings
+from app.core.database import open_backend_service_transaction, open_rls_transaction
+from app.features.audit.schemas import AuditEventInput
+from app.features.audit.service import (
+    AuditPersistenceError,
+    record_audit_event,
+    staff_actor_kind,
+)
+from app.features.contractor_automation.schemas import (
+    ContractorAssignmentItem,
+    ContractorCommunicationLogItem,
+    ContractorCompletionEvidenceItem,
+    ContractorDashboardSummary,
+    ContractorPortalAssignmentView,
+    ContractorRespondRequest,
+    ContractorWorkspaceResponse,
+    CreateContractorAssignmentRequest,
+    OfficerVerifyEvidenceRequest,
+    ReassignContractorRequest,
+    SweepTimeoutsResponse,
+)
+from app.features.contractor_automation.transports import (
+    DeliveryOutcome,
+    MultiChannelDispatcher,
+    extract_gps_from_image_bytes,
+    inspect_channel_readiness,
+    mask_email_for_display,
+    mask_phone_for_display,
+    normalize_e164_phone,
+    queue_meta_whatsapp,
+    uses_meta_whatsapp,
+)
+from app.features.notifications.service import emit_operational_notification_in_tx
+from app.features.officer_dashboard.service import (
+    _lookup_grievance_filter,
+    pick_primary_role,
+    resolve_staff_scopes,
+)
+from app.services.evidence_service import (
+    create_signed_url_server_side,
+    upload_storage_object_server_side,
+)
+from app.services.evidence_validation import (
+    EvidenceValidationError,
+    validate_lifecycle_media_payload,
+)
+
+logger = logging.getLogger("loksuno.group3.service")
+
+
+def _hash_token(raw_token: str) -> str:
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+def _authorize_dept_jurisdiction(
+    conn: Connection[Any],
+    user_id: uuid.UUID,
+    dept_id: uuid.UUID,
+    jur_id: uuid.UUID | None,
+) -> str:
+    scopes = resolve_staff_scopes(conn, user_id)
+    matching = [
+        s
+        for s in scopes
+        if s.department_id == dept_id
+        and (s.jurisdiction_id is None or s.jurisdiction_id == jur_id or s.role == "admin")
+    ]
+    if not matching:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized for this grievance's department or jurisdiction.",
+        )
+    return pick_primary_role(matching)
+
+
+def _record_comm_log(
+    conn: Connection[Any],
+    *,
+    assignment_id: uuid.UUID | None,
+    grievance_id: uuid.UUID,
+    audience: str,
+    channel: str,
+    event_stage: str,
+    recipient_masked: str,
+    subject: str | None,
+    body_preview: str,
+    outcome: DeliveryOutcome,
+    retry_count: int = 0,
+    idempotency_key: str,
+) -> ContractorCommunicationLogItem:
+    row = conn.execute(
+        """
+        INSERT INTO app.contractor_communication_logs (
+            assignment_id, grievance_id, audience, channel, event_stage,
+            recipient_masked, subject, body_preview, delivery_status,
+            provider_name, provider_message_sid, error_code, error_detail,
+            retry_count, idempotency_key
+        )
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT (idempotency_key) DO UPDATE
+            SET retry_count = app.contractor_communication_logs.retry_count
+        RETURNING id, assignment_id, grievance_id, audience, channel, event_stage,
+                  recipient_masked, subject, body_preview, delivery_status,
+                  provider_name, provider_message_sid, error_code, error_detail,
+                  retry_count, attempted_at;
+        """,
+        (
+            assignment_id,
+            grievance_id,
+            audience,
+            channel,
+            event_stage,
+            recipient_masked,
+            subject,
+            body_preview[:1000],
+            outcome.delivery_status,
+            outcome.provider_name,
+            outcome.provider_message_sid,
+            outcome.error_code,
+            outcome.error_detail,
+            retry_count,
+            idempotency_key,
+        ),
+    ).fetchone()
+    assert row is not None
+    return ContractorCommunicationLogItem(
+        id=row[0],
+        assignment_id=row[1],
+        grievance_id=row[2],
+        audience=row[3],
+        channel=row[4],
+        event_stage=row[5],
+        recipient_masked=row[6],
+        subject=row[7],
+        body_preview=row[8],
+        delivery_status=row[9],
+        provider_name=row[10],
+        provider_message_sid=row[11],
+        error_code=row[12],
+        error_detail=row[13],
+        retry_count=int(row[14]),
+        attempted_at=row[15],
+    )
+
+
+def _send_whatsapp(
+    conn: Connection[Any],
+    settings: Settings,
+    dispatcher: MultiChannelDispatcher,
+    *,
+    to_phone: str | None,
+    body_text: str,
+    **queue_fields: Any,
+) -> DeliveryOutcome:
+    """Meta goes through the shared WhatsApp queue; Twilio keeps its direct send."""
+    if uses_meta_whatsapp(settings):
+        return queue_meta_whatsapp(
+            conn, settings, to_phone=to_phone, body_text=body_text, **queue_fields
+        )
+    return dispatcher.send_whatsapp(to_phone=to_phone, body_text=body_text)
+
+
+def _assignment_template_variables(tracking_ref: Any, assignment_id: uuid.UUID) -> dict[str, str]:
+    """Body fields of the approved contractor template, as documented in `.env.example`."""
+    return {"1": str(tracking_ref), "2": str(assignment_id), "3": "Completion photos"}
+
+
+# A queued message is sent later by the worker, so read its latest result from the shared queue.
+_COMM_LOG_SELECT_SQL = """
+    SELECT l.id, l.assignment_id, l.grievance_id, l.audience, l.channel, l.event_stage,
+           l.recipient_masked, l.subject, l.body_preview,
+           CASE
+               WHEN l.delivery_status <> 'QUEUED' THEN l.delivery_status
+               WHEN wd.status IN ('DELIVERED', 'READ') THEN 'DELIVERED'
+               WHEN wd.status = 'SENT' THEN 'SENT'
+               WHEN wd.status IN ('BLOCKED', 'FAILED', 'UNDELIVERED', 'UNKNOWN') THEN 'FAILED'
+               ELSE l.delivery_status
+           END,
+           l.provider_name,
+           COALESCE(l.provider_message_sid, wd.provider_message_sid),
+           COALESCE(l.error_code, wd.provider_error_code),
+           COALESCE(
+               l.error_detail,
+               NULLIF(CONCAT_WS(': ', wd.provider_error_code, wd.provider_error_message), '')
+           ),
+           l.retry_count, l.attempted_at
+    FROM app.contractor_communication_logs l
+    LEFT JOIN app.whatsapp_dispatches wd
+        ON l.channel = 'WHATSAPP' AND wd.dispatch_idempotency_key = l.idempotency_key
+"""
+
+
+def _lookup_citizen_contacts(
+    settings: Settings,
+    citizen_user_id: uuid.UUID,
+) -> tuple[str | None, str | None]:
+    """Safely look up citizen email and verified opted-in WhatsApp E.164."""
+    email: str | None = None
+    wa_e164: str | None = None
+    with open_backend_service_transaction(settings) as svc_conn:
+        try:
+            u_row = svc_conn.execute(
+                "SELECT email FROM auth.users WHERE id = %s;",
+                (citizen_user_id,),
+            ).fetchone()
+            if u_row and u_row[0]:
+                email = str(u_row[0]).strip().lower()
+        except Exception:
+            pass
+        try:
+            p_row = svc_conn.execute(
+                """
+                SELECT whatsapp_e164, whatsapp_verified, whatsapp_opt_in,
+                       whatsapp_opted_out_at, milestone_events_enabled
+                FROM app.citizen_notification_preferences
+                WHERE user_id = %s;
+                """,
+                (citizen_user_id,),
+            ).fetchone()
+            if p_row and p_row[0] and p_row[1] and p_row[2] and not p_row[3] and p_row[4]:
+                wa_e164, valid = normalize_e164_phone(str(p_row[0]))
+                if not valid:
+                    wa_e164 = None
+        except Exception:
+            pass
+    return email, wa_e164
+
+
+def _dispatch_citizen_stage_notifications(
+    *,
+    conn: Connection[Any],
+    settings: Settings,
+    dispatcher: MultiChannelDispatcher,
+    assignment_id: uuid.UUID | None,
+    grievance_id: uuid.UUID,
+    tracking_ref: str,
+    citizen_user_id: uuid.UUID,
+    event_stage: str,
+    subject: str,
+    body_text: str,
+) -> None:
+    """Send idempotent Email & WhatsApp milestone notifications to citizen when configured."""
+    c_email, c_wa = _lookup_citizen_contacts(settings, citizen_user_id)
+
+    if c_email:
+        idem_e = f"citizen:{event_stage}:email:{assignment_id or grievance_id}"
+        exists = conn.execute(
+            "SELECT 1 FROM app.contractor_communication_logs WHERE idempotency_key = %s",
+            (idem_e,),
+        ).fetchone()
+        if not exists:
+            out_e = dispatcher.send_email(
+                to_email=c_email,
+                subject=subject,
+                body_text=body_text,
+                idempotency_key=idem_e,
+            )
+            _record_comm_log(
+                conn,
+                assignment_id=assignment_id,
+                grievance_id=grievance_id,
+                audience="CITIZEN",
+                channel="EMAIL",
+                event_stage=event_stage,
+                recipient_masked=mask_email_for_display(c_email),
+                subject=subject,
+                body_preview=body_text,
+                outcome=out_e,
+                idempotency_key=idem_e,
+            )
+
+    if c_wa:
+        idem_w = f"citizen:{event_stage}:wa:{assignment_id or grievance_id}"
+        exists_w = conn.execute(
+            "SELECT 1 FROM app.contractor_communication_logs WHERE idempotency_key = %s",
+            (idem_w,),
+        ).fetchone()
+        if not exists_w:
+            out_w = _send_whatsapp(
+                conn,
+                settings,
+                dispatcher,
+                to_phone=c_wa,
+                body_text=body_text,
+                audience="CITIZEN",
+                assignment_id=assignment_id,
+                grievance_id=grievance_id,
+                tracking_ref=tracking_ref,
+                idempotency_key=idem_w,
+            )
+            _record_comm_log(
+                conn,
+                assignment_id=assignment_id,
+                grievance_id=grievance_id,
+                audience="CITIZEN",
+                channel="WHATSAPP",
+                event_stage=event_stage,
+                recipient_masked=mask_phone_for_display(c_wa),
+                subject=None,
+                body_preview=body_text,
+                outcome=out_w,
+                idempotency_key=idem_w,
+            )
+    elif not c_email:
+        idem_na = f"citizen:{event_stage}:none:{assignment_id or grievance_id}"
+        _record_comm_log(
+            conn,
+            assignment_id=assignment_id,
+            grievance_id=grievance_id,
+            audience="CITIZEN",
+            channel="EMAIL",
+            event_stage=event_stage,
+            recipient_masked="no-verified-contact",
+            subject=subject,
+            body_preview=body_text,
+            outcome=DeliveryOutcome(
+                delivery_status="PROVIDER_NOT_CONFIGURED",
+                provider_name="citizen_contact_directory",
+                error_code="NO_CITIZEN_CONTACT",
+                error_detail="Citizen has no verified email or opted-in WhatsApp contact.",
+            ),
+            idempotency_key=idem_na,
+        )
+
+
+def _hydrate_assignments(
+    conn: Connection[Any],
+    raw_rows: list[tuple[Any, ...]],
+) -> list[ContractorAssignmentItem]:
+    if not raw_rows:
+        return []
+    a_ids = [r[0] for r in raw_rows]
+
+    comms_by_a: dict[uuid.UUID, list[ContractorCommunicationLogItem]] = {}
+    for cr in conn.execute(
+        f"""
+        {_COMM_LOG_SELECT_SQL}
+        WHERE l.assignment_id = ANY(%s)
+        ORDER BY l.attempted_at DESC;
+        """,
+        (a_ids,),
+    ).fetchall():
+        comms_by_a.setdefault(cr[1], []).append(
+            ContractorCommunicationLogItem(
+                id=cr[0],
+                assignment_id=cr[1],
+                grievance_id=cr[2],
+                audience=cr[3],
+                channel=cr[4],
+                event_stage=cr[5],
+                recipient_masked=cr[6],
+                subject=cr[7],
+                body_preview=cr[8],
+                delivery_status=cr[9],
+                provider_name=cr[10],
+                provider_message_sid=cr[11],
+                error_code=cr[12],
+                error_detail=cr[13],
+                retry_count=int(cr[14]),
+                attempted_at=cr[15],
+            )
+        )
+
+    ev_by_a: dict[uuid.UUID, list[ContractorCompletionEvidenceItem]] = {}
+    for er in conn.execute(
+        """
+        SELECT id, assignment_id, grievance_id, original_filename, verified_mime_type,
+               file_size_bytes, sha256, gps_latitude, gps_longitude, gps_source,
+               completion_notes, verification_status, review_reason, reviewed_at, submitted_at
+        FROM app.contractor_completion_evidence
+        WHERE assignment_id = ANY(%s)
+        ORDER BY submitted_at DESC;
+        """,
+        (a_ids,),
+    ).fetchall():
+        ev_by_a.setdefault(er[1], []).append(
+            ContractorCompletionEvidenceItem(
+                id=er[0],
+                assignment_id=er[1],
+                grievance_id=er[2],
+                original_filename=er[3],
+                verified_mime_type=er[4],
+                file_size_bytes=int(er[5]),
+                sha256=er[6],
+                gps_latitude=er[7],
+                gps_longitude=er[8],
+                gps_source=er[9],
+                completion_notes=er[10] or "",
+                verification_status=er[11],
+                review_reason=er[12],
+                reviewed_at=er[13],
+                submitted_at=er[14],
+            )
+        )
+
+    items: list[ContractorAssignmentItem] = []
+    for r in raw_rows:
+        items.append(
+            ContractorAssignmentItem(
+                id=r[0],
+                grievance_id=r[1],
+                tracking_ref=str(r[2]),
+                grievance_title=str(r[3]),
+                grievance_summary=str(r[4] or ""),
+                location_label=str(r[5] or ""),
+                department_id=r[6],
+                department_name=str(r[7]),
+                contractor_contact_id=r[8],
+                contractor_name=str(r[9]) if r[9] else None,
+                contractor_field_team=str(r[10]) if r[10] else None,
+                contractor_email_masked=mask_email_for_display(r[11]) if r[11] else None,
+                contractor_phone_masked=mask_phone_for_display(r[12]) if r[12] else None,
+                field_visit_schedule_id=r[13],
+                assignment_status=r[14],
+                work_instructions=r[15],
+                visit_date=r[16],
+                visit_window_start=r[17],
+                visit_window_end=r[18],
+                resolution_deadline=r[19],
+                confirmation_deadline=r[20],
+                confirmation_decision_note=r[21],
+                confirmed_at=r[22],
+                started_at=r[23],
+                completed_at=r[24],
+                reassigned_from_id=r[25],
+                phone_fallback_attempts=int(r[26] or 0),
+                phone_fallback_max_attempts=int(r[27] or 2),
+                phone_fallback_next_at=r[28],
+                phone_fallback_last_status=r[29],
+                communications=comms_by_a.get(r[0], []),
+                evidence=ev_by_a.get(r[0], []),
+                created_at=r[30],
+                updated_at=r[31],
+            )
+        )
+    return items
+
+
+_ASSIGNMENT_SELECT_SQL = """
+    SELECT
+        a.id, a.grievance_id, g.tracking_ref, g.title, g.public_summary,
+        COALESCE(NULLIF(CONCAT_WS(', ', g.broad_locality, g.broad_taluka), ''), 'Not specified'),
+        a.department_id, d.department_name, a.contractor_contact_id,
+        fc.full_name, fc.field_team, fc.email, fc.whatsapp_phone,
+        a.field_visit_schedule_id, a.assignment_status, a.work_instructions,
+        a.visit_date, a.visit_window_start, a.visit_window_end,
+        a.resolution_deadline, a.confirmation_deadline, a.confirmation_decision_note,
+        a.confirmed_at, a.started_at, a.completed_at, a.reassigned_from_id,
+        a.phone_fallback_attempts, a.phone_fallback_max_attempts,
+        a.phone_fallback_next_at, a.phone_fallback_last_status,
+        a.created_at, a.updated_at
+    FROM app.contractor_assignments a
+    JOIN app.grievances g ON g.id = a.grievance_id
+    JOIN app.departments d ON d.id = a.department_id
+    JOIN app.field_contacts fc ON fc.id = a.contractor_contact_id
+"""
+
+
+def get_contractor_workspace(
+    actor: AuthenticatedCitizen,
+    settings: Settings,
+    *,
+    department_id: uuid.UUID | None = None,
+    grievance_ref_or_id: str | None = None,
+) -> ContractorWorkspaceResponse:
+    """List Group 3 contractor assignments, readiness, KPIs, and communication logs."""
+    now = datetime.now(UTC)
+    with open_rls_transaction(actor.user_id, settings=settings) as conn:
+        scopes = resolve_staff_scopes(conn, actor.user_id)
+        dept_ids = [s.department_id for s in scopes if s.department_id is not None]
+        if department_id is not None and department_id not in dept_ids:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Cross-department contractor workspace access is denied.",
+            )
+        target_dept = department_id or (dept_ids[0] if dept_ids else None)
+        readiness = inspect_channel_readiness(settings, conn=conn, department_id=target_dept)
+
+        filters = ["a.department_id = ANY(%s)"]
+        params: list[Any] = [([department_id] if department_id else dept_ids)]
+        if grievance_ref_or_id:
+            w_col, w_val = _lookup_grievance_filter(grievance_ref_or_id)
+            filters.append(w_col)
+            params.append(w_val)
+
+        rows = conn.execute(
+            f"""
+            {_ASSIGNMENT_SELECT_SQL}
+            WHERE {" AND ".join(filters)}
+            ORDER BY a.created_at DESC
+            LIMIT 50;
+            """,
+            tuple(params),
+        ).fetchall()
+        assignments = _hydrate_assignments(conn, rows)
+
+        comm_rows = conn.execute(
+            f"""
+            {_COMM_LOG_SELECT_SQL}
+            JOIN app.grievances g ON g.id = l.grievance_id
+            WHERE g.department_id = ANY(%s)
+            ORDER BY l.attempted_at DESC
+            LIMIT 40;
+            """,
+            (([department_id] if department_id else dept_ids),),
+        ).fetchall()
+        recent_comms = [
+            ContractorCommunicationLogItem(
+                id=cr[0],
+                assignment_id=cr[1],
+                grievance_id=cr[2],
+                audience=cr[3],
+                channel=cr[4],
+                event_stage=cr[5],
+                recipient_masked=cr[6],
+                subject=cr[7],
+                body_preview=cr[8],
+                delivery_status=cr[9],
+                provider_name=cr[10],
+                provider_message_sid=cr[11],
+                error_code=cr[12],
+                error_detail=cr[13],
+                retry_count=int(cr[14]),
+                attempted_at=cr[15],
+            )
+            for cr in comm_rows
+        ]
+
+    summary = ContractorDashboardSummary(
+        total_active=sum(
+            1
+            for a in assignments
+            if a.assignment_status in {"PENDING_CONFIRMATION", "ACCEPTED", "IN_PROGRESS"}
+        ),
+        pending_confirmation=sum(
+            1 for a in assignments if a.assignment_status == "PENDING_CONFIRMATION"
+        ),
+        accepted=sum(1 for a in assignments if a.assignment_status == "ACCEPTED"),
+        in_progress=sum(1 for a in assignments if a.assignment_status == "IN_PROGRESS"),
+        awaiting_evidence_verification=sum(
+            1
+            for a in assignments
+            if any(ev.verification_status == "PENDING_REVIEW" for ev in a.evidence)
+        ),
+        rejected_or_expired=sum(
+            1 for a in assignments if a.assignment_status in {"REJECTED", "EXPIRED"}
+        ),
+        overdue_confirmations=sum(
+            1
+            for a in assignments
+            if a.assignment_status == "PENDING_CONFIRMATION"
+            and (
+                a.confirmation_deadline
+                if a.confirmation_deadline.tzinfo
+                else a.confirmation_deadline.replace(tzinfo=UTC)
+            )
+            < now
+        ),
+        overdue_resolutions=sum(
+            1
+            for a in assignments
+            if a.assignment_status in {"ACCEPTED", "IN_PROGRESS"}
+            and (
+                a.resolution_deadline
+                if a.resolution_deadline.tzinfo
+                else a.resolution_deadline.replace(tzinfo=UTC)
+            )
+            < now
+        ),
+        failed_notifications=sum(
+            1 for c in recent_comms if c.delivery_status in {"FAILED", "PROVIDER_NOT_CONFIGURED"}
+        ),
+    )
+
+    return ContractorWorkspaceResponse(
+        readiness=readiness,
+        summary=summary,
+        assignments=assignments,
+        recent_communications=recent_comms,
+    )
+
+
+def create_contractor_assignment(
+    actor: AuthenticatedCitizen,
+    payload: CreateContractorAssignmentRequest,
+    settings: Settings,
+) -> ContractorAssignmentItem:
+    """Assign contractor, persist schedule, dispatch Email+WhatsApp & notify citizen."""
+    now = datetime.now(UTC)
+    if payload.visit_window_end <= payload.visit_window_start:
+        raise HTTPException(
+            status_code=422, detail="visit_window_end must be strictly after visit_window_start."
+        )
+    conf_dl = (
+        payload.confirmation_deadline
+        if payload.confirmation_deadline.tzinfo
+        else payload.confirmation_deadline.replace(tzinfo=UTC)
+    )
+    res_dl = (
+        payload.resolution_deadline
+        if payload.resolution_deadline.tzinfo
+        else payload.resolution_deadline.replace(tzinfo=UTC)
+    )
+    if conf_dl <= now:
+        raise HTTPException(status_code=422, detail="confirmation_deadline must be in the future.")
+    if res_dl <= now:
+        raise HTTPException(status_code=422, detail="resolution_deadline must be in the future.")
+
+    dispatcher = MultiChannelDispatcher(settings)
+    where_col, where_val = _lookup_grievance_filter(payload.grievance_ref_or_id)
+    raw_token = secrets.token_urlsafe(24)
+    token_hash = _hash_token(raw_token)
+
+    with open_rls_transaction(actor.user_id, settings=settings) as conn:
+        g_row = conn.execute(
+            f"""
+            SELECT g.id, g.tracking_ref, g.title, g.public_summary,
+                   COALESCE(
+                       NULLIF(CONCAT_WS(', ', g.broad_locality, g.broad_taluka), ''),
+                       'Not specified'
+                   ),
+                   g.department_id, d.department_name, g.jurisdiction_id,
+                   g.status, g.citizen_user_id
+            FROM app.grievances g
+            JOIN app.departments d ON d.id = g.department_id
+            WHERE {where_col}
+            FOR UPDATE OF g;
+            """,
+            (where_val,),
+        ).fetchone()
+        if g_row is None:
+            raise HTTPException(
+                status_code=404, detail="Grievance not found or outside your operational scope."
+            )
+        (
+            g_id,
+            tracking_ref,
+            g_title,
+            g_summary,
+            loc_label,
+            dept_id,
+            dept_name,
+            jur_id,
+            cur_status,
+            citizen_uid,
+        ) = g_row
+        actor_role = _authorize_dept_jurisdiction(conn, actor.user_id, dept_id, jur_id)
+
+        if str(cur_status) in {"RESOLVED", "CLOSED"}:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Cannot assign contractor to terminal grievance ({cur_status}).",
+            )
+
+        # Idempotent retry guard or active duplicate guard
+        if payload.idempotency_key:
+            dup_idem = conn.execute(
+                f"{_ASSIGNMENT_SELECT_SQL} WHERE a.idempotency_key = %s",
+                (payload.idempotency_key.strip(),),
+            ).fetchall()
+            if dup_idem:
+                return _hydrate_assignments(conn, dup_idem)[0]
+
+        active_dup = conn.execute(
+            """
+            SELECT id, assignment_status FROM app.contractor_assignments
+            WHERE grievance_id = %s
+              AND assignment_status IN ('PENDING_CONFIRMATION', 'ACCEPTED', 'IN_PROGRESS')
+            LIMIT 1;
+            """,
+            (g_id,),
+        ).fetchone()
+        if active_dup is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Grievance {tracking_ref} already has an active contractor assignment "
+                    f"({active_dup[1]}). Use Reassign instead."
+                ),
+            )
+
+        c_row = conn.execute(
+            """
+            SELECT id, full_name, field_team, email, whatsapp_phone, is_active
+            FROM app.field_contacts
+            WHERE id = %s AND department_id = %s;
+            """,
+            (payload.contractor_contact_id, dept_id),
+        ).fetchone()
+        if c_row is None or not bool(c_row[5]):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "Selected contractor must be an active directory contact "
+                    "in this department."
+                ),
+            )
+        con_id, con_name, _con_team, con_email, con_phone, _ = c_row
+
+        # Persist linked field visit schedule cleanly (Group 2 table reuse)
+        sched_row = conn.execute(
+            """
+            INSERT INTO app.field_visit_schedules (
+                grievance_id, department_id, scheduled_date, time_window_start,
+                time_window_end, assigned_officer_id, contractor_contact_id,
+                schedule_status, notes, created_by_user_id, updated_by_user_id
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, 'SCHEDULED', %s, %s, %s)
+            RETURNING id;
+            """,
+            (
+                g_id,
+                dept_id,
+                payload.visit_date,
+                payload.visit_window_start,
+                payload.visit_window_end,
+                actor.user_id,
+                con_id,
+                payload.work_instructions.strip(),
+                actor.user_id,
+                actor.user_id,
+            ),
+        ).fetchone()
+        assert sched_row is not None
+        schedule_id = sched_row[0]
+
+        conn.execute(
+            """
+            INSERT INTO app.field_visit_schedule_history (
+                schedule_id, grievance_id, action, new_date, new_window_start,
+                new_window_end, reason, changed_by_user_id, actor_role
+            )
+            VALUES (%s, %s, 'SCHEDULED', %s, %s, %s, %s, %s, %s);
+            """,
+            (
+                schedule_id,
+                g_id,
+                payload.visit_date,
+                payload.visit_window_start,
+                payload.visit_window_end,
+                "Contractor assignment & field visit scheduled",
+                actor.user_id,
+                actor_role,
+            ),
+        )
+
+        # Insert assignment row
+        try:
+            a_row = conn.execute(
+                """
+                INSERT INTO app.contractor_assignments (
+                    grievance_id, department_id, contractor_contact_id,
+                    field_visit_schedule_id, assigned_by_officer_id,
+                    assignment_status, work_instructions, visit_date,
+                    visit_window_start, visit_window_end,
+                    resolution_deadline, confirmation_deadline,
+                    confirmation_token_hash, phone_fallback_max_attempts,
+                    idempotency_key
+                )
+                VALUES (
+                    %s, %s, %s, %s, %s, 'PENDING_CONFIRMATION', %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s
+                )
+                RETURNING id;
+                """,
+                (
+                    g_id,
+                    dept_id,
+                    con_id,
+                    schedule_id,
+                    actor.user_id,
+                    payload.work_instructions.strip(),
+                    payload.visit_date,
+                    payload.visit_window_start,
+                    payload.visit_window_end,
+                    res_dl,
+                    conf_dl,
+                    token_hash,
+                    max(1, settings.contractor_call_max_retries),
+                    payload.idempotency_key.strip() if payload.idempotency_key else None,
+                ),
+            ).fetchone()
+        except errors.UniqueViolation as exc:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Duplicate active contractor assignment blocked for {tracking_ref}.",
+            ) from exc
+        assert a_row is not None
+        assignment_id = a_row[0]
+
+        if str(cur_status) in {"SUBMITTED", "TRIAGE_PENDING"}:
+            conn.execute(
+                "UPDATE app.grievances SET status = 'ASSIGNED', updated_at = now() WHERE id = %s;",
+                (g_id,),
+            )
+            conn.execute(
+                """
+                INSERT INTO app.grievance_status_history (
+                    grievance_id, from_status, to_status, changed_by_user_id,
+                    actor_kind, reason_code, safe_note
+                )
+                VALUES (%s, %s, 'ASSIGNED', %s, %s, 'CONTRACTOR_ASSIGNED', %s);
+                """,
+                (
+                    g_id,
+                    cur_status,
+                    actor.user_id,
+                    actor_role,
+                    (
+                        f"Scheduled field visit on {payload.visit_date} "
+                        "and dispatched contractor request."
+                    ),
+                ),
+            )
+
+        base_portal = (settings.contractor_portal_base_url or "http://127.0.0.1:5173").rstrip("/")
+        confirm_url = (
+            f"{base_portal}/contractor/respond?assignment={assignment_id}&token={raw_token}"
+        )
+        win_start = payload.visit_window_start.strftime("%H:%M")
+        win_end = payload.visit_window_end.strftime("%H:%M")
+        win_str = f"{win_start} - {win_end}"
+        contractor_msg = (
+            f"LokSuno Task [{tracking_ref}]\n"
+            f"Issue: {g_title}\n"
+            f"Location: {loc_label}\n"
+            f"Instructions: {payload.work_instructions.strip()}\n"
+            f"Visit: {payload.visit_date.isoformat()} ({win_str})\n"
+            f"Confirm by: {conf_dl.strftime('%Y-%m-%d %H:%M UTC')}\n"
+            f"Deadline: {res_dl.strftime('%Y-%m-%d %H:%M UTC')}\n\n"
+            f"Reply ACCEPT or REJECT on WhatsApp.\n"
+            f"Upload proof photo & GPS form: {confirm_url}"
+        )
+
+        if con_email:
+            email_out = dispatcher.send_email(
+                to_email=str(con_email),
+                subject=(
+                    f"[{tracking_ref}] LokSuno Field Assignment — "
+                    f"Confirm by {conf_dl.strftime('%d %b %H:%M UTC')}"
+                ),
+                body_text=contractor_msg,
+                idempotency_key=f"assign:{assignment_id}:contractor:email",
+            )
+            _record_comm_log(
+                conn,
+                assignment_id=assignment_id,
+                grievance_id=g_id,
+                audience="CONTRACTOR",
+                channel="EMAIL",
+                event_stage="ASSIGNMENT_DISPATCH",
+                recipient_masked=mask_email_for_display(str(con_email)),
+                subject=f"[{tracking_ref}] LokSuno Field Assignment",
+                body_preview=contractor_msg,
+                outcome=email_out,
+                idempotency_key=f"assign:{assignment_id}:contractor:email",
+            )
+
+        wa_out = _send_whatsapp(
+            conn,
+            settings,
+            dispatcher,
+            to_phone=con_phone,
+            body_text=contractor_msg,
+            audience="CONTRACTOR",
+            assignment_id=assignment_id,
+            grievance_id=g_id,
+            tracking_ref=str(tracking_ref),
+            idempotency_key=f"assign:{assignment_id}:contractor:whatsapp",
+            template_variables=_assignment_template_variables(tracking_ref, assignment_id),
+            approved_by_user_id=actor.user_id,
+        )
+        _record_comm_log(
+            conn,
+            assignment_id=assignment_id,
+            grievance_id=g_id,
+            audience="CONTRACTOR",
+            channel="WHATSAPP",
+            event_stage="ASSIGNMENT_DISPATCH",
+            recipient_masked=mask_phone_for_display(con_phone),
+            subject=None,
+            body_preview=contractor_msg,
+            outcome=wa_out,
+            idempotency_key=f"assign:{assignment_id}:contractor:whatsapp",
+        )
+
+        # Citizen milestone notification: reviewed & scheduled (NOT contractor confirmation yet!)
+        visit_iso = payload.visit_date.isoformat()
+        citizen_sched_msg = (
+            f"Update on LokSuno Grievance {tracking_ref} ({dept_name}): "
+            f"An officer has reviewed and scheduled field inspection for {visit_iso} "
+            f"({win_str}). Expected resolution deadline: {res_dl.strftime('%Y-%m-%d %H:%M UTC')}. "
+            f"Awaiting contractor confirmation."
+        )
+        _dispatch_citizen_stage_notifications(
+            conn=conn,
+            settings=settings,
+            dispatcher=dispatcher,
+            assignment_id=assignment_id,
+            grievance_id=g_id,
+            tracking_ref=str(tracking_ref),
+            citizen_user_id=citizen_uid,
+            event_stage="CITIZEN_SCHEDULED",
+            subject=f"[{tracking_ref}] Field Work Scheduled ({dept_name})",
+            body_text=citizen_sched_msg,
+        )
+
+        try:
+            record_audit_event(
+                conn,
+                AuditEventInput(
+                    grievance_id=g_id,
+                    actor_user_id=actor.user_id,
+                    actor_kind=staff_actor_kind(actor_role),
+                    action="contractor.assignment_created",
+                    target_table="app.contractor_assignments",
+                    target_id=str(assignment_id),
+                    safe_metadata={
+                        "tracking_ref": str(tracking_ref),
+                        "contractor_name": con_name,
+                        "visit_date": payload.visit_date.isoformat(),
+                        "confirmation_deadline": conf_dl.isoformat(),
+                        "resolution_deadline": res_dl.isoformat(),
+                        "whatsapp_status": wa_out.delivery_status,
+                    },
+                ),
+            )
+        except AuditPersistenceError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+        loaded = conn.execute(
+            f"{_ASSIGNMENT_SELECT_SQL} WHERE a.id = %s;",
+            (assignment_id,),
+        ).fetchall()
+        item = _hydrate_assignments(conn, loaded)[0]
+
+    return item.model_copy(update={"confirmation_link_preview": confirm_url})
+
+
+def _apply_contractor_decision_in_tx(
+    conn: Connection[Any],
+    *,
+    settings: Settings,
+    assignment_id: uuid.UUID,
+    decision: str,
+    note: str,
+    actor_user_id: uuid.UUID | None,
+    actor_kind: str,
+    source_channel: str,
+) -> ContractorAssignmentItem:
+    row = conn.execute(
+        """
+        SELECT a.id, a.grievance_id, g.tracking_ref, g.citizen_user_id,
+               g.department_id, d.department_name, g.status,
+               a.assignment_status, a.visit_date, a.visit_window_start,
+               a.visit_window_end, a.resolution_deadline, a.assigned_by_officer_id,
+               a.field_visit_schedule_id, fc.full_name
+        FROM app.contractor_assignments a
+        JOIN app.grievances g ON g.id = a.grievance_id
+        JOIN app.departments d ON d.id = a.department_id
+        JOIN app.field_contacts fc ON fc.id = a.contractor_contact_id
+        WHERE a.id = %s
+        FOR UPDATE OF a;
+        """,
+        (assignment_id,),
+    ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Contractor assignment not found.")
+
+    (
+        aid,
+        g_id,
+        tracking_ref,
+        citizen_uid,
+        dept_id,
+        dept_name,
+        g_status,
+        cur_a_status,
+        visit_date,
+        ws,
+        we,
+        res_dl,
+        officer_uid,
+        sched_id,
+        con_name,
+    ) = row
+
+    clean_note = note.strip()
+    dispatcher = MultiChannelDispatcher(settings)
+
+    if decision == "ACCEPT":
+        if cur_a_status != "PENDING_CONFIRMATION":
+            raise HTTPException(
+                status_code=409,
+                detail=f"Cannot accept assignment in status {cur_a_status}.",
+            )
+        conn.execute(
+            """
+            UPDATE app.contractor_assignments
+            SET assignment_status = 'ACCEPTED',
+                confirmed_at = now(),
+                confirmation_decision_note = %s,
+                updated_at = now()
+            WHERE id = %s;
+            """,
+            (clean_note or f"Accepted via {source_channel}.", aid),
+        )
+        win_str = f"{ws.strftime('%H:%M')} - {we.strftime('%H:%M')}"
+        citizen_msg = (
+            f"LokSuno Confirmation [{tracking_ref}]: Contractor ({con_name or dept_name}) "
+            f"has accepted your municipal work assignment. Scheduled visit: "
+            f"{visit_date.isoformat()} ({win_str}). Expected resolution deadline: "
+            f"{res_dl.strftime('%Y-%m-%d %H:%M UTC')}."
+        )
+        _dispatch_citizen_stage_notifications(
+            conn=conn,
+            settings=settings,
+            dispatcher=dispatcher,
+            assignment_id=aid,
+            grievance_id=g_id,
+            tracking_ref=str(tracking_ref),
+            citizen_user_id=citizen_uid,
+            event_stage="CITIZEN_CONTRACTOR_CONFIRMED",
+            subject=f"[{tracking_ref}] Contractor Assignment Confirmed",
+            body_text=citizen_msg,
+        )
+        audit_action = "contractor.assignment_accepted"
+        if hasattr(conn, "pgconn"):
+            from app.features.work_orders.service import sync_work_order_from_contractor_event
+
+            sync_work_order_from_contractor_event(
+                conn,
+                assignment_id=aid,
+                target_work_order_status="ACCEPTED",
+                event_type="STATUS_CHANGED",
+                reason=clean_note or f"Contractor accepted via {source_channel}",
+                actor_user_id=actor_user_id,
+                actor_role=actor_kind,
+            )
+    elif decision == "REJECT":
+        if cur_a_status != "PENDING_CONFIRMATION":
+            raise HTTPException(
+                status_code=409,
+                detail=f"Cannot reject assignment in status {cur_a_status}.",
+            )
+        rej_reason = clean_note or "Rejected by contractor."
+        conn.execute(
+            """
+            UPDATE app.contractor_assignments
+            SET assignment_status = 'REJECTED',
+                confirmed_at = now(),
+                confirmation_decision_note = %s,
+                updated_at = now()
+            WHERE id = %s;
+            """,
+            (rej_reason, aid),
+        )
+        if sched_id is not None:
+            conn.execute(
+                """
+                UPDATE app.field_visit_schedules
+                SET schedule_status = 'CANCELLED', updated_at = now()
+                WHERE id = %s;
+                """,
+                (sched_id,),
+            )
+        emit_operational_notification_in_tx(
+            conn,
+            recipient_user_id=officer_uid,
+            grievance_id=g_id,
+            notification_type="CASE_REASSIGNED",
+            template_key="contractor_rejected_assignment",
+            safe_message=(
+                f"Contractor rejected assignment for {tracking_ref} ({rej_reason[:120]}). "
+                "Please reassign to another available contractor."
+            ),
+            idempotency_key=f"notif:contractor_rejected:{aid}",
+        )
+        audit_action = "contractor.assignment_rejected"
+        if hasattr(conn, "pgconn"):
+            from app.features.work_orders.service import sync_work_order_from_contractor_event
+
+            sync_work_order_from_contractor_event(
+                conn,
+                assignment_id=aid,
+                target_work_order_status="REJECTED",
+                event_type="STATUS_CHANGED",
+                reason=rej_reason,
+                actor_user_id=actor_user_id,
+                actor_role=actor_kind,
+            )
+    else:  # START_WORK
+        if cur_a_status != "ACCEPTED":
+            raise HTTPException(
+                status_code=409,
+                detail=f"Work can only start after contractor ACCEPTED (current: {cur_a_status}).",
+            )
+        conn.execute(
+            """
+            UPDATE app.contractor_assignments
+            SET assignment_status = 'IN_PROGRESS',
+                started_at = now(),
+                updated_at = now()
+            WHERE id = %s;
+            """,
+            (aid,),
+        )
+        if str(g_status) in {"ASSIGNED", "REOPENED"}:
+            conn.execute(
+                """
+                UPDATE app.grievances
+                SET status = 'IN_PROGRESS', updated_at = now()
+                WHERE id = %s;
+                """,
+                (g_id,),
+            )
+            conn.execute(
+                """
+                INSERT INTO app.grievance_status_history (
+                    grievance_id, from_status, to_status, changed_by_user_id,
+                    actor_kind, reason_code, safe_note
+                )
+                VALUES (%s, %s, 'IN_PROGRESS', %s, %s, 'CONTRACTOR_STARTED_WORK', %s);
+                """,
+                (
+                    g_id,
+                    g_status,
+                    actor_user_id or officer_uid,
+                    actor_kind,
+                    clean_note or "Assigned contractor commenced field execution.",
+                ),
+            )
+        audit_action = "contractor.work_started"
+        if hasattr(conn, "pgconn"):
+            from app.features.work_orders.service import sync_work_order_from_contractor_event
+
+            sync_work_order_from_contractor_event(
+                conn,
+                assignment_id=aid,
+                target_work_order_status="IN_PROGRESS",
+                event_type="STATUS_CHANGED",
+                reason=clean_note or "Contractor commenced field execution",
+                actor_user_id=actor_user_id,
+                actor_role=actor_kind,
+            )
+
+    if actor_kind == "system":
+        conn.execute(
+            """
+            SELECT app.append_system_audit_event(
+                %s::uuid, 'system', %s::text, %s::text, %s::text, %s::text, %s::text, %s::jsonb
+            );
+            """,
+            (
+                g_id,
+                audit_action,
+                "app.contractor_assignments",
+                str(aid),
+                "GROUP3_AUTOMATION_V1",
+                "SUCCEEDED",
+                f'{{"channel":"{source_channel}"}}',
+            ),
+        )
+    else:
+        record_audit_event(
+            conn,
+            AuditEventInput(
+                grievance_id=g_id,
+                actor_user_id=actor_user_id,
+                actor_kind="officer" if actor_kind == "officer" else "admin",
+                action=audit_action,
+                target_table="app.contractor_assignments",
+                target_id=str(aid),
+                safe_metadata={"channel": source_channel, "note": clean_note[:200]},
+            ),
+        )
+
+    loaded = conn.execute(
+        f"{_ASSIGNMENT_SELECT_SQL} WHERE a.id = %s;",
+        (aid,),
+    ).fetchall()
+    return _hydrate_assignments(conn, loaded)[0]
+
+
+def respond_with_token_or_staff(
+    *,
+    assignment_id: uuid.UUID,
+    payload: ContractorRespondRequest,
+    settings: Settings,
+    actor: AuthenticatedCitizen | None = None,
+) -> ContractorAssignmentItem:
+    """Confirm, reject, or start assignment via valid contractor token or authorized officer."""
+    if actor is None:
+        if not payload.token or not payload.token.strip():
+            raise HTTPException(
+                status_code=401,
+                detail="Valid contractor confirmation token or staff authentication required.",
+            )
+        tok_hash = _hash_token(payload.token.strip())
+        with open_backend_service_transaction(settings) as conn:
+            chk = conn.execute(
+                "SELECT confirmation_token_hash FROM app.contractor_assignments WHERE id = %s;",
+                (assignment_id,),
+            ).fetchone()
+            if chk is None:
+                raise HTTPException(status_code=404, detail="Assignment not found.")
+            if not secrets.compare_digest(str(chk[0]), tok_hash):
+                raise HTTPException(status_code=403, detail="Invalid confirmation token.")
+            return _apply_contractor_decision_in_tx(
+                conn,
+                settings=settings,
+                assignment_id=assignment_id,
+                decision=payload.decision,
+                note=payload.note,
+                actor_user_id=None,
+                actor_kind="system",
+                source_channel="contractor_portal",
+            )
+
+    with open_rls_transaction(actor.user_id, settings=settings) as conn:
+        a_row = conn.execute(
+            """
+            SELECT a.department_id, g.jurisdiction_id
+            FROM app.contractor_assignments a
+            JOIN app.grievances g ON g.id = a.grievance_id
+            WHERE a.id = %s;
+            """,
+            (assignment_id,),
+        ).fetchone()
+        if a_row is None:
+            raise HTTPException(status_code=404, detail="Assignment not found.")
+        role = _authorize_dept_jurisdiction(conn, actor.user_id, a_row[0], a_row[1])
+        return _apply_contractor_decision_in_tx(
+            conn,
+            settings=settings,
+            assignment_id=assignment_id,
+            decision=payload.decision,
+            note=payload.note,
+            actor_user_id=actor.user_id,
+            actor_kind="admin" if role == "admin" else "officer",
+            source_channel="officer_console",
+        )
+
+
+def get_contractor_portal_assignment(
+    assignment_id: uuid.UUID,
+    token: str,
+    settings: Settings,
+) -> ContractorPortalAssignmentView:
+    """Return sanitized assignment view to a contractor holding the valid token."""
+    if not token or not token.strip():
+        raise HTTPException(status_code=401, detail="Confirmation token is required.")
+    tok_hash = _hash_token(token.strip())
+    with open_backend_service_transaction(settings) as conn:
+        row = conn.execute(
+            """
+            SELECT a.id, a.confirmation_token_hash, g.tracking_ref, g.title, g.public_summary,
+                   COALESCE(
+                       NULLIF(CONCAT_WS(', ', g.broad_locality, g.broad_taluka), ''),
+                       'Not specified'
+                   ),
+                   d.department_name, fc.full_name, a.assignment_status, a.work_instructions,
+                   a.visit_date, a.visit_window_start, a.visit_window_end,
+                   a.resolution_deadline, a.confirmation_deadline, a.confirmation_decision_note,
+                   a.confirmed_at
+            FROM app.contractor_assignments a
+            JOIN app.grievances g ON g.id = a.grievance_id
+            JOIN app.departments d ON d.id = a.department_id
+            JOIN app.field_contacts fc ON fc.id = a.contractor_contact_id
+            WHERE a.id = %s;
+            """,
+            (assignment_id,),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Assignment not found.")
+        if not secrets.compare_digest(str(row[1]), tok_hash):
+            raise HTTPException(status_code=403, detail="Invalid confirmation token.")
+        ev_rows = conn.execute(
+            """
+            SELECT id, assignment_id, grievance_id, original_filename, verified_mime_type,
+                   file_size_bytes, sha256, gps_latitude, gps_longitude, gps_source,
+                   completion_notes, verification_status, review_reason, reviewed_at, submitted_at
+            FROM app.contractor_completion_evidence
+            WHERE assignment_id = %s
+            ORDER BY submitted_at DESC;
+            """,
+            (assignment_id,),
+        ).fetchall()
+    return ContractorPortalAssignmentView(
+        assignment_id=row[0],
+        tracking_ref=str(row[2]),
+        grievance_title=str(row[3]),
+        grievance_summary=str(row[4] or ""),
+        location_label=str(row[5]),
+        department_name=str(row[6]),
+        contractor_name=str(row[7]) if row[7] else None,
+        assignment_status=row[8],
+        work_instructions=row[9],
+        visit_date=row[10],
+        visit_window_start=row[11],
+        visit_window_end=row[12],
+        resolution_deadline=row[13],
+        confirmation_deadline=row[14],
+        confirmation_decision_note=row[15],
+        confirmed_at=row[16],
+        evidence=[
+            ContractorCompletionEvidenceItem(
+                id=e[0],
+                assignment_id=e[1],
+                grievance_id=e[2],
+                original_filename=e[3],
+                verified_mime_type=e[4],
+                file_size_bytes=int(e[5]),
+                sha256=e[6],
+                gps_latitude=e[7],
+                gps_longitude=e[8],
+                gps_source=e[9],
+                completion_notes=e[10] or "",
+                verification_status=e[11],
+                review_reason=e[12],
+                reviewed_at=e[13],
+                submitted_at=e[14],
+            )
+            for e in ev_rows
+        ],
+    )
+
+
+def reassign_contractor(
+    actor: AuthenticatedCitizen,
+    assignment_id: uuid.UUID,
+    payload: ReassignContractorRequest,
+    settings: Settings,
+) -> ContractorAssignmentItem:
+    """Reassign assignment cleanly after rejection, expiry, or officer reallocation."""
+    now = datetime.now(UTC)
+    dispatcher = MultiChannelDispatcher(settings)
+    raw_token = secrets.token_urlsafe(24)
+    token_hash = _hash_token(raw_token)
+
+    with open_rls_transaction(actor.user_id, settings=settings) as conn:
+        prev = conn.execute(
+            """
+            SELECT a.id, a.grievance_id, g.tracking_ref, g.title,
+                   COALESCE(
+                       NULLIF(CONCAT_WS(', ', g.broad_locality, g.broad_taluka), ''),
+                       'Not specified'
+                   ),
+                   a.department_id, d.department_name, g.jurisdiction_id, g.citizen_user_id,
+                   a.contractor_contact_id, a.field_visit_schedule_id, a.assignment_status,
+                   a.work_instructions, a.visit_date, a.visit_window_start, a.visit_window_end,
+                   a.resolution_deadline, a.confirmation_deadline
+            FROM app.contractor_assignments a
+            JOIN app.grievances g ON g.id = a.grievance_id
+            JOIN app.departments d ON d.id = a.department_id
+            WHERE a.id = %s
+            FOR UPDATE OF a;
+            """,
+            (assignment_id,),
+        ).fetchone()
+        if prev is None:
+            raise HTTPException(status_code=404, detail="Assignment not found.")
+        (
+            prev_id,
+            g_id,
+            tracking_ref,
+            g_title,
+            loc_label,
+            dept_id,
+            dept_name,
+            jur_id,
+            citizen_uid,
+            old_con_id,
+            sched_id,
+            prev_status,
+            old_inst,
+            old_vdate,
+            old_ws,
+            old_we,
+            old_res_dl,
+            old_conf_dl,
+        ) = prev
+        actor_role = _authorize_dept_jurisdiction(conn, actor.user_id, dept_id, jur_id)
+
+        if str(prev_status) in {"COMPLETED", "REASSIGNED", "CANCELLED"}:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Cannot reassign assignment in status {prev_status}.",
+            )
+        if payload.new_contractor_contact_id == old_con_id:
+            raise HTTPException(
+                status_code=422,
+                detail="Select a different active contractor for reassignment.",
+            )
+
+        c_row = conn.execute(
+            """
+            SELECT id, full_name, email, whatsapp_phone, is_active
+            FROM app.field_contacts
+            WHERE id = %s AND department_id = %s;
+            """,
+            (payload.new_contractor_contact_id, dept_id),
+        ).fetchone()
+        if c_row is None or not bool(c_row[4]):
+            raise HTTPException(
+                status_code=422,
+                detail="New contractor must be active in this department.",
+            )
+        new_con_id, new_con_name, new_email, new_phone, _ = c_row
+
+        v_date = payload.visit_date or old_vdate
+        ws = payload.visit_window_start or old_ws
+        we = payload.visit_window_end or old_we
+        if we <= ws:
+            raise HTTPException(
+                status_code=422,
+                detail="visit_window_end must be strictly after visit_window_start.",
+            )
+        res_dl = payload.resolution_deadline or old_res_dl
+        conf_dl = payload.confirmation_deadline or (now + timedelta(hours=24))
+        work_inst = (payload.work_instructions or old_inst).strip()
+
+        conn.execute(
+            """
+            UPDATE app.contractor_assignments
+            SET assignment_status = 'REASSIGNED',
+                updated_at = now()
+            WHERE id = %s;
+            """,
+            (prev_id,),
+        )
+
+        new_sched_row = conn.execute(
+            """
+            INSERT INTO app.field_visit_schedules (
+                grievance_id, department_id, scheduled_date, time_window_start,
+                time_window_end, assigned_officer_id, contractor_contact_id,
+                schedule_status, notes, created_by_user_id, updated_by_user_id
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, 'SCHEDULED', %s, %s, %s)
+            RETURNING id;
+            """,
+            (
+                g_id,
+                dept_id,
+                v_date,
+                ws,
+                we,
+                actor.user_id,
+                new_con_id,
+                f"Reassigned: {payload.reason.strip()}",
+                actor.user_id,
+                actor.user_id,
+            ),
+        ).fetchone()
+        assert new_sched_row is not None
+        new_sched_id = new_sched_row[0]
+
+        conn.execute(
+            """
+            INSERT INTO app.field_visit_schedule_history (
+                schedule_id, grievance_id, action, new_date, new_window_start,
+                new_window_end, reason, changed_by_user_id, actor_role
+            )
+            VALUES (%s, %s, 'REASSIGNED', %s, %s, %s, %s, %s, %s);
+            """,
+            (
+                new_sched_id,
+                g_id,
+                v_date,
+                ws,
+                we,
+                payload.reason.strip(),
+                actor.user_id,
+                actor_role,
+            ),
+        )
+
+        new_a_row = conn.execute(
+            """
+            INSERT INTO app.contractor_assignments (
+                grievance_id, department_id, contractor_contact_id,
+                field_visit_schedule_id, assigned_by_officer_id,
+                assignment_status, work_instructions, visit_date,
+                visit_window_start, visit_window_end,
+                resolution_deadline, confirmation_deadline,
+                confirmation_token_hash, reassigned_from_id,
+                phone_fallback_max_attempts
+            )
+            VALUES (
+                %s, %s, %s, %s, %s, 'PENDING_CONFIRMATION', %s, %s, %s, %s,
+                %s, %s, %s, %s, %s
+            )
+            RETURNING id;
+            """,
+            (
+                g_id,
+                dept_id,
+                new_con_id,
+                new_sched_id,
+                actor.user_id,
+                work_inst,
+                v_date,
+                ws,
+                we,
+                res_dl,
+                conf_dl,
+                token_hash,
+                prev_id,
+                max(1, settings.contractor_call_max_retries),
+            ),
+        ).fetchone()
+        assert new_a_row is not None
+        new_aid = new_a_row[0]
+
+        base_portal = (settings.contractor_portal_base_url or "http://127.0.0.1:5173").rstrip("/")
+        confirm_url = f"{base_portal}/contractor/respond?assignment={new_aid}&token={raw_token}"
+        win_str = f"{ws.strftime('%H:%M')} - {we.strftime('%H:%M')}"
+        contractor_msg = (
+            f"LokSuno Reassigned Task [{tracking_ref}]\n"
+            f"Issue: {g_title}\n"
+            f"Location: {loc_label}\n"
+            f"Instructions: {work_inst}\n"
+            f"Visit: {v_date.isoformat()} ({win_str})\n"
+            f"Confirm by: {conf_dl.strftime('%Y-%m-%d %H:%M UTC')}\n\n"
+            f"Reply ACCEPT or REJECT on WhatsApp.\n"
+            f"Upload proof photo & GPS form: {confirm_url}"
+        )
+        if new_email:
+            e_out = dispatcher.send_email(
+                to_email=str(new_email),
+                subject=f"[{tracking_ref}] Reassigned LokSuno Work Order",
+                body_text=contractor_msg,
+                idempotency_key=f"assign:{new_aid}:contractor:email",
+            )
+            _record_comm_log(
+                conn,
+                assignment_id=new_aid,
+                grievance_id=g_id,
+                audience="CONTRACTOR",
+                channel="EMAIL",
+                event_stage="ASSIGNMENT_DISPATCH",
+                recipient_masked=mask_email_for_display(str(new_email)),
+                subject=f"[{tracking_ref}] Reassigned Work Order",
+                body_preview=contractor_msg,
+                outcome=e_out,
+                idempotency_key=f"assign:{new_aid}:contractor:email",
+            )
+        w_out = _send_whatsapp(
+            conn,
+            settings,
+            dispatcher,
+            to_phone=new_phone,
+            body_text=contractor_msg,
+            audience="CONTRACTOR",
+            assignment_id=new_aid,
+            grievance_id=g_id,
+            tracking_ref=str(tracking_ref),
+            idempotency_key=f"assign:{new_aid}:contractor:whatsapp",
+            template_variables=_assignment_template_variables(tracking_ref, new_aid),
+            approved_by_user_id=actor.user_id,
+        )
+        _record_comm_log(
+            conn,
+            assignment_id=new_aid,
+            grievance_id=g_id,
+            audience="CONTRACTOR",
+            channel="WHATSAPP",
+            event_stage="ASSIGNMENT_DISPATCH",
+            recipient_masked=mask_phone_for_display(new_phone),
+            subject=None,
+            body_preview=contractor_msg,
+            outcome=w_out,
+            idempotency_key=f"assign:{new_aid}:contractor:whatsapp",
+        )
+
+        # Citizen reassignment update
+        citizen_msg = (
+            f"Update on LokSuno Grievance {tracking_ref} ({dept_name}): "
+            f"Work assignment has been reassigned to {new_con_name or 'another field contractor'} "
+            f"(visit planned for {v_date.isoformat()} {win_str}, "
+            f"expected resolution: {res_dl.strftime('%Y-%m-%d %H:%M UTC')}). "
+            "Awaiting contractor confirmation."
+        )
+        _dispatch_citizen_stage_notifications(
+            conn=conn,
+            settings=settings,
+            dispatcher=dispatcher,
+            assignment_id=new_aid,
+            grievance_id=g_id,
+            tracking_ref=str(tracking_ref),
+            citizen_user_id=citizen_uid,
+            event_stage="CITIZEN_REASSIGNED",
+            subject=f"[{tracking_ref}] Contractor Reassignment Update",
+            body_text=citizen_msg,
+        )
+
+        record_audit_event(
+            conn,
+            AuditEventInput(
+                grievance_id=g_id,
+                actor_user_id=actor.user_id,
+                actor_kind=staff_actor_kind(actor_role),
+                action="contractor.reassigned",
+                target_table="app.contractor_assignments",
+                target_id=str(new_aid),
+                safe_metadata={
+                    "previous_assignment_id": str(prev_id),
+                    "new_contractor": new_con_name,
+                    "reason": payload.reason.strip(),
+                },
+            ),
+        )
+
+        loaded = conn.execute(
+            f"{_ASSIGNMENT_SELECT_SQL} WHERE a.id = %s;",
+            (new_aid,),
+        ).fetchall()
+        item = _hydrate_assignments(conn, loaded)[0]
+
+    return item.model_copy(update={"confirmation_link_preview": confirm_url})
+
+
+def upload_completion_evidence(
+    *,
+    assignment_id: uuid.UUID,
+    filename: str | None,
+    content_type: str | None,
+    raw_bytes: bytes,
+    completion_notes: str,
+    device_latitude: float | None,
+    device_longitude: float | None,
+    settings: Settings,
+    token: str | None = None,
+    actor: AuthenticatedCitizen | None = None,
+) -> ContractorCompletionEvidenceItem:
+    """Validate photo, extract EXIF GPS before strip, upload, and queue officer verification."""
+    if not raw_bytes:
+        raise HTTPException(status_code=422, detail="Uploaded photo cannot be empty.")
+
+    # Verify auth (token OR scoped officer)
+    if actor is None:
+        if not token or not token.strip():
+            raise HTTPException(
+                status_code=401, detail="Confirmation token or officer authentication required."
+            )
+        tok_hash = _hash_token(token.strip())
+        with open_backend_service_transaction(settings) as conn:
+            a_row = conn.execute(
+                """
+                SELECT a.id, a.grievance_id, a.department_id, a.assignment_status,
+                       a.confirmation_token_hash, g.tracking_ref, g.status, a.assigned_by_officer_id
+                FROM app.contractor_assignments a
+                JOIN app.grievances g ON g.id = a.grievance_id
+                WHERE a.id = %s;
+                """,
+                (assignment_id,),
+            ).fetchone()
+            if a_row is None:
+                raise HTTPException(status_code=404, detail="Assignment not found.")
+            if not secrets.compare_digest(str(a_row[4]), tok_hash):
+                raise HTTPException(status_code=403, detail="Invalid confirmation token.")
+            actor_uid = a_row[7]
+            actor_kind = "system"
+    else:
+        with open_rls_transaction(actor.user_id, settings=settings) as conn:
+            a_row = conn.execute(
+                """
+                SELECT a.id, a.grievance_id, a.department_id, a.assignment_status,
+                       a.confirmation_token_hash, g.tracking_ref, g.status, g.jurisdiction_id
+                FROM app.contractor_assignments a
+                JOIN app.grievances g ON g.id = a.grievance_id
+                WHERE a.id = %s;
+                """,
+                (assignment_id,),
+            ).fetchone()
+            if a_row is None:
+                raise HTTPException(status_code=404, detail="Assignment not found.")
+            role = _authorize_dept_jurisdiction(conn, actor.user_id, a_row[2], a_row[7])
+            actor_uid = actor.user_id
+            actor_kind = "admin" if role == "admin" else "officer"
+
+    g_id = a_row[1]
+    a_status = str(a_row[3])
+    tracking_ref = str(a_row[5])
+    cur_g_status = str(a_row[6])
+    if a_status not in {"ACCEPTED", "IN_PROGRESS", "COMPLETED"}:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Cannot upload completion photos while assignment is {a_status}.",
+        )
+
+    # The photo is read only after the sender is known. GPS is taken before the metadata is removed.
+    exif_lat, exif_lon, gps_source = extract_gps_from_image_bytes(raw_bytes)
+    if exif_lat is None and device_latitude is not None and device_longitude is not None:
+        exif_lat, exif_lon, gps_source = (
+            round(float(device_latitude), 6),
+            round(float(device_longitude), 6),
+            "device_reported",
+        )
+    try:
+        validated = validate_lifecycle_media_payload(
+            raw_bytes=raw_bytes,
+            raw_filename=filename,
+            declared_mime_type=content_type,
+            purpose="RESOLUTION_EVIDENCE",
+            grievance_id=g_id,
+            scope_id=assignment_id,
+            max_image_size_mb=settings.resolution_image_max_file_size_mb,
+            max_image_dimension_px=settings.resolution_image_max_dimension_px,
+            video_enabled=False,
+            max_video_size_mb=settings.resolution_video_max_file_size_mb,
+        )
+    except EvidenceValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    object_key = f"contractor-completion/{assignment_id}/{validated.storage_object_key}"
+    bucket = settings.evidence_storage_bucket
+    upload_storage_object_server_side(
+        settings=settings,
+        bucket=bucket,
+        object_key=object_key,
+        data=validated.sanitized_bytes,
+        content_type=validated.verified_mime_type,
+    )
+
+    with open_backend_service_transaction(settings, actor_user_id=actor_uid) as conn:
+        ev_row = conn.execute(
+            """
+            INSERT INTO app.contractor_completion_evidence (
+                assignment_id, grievance_id, storage_bucket, storage_object_key,
+                original_filename, verified_mime_type, file_size_bytes, sha256,
+                gps_latitude, gps_longitude, gps_source, completion_notes,
+                verification_status
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'PENDING_REVIEW')
+            RETURNING id, assignment_id, grievance_id, original_filename, verified_mime_type,
+                      file_size_bytes, sha256, gps_latitude, gps_longitude, gps_source,
+                      completion_notes, verification_status, review_reason, reviewed_at,
+                      submitted_at;
+            """,
+            (
+                assignment_id,
+                g_id,
+                bucket,
+                object_key,
+                validated.original_filename,
+                validated.verified_mime_type,
+                validated.file_size_bytes,
+                validated.sha256,
+                exif_lat,
+                exif_lon,
+                gps_source,
+                completion_notes.strip()[:500],
+            ),
+        ).fetchone()
+        assert ev_row is not None
+
+        conn.execute(
+            """
+            UPDATE app.contractor_assignments
+            SET assignment_status = 'COMPLETED',
+                completed_at = COALESCE(completed_at, now()),
+                updated_at = now()
+            WHERE id = %s;
+            """,
+            (assignment_id,),
+        )
+
+        # NEVER move grievance directly to RESOLVED/CLOSED — strictly RESOLUTION_PENDING_REVIEW!
+        if cur_g_status not in {"RESOLUTION_PENDING_REVIEW", "RESOLVED", "CLOSED"}:
+            conn.execute(
+                """
+                UPDATE app.grievances
+                SET status = 'RESOLUTION_PENDING_REVIEW',
+                    updated_at = now()
+                WHERE id = %s;
+                """,
+                (g_id,),
+            )
+            conn.execute(
+                """
+                INSERT INTO app.grievance_status_history (
+                    grievance_id, from_status, to_status, changed_by_user_id,
+                    actor_kind, reason_code, safe_note
+                )
+                VALUES (
+                    %s, %s, 'RESOLUTION_PENDING_REVIEW', %s, %s,
+                    'CONTRACTOR_EVIDENCE_SUBMITTED', %s
+                );
+                """,
+                (
+                    g_id,
+                    cur_g_status,
+                    actor_uid,
+                    actor_kind,
+                    (
+                        f"Completion photo submitted ({validated.original_filename}); "
+                        "awaiting officer verification."
+                    ),
+                ),
+            )
+
+        # Notify supervising officer
+        off_row = conn.execute(
+            "SELECT assigned_by_officer_id FROM app.contractor_assignments WHERE id = %s;",
+            (assignment_id,),
+        ).fetchone()
+        if off_row and off_row[0]:
+            emit_operational_notification_in_tx(
+                conn,
+                recipient_user_id=off_row[0],
+                grievance_id=g_id,
+                notification_type="FIELD_TASK_DELEGATED",
+                template_key="completion_evidence_submitted",
+                safe_message=(
+                    f"Contractor uploaded completion evidence for {tracking_ref}. "
+                    "Officer verification is required before closing the grievance."
+                ),
+                idempotency_key=f"notif:evidence_submitted:{ev_row[0]}",
+            )
+        if hasattr(conn, "pgconn"):
+            from app.features.work_orders.service import sync_work_order_from_contractor_event
+
+            sync_work_order_from_contractor_event(
+                conn,
+                assignment_id=assignment_id,
+                target_work_order_status="COMPLETION_SUBMITTED",
+                event_type="EVIDENCE_SUBMITTED",
+                reason=f"Completion photo uploaded ({validated.original_filename})",
+                actor_user_id=actor_uid,
+                actor_role=actor_kind,
+            )
+
+    return ContractorCompletionEvidenceItem(
+        id=ev_row[0],
+        assignment_id=ev_row[1],
+        grievance_id=ev_row[2],
+        original_filename=ev_row[3],
+        verified_mime_type=ev_row[4],
+        file_size_bytes=int(ev_row[5]),
+        sha256=ev_row[6],
+        gps_latitude=ev_row[7],
+        gps_longitude=ev_row[8],
+        gps_source=ev_row[9],
+        completion_notes=ev_row[10] or "",
+        verification_status=ev_row[11],
+        review_reason=ev_row[12],
+        reviewed_at=ev_row[13],
+        submitted_at=ev_row[14],
+    )
+
+
+def verify_completion_evidence(
+    actor: AuthenticatedCitizen,
+    evidence_id: uuid.UUID,
+    payload: OfficerVerifyEvidenceRequest,
+    settings: Settings,
+) -> ContractorCompletionEvidenceItem:
+    """Officer approves completion photo (resolving grievance + citizen update) or rejects."""
+    reason = payload.reason.strip()
+    if payload.decision == "REJECT" and len(reason) < 5:
+        raise HTTPException(
+            status_code=422,
+            detail="Rejection reason of at least 5 characters is required to return work.",
+        )
+
+    dispatcher = MultiChannelDispatcher(settings)
+    with open_rls_transaction(actor.user_id, settings=settings) as conn:
+        row = conn.execute(
+            """
+            SELECT e.id, e.assignment_id, e.grievance_id, g.tracking_ref, g.department_id,
+                   g.jurisdiction_id, g.status, g.citizen_user_id, d.department_name,
+                   e.original_filename, e.gps_latitude, e.gps_longitude, e.gps_source,
+                   a.field_visit_schedule_id, fc.email, fc.whatsapp_phone
+            FROM app.contractor_completion_evidence e
+            JOIN app.contractor_assignments a ON a.id = e.assignment_id
+            JOIN app.grievances g ON g.id = e.grievance_id
+            JOIN app.departments d ON d.id = g.department_id
+            JOIN app.field_contacts fc ON fc.id = a.contractor_contact_id
+            WHERE e.id = %s
+            FOR UPDATE OF e;
+            """,
+            (evidence_id,),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Completion evidence record not found.")
+
+        (
+            ev_id,
+            aid,
+            g_id,
+            tracking_ref,
+            dept_id,
+            jur_id,
+            cur_g_status,
+            citizen_uid,
+            dept_name,
+            orig_name,
+            gps_lat,
+            gps_lon,
+            gps_src,
+            sched_id,
+            con_email,
+            con_phone,
+        ) = row
+        actor_role = _authorize_dept_jurisdiction(conn, actor.user_id, dept_id, jur_id)
+
+        if payload.decision == "APPROVE":
+            target_status = payload.target_terminal_status
+            ev_upd = conn.execute(
+                """
+                UPDATE app.contractor_completion_evidence
+                SET verification_status = 'APPROVED',
+                    reviewed_by_officer_id = %s,
+                    review_reason = %s,
+                    reviewed_at = now()
+                WHERE id = %s
+                RETURNING id, assignment_id, grievance_id, original_filename, verified_mime_type,
+                          file_size_bytes, sha256, gps_latitude, gps_longitude, gps_source,
+                          completion_notes, verification_status, review_reason, reviewed_at,
+                          submitted_at;
+                """,
+                (actor.user_id, reason or "Verified and approved by officer.", ev_id),
+            ).fetchone()
+            assert ev_upd is not None
+
+            conn.execute(
+                """
+                UPDATE app.grievances
+                SET status = %s,
+                    resolved_at = COALESCE(resolved_at, now()),
+                    closed_at = CASE
+                        WHEN %s = 'CLOSED' THEN COALESCE(closed_at, now())
+                        ELSE closed_at
+                    END,
+                    updated_at = now()
+                WHERE id = %s;
+                """,
+                (target_status, target_status, g_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO app.grievance_status_history (
+                    grievance_id, from_status, to_status, changed_by_user_id,
+                    actor_kind, reason_code, safe_note
+                )
+                VALUES (%s, %s, %s, %s, %s, 'OFFICER_EVIDENCE_APPROVED', %s);
+                """,
+                (
+                    g_id,
+                    cur_g_status,
+                    target_status,
+                    actor.user_id,
+                    actor_role,
+                    reason or "Completion photo verified and grievance resolved.",
+                ),
+            )
+            if sched_id is not None:
+                conn.execute(
+                    """
+                    UPDATE app.field_visit_schedules
+                    SET schedule_status = 'COMPLETED', updated_at = now()
+                    WHERE id = %s;
+                    """,
+                    (sched_id,),
+                )
+
+            gps_note = (
+                f"GPS ({gps_lat}, {gps_lon} via {gps_src})"
+                if gps_lat is not None and gps_lon is not None
+                else "GPS unavailable"
+            )
+            citizen_done_msg = (
+                f"LokSuno Grievance {tracking_ref} ({dept_name}) is now {target_status}. "
+                f"Completion evidence photo ({orig_name}, {gps_note}) has been verified "
+                "and approved by the reviewing officer."
+            )
+            _dispatch_citizen_stage_notifications(
+                conn=conn,
+                settings=settings,
+                dispatcher=dispatcher,
+                assignment_id=aid,
+                grievance_id=g_id,
+                tracking_ref=str(tracking_ref),
+                citizen_user_id=citizen_uid,
+                event_stage="CITIZEN_COMPLETED",
+                subject=f"[{tracking_ref}] Work Verified & {target_status}",
+                body_text=citizen_done_msg,
+            )
+            audit_action = "contractor.evidence_approved"
+            if hasattr(conn, "pgconn"):
+                from app.features.work_orders.service import sync_work_order_from_contractor_event
+
+                sync_work_order_from_contractor_event(
+                    conn,
+                    assignment_id=aid,
+                    target_work_order_status="COMPLETED",
+                    event_type="VERIFIED_COMPLETED",
+                    reason=reason or "Completion evidence approved by officer",
+                    actor_user_id=actor.user_id,
+                    actor_role=actor_role,
+                )
+        else:
+            ev_upd = conn.execute(
+                """
+                UPDATE app.contractor_completion_evidence
+                SET verification_status = 'REJECTED',
+                    reviewed_by_officer_id = %s,
+                    review_reason = %s,
+                    reviewed_at = now()
+                WHERE id = %s
+                RETURNING id, assignment_id, grievance_id, original_filename, verified_mime_type,
+                          file_size_bytes, sha256, gps_latitude, gps_longitude, gps_source,
+                          completion_notes, verification_status, review_reason, reviewed_at,
+                          submitted_at;
+                """,
+                (actor.user_id, reason, ev_id),
+            ).fetchone()
+            assert ev_upd is not None
+
+            conn.execute(
+                """
+                UPDATE app.contractor_assignments
+                SET assignment_status = 'IN_PROGRESS',
+                    completed_at = NULL,
+                    updated_at = now()
+                WHERE id = %s;
+                """,
+                (aid,),
+            )
+            if str(cur_g_status) not in {"IN_PROGRESS", "RESOLVED", "CLOSED"}:
+                conn.execute(
+                    """
+                    UPDATE app.grievances
+                    SET status = 'IN_PROGRESS', updated_at = now()
+                    WHERE id = %s;
+                    """,
+                    (g_id,),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO app.grievance_status_history (
+                        grievance_id, from_status, to_status, changed_by_user_id,
+                        actor_kind, reason_code, safe_note
+                    )
+                    VALUES (%s, %s, 'IN_PROGRESS', %s, %s, 'EVIDENCE_REJECTED_REWORK', %s);
+                    """,
+                    (g_id, cur_g_status, actor.user_id, actor_role, reason),
+                )
+
+            rework_msg = (
+                f"LokSuno Evidence Rejected [{tracking_ref}]: Officer requested rework ({reason}). "
+                "Please remediate and upload revised completion photographs."
+            )
+            if con_email:
+                e_out = dispatcher.send_email(
+                    to_email=str(con_email),
+                    subject=f"[{tracking_ref}] Rework Required — Completion Evidence Rejected",
+                    body_text=rework_msg,
+                    idempotency_key=f"ev_reject:{ev_id}:email",
+                )
+                _record_comm_log(
+                    conn,
+                    assignment_id=aid,
+                    grievance_id=g_id,
+                    audience="CONTRACTOR",
+                    channel="EMAIL",
+                    event_stage="EVIDENCE_REVIEW",
+                    recipient_masked=mask_email_for_display(str(con_email)),
+                    subject=f"[{tracking_ref}] Rework Required",
+                    body_preview=rework_msg,
+                    outcome=e_out,
+                    idempotency_key=f"ev_reject:{ev_id}:email",
+                )
+            w_out = _send_whatsapp(
+                conn,
+                settings,
+                dispatcher,
+                to_phone=con_phone,
+                body_text=rework_msg,
+                audience="CONTRACTOR",
+                assignment_id=aid,
+                grievance_id=g_id,
+                tracking_ref=str(tracking_ref),
+                idempotency_key=f"ev_reject:{ev_id}:wa",
+                approved_by_user_id=actor.user_id,
+            )
+            _record_comm_log(
+                conn,
+                assignment_id=aid,
+                grievance_id=g_id,
+                audience="CONTRACTOR",
+                channel="WHATSAPP",
+                event_stage="EVIDENCE_REVIEW",
+                recipient_masked=mask_phone_for_display(con_phone),
+                subject=None,
+                body_preview=rework_msg,
+                outcome=w_out,
+                idempotency_key=f"ev_reject:{ev_id}:wa",
+            )
+            if hasattr(conn, "pgconn"):
+                from app.features.work_orders.service import sync_work_order_from_contractor_event
+
+                sync_work_order_from_contractor_event(
+                    conn,
+                    assignment_id=aid,
+                    target_work_order_status="IN_PROGRESS",
+                    event_type="STATUS_CHANGED",
+                    reason=f"Evidence rejected for rework: {reason}",
+                    actor_user_id=actor.user_id,
+                    actor_role=actor_role,
+                )
+            audit_action = "contractor.evidence_rejected"
+
+        record_audit_event(
+            conn,
+            AuditEventInput(
+                grievance_id=g_id,
+                actor_user_id=actor.user_id,
+                actor_kind=staff_actor_kind(actor_role),
+                action=audit_action,
+                target_table="app.contractor_completion_evidence",
+                target_id=str(ev_id),
+                safe_metadata={"decision": payload.decision, "reason": reason[:200]},
+            ),
+        )
+
+    return ContractorCompletionEvidenceItem(
+        id=ev_upd[0],
+        assignment_id=ev_upd[1],
+        grievance_id=ev_upd[2],
+        original_filename=ev_upd[3],
+        verified_mime_type=ev_upd[4],
+        file_size_bytes=int(ev_upd[5]),
+        sha256=ev_upd[6],
+        gps_latitude=ev_upd[7],
+        gps_longitude=ev_upd[8],
+        gps_source=ev_upd[9],
+        completion_notes=ev_upd[10] or "",
+        verification_status=ev_upd[11],
+        review_reason=ev_upd[12],
+        reviewed_at=ev_upd[13],
+        submitted_at=ev_upd[14],
+    )
+
+
+def get_evidence_signed_url(
+    actor: AuthenticatedCitizen,
+    evidence_id: uuid.UUID,
+    settings: Settings,
+) -> dict[str, Any]:
+    """Generate short-lived signed preview URL for authorized staff only."""
+    with open_rls_transaction(actor.user_id, settings=settings) as conn:
+        row = conn.execute(
+            """
+            SELECT e.storage_bucket, e.storage_object_key, g.department_id, g.jurisdiction_id
+            FROM app.contractor_completion_evidence e
+            JOIN app.grievances g ON g.id = e.grievance_id
+            WHERE e.id = %s;
+            """,
+            (evidence_id,),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Completion evidence not found.")
+        _authorize_dept_jurisdiction(conn, actor.user_id, row[2], row[3])
+        bucket, obj_key = str(row[0]), str(row[1])
+    signed_url = create_signed_url_server_side(
+        settings=settings,
+        bucket=bucket,
+        object_key=obj_key,
+        expires_in_seconds=settings.evidence_signed_url_ttl_seconds,
+    )
+    return {
+        "signed_url": signed_url,
+        "expires_in_seconds": settings.evidence_signed_url_ttl_seconds,
+    }
+
+
+def process_contractor_voice_fallback_job(
+    settings: Settings,
+    *,
+    idempotency_key: str,
+    planner_store: Any | None = None,
+) -> dict[str, Any]:
+    """Durable worker entrypoint executing contractor confirmation voice intents OUTSIDE DB locks.
+
+    - Loads complete scoped intent from `app.outbox_events.safe_payload` (crash/restart safe!).
+    - Reloads fresh authoritative DB snapshot (`g.version`, `t.epoch`, `wo.version`, `a.assignment_status`,
+      `fc.whatsapp_phone`, `a.phone_fallback_last_status`) — zero caller-supplied version trust!
+    - Never uses E.164 syntax as verification or infers voice consent from contractor phone.
+    - Uses distinct `contractor_confirmation` planner event kind (never citizen `callback_requested`).
+    - Never silently invokes legacy Twilio `client.calls.create`.
+    """
+    from app.features.work_orders.unified_binding import (
+        CommunicationCommand,
+        evaluate_pre_dispatch_fences,
+    )
+
+    with open_backend_service_transaction(settings) as conn:
+        ob = conn.execute(
+            """
+            SELECT safe_payload
+            FROM app.outbox_events
+            WHERE idempotency_key = %s
+              AND event_type = 'contractor.voice_fallback.requested'
+            LIMIT 1;
+            """,
+            (idempotency_key,),
+        ).fetchone()
+        if ob is None or not isinstance(ob[0], dict):
+            return {
+                "outcome": "MISSING_DURABLE_OUTBOX_INTENT",
+                "called": False,
+                "idempotency_key": idempotency_key,
+            }
+        payload = ob[0]
+        aid_raw = str(payload.get("assignment_id") or "")
+        gid_raw = str(payload.get("grievance_id") or "")
+        if not aid_raw or not gid_raw:
+            return {
+                "outcome": "INVALID_OUTBOX_INTENT",
+                "called": False,
+                "idempotency_key": idempotency_key,
+            }
+        aid = uuid.UUID(aid_raw)
+        gid = uuid.UUID(gid_raw)
+        expected_case_ver = int(payload.get("case_version") or 0)
+        expected_epoch = int(payload.get("workflow_epoch") or 0)
+        expected_order_ver = (
+            int(payload["order_version"]) if payload.get("order_version") is not None else None
+        )
+        policy_ver = str(payload.get("policy_version") or "")
+
+        row = conn.execute(
+            """
+            SELECT g.tracking_ref, g.version,
+                   COALESCE((
+                       SELECT t.epoch FROM app.v4_workflow_threads t
+                       WHERE t.grievance_id = g.id OR t.case_id = g.id::text
+                       ORDER BY t.updated_at DESC
+                       LIMIT 1
+                   ), 1),
+                   wo.version,
+                   a.assignment_status,
+                   a.phone_fallback_last_status,
+                   fc.whatsapp_phone,
+                   fc.whatsapp_opt_in_status
+            FROM app.contractor_assignments a
+            JOIN app.grievances g ON g.id = a.grievance_id
+            JOIN app.field_contacts fc ON fc.id = a.contractor_contact_id
+            LEFT JOIN app.work_orders wo ON wo.contractor_assignment_id = a.id
+            WHERE a.id = %s AND a.grievance_id = %s
+            LIMIT 1;
+            """,
+            (aid, gid),
+        ).fetchone()
+
+    if row is None:
+        return {"outcome": "ASSIGNMENT_NOT_FOUND", "called": False, "idempotency_key": idempotency_key}
+
+    case_ref = str(row[0])
+    cur_case_ver = int(row[1])
+    cur_epoch = int(row[2])
+    cur_order_ver = int(row[3]) if row[3] is not None else None
+    cur_status = str(row[4] or "")
+    prior_status = str(row[5] or "")
+    phone = row[6]
+    # Contractor phone alone is NOT explicit voice consent (dedicated voice consent table pending).
+    voice_consent_active = False
+
+    if prior_status == "UNKNOWN_PENDING_RECONCILE":
+        return {"outcome": "blocked_unknown_reconcile", "called": False, "idempotency_key": idempotency_key}
+    if cur_status != "PENDING_CONFIRMATION":
+        return {"outcome": "ASSIGNMENT_NO_LONGER_PENDING", "called": False, "idempotency_key": idempotency_key}
+    # Never treat missing or "unresolved" policy version as authorization!
+    if not policy_ver.strip() or policy_ver.strip().lower() == "unresolved":
+        return {"outcome": "MISSING_POLICY_VERSION", "called": False, "idempotency_key": idempotency_key}
+
+    e164, valid_phone = normalize_e164_phone(phone)
+    cmd = CommunicationCommand(
+        command_id=idempotency_key,
+        case_ref=case_ref,
+        grievance_id=gid,
+        origin_kind="contractor_assignment",
+        channel="voice",
+        purpose="followup",
+        recipient_scope="contractor",
+        recipient_ref=str(aid),
+        case_version=expected_case_ver,
+        workflow_epoch=expected_epoch,
+        policy_version=policy_ver.strip(),
+        order_version=expected_order_ver,
+        contractor_assignment_id=aid,
+        consent_confirmed=voice_consent_active,
+        requires_officer_approval=False,
+    )
+    fence = evaluate_pre_dispatch_fences(
+        cmd,
+        current_case_version=cur_case_ver,
+        current_workflow_epoch=cur_epoch,
+        current_policy_version=policy_ver.strip(),
+        current_order_version=cur_order_ver,
+        recipient_verified=bool(valid_phone and e164 and voice_consent_active),
+    )
+    if not fence.allowed:
+        return {"outcome": fence.reason_code, "detail": fence.detail, "called": False, "idempotency_key": idempotency_key}
+
+    # Strict lab mode & Manager pause gate at the LAST dispatch boundary —
+    # queued voice intents defer safely without consuming a paid retry or falsely completing.
+    from app.features.operations_intelligence.controls import is_channel_blocked
+    from app.features.work_orders.policy_incident_adapter import resolve_server_lab_mock_mode
+
+    if resolve_server_lab_mock_mode(settings):
+        return {
+            "outcome": "LAB_MOCK_ONLY_BLOCKED",
+            "called": False,
+            "idempotency_key": idempotency_key,
+        }
+    voice_blocked, voice_block_reason = is_channel_blocked(settings, "VOICE")
+    if voice_blocked:
+        return {
+            "outcome": voice_block_reason or "CHANNEL_PAUSED",
+            "called": False,
+            "idempotency_key": idempotency_key,
+        }
+
+    planner = planner_store
+    try:
+        from app.features.voice_bridge.store import _load_planner_module
+
+        planner_mod = _load_planner_module()
+        if planner is None and settings.voice_integration_enabled:
+            from app.features.voice_bridge.store import create_default_voice_store
+
+            planner = getattr(create_default_voice_store(settings), "planner", None)
+    except Exception:
+        return {"outcome": "BLOCKED_PLANNER_UNAVAILABLE", "called": False, "idempotency_key": idempotency_key}
+
+    if planner is None:
+        return {"outcome": "BLOCKED_PLANNER_UNAVAILABLE", "called": False, "idempotency_key": idempotency_key}
+
+    sig = planner_mod.CaseSignal(
+        case_ref=case_ref,
+        case_version=cur_case_ver,
+        event_kind="contractor_confirmation",
+        authorized_phone=e164,
+        phone_verified=bool(valid_phone and e164),
+        consent_active=voice_consent_active,
+        summary=f"Contractor confirmation timeout for assignment {aid} (epoch {cur_epoch})",
+    )
+    enq = planner.plan_and_enqueue(sig)
+    return {
+        "outcome": str(enq.get("status") or "suppressed"),
+        "intent_id": enq.get("intent_id"),
+        "reason_code": enq.get("reason_code"),
+        "called": False,
+        "idempotency_key": idempotency_key,
+    }
+
+
+def sweep_confirmation_timeouts_and_calls(
+    settings: Settings,
+    *,
+    department_id: uuid.UUID | None = None,
+    planner_store: Any | None = None,
+) -> SweepTimeoutsResponse:
+    """Deadline sweep: persist crash-recoverable job + complete outbox payload in ONE DB tx.
+
+    - Excludes audited confirmation-waived assignments via `app.audit_events` (zero note parsing!).
+    - Zero Twilio / network calls inside PostgreSQL row locks.
+    - Never relies on an in-memory post-commit list: the registered worker claims
+      `contractor_voice_fallback_intent` jobs from `app.workflow_jobs` + `app.outbox_events`.
+    - Never counts queued/suppressed/blocked intents as actual sent calls or expired tasks.
+    """
+    import json
+
+    cooldown = timedelta(minutes=max(1, settings.contractor_call_retry_cooldown_minutes))
+    scanned = 0
+    calls_attempted = 0
+    calls_sent = 0
+    calls_unconfigured = 0
+    expired = 0
+    enqueued_keys: list[str] = []
+    from app.features.operations_intelligence.controls import channel_paused
+
+    voice_paused = channel_paused(settings, "VOICE")
+
+    with open_backend_service_transaction(settings) as conn:
+        dept_filter = "AND a.department_id = %s" if department_id is not None else ""
+        params: tuple[Any, ...] = (department_id,) if department_id is not None else ()
+        due_rows = conn.execute(
+            f"""
+            SELECT a.id, a.grievance_id, g.tracking_ref, a.assigned_by_officer_id,
+                   fc.whatsapp_phone, a.phone_fallback_attempts,
+                   a.phone_fallback_max_attempts, a.phone_fallback_next_at,
+                   g.version,
+                   COALESCE((
+                       SELECT t.epoch FROM app.v4_workflow_threads t
+                       WHERE t.grievance_id = g.id OR t.case_id = g.id::text
+                       ORDER BY t.updated_at DESC
+                       LIMIT 1
+                   ), 1),
+                   wo.version,
+                   a.phone_fallback_last_status
+            FROM app.contractor_assignments a
+            JOIN app.grievances g ON g.id = a.grievance_id
+            JOIN app.field_contacts fc ON fc.id = a.contractor_contact_id
+            LEFT JOIN app.work_orders wo ON wo.contractor_assignment_id = a.id
+            WHERE a.assignment_status = 'PENDING_CONFIRMATION'
+              AND a.confirmation_deadline <= now()
+              AND NOT EXISTS (
+                  SELECT 1 FROM app.audit_events ae
+                  WHERE ae.target_table IN ('app.work_orders', 'app.contractor_assignments')
+                    AND ae.target_id IN (a.id::text, COALESCE(wo.id::text, ''))
+                    AND ae.action = 'work_order.confirmation_waived'
+              )
+              {dept_filter}
+            ORDER BY a.confirmation_deadline ASC
+            LIMIT 25
+            FOR UPDATE OF a SKIP LOCKED;
+            """,
+            params,
+        ).fetchall()
+
+        now = datetime.now(UTC)
+        for row in due_rows:
+            aid, gid, ref, officer_uid, phone, attempts, max_att, next_at = row[:8]
+            case_ver = int(row[8]) if len(row) > 8 and row[8] is not None else 1
+            wf_epoch = int(row[9]) if len(row) > 9 and row[9] is not None else 1
+            order_ver = int(row[10]) if len(row) > 10 and row[10] is not None else None
+            prior_fallback_status = str(row[11] or "") if len(row) > 11 else ""
+
+            scanned += 1
+            att_i = int(attempts or 0)
+            max_i = max(1, int(max_att or 2))
+            aware_next = (
+                next_at
+                if (next_at is None or next_at.tzinfo is not None)
+                else next_at.replace(tzinfo=UTC)
+            )
+            if prior_fallback_status == "UNKNOWN_PENDING_RECONCILE":
+                calls_unconfigured += 1
+                continue
+            if att_i < max_i and voice_paused:
+                # No call and no expiry: the contractor must not lose a call because of a pause.
+                continue
+
+            if att_i < max_i and (aware_next is None or aware_next <= now):
+                attempt_num = att_i + 1
+                job_idem_key = f"voice_fallback:{aid}:attempt:{attempt_num}"
+                safe_payload = {
+                    "assignment_id": str(aid),
+                    "grievance_id": str(gid),
+                    "case_ref": str(ref),
+                    "case_version": case_ver,
+                    "workflow_epoch": wf_epoch,
+                    "order_version": order_ver,
+                    "policy_version": None,
+                    "objective_type": "contractor_confirmation",
+                    "attempt_number": attempt_num,
+                }
+                queued_outcome = DeliveryOutcome(
+                    delivery_status="QUEUED",
+                    provider_name="voice_planner",
+                    error_code="QUEUED_FOR_PLANNER",
+                    error_detail="Durable intent persisted in app.outbox_events + app.workflow_jobs.",
+                )
+                next_retry_at = now + cooldown
+                _record_comm_log(
+                    conn,
+                    assignment_id=aid,
+                    grievance_id=gid,
+                    audience="CONTRACTOR",
+                    channel="PHONE_CALL",
+                    event_stage="PHONE_FALLBACK",
+                    recipient_masked=mask_phone_for_display(phone),
+                    subject="Phone Call Fallback Intent (Durable Outbox)",
+                    body_preview="Durable contractor_confirmation job queued outside DB lock.",
+                    outcome=queued_outcome,
+                    retry_count=attempt_num,
+                    idempotency_key=f"phone_fallback:{aid}:attempt:{attempt_num}",
+                )
+                if hasattr(conn, "pgconn"):
+                    conn.execute(
+                        """
+                        INSERT INTO app.outbox_events (
+                            aggregate_type, aggregate_id, event_type,
+                            correlation_id, actor_kind, actor_id,
+                            safe_payload, idempotency_key, delivery_status
+                        ) VALUES (
+                            'contractor_assignment', %s, 'contractor.voice_fallback.requested',
+                            %s, 'system', 'group3_timeout_sweep',
+                            %s::jsonb, %s, 'PENDING'
+                        )
+                        ON CONFLICT (idempotency_key) DO NOTHING;
+                        """,
+                        (aid, aid, json.dumps(safe_payload), job_idem_key),
+                    )
+                    conn.execute(
+                        """
+                        INSERT INTO app.workflow_jobs (
+                            job_type, grievance_id, idempotency_key, status
+                        ) VALUES ('contractor_voice_fallback_intent', %s, %s, 'PENDING')
+                        ON CONFLICT (idempotency_key) DO NOTHING;
+                        """,
+                        (gid, job_idem_key),
+                    )
+                conn.execute(
+                    """
+                    UPDATE app.contractor_assignments
+                    SET phone_fallback_attempts = %s,
+                        phone_fallback_next_at = %s,
+                        phone_fallback_last_status = %s,
+                        updated_at = now()
+                    WHERE id = %s;
+                    """,
+                    (attempt_num, next_retry_at, "QUEUED_FOR_PLANNER", aid),
+                )
+                enqueued_keys.append(job_idem_key)
+                att_i += 1
+
+            # Never expire purely because queued/suppressed intents hit a retry counter.
+            if att_i >= max_i and prior_fallback_status not in {"QUEUED_FOR_PLANNER", "UNKNOWN_PENDING_RECONCILE"}:
+                expired += 1
+                conn.execute(
+                    """
+                    UPDATE app.contractor_assignments
+                    SET assignment_status = 'EXPIRED',
+                        confirmation_decision_note =
+                            'Confirmation deadline expired after fallback retries.',
+                        updated_at = now()
+                    WHERE id = %s;
+                    """,
+                    (aid,),
+                )
+                emit_operational_notification_in_tx(
+                    conn,
+                    recipient_user_id=officer_uid,
+                    grievance_id=gid,
+                    notification_type="SAFE_QUEUE_FALLBACK",
+                    template_key="contractor_confirmation_expired",
+                    safe_message=(
+                        f"Contractor confirmation expired for {ref} after phone fallback attempts. "
+                        "Please reassign to another contractor."
+                    ),
+                    idempotency_key=f"notif:contractor_expired:{aid}",
+                )
+                conn.execute(
+                    """
+                    SELECT app.append_system_audit_event(
+                        %s::uuid, 'system', 'contractor.confirmation_expired',
+                        'app.contractor_assignments', %s::text,
+                        'GROUP3_AUTOMATION_V1', 'SUCCEEDED', '{}'::jsonb
+                    );
+                    """,
+                    (gid, str(aid)),
+                )
+                if hasattr(conn, "pgconn"):
+                    from app.features.work_orders.service import publish_work_order_domain_event
+
+                    a_meta = conn.execute(
+                        """
+                        SELECT department_id, contractor_contact_id
+                        FROM app.contractor_assignments
+                        WHERE id = %s;
+                        """,
+                        (aid,),
+                    ).fetchone()
+                    if a_meta:
+                        publish_work_order_domain_event(
+                            conn,
+                            event_type="contractor.assignment.timeout",
+                            assignment_id=aid,
+                            grievance_id=gid,
+                            department_id=a_meta[0],
+                            contractor_contact_id=a_meta[1],
+                            correlation_id=str(aid),
+                            idempotency_key=f"timeout:assign:{aid}",
+                            contractor_response="TIMEOUT",
+                            payload={"tracking_ref": str(ref)},
+                        )
+
+    # All queued intents remain honestly counted as unconfigured/queued until the worker runs.
+    calls_unconfigured += len(enqueued_keys)
+    _ = planner_store  # Worker claims durable job from app.workflow_jobs; no in-memory handoff!
+
+    return SweepTimeoutsResponse(
+        scanned_count=scanned,
+        calls_attempted=calls_attempted,
+        calls_sent=calls_sent,
+        calls_unconfigured=calls_unconfigured,
+        expired_count=expired,
+    )
+
+
+def parse_contractor_decision(body_text: str | None) -> str | None:
+    """Read ACCEPT / REJECT / START_WORK; unclear replies return None and are left to the officer."""
+    text = (body_text or "").upper().replace("\u2019", "'")
+    words = re.findall(r"[A-Z']+", text)
+    found = set(words)
+    accepts = bool(found & {"ACCEPT", "ACCEPTED", "YES", "CONFIRM", "OK"})
+    # "NO" only counts alone, so that "no problem" is not a rejection.
+    rejects = bool(found & {"REJECT", "REJECTED", "DECLINE", "CANNOT"}) or words == ["NO"]
+    negated = bool(found & {"NOT", "NO", "NEVER", "DON'T", "DONT", "CAN'T", "CANT", "WON'T", "WONT"})
+    if "?" in text or (accepts and (rejects or negated)):
+        return None
+    if accepts:
+        return "ACCEPT"
+    if rejects:
+        not_rejecting = re.search(r"\b(NOT|NEVER|DON'?T|WON'?T) +(REJECT|DECLINE)", text)
+        return None if not_rejecting else "REJECT"
+    return "START_WORK" if "START" in found and not negated else None
+
+
+def record_whatsapp_reply_in_tx(
+    conn: Connection[Any],
+    *,
+    settings: Settings,
+    assignment_id: uuid.UUID,
+    from_e164: str,
+    body_text: str,
+    message_sid: str,
+    provider_name: str,
+) -> dict[str, Any]:
+    """Log a verified contractor reply and apply its decision if the assignment still allows it."""
+    row = conn.execute(
+        """
+        SELECT a.grievance_id, a.assignment_status, g.status
+        FROM app.contractor_assignments a
+        JOIN app.grievances g ON g.id = a.grievance_id
+        WHERE a.id = %s
+        FOR UPDATE OF a;
+        """,
+        (assignment_id,),
+    ).fetchone()
+    if row is None:
+        return {"processed": False, "reason": "no_matching_active_assignment"}
+    grievance_id, assignment_status, grievance_status = row
+
+    _record_comm_log(
+        conn,
+        assignment_id=assignment_id,
+        grievance_id=grievance_id,
+        audience="CONTRACTOR",
+        channel="WHATSAPP",
+        event_stage="CONTRACTOR_REPLY",
+        recipient_masked=mask_phone_for_display(from_e164),
+        subject=None,
+        body_preview=(body_text or "")[:500],
+        outcome=DeliveryOutcome(
+            delivery_status="RECEIVED",
+            provider_name=provider_name,
+            provider_message_sid=message_sid,
+        ),
+        idempotency_key=f"wa_inbound:{message_sid}",
+    )
+    decision = parse_contractor_decision(body_text)
+    required = "ACCEPTED" if decision == "START_WORK" else "PENDING_CONFIRMATION"
+    # A repeated or late reply is logged, but changes nothing.
+    if assignment_status != required or grievance_status in {"RESOLVED", "CLOSED"}:
+        decision = None
+    if decision:
+        _apply_contractor_decision_in_tx(
+            conn,
+            settings=settings,
+            assignment_id=assignment_id,
+            decision=decision,
+            note=f"WhatsApp reply: {(body_text or '')[:200]}",
+            actor_user_id=None,
+            actor_kind="system",
+            source_channel="whatsapp_inbound",
+        )
+    return {"processed": True, "assignment_id": str(assignment_id), "decision": decision}
+
+
+def handle_inbound_whatsapp_reply(
+    *,
+    from_address: str,
+    body_text: str,
+    message_sid: str,
+    settings: Settings,
+) -> dict[str, Any]:
+    """Correlate verified inbound WhatsApp reply to contractor assignment & update lifecycle."""
+    from_e164, valid = normalize_e164_phone(from_address)
+    if not from_e164 or not valid:
+        return {"processed": False, "reason": "invalid_sender"}
+
+    with open_backend_service_transaction(settings) as conn:
+        match = conn.execute(
+            """
+            SELECT a.id
+            FROM app.contractor_assignments a
+            JOIN app.field_contacts fc ON fc.id = a.contractor_contact_id
+            WHERE a.assignment_status IN ('PENDING_CONFIRMATION', 'ACCEPTED')
+              AND regexp_replace(COALESCE(fc.whatsapp_phone, ''), '[^0-9+]', '', 'g') LIKE %s
+            ORDER BY a.created_at DESC
+            LIMIT 1;
+            """,
+            (f"%{from_e164[-10:]}",),
+        ).fetchone()
+        if match is None:
+            return {"processed": False, "reason": "no_matching_active_assignment"}
+        return record_whatsapp_reply_in_tx(
+            conn,
+            settings=settings,
+            assignment_id=match[0],
+            from_e164=from_e164,
+            body_text=body_text,
+            message_sid=message_sid,
+            provider_name="twilio_whatsapp",
+        )
+
+
+def notify_citizen_grievance_forwarded_best_effort(
+    *,
+    grievance_id: uuid.UUID,
+    tracking_ref: str,
+    department_name: str,
+    settings: Settings,
+) -> bool:
+    """Non-fatal milestone update when an officer forwards/routes a grievance to a department."""
+    if not settings.database_url:
+        return False
+    try:
+        with open_backend_service_transaction(settings) as conn:
+            row = conn.execute(
+                "SELECT citizen_user_id FROM app.grievances WHERE id = %s;",
+                (grievance_id,),
+            ).fetchone()
+            if row is None or row[0] is None:
+                return False
+            citizen_user_id = row[0]
+            dispatcher = MultiChannelDispatcher(settings)
+            msg = (
+                f"LokSuno Grievance Update [{tracking_ref}]: "
+                f"Your grievance has been received and forwarded to {department_name} "
+                "for review and field scheduling."
+            )
+            _dispatch_citizen_stage_notifications(
+                conn=conn,
+                settings=settings,
+                dispatcher=dispatcher,
+                assignment_id=None,
+                grievance_id=grievance_id,
+                tracking_ref=tracking_ref,
+                citizen_user_id=citizen_user_id,
+                event_stage="CITIZEN_FORWARDED",
+                subject=f"[{tracking_ref}] Grievance Forwarded to {department_name}",
+                body_text=msg,
+            )
+        return True
+    except Exception:
+        return False

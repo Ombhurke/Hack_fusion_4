@@ -97,29 +97,29 @@ def test_bl07_denies_self_modification_supervisor_and_handles_missing_revoke() -
             return (False,)
 
         def fetchall(self):
-            return [("supervisor",)]
+            return [("officer",)]
 
-    class _SupervisorConn:
+    class _OfficerConn:
         def cursor(self) -> _SupervisorCursor:
             return _SupervisorCursor()
 
     @contextmanager
-    def _sup_rls(_uid: uuid.UUID, settings: Settings | None = None) -> Iterator[_SupervisorConn]:
-        yield _SupervisorConn()
+    def _off_rls(_uid: uuid.UUID, settings: Settings | None = None) -> Iterator[_OfficerConn]:
+        yield _OfficerConn()
 
     target_id = uuid.uuid4()
-    with patch("app.features.access_hierarchy.service.open_rls_transaction", _sup_rls):
-        sup_res = client.post(
+    with patch("app.features.access_hierarchy.service.open_rls_transaction", _off_rls):
+        off_res = client.post(
             "/api/v1/access/provision-staff",
             json={
                 "target_user_id": str(target_id),
-                "assigned_role": "supervisor",
+                "assigned_role": "admin",
                 "department_id": str(dept_id),
                 "action": "ASSIGN",
-                "reason": "Supervisor attempting provisioning",
+                "reason": "Officer attempting provisioning",
             },
         )
-    assert sup_res.status_code == 403
+    assert off_res.status_code == 403
 
     # 3. REVOKE returning NULL or NoDataFound returns 404 instead of 200 OK
     class _MissingRevokeCursor:
@@ -213,10 +213,11 @@ def test_bl07_audit_rls_failure_fails_closed_instead_of_200_migration_pending() 
             "/api/v1/access/provision-staff",
             json={
                 "target_user_id": str(target_id),
-                "assigned_role": "supervisor",
+                "assigned_role": "officer",
                 "department_id": str(dept_id),
+                "jurisdiction_id": str(uuid.uuid4()),
                 "action": "ASSIGN",
-                "reason": "Assign supervisor cleanly",
+                "reason": "Assign officer cleanly",
             },
         )
     assert res.status_code == 403
@@ -524,9 +525,14 @@ def test_bl08_privacy_projection_blocks_non_staff_platform_admin_and_cross_scope
     )
     # Valid in-scope officer on non-sensitive grievance -> 200 (Phase 3 preserved)
     assert _run_with_assignments([("officer", dept_case, juris_case)]).status_code == 200
-    # Department supervisor on sensitive grievance in own department -> 200
+    # Removed supervisor role is denied even in same department -> 403
     assert (
         _run_with_assignments([("supervisor", dept_case, None)], is_sensitive=True).status_code
+        == 403
+    )
+    # Department admin on sensitive grievance in own department -> 200
+    assert (
+        _run_with_assignments([("admin", dept_case, None)], is_sensitive=True).status_code
         == 200
     )
 

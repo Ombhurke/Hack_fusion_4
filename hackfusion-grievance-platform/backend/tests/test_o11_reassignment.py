@@ -115,7 +115,7 @@ def test_o11_reassign_rejects_duplicate_target_and_commits_handoff() -> None:
     ) -> Iterator[_FakeConnection]:
         yield _FakeConnection(
             [
-                [("supervisor",)],
+                [("admin",)],
                 (gid, "LS-2026-O11", uuid.uuid4(), uuid.uuid4(), old_officer, "ASSIGNED", 2),
             ]
         )
@@ -186,7 +186,7 @@ def test_o11_reassignment_history_reconstructs_handoff_chain() -> None:
     def _hist_rls(_uid: uuid.UUID, settings: Settings | None = None) -> Iterator[_FakeConnection]:
         yield _FakeConnection(
             [
-                [("supervisor",)],
+                [("admin",)],
                 (gid, "LS-2026-O11H", second_off),
                 [
                     (uuid.uuid4(), first_off, actor_id, "Initial assignment", t0, None),

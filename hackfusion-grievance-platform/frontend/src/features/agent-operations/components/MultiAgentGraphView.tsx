@@ -52,7 +52,7 @@ const NODE_SURFACE: Record<VisualActivityState, string> = {
 
 /**
  * Interactive workflow canvas rendering ONLY real persisted execution relationships:
- * Supervisor Coordinator -> parallel/sequential Department AI Employees -> recorded tool receipts.
+ * Coordinator -> parallel/sequential Department AI Employees -> recorded tool receipts.
  */
 export const MultiAgentGraphView: React.FC<MultiAgentGraphViewProps> = ({
   assignments,
@@ -89,7 +89,7 @@ export const MultiAgentGraphView: React.FC<MultiAgentGraphViewProps> = ({
   }
 
   const roots = useMemo(
-    () => assignments.filter((a) => !a.parent_id || a.assignment_kind === 'supervisor_root'),
+    () => assignments.filter((a) => !a.parent_id),
     [assignments],
   )
   const childrenByParent = useMemo(() => {
@@ -160,7 +160,7 @@ export const MultiAgentGraphView: React.FC<MultiAgentGraphViewProps> = ({
   if (roots.length === 0) {
     return (
       <div className="rounded-xl border border-[var(--ls-border)] bg-white p-6 text-sm text-[var(--ls-muted)]">
-        No multi-agent execution graphs recorded yet. Once a supervisor coordinates a grievance or
+        No multi-agent execution graphs recorded yet. Once coordination runs for a grievance or
         delegates to a department AI employee, the real execution topology appears here.
       </div>
     )
@@ -233,7 +233,7 @@ export const MultiAgentGraphView: React.FC<MultiAgentGraphViewProps> = ({
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs font-semibold text-[var(--ls-ink)]">
-                          Supervisor Coordinator
+                          Department Coordinator
                         </span>
                         <div className="flex items-center gap-1.5">
                           {isHighlighted(root) ? (
@@ -394,16 +394,16 @@ export const MultiAgentGraphView: React.FC<MultiAgentGraphViewProps> = ({
         </div>
         {!selected ? (
           <p className="text-xs text-[var(--ls-muted)]">
-            Select a supervisor or department agent node to inspect its scoped objective, tool
-            receipts, approvals, and recorded outcome.
+            Select a coordinator or department agent node to inspect its scoped objective, tool
+            receipts, and recorded outcome.
           </p>
         ) : (
           <div className="space-y-3 text-xs">
             <div className="space-y-1">
               <p className="font-medium text-[var(--ls-muted)]">Agent / Department</p>
               <p className="text-[var(--ls-ink)] font-semibold">
-                {selected.assignment_kind === 'supervisor_root'
-                  ? 'Supervisor Coordinator'
+                {!selected.parent_id
+                  ? 'Department Coordinator'
                   : selected.target_department_name ||
                     selected.target_department_code ||
                     selected.target_department_id}

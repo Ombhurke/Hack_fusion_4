@@ -565,7 +565,7 @@ def test_phase4_repository_approval_executors_expiry_and_email_separation(
     # 1. Expired approval commits EXPIRED before raising 409 Conflict
     pre_expired_conn = _ScriptedConn(
         [
-            _FakeResult(one=("supervisor",)),  # _require_staff
+            _FakeResult(one=("officer",)),  # _require_staff
             _FakeResult(one=("PENDING", now - timedelta(minutes=1), 1, 1)),  # expired!
             _FakeResult(),  # UPDATE SET status = 'EXPIRED'
         ]
@@ -669,7 +669,7 @@ def test_phase4_repository_approval_executors_expiry_and_email_separation(
         [
             _ScriptedConn(
                 [
-                    _FakeResult(one=("supervisor",)),
+                    _FakeResult(one=("officer",)),
                     _FakeResult(one=("PENDING", now + timedelta(hours=1), 1, 1)),
                 ]
             ),
@@ -755,7 +755,7 @@ def test_phase4_repository_approval_executors_expiry_and_email_separation(
         [
             _ScriptedConn(
                 [
-                    _FakeResult(one=("supervisor",)),
+                    _FakeResult(one=("officer",)),
                     _FakeResult(one=("PENDING", now + timedelta(hours=1), 1, 1)),
                 ]
             ),

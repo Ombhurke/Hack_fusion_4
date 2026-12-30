@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-AuditActorKind = Literal["citizen", "officer", "supervisor", "agent", "system"]
+AuditActorKind = Literal["citizen", "officer", "admin", "agent", "system"]
 AuditOutcome = Literal["SUCCEEDED", "DENIED", "FAILED"]
 
 _FORBIDDEN_METADATA_FRAGMENTS: tuple[str, ...] = (
@@ -131,3 +131,73 @@ class AuditEventListResponse(BaseModel):
     grievance_id: uuid.UUID
     tracking_ref: str
     items: list[AuditEventItem]
+
+
+def build_ai_system_audit_metadata(
+    *,
+    model: str,
+    confidence: float | None,
+    reasoning: str,
+    specialist_id: str,
+    specialist_role: str | None = None,
+    case_id: str | None = None,
+    department_id: str | None = None,
+    version: int | None = None,
+    epoch: int | None = None,
+    specialist_revision: str | None = None,
+    idempotency_key: str | None = None,
+    policy_rule: str | None = None,
+    source_ids: list[str] | tuple[str, ...] = (),
+    tool_calls: list[str] | tuple[str, ...] = (),
+    timestamp: datetime | None = None,
+    extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build HackFusion-compliant `AI_SYSTEM` metadata sanitized for `app.audit_events`.
+
+    Preserves PostgreSQL's `actor_kind IN ('citizen','officer','supervisor','agent','system')`
+    CHECK constraint while carrying the full required `AI_SYSTEM` audit structure inside
+    `safe_metadata` (zero hidden chain-of-thought, zero PII, honest `confidence=None` for
+    deterministic steps rather than inventing probabilistic scores).
+    """
+    from datetime import UTC
+    from datetime import datetime as _dt
+
+    ts = (timestamp or _dt.now(UTC)).isoformat()
+    payload: dict[str, Any] = {
+        "actor": "AI_SYSTEM",
+        "model": _strip_control_chars(str(model or "deterministic-policy-v1"))[:120],
+        "confidence": (
+            round(max(0.0, min(1.0, float(confidence))), 3)
+            if confidence is not None
+            else None
+        ),
+        "confidence_is_deterministic": confidence is None,
+        "timestamp": ts,
+        "reasoning": _strip_control_chars(str(reasoning or ""))[:240],
+        "specialist_id": _strip_control_chars(str(specialist_id))[:64],
+    }
+    if specialist_role:
+        payload["specialist_role"] = _strip_control_chars(str(specialist_role))[:80]
+    if case_id:
+        payload["case_id"] = _strip_control_chars(str(case_id))[:120]
+    if department_id:
+        payload["department_id"] = _strip_control_chars(str(department_id))[:64]
+    if version is not None:
+        payload["version"] = int(version)
+    if epoch is not None:
+        payload["epoch"] = int(epoch)
+    if specialist_revision:
+        payload["specialist_revision"] = _strip_control_chars(str(specialist_revision))[:64]
+    if idempotency_key:
+        payload["idempotency_key"] = _strip_control_chars(str(idempotency_key))[:120]
+    if policy_rule:
+        payload["policy_rule"] = _strip_control_chars(str(policy_rule))[:80]
+    if source_ids:
+        payload["source_ids"] = [str(s)[:80] for s in list(source_ids)[:12]]
+    if tool_calls:
+        payload["tool_calls"] = [str(t)[:80] for t in list(tool_calls)[:12]]
+    if extra:
+        for k, v in extra.items():
+            if k not in payload:
+                payload[k] = v
+    return sanitize_audit_metadata(payload)

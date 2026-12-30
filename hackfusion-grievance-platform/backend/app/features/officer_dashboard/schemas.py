@@ -6,9 +6,9 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-StaffRole = Literal["officer", "supervisor", "admin"]
+StaffRole = Literal["officer", "admin"]
 
 
 class StaffScopeItem(BaseModel):
@@ -76,7 +76,7 @@ class OfficerPrivateDetailsProjection(BaseModel):
 
 
 class OfficerGrievanceDetailResponse(BaseModel):
-    """Detail projection for officer/supervisor case review."""
+    """Detail projection for officer/admin case review."""
 
     id: uuid.UUID
     tracking_ref: str
@@ -119,3 +119,153 @@ class OfficerGrievanceDetailResponse(BaseModel):
     has_active_dispute: bool | None = None
     ai_confidence: float | None = None
     ai_sentiment: str | None = None
+    ai_summary: str | None = None
+    related_grievances: list[RelatedGrievanceLinkItem] = []
+
+
+class RelatedGrievanceLinkItem(BaseModel):
+    """Summary of a verified linked or historically related grievance."""
+
+    grievance_id: uuid.UUID
+    tracking_ref: str
+    title: str
+    canonical_status: str
+    priority: str | None = None
+    link_reason: str
+    updated_at: datetime | None = None
+
+
+class CommandCenterMetrics(BaseModel):
+    """Exact SQL-backed Command Center metrics scoped to logged-in officer."""
+
+    total_assigned: int = 0
+    total_in_scope: int = 0
+    newly_received: int = 0
+    pending_review: int = 0
+    high_priority: int = 0
+    critical_public_safety: int = 0
+    in_progress: int = 0
+    overdue: int = 0
+    resolved: int = 0
+    awaiting_verification: int = 0
+
+
+class CommandCenterDepartmentWorkloadItem(BaseModel):
+    """Scoped per-department workload breakdown."""
+
+    department_id: uuid.UUID
+    department_name: str
+    total_count: int = 0
+    active_count: int = 0
+    overdue_count: int = 0
+    critical_high_count: int = 0
+    unassigned_count: int = 0
+    resolved_count: int = 0
+
+
+class CommandCenterSlaOverview(BaseModel):
+    """Scoped operational SLA compliance summary."""
+
+    on_track: int = 0
+    due_soon_24h: int = 0
+    overdue: int = 0
+    critical_ack_overdue: int = 0
+    no_sla: int = 0
+    escalations_open: int = 0
+    on_track_pct: float | None = None
+
+
+class CommandCenterPriorityItem(BaseModel):
+    """Priority tier count for chart & breakdown rendering."""
+
+    priority: Literal["CRITICAL", "HIGH", "MEDIUM", "LOW", "UNSPECIFIED"]
+    total_count: int = 0
+    active_count: int = 0
+
+
+class CommandCenterRecentActivityItem(BaseModel):
+    """Recent status transition or audit event across scoped grievances."""
+
+    event_id: uuid.UUID
+    grievance_id: uuid.UUID
+    tracking_ref: str
+    title: str
+    event_type: str
+    actor_kind: str
+    summary: str
+    occurred_at: datetime
+
+
+class CommandCenterPendingActionItem(BaseModel):
+    """High-attention case requiring officer action."""
+
+    action_id: str
+    grievance_id: uuid.UUID
+    tracking_ref: str
+    title: str
+    department_name: str | None = None
+    priority: str | None = None
+    canonical_status: str
+    action_kind: Literal[
+        "CRITICAL_SAFETY",
+        "OVERDUE_SLA",
+        "AWAITING_VERIFICATION",
+        "PENDING_REVIEW",
+        "UNASSIGNED",
+        "SLA_DUE_SOON",
+    ]
+    action_label: str
+    due_at: datetime | None = None
+    hours_delta: float | None = None
+
+
+class OfficerCommandCenterResponse(BaseModel):
+    """Group 2 Officer Command Center overview strictly scoped to staff authorization."""
+
+    actor_user_id: uuid.UUID
+    actor_display_name: str | None = None
+    primary_role: StaffRole
+    selected_department_id: uuid.UUID | None = None
+    permitted_departments: list[StaffScopeItem]
+    metrics: CommandCenterMetrics
+    department_workload: list[CommandCenterDepartmentWorkloadItem]
+    sla_overview: CommandCenterSlaOverview
+    priority_distribution: list[CommandCenterPriorityItem]
+    recent_activity: list[CommandCenterRecentActivityItem]
+    pending_actions: list[CommandCenterPendingActionItem]
+    generated_at: datetime
+
+
+class RejectGrievanceRequest(BaseModel):
+    """Authorized request to reject an invalid grievance with mandatory rationale."""
+
+    reason: str = Field(..., min_length=10, max_length=1000)
+    expected_version: int | None = Field(default=None, ge=1)
+
+
+class ForwardDepartmentRequest(BaseModel):
+    """Authorized request to forward/re-route grievance to another department."""
+
+    target_department_id: uuid.UUID
+    target_category_id: str | None = Field(default=None, max_length=64)
+    target_jurisdiction_id: uuid.UUID | None = None
+    reason: str = Field(..., min_length=5, max_length=1000)
+    expected_version: int | None = Field(default=None, ge=1)
+
+
+class OfficerDecisionResult(BaseModel):
+    """Audited result of officer reject or forward-department review action."""
+
+    grievance_id: uuid.UUID
+    tracking_ref: str
+    action: Literal["REJECTED_INVALID", "FORWARDED_DEPARTMENT"]
+    canonical_status: str
+    status_label: str
+    department_id: uuid.UUID | None = None
+    department_name: str | None = None
+    category_id: str
+    version: int
+    audit_event_id: uuid.UUID | None = None
+    updated_at: datetime
+
+

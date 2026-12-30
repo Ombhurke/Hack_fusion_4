@@ -6,6 +6,8 @@ import type {
   CitizenMessageKind,
   CitizenProfile,
   CitizenResolutionViewResponse,
+  ContactVerificationAvailability,
+  ContactVerificationChallenge,
   ConversationPageResponse,
   CorrectionRequestItem,
   CreateGrievancePayload,
@@ -96,11 +98,15 @@ const API_BASE_URL = resolveApiBaseUrl()
 
 export class LokSunoApiError extends Error {
   status: number
+  code?: string
+  detail?: unknown
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: string, detail?: unknown) {
     super(message)
     this.name = 'LokSunoApiError'
     this.status = status
+    this.code = code
+    this.detail = detail
   }
 }
 
@@ -137,10 +143,19 @@ async function authorizedFetch(path: string, init: RequestInit = {}): Promise<Re
       response.status >= 500
         ? `The LokSuno server encountered an internal error (HTTP ${response.status}). Please try again or check the server logs.`
         : 'Request failed. Please review your input and try again.'
+    let code: string | undefined
+    let parsedDetail: unknown
     try {
       const errBody = (await response.json()) as { detail?: unknown }
+      parsedDetail = errBody.detail
       if (typeof errBody.detail === 'string' && errBody.detail.trim()) {
         message = errBody.detail
+      } else if (errBody.detail && typeof errBody.detail === 'object' && !Array.isArray(errBody.detail)) {
+        const detailObj = errBody.detail as { code?: unknown; message?: unknown }
+        if (typeof detailObj.code === 'string') code = detailObj.code
+        if (typeof detailObj.message === 'string' && detailObj.message.trim()) {
+          message = detailObj.message
+        }
       } else if (Array.isArray(errBody.detail) && errBody.detail.length > 0) {
         const first = errBody.detail[0] as { msg?: unknown }
         if (typeof first?.msg === 'string') {
@@ -150,7 +165,7 @@ async function authorizedFetch(path: string, init: RequestInit = {}): Promise<Re
     } catch {
       // Ignore non-JSON error bodies
     }
-    throw new LokSunoApiError(response.status, message)
+    throw new LokSunoApiError(response.status, message, code, parsedDetail)
   }
 
   return response
@@ -174,8 +189,38 @@ export async function updateMyProfile(
   })
 }
 
+export async function fetchContactVerificationStatus(): Promise<
+  ContactVerificationAvailability[]
+> {
+  return apiRequest<ContactVerificationAvailability[]>('/api/v1/me/contact/verification-status')
+}
+
+export async function requestContactVerification(payload: {
+  channel: 'phone' | 'email'
+  target_value: string
+}): Promise<ContactVerificationChallenge> {
+  return apiRequest<ContactVerificationChallenge>('/api/v1/me/contact/verify/request', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function confirmContactVerification(payload: {
+  challenge_id: string
+  code: string
+}): Promise<ContactVerificationChallenge> {
+  return apiRequest<ContactVerificationChallenge>('/api/v1/me/contact/verify/confirm', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
 export async function fetchCategoryCatalog(): Promise<CategoryMasterItem[]> {
   return apiRequest<CategoryMasterItem[]>('/api/v1/catalog/categories')
+}
+
+export async function fetchDistrictCatalog(): Promise<JurisdictionItem[]> {
+  return apiRequest<JurisdictionItem[]>('/api/v1/catalog/districts')
 }
 
 export async function fetchJurisdictionCatalog(): Promise<JurisdictionItem[]> {
@@ -203,6 +248,30 @@ export async function fetchMyGrievances(
 ): Promise<GrievanceListResponse> {
   const qs = new URLSearchParams({ status_filter: statusFilter })
   return apiRequest<GrievanceListResponse>(`/api/v1/grievances?${qs.toString()}`)
+}
+
+export interface WardQueueStatusResponse {
+  grievance_id: string
+  tracking_ref: string
+  canonical_status: string
+  status_label: string
+  processing_stage: string
+  department_name: string
+  taluka_name: string | null
+  queue_position: number | null
+  total_in_ward_queue: number | null
+  queue_available: boolean
+  contractor_status: string | null
+  expected_visit_window: string | null
+  latest_update_text: string | null
+  latest_update_at: string | null
+  sla_due_at: string | null
+}
+
+export async function fetchWardQueueStatus(refOrId: string): Promise<WardQueueStatusResponse> {
+  return apiRequest<WardQueueStatusResponse>(
+    `/api/v1/grievances/${encodeURIComponent(refOrId)}/queue-status`,
+  )
 }
 
 export async function fetchGrievanceDetail(refOrId: string): Promise<GrievanceDetail> {
@@ -357,6 +426,9 @@ export async function fetchOfficerWorkQueue(
     qs.set('assigned_scope', filters.assigned_scope)
   }
   if (filters.priority) qs.set('priority', filters.priority)
+  if (filters.sla_state && filters.sla_state !== 'all') {
+    qs.set('sla_state', filters.sla_state)
+  }
   if (filters.date_from) qs.set('date_from', filters.date_from)
   if (filters.date_to) qs.set('date_to', filters.date_to)
   if (filters.search?.trim()) qs.set('search', filters.search.trim())
@@ -911,11 +983,24 @@ export async function fetchOfficerGrievanceDetail(
   }
 }
 
+export interface PortalRoleFlags {
+  is_admin: boolean
+  is_officer: boolean
+}
+
+export async function fetchPortalRoleFlags(): Promise<PortalRoleFlags> {
+  const resp = await authorizedFetch('/api/v1/role')
+  const data = (await resp.json()) as { is_admin?: boolean; is_officer?: boolean }
+  return {
+    is_admin: Boolean(data.is_admin),
+    is_officer: Boolean(data.is_officer),
+  }
+}
+
 export async function checkIsActiveOfficer(): Promise<boolean> {
   try {
-    const resp = await authorizedFetch('/api/v1/role')
-    const data = (await resp.json()) as { is_officer?: boolean }
-    return Boolean(data.is_officer)
+    const flags = await fetchPortalRoleFlags()
+    return flags.is_officer
   } catch (err) {
     if (err instanceof LokSunoApiError && (err.status === 403 || err.status === 404)) {
       return false

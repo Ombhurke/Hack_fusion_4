@@ -158,11 +158,11 @@ describe('Admin QA Follow-Up Regressions (AQA-04..AQA-12)', () => {
         items: [
           {
             user_id: 'u-fresh',
-            display_name: 'Fresh Supervisor',
+            display_name: 'Fresh Officer',
             email: 'fresh@example.com',
             user_type: 'Officer',
             is_platform_admin: false,
-            staff_roles: ['supervisor', 'admin'],
+            staff_roles: ['officer', 'admin'],
             department_id: null,
             department_name: null,
             jurisdiction_id: null,
@@ -224,9 +224,9 @@ describe('Admin QA Follow-Up Regressions (AQA-04..AQA-12)', () => {
     fireEvent.click(await screen.findByRole('radio', { name: /^Citizens$/i }))
 
     await waitFor(() => {
-      expect(screen.getAllByText(/Fresh Supervisor/i).length).toBeGreaterThanOrEqual(1)
+      expect(screen.getAllByText(/Fresh Officer/i).length).toBeGreaterThanOrEqual(1)
     })
-    // Now resolve stale first response -> must NOT replace Fresh Supervisor
+    // Now resolve stale first response -> must NOT replace Fresh Officer
     resolveSlow({
       items: [
         {
@@ -249,7 +249,7 @@ describe('Admin QA Follow-Up Regressions (AQA-04..AQA-12)', () => {
     })
     await new Promise((r) => setTimeout(r, 20))
     expect(screen.queryByText(/Stale User/i)).not.toBeInTheDocument()
-    expect(screen.getAllByText('Supervisor').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText('Officer').length).toBeGreaterThanOrEqual(1)
     expect(screen.getAllByText('Dept Admin').length).toBeGreaterThanOrEqual(1)
     expect(screen.getAllByText('Expired').length).toBeGreaterThanOrEqual(1)
     expect(

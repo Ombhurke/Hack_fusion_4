@@ -16,6 +16,7 @@ import signal
 import socket
 import threading
 import time
+import traceback
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -44,6 +45,20 @@ V4_RUNTIME_JOB_TYPES = frozenset(
         "v4_durable_workflow_step",
         "v4_scheduled_wake",
     }
+)
+WHATSAPP_JOB_TYPES = frozenset({"process_whatsapp_inbound"})
+VOICE_FALLBACK_JOB_TYPES = frozenset({"contractor_voice_fallback_intent"})
+SUPPORTED_BACKGROUND_JOB_TYPES = (
+    frozenset(
+        {
+            "classify_and_route_grievance",
+            "proactive_agent_investigation",
+        }
+    )
+    | WORK_ITEM_JOB_TYPES
+    | V4_RUNTIME_JOB_TYPES
+    | WHATSAPP_JOB_TYPES
+    | VOICE_FALLBACK_JOB_TYPES
 )
 V4JobRunner = Callable[["ClaimedWorkflowJob"], None]
 
@@ -176,6 +191,9 @@ class PostgresWorkflowWorker:
             self._proactive_interval_seconds = None
         self._last_proactive_monotonic: float | None = None
         self._last_mailbox_poll_monotonic: float | None = None
+        self._last_manager_check_monotonic: float | None = None
+        # The configured value, or a lower one while a Manager control is active.
+        self._concurrency_limit = self._max_concurrency
         self._mailbox_poll_backoff_until: dict[str, float] = {}
         self._mailbox_poll_failures: dict[str, int] = {}
         self._proactive_service: Any | None = None
@@ -314,6 +332,7 @@ class PostgresWorkflowWorker:
                         )
                     )
                       AND j.job_type <> 'department_ai_turn'
+                      AND j.job_type = ANY(%s::text[])
                       AND (g.id IS NULL OR g.status NOT IN ('CLOSED', 'REJECTED'))
                       AND (SELECT COUNT(*) FROM active_leases) < %s
                       AND (
@@ -387,7 +406,8 @@ class PostgresWorkflowWorker:
                 (
                     self._max_attempts,
                     self._max_attempts,
-                    self._max_concurrency,
+                    sorted(SUPPORTED_BACKGROUND_JOB_TYPES),
+                    self._concurrency_limit,
                     self._per_department_concurrency,
                     self._per_provider_concurrency,
                     self._per_provider_concurrency,
@@ -769,22 +789,32 @@ class PostgresWorkflowWorker:
         if isinstance(row[0], UUID):
             self._active_job_actors[job.id] = row[0]
         service = build_grievance_classification_service(self._settings)
-        triage = service.classify_grievance_after_intake(
-            actor=actor,
-            grievance_id=job.grievance_id,
-            tracking_ref=str(row[1]),
-            title=str(row[2]),
-            description=str(row[3] or ""),
-            broad_taluka=row[4],
-            broad_locality=row[5],
-            submitted_category_id=str(row[6]),
-            submitted_department_id=row[7],
-            submitted_jurisdiction_id=row[8],
-            is_sensitive=bool(row[9]),
-            identity_hiding=bool(row[10]),
-            preferred_language=str(row[11] or "en"),
-            attempt_number=job.attempt_count,
-        )
+        try:
+            triage = service.classify_grievance_after_intake(
+                actor=actor,
+                grievance_id=job.grievance_id,
+                tracking_ref=str(row[1]),
+                title=str(row[2]),
+                description=str(row[3] or ""),
+                broad_taluka=row[4],
+                broad_locality=row[5],
+                submitted_category_id=str(row[6]),
+                submitted_department_id=row[7],
+                submitted_jurisdiction_id=row[8],
+                is_sensitive=bool(row[9]),
+                identity_hiding=bool(row[10]),
+                preferred_language=str(row[11] or "en"),
+                attempt_number=job.attempt_count,
+                raise_on_db_constraint=True,
+            )
+        except psycopg.errors.CheckViolation as exc:
+            # Deterministic DB CHECK mismatch (e.g., MANAGED_BY_V4_WORKFLOW missing from
+            # grievance_triage_runs_dispatch_status_check). Never retry into Gemini quota/429s!
+            raise WorkflowJobExecutionError(
+                "TRIAGE_PERSISTENCE_CONSTRAINT_VIOLATION",
+                f"Triage persistence rejected by DB constraint: {exc.diag.constraint_name or 'CheckViolation'}",
+                retryable=False,
+            ) from exc
         if triage is None:
             raise WorkflowJobExecutionError(
                 "CLASSIFICATION_RUN_FAILED",
@@ -958,10 +988,10 @@ class PostgresWorkflowWorker:
                 redact_secrets(str(audit_exc))[:160],
             )
 
-    def _run_work_item_job(self, job: ClaimedWorkflowJob) -> None:
+    def _run_work_item_job(self, job: ClaimedWorkflowJob) -> str | None:
         if self._work_item_runner is not None:
             self._work_item_runner(job)
-            return
+            return None
         from app.features.department_ai.work_execution_service import build_work_execution_service
 
         with open_backend_service_transaction(self._settings) as conn:
@@ -1023,6 +1053,77 @@ class PostgresWorkflowWorker:
         should_resume = bool(row[3]) if len(row) > 3 else False
         if wi_status in {"COMPLETED", "HANDLED"}:
             return
+        # Avoid duplicate legacy execution when a V4 durable thread owns the grievance
+        # (including intake_submitted). Strict reassessments/resumes & legacy-only cases
+        # are never suppressed. Commit CANCELLED/HANDLED explicitly and return "superseded"
+        # instead of raising WorkflowJobExecutionError (which rolled back & mapped to DEAD_LETTER).
+        if (
+            not strict_link
+            and job.grievance_id is not None
+            and job.idempotency_key.startswith("dept-dispatch:")
+        ):
+            with open_backend_service_transaction(self._settings) as conn:
+                ok, reason = self._check_not_cancelled_or_stolen(conn, job)
+                if not ok:
+                    logger.info("Skipping legacy work-item job %s: %s", job.id, reason)
+                    return "superseded"
+                v4_owner = conn.execute(
+                    """
+                    SELECT id, checkpoint_cursor, status
+                    FROM app.v4_workflow_threads
+                    WHERE grievance_id = %s::uuid
+                      AND status IN ('READY', 'RUNNING', 'WAITING', 'COMPLETED')
+                    LIMIT 1
+                    """,
+                    (str(job.grievance_id),),
+                ).fetchone()
+                if v4_owner is not None:
+                    upd_job = conn.execute(
+                        """
+                        UPDATE app.workflow_jobs
+                        SET status = 'CANCELLED',
+                            lease_owner = NULL,
+                            lease_until = NULL,
+                            last_error_code = 'SUPERSEDED_BY_V4_WORKFLOW',
+                            cancelled_at = COALESCE(cancelled_at, now()),
+                            cancel_reason = %s,
+                            updated_at = now()
+                        WHERE id = %s
+                          AND status = 'LEASED'
+                          AND lease_owner = %s
+                          AND attempt_count = %s
+                        RETURNING id
+                        """,
+                        (
+                            (
+                                f"Superseded by V4 workflow thread {v4_owner[0]} "
+                                f"({v4_owner[1] or v4_owner[2]}); duplicate legacy turn skipped."
+                            ),
+                            str(job.id),
+                            job.lease_owner,
+                            job.attempt_count,
+                        ),
+                    ).fetchone()
+                    if upd_job is not None:
+                        conn.execute(
+                            """
+                            UPDATE app.department_ai_work_items
+                            SET status = 'HANDLED',
+                                error_code = 'SUPERSEDED_BY_V4_WORKFLOW',
+                                error_detail = %s,
+                                updated_at = now()
+                            WHERE id = %s
+                              AND status IN ('QUEUED_FOR_EMPLOYEE', 'RUNNING')
+                            """,
+                            (
+                                (
+                                    f"Superseded by V4 workflow thread {v4_owner[0]} "
+                                    f"({v4_owner[1] or v4_owner[2]})."
+                                ),
+                                str(work_item_id),
+                            ),
+                        )
+                    return "superseded"
         executor = build_work_execution_service(self._settings)
         out = executor.execute_work_item(
             AuthenticatedCitizen(user_id=citizen_user_id, email=""),
@@ -1033,7 +1134,17 @@ class PostgresWorkflowWorker:
             resume_from_checkpoint=should_resume,
         )
         final_wi_status = out.work_item.status
-        if final_wi_status in {"RUNNING", "QUEUED_FOR_EMPLOYEE"}:
+        if final_wi_status == "RUNNING":
+            # Prevent retrying an unclaimable RUNNING work item 5x into DLQ.
+            raise WorkflowJobExecutionError(
+                "STALE_RUNNING_WORK_ITEM",
+                (
+                    f"Work item {work_item_id} remained RUNNING after claim attempt "
+                    f"(attempt {job.attempt_count}); refusing blind retry to avoid duplicates."
+                ),
+                retryable=False,
+            )
+        if final_wi_status == "QUEUED_FOR_EMPLOYEE":
             raise WorkflowJobExecutionError(
                 "WORK_ITEM_INCOMPLETE",
                 f"Work item {work_item_id} remained {final_wi_status} after execution attempt.",
@@ -1487,6 +1598,62 @@ class PostgresWorkflowWorker:
                 )
         return total_updates
 
+    def _run_whatsapp_inbound_job(self, job: ClaimedWorkflowJob) -> None:
+        """Process one durably persisted inbound Twilio WhatsApp webhook job."""
+        from app.features.whatsapp.repository import process_inbound_whatsapp_job
+
+        key = str(job.idempotency_key or "")
+        msg_sid = key.split("wa-in:", 1)[1] if key.startswith("wa-in:") else key
+        if not msg_sid:
+            raise WorkflowJobExecutionError(
+                "MISSING_WHATSAPP_MESSAGE_SID",
+                "Inbound WhatsApp job is missing provider MessageSid.",
+                retryable=False,
+            )
+        outcome = process_inbound_whatsapp_job(
+            self._settings,
+            message_sid=msg_sid,
+            use_model_assessment=bool(self._settings.whatsapp_enabled),
+        )
+        logger.info("Processed inbound WhatsApp job %s (%s): %s", job.id, msg_sid, outcome.get("outcome"))
+
+    def _run_contractor_voice_fallback_job(self, job: ClaimedWorkflowJob) -> None:
+        """Process a durably persisted contractor confirmation voice fallback intent."""
+        from app.features.contractor_automation.service import process_contractor_voice_fallback_job
+
+        key = str(job.idempotency_key or "")
+        if not key:
+            raise WorkflowJobExecutionError(
+                "MISSING_VOICE_FALLBACK_IDEMPOTENCY_KEY",
+                "Contractor voice fallback job is missing idempotency_key.",
+                retryable=False,
+            )
+        outcome = process_contractor_voice_fallback_job(
+            self._settings,
+            idempotency_key=key,
+        )
+        logger.info("Processed contractor voice fallback job %s (%s): %s", job.id, key, outcome.get("outcome"))
+
+    def run_whatsapp_outbox_cycle(self) -> int:
+        """Drain queued outbound WhatsApp rows ONLY when live sending is explicitly enabled."""
+        if not (self._settings.whatsapp_enabled and self._settings.whatsapp_send_enabled):
+            return 0
+        from app.features.operations_intelligence.controls import channel_paused
+
+        # Paused messages stay queued and are sent after the pause ends.
+        if channel_paused(self._settings, "WHATSAPP"):
+            return 0
+        try:
+            from app.features.whatsapp.repository import dispatch_queued_whatsapp_outbox
+
+            return dispatch_queued_whatsapp_outbox(self._settings, limit=10)
+        except Exception as exc:
+            logger.warning(
+                "WhatsApp outbox sweep error: %s",
+                redact_secrets(str(exc))[:200],
+            )
+            return 0
+
     def process_job(self, job: ClaimedWorkflowJob) -> str:
         """Execute a single claimed workflow job with pre-execution & post-execution fencing."""
         with open_backend_service_transaction(self._settings) as conn:
@@ -1502,11 +1669,17 @@ class PostgresWorkflowWorker:
             elif job.job_type == "proactive_agent_investigation":
                 self._run_proactive_investigation_job(job)
             elif job.job_type in WORK_ITEM_JOB_TYPES:
-                self._run_work_item_job(job)
+                wi_res = self._run_work_item_job(job)
+                if wi_res == "superseded":
+                    return "superseded"
             elif job.job_type in V4_RUNTIME_JOB_TYPES:
                 v4_res = self._run_v4_runtime_job(job)
                 if v4_res == "deferred":
                     return "deferred"
+            elif job.job_type in WHATSAPP_JOB_TYPES:
+                self._run_whatsapp_inbound_job(job)
+            elif job.job_type in VOICE_FALLBACK_JOB_TYPES:
+                self._run_contractor_voice_fallback_job(job)
             elif job.job_type == "department_ai_turn":
                 # Inline conversation-turn lease owned by app.start_department_ai_run /
                 # app.finish_department_ai_run. Never blindly retry in the background worker;
@@ -1531,6 +1704,12 @@ class PostgresWorkflowWorker:
                 retryable=exc.retryable,
             )
         except Exception as exc:
+            # The place of the crash, not its message: a message can hold complaint text.
+            at = traceback.extract_tb(exc.__traceback__)[-1]
+            logger.error(
+                "Job %s (%s) crashed with %s at %s:%s in %s",
+                job.id, job.job_type, type(exc).__name__, at.filename, at.lineno, at.name,
+            )
             return self._fail_job(
                 job,
                 error_code=type(exc).__name__[:80],
@@ -1596,6 +1775,22 @@ class PostgresWorkflowWorker:
             logger.debug("Skipping proactive monitoring sweep: %s", exc)
             return 0
 
+    def run_manager_check(self) -> int:
+        """Record new, changed and cleared operational incidents at most once a minute."""
+        now_mono = time.monotonic()
+        last = self._last_manager_check_monotonic
+        if last is not None and now_mono - last < 60:
+            return 0
+        self._last_manager_check_monotonic = now_mono
+        try:
+            from app.features.operations_intelligence.service import run_system_check
+
+            result = run_system_check(self._settings)
+            return result.detected + result.updated + result.reopened + result.resolved
+        except Exception as exc:  # pragma: no cover - non-fatal background check
+            logger.warning("Manager Agent check failed: %s", type(exc).__name__)
+            return 0
+
     def run_policy_monitor_cycle(self) -> int:
         """Poll registered official policy sources & publish due scheduled versions when enabled."""
         try:
@@ -1614,7 +1809,7 @@ class PostgresWorkflowWorker:
             )
             polled_count = 0
             if ai_cfg.policy_monitoring_enabled:
-                results = asyncio.run(monitor.poll_all_enabled())
+                results = asyncio.run(monitor.poll_all_enabled(only_due=True))
                 polled_count += sum(1 for r in results if r.get("review_created"))
             if ai_cfg.policy_publication_enabled:
                 polled_count += len(monitor.publish_due_scheduled())
@@ -1633,6 +1828,9 @@ class PostgresWorkflowWorker:
         """Activate due scheduled splits, sweep due staged uploads, then drain ready jobs."""
         skip_sweeps = target_grievance_id is not None or target_job_id is not None
         if not skip_sweeps:
+            from app.features.operations_intelligence.controls import job_concurrency
+
+            self._concurrency_limit = job_concurrency(self._settings, self._max_concurrency)
             try:
                 self.reconcile_stale_inline_turn_jobs()
             except Exception as exc:  # pragma: no cover - non-fatal during isolated mocks
@@ -1686,9 +1884,25 @@ class PostgresWorkflowWorker:
             self.run_policy_monitor_cycle()
             self.run_v4_due_timer_sweep()
             self.run_mailbox_reply_poll_cycle()
+            try:
+                from app.features.contractor_automation.service import (
+                    sweep_confirmation_timeouts_and_calls,
+                )
+
+                sweep_confirmation_timeouts_and_calls(self._settings)
+            except Exception as exc:  # pragma: no cover - non-fatal background sweep
+                logger.debug("Skipping contractor timeout sweep: %s", exc)
+            try:
+                from app.features.work_orders.service import sweep_overdue_work_orders_system
+
+                sweep_overdue_work_orders_system(self._settings)
+            except Exception as exc:  # pragma: no cover - non-fatal background sweep
+                logger.debug("Skipping work order overdue sweep: %s", exc)
+            self.run_whatsapp_outbox_cycle()
+            self.run_manager_check()
 
         processed = 0
-        if self._max_concurrency <= 1 or skip_sweeps:
+        if self._concurrency_limit <= 1 or skip_sweeps:
             while processed < max_jobs and not self._stop_event.is_set():
                 job = (
                     self.claim_next_job(
@@ -1720,7 +1934,7 @@ class PostgresWorkflowWorker:
         # (never spawns one process per grievance).
         in_flight: dict[concurrent.futures.Future[str], ClaimedWorkflowJob] = {}
         with concurrent.futures.ThreadPoolExecutor(
-            max_workers=self._max_concurrency,
+            max_workers=self._concurrency_limit,
             thread_name_prefix="loksuno-wf",
         ) as pool:
             while not self._stop_event.is_set():
@@ -1747,7 +1961,7 @@ class PostgresWorkflowWorker:
 
                 # Claim additional jobs up to max_concurrency and max_jobs budget
                 while (
-                    len(in_flight) < self._max_concurrency
+                    len(in_flight) < self._concurrency_limit
                     and (processed + len(in_flight)) < max_jobs
                     and not self._stop_event.is_set()
                 ):

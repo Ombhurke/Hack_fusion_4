@@ -88,7 +88,7 @@ class _InMemoryO7Store:
             },
             {
                 "user_id": self.supervisor_water,
-                "role": "supervisor",
+                "role": "officer",
                 "department_id": self.dept_water,
                 "jurisdiction_id": None,
                 "is_active": True,
@@ -215,16 +215,13 @@ class _InMemoryO7Store:
             if sa["role"] == "officer":
                 if g["assigned_officer_id"] == actor_id:
                     return True
-                if (
-                    not g["is_sensitive"]
-                    and sa["jurisdiction_id"] is not None
-                    and sa["jurisdiction_id"] == g["jurisdiction_id"]
+                if not g["is_sensitive"] and (
+                    sa["jurisdiction_id"] is None
+                    or sa["jurisdiction_id"] == g["jurisdiction_id"]
                 ):
                     return True
-            elif sa["role"] == "supervisor":
-                if not g["is_sensitive"] and (
-                    sa["jurisdiction_id"] is None or sa["jurisdiction_id"] == g["jurisdiction_id"]
-                ):
+            elif sa["role"] == "admin":
+                if sa["jurisdiction_id"] is None or sa["jurisdiction_id"] == g["jurisdiction_id"]:
                     return True
         return False
 
@@ -369,7 +366,7 @@ class _InMemoryO7Store:
                         for sa in store.staff_assignments
                         if sa["user_id"] == actor
                         and sa["is_active"]
-                        and sa["role"] in ("officer", "supervisor")
+                        and sa["role"] in ("officer", "admin")
                     ]
                     return _FakeResult(rows)
 

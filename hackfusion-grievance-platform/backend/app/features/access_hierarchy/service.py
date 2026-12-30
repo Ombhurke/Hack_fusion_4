@@ -35,12 +35,9 @@ _CANONICAL_PERMISSIONS: dict[UserTier, list[tuple[str, str, str]]] = {
     "officer": [
         ("grievance:view_dept", "View cases assigned within departmental scope", "Grievance"),
         ("grievance:transition", "Update case redressal status in department", "Grievance"),
+        ("grievance:assign", "Assign or reassign cases across officers", "Assignment"),
         ("notes:create_internal", "Record staff-only private notes", "Internal Notes"),
         ("evidence:redact", "Apply visual privacy redactions to evidence", "Evidence"),
-    ],
-    "supervisor": [
-        ("grievance:assign", "Assign or reassign cases across officers", "Assignment"),
-        ("grievance:supervisor_review", "Approve or reopen resolved cases", "Review"),
         ("sla:view_metrics", "Inspect department SLA breach timelines", "SLA"),
         ("sla:escalate", "Trigger manual or automated SLA escalations", "SLA"),
     ],
@@ -55,7 +52,7 @@ _CANONICAL_PERMISSIONS: dict[UserTier, list[tuple[str, str, str]]] = {
 
 def get_all_permissions_for_tier(tier: UserTier) -> list[RolePermissionEntry]:
     """Return aggregated permissions inherited down the hierarchy."""
-    tier_order: list[UserTier] = ["citizen", "officer", "supervisor", "admin"]
+    tier_order: list[UserTier] = ["citizen", "officer", "admin"]
     idx = tier_order.index(tier)
     active_tiers = tier_order[: idx + 1]
 
@@ -87,14 +84,8 @@ def get_permission_matrix() -> RolePermissionMatrixResponse:
             permissions=get_all_permissions_for_tier("officer"),
         ),
         TierDefinition(
-            role="supervisor",
-            tier_level=3,
-            display_title="Jurisdictional Supervisor",
-            permissions=get_all_permissions_for_tier("supervisor"),
-        ),
-        TierDefinition(
             role="admin",
-            tier_level=4,
+            tier_level=3,
             display_title="System Administrator",
             permissions=get_all_permissions_for_tier("admin"),
         ),
@@ -152,8 +143,6 @@ def resolve_actor_tier(conn: Connection[Any], user_id: uuid.UUID) -> UserTier:
         roles.add(str(r[0]).lower())
     if "admin" in roles:
         return "admin"
-    if "supervisor" in roles:
-        return "supervisor"
     if "officer" in roles:
         return "officer"
     return "citizen"

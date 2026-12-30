@@ -13,7 +13,7 @@ export interface AuditEventFiltersProps {
   onReset: () => void
 }
 
-const ACTOR_TYPES: AuditActorType[] = ['officer', 'supervisor', 'agent', 'system', 'citizen']
+const ACTOR_TYPES: AuditActorType[] = ['officer', 'agent', 'system', 'citizen']
 
 export const AuditEventFilters: React.FC<AuditEventFiltersProps> = ({
   filters,

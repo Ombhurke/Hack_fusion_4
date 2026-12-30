@@ -5,7 +5,6 @@ import type { PriorityLevel } from '../../types/citizen'
 import type {
   OfficerQueueFilterOptions,
   PivotAggregation,
-  PivotDataSource,
   PivotDimension,
   PivotFilters,
   PivotMeasure,
@@ -158,24 +157,6 @@ export const PivotBuilderControls: React.FC<PivotBuilderControlsProps> = ({
                 {t(`officerPivot.aggregations.${agg}`)}
               </option>
             ))}
-          </select>
-        </div>
-
-        <div>
-          <label
-            htmlFor={`${baseId}-source`}
-            className="block text-xs font-medium text-[var(--ls-ink)]"
-          >
-            {t('officerPivot.dataSourceLabel')}
-          </label>
-          <select
-            id={`${baseId}-source`}
-            value={filters.data_source ?? 'LIVE_OPERATIONAL'}
-            onChange={(e) => onChangeFilter('data_source', e.target.value as PivotDataSource)}
-            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
-          >
-            <option value="LIVE_OPERATIONAL">{t('officerPivot.sources.LIVE_OPERATIONAL')}</option>
-            <option value="SYNTHETIC_DEMO">{t('officerPivot.sources.SYNTHETIC_DEMO')}</option>
           </select>
         </div>
 

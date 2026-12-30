@@ -256,7 +256,7 @@ def _authorize_attachment_for_derivatives(
             LEFT JOIN app.jurisdictions j ON j.id = sa.jurisdiction_id
             WHERE sa.user_id = %s
               AND sa.is_active = true
-              AND sa.role IN ('officer', 'supervisor', 'admin')
+              AND sa.role IN ('officer', 'admin')
             """,
             (user_id,),
         )
@@ -293,18 +293,13 @@ def _authorize_attachment_for_derivatives(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Evidence attachment is outside your department or jurisdiction scope.",
             )
-        prio = {"admin": 3, "supervisor": 2, "officer": 1}
+        prio = {"admin": 2, "officer": 1}
         primary_role = max(scopes, key=lambda item: prio.get(item.role, 0)).role
         if bool(is_sensitive):
             if primary_role == "officer" and str(assigned_officer_id or "") != str(user_id):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Sensitive grievance evidence requires assigned officer access.",
-                )
-            if primary_role == "supervisor":
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Sensitive grievance evidence is restricted from supervisor access.",
                 )
     return str(bucket)
 

@@ -36,7 +36,7 @@ export const V4ReopenAndReassignmentPanel: React.FC<V4ReopenAndReassignmentPanel
         <div className="font-semibold">
           {assignment.assignedOwnerId
             ? `Assigned Owner: ${assignment.assignedOwnerId}`
-            : `Escalated Supervisor Queue: ${assignment.escalatedSupervisorQueue ?? 'Unassigned'}`}
+            : `Escalated Review Queue: ${assignment.escalatedSupervisorQueue ?? 'Unassigned'}`}
         </div>
         <p className="mt-1 text-slate-700">{assignment.rationale}</p>
         {assignment.priorOwnerExcluded && assignment.priorOwnerId && (
@@ -92,7 +92,7 @@ export const V4ReopenAndReassignmentPanel: React.FC<V4ReopenAndReassignmentPanel
             }
             className="rounded border border-amber-400 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900"
           >
-            Open Supervisor Queue
+            Open Escalated Queue
           </button>
         )}
       </div>

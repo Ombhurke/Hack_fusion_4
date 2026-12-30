@@ -26,10 +26,14 @@ CanonicalStatus = Literal[
     "CLOSED",
 ]
 PriorityLevel = Literal["CRITICAL", "HIGH", "MEDIUM", "LOW"]
+QueueSlaState = Literal["all", "overdue", "due_soon", "on_track", "no_sla"]
+CardSlaState = Literal["overdue", "due_soon", "on_track", "no_sla", "terminal"]
 QueueSortOption = Literal[
     "newest",
     "oldest",
     "recently_updated",
+    "priority",
+    "sla_deadline",
     "priority_oldest",
     "priority_newest",
     "priority_recently_updated",
@@ -82,6 +86,7 @@ class OfficerQueueAppliedFilters(BaseModel):
     unassigned: bool = False
     assigned_scope: AssignmentFilterScope = "all"
     priority: PriorityLevel | None = None
+    sla_state: QueueSlaState = "all"
     date_from: date | None = None
     date_to: date | None = None
     search: str | None = None
@@ -107,6 +112,12 @@ class OfficerQueueCaseCard(BaseModel):
     status_label: str
     priority: PriorityLevel | None = None
     sla_due_at: datetime | None = None
+    sla_state: CardSlaState = "no_sla"
+    sla_remaining_seconds: int | None = None
+    overdue_seconds: int | None = None
+    recommended_priority: PriorityLevel | None = None
+    ai_risk_level: str | None = None
+    ai_recommendation_reason: str | None = None
     assigned_officer_id: uuid.UUID | None = None
     is_assigned_to_me: bool
     is_sensitive: bool

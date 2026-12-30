@@ -413,10 +413,10 @@ def stage_resolution_evidence(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Finalized or reviewed attempts cannot accept additional uploads.",
             )
-        if attempt_row[2] != actor.user_id and primary_role not in {"supervisor", "admin"}:
+        if attempt_row[2] != actor.user_id and primary_role != "admin":
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only the submitting staff member or supervisor may stage attempt evidence.",
+                detail="Only the submitting staff member or admin may stage attempt evidence.",
             )
 
         existing = conn.execute(
@@ -595,10 +595,10 @@ def delete_staged_resolution_evidence(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Finalized resolution evidence is immutable and cannot be deleted.",
             )
-        if row[1] != actor.user_id and primary_role not in {"supervisor", "admin"}:
+        if row[1] != actor.user_id and primary_role != "admin":
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only the uploading staff member or supervisor can remove staged files.",
+                detail="Only the uploading staff member or admin can remove staged files.",
             )
         bucket = str(row[3])
         object_key = str(row[4])
@@ -805,7 +805,7 @@ def finalize_resolution_attempt_in_tx(
     return resolved_attempt_id
 
 
-def update_attempt_on_supervisor_decision_in_tx(
+def update_attempt_on_review_decision_in_tx(
     conn: psycopg.Connection[Any],
     *,
     grievance_id: uuid.UUID,

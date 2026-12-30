@@ -5,12 +5,10 @@ import {
   dispatchFieldworkEmail,
   draftFieldworkEmail,
   fetchActiveFieldContacts,
-  fetchFieldworkReadiness,
   fetchFieldWorkTasks,
   runFieldWorkTaskAction,
   type FieldContactRecord,
   type FieldWorkTask,
-  type MailboxReadiness,
 } from '../fieldworkApi'
 
 interface FieldWorkTasksPanelProps {
@@ -46,7 +44,6 @@ export const FieldWorkTasksPanel: React.FC<FieldWorkTasksPanelProps> = ({
 }) => {
   const [tasks, setTasks] = useState<FieldWorkTask[]>([])
   const [contacts, setContacts] = useState<FieldContactRecord[]>([])
-  const [readiness, setReadiness] = useState<MailboxReadiness | null>(null)
   const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -61,14 +58,12 @@ export const FieldWorkTasksPanel: React.FC<FieldWorkTasksPanelProps> = ({
     setLoading(true)
     setError(null)
     try {
-      const [ts, cs, rd] = await Promise.all([
+      const [ts, cs] = await Promise.all([
         fetchFieldWorkTasks({ grievanceId }),
         fetchActiveFieldContacts(departmentId),
-        fetchFieldworkReadiness(),
       ])
       setTasks(Array.isArray(ts) ? ts : [])
       setContacts(Array.isArray(cs) ? cs : [])
-      setReadiness(rd && typeof rd === 'object' ? rd : null)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load field tasks.')
     } finally {
@@ -172,17 +167,9 @@ export const FieldWorkTasksPanel: React.FC<FieldWorkTasksPanelProps> = ({
   return (
     <section className="space-y-3 rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-sm lg:col-span-2">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ls-divider)] pb-2">
-        <div>
-          <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
-            Field Work &amp; Human Actions
-          </h3>
-          <p className="text-[11px] text-[var(--ls-muted)]">
-            Pause on real-world work, coordinate with verified directory contacts, and resume investigation when completed.
-          </p>
-        </div>
-        {readiness && !readiness.automated_send_ready ? (
-          <StatusBadge label="Manual copy mode" tone="warning" />
-        ) : null}
+        <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
+          Field Work &amp; Human Actions
+        </h3>
       </div>
 
       {error ? <InlineNotice tone="danger" description={error} /> : null}
@@ -230,11 +217,7 @@ export const FieldWorkTasksPanel: React.FC<FieldWorkTasksPanelProps> = ({
 
       {loading ? (
         <p className="text-xs text-[var(--ls-muted)]">Loading field tasks…</p>
-      ) : tasks.length === 0 ? (
-        <p className="text-xs text-[var(--ls-muted)]">
-          No standalone manual tasks recorded yet. Automated V4 work orders and email coordination appear in the Case v4 workflow panel below.
-        </p>
-      ) : (
+      ) : tasks.length === 0 ? null : (
         <div className="space-y-2">
           <input
             type="text"

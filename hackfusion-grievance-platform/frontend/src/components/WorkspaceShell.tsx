@@ -1,13 +1,13 @@
 import React, { useContext, useEffect, useRef, useState } from 'react'
 import { getOfficerUserMenuItems } from '../features/officer-portal/officerNav'
+import { OfficerModeSwitcher } from '../features/officer-portal/OfficerModeSwitcher'
 import { useLocale } from '../i18n/localeContextState'
 import { getStoredAvatar, subscribeAvatarUpdates } from '../services/avatarStorage'
 import { StaffScopeContext } from '../services/staffScopeContext'
-import { AccessibilityDialog } from './AccessibilityDialog'
 import { EmergencyCallButton } from './EmergencyCallButton'
 import { LanguageSelector } from './LanguageSelector'
 import { LokSunoLogo } from './LokSunoLogo'
-import { NavIconActivity, NavIconWorkload } from './NavIcons'
+import { NavIconActivity } from './NavIcons'
 import { useFocusTrap } from './ui/useFocusTrap'
 
 export interface WorkspaceNavItem {
@@ -44,6 +44,7 @@ export interface WorkspaceShellProps {
   mainRef?: React.RefObject<HTMLElement | null>
   bannerContent?: React.ReactNode
   fluid?: boolean
+  lockedViewport?: boolean
   children: React.ReactNode
 }
 
@@ -67,20 +68,27 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   extraNavItems = [],
   userMenuItems = [],
   navAriaLabel,
-  menuToggleLabel = 'Toggle navigation menu',
+  menuToggleLabel,
   userLabel,
   showEmergencyCall = false,
   showLanguageAndA11y = true,
   onSignOut,
-  signOutLabel = 'Sign out',
+  signOutLabel,
   helpHref = '/help',
-  helpLabel = 'Help & Support',
+  helpLabel,
   mainRef,
   bannerContent,
   fluid = true,
+  lockedViewport = false,
   children,
 }) => {
-  const { t } = useLocale()
+  const { t, tDynamic } = useLocale()
+  const resolvedMenuToggleLabel =
+    menuToggleLabel ?? tDynamic('officerNav.toggleMenu', undefined, 'Toggle navigation menu')
+  const resolvedSignOutLabel =
+    signOutLabel ?? tDynamic('officerNav.signOut', undefined, 'Sign out')
+  const resolvedHelpLabel =
+    helpLabel ?? tDynamic('officerNav.helpAndSupport', undefined, 'Help & Support')
   const staffScope = useContext(StaffScopeContext)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
@@ -133,26 +141,15 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   }
   const isOfficerWorkspace =
     workspaceLabel.toUpperCase().includes('OFFICER') ||
-    workspaceLabel.toUpperCase().includes('SUPERVISOR')
+    workspaceLabel.toUpperCase().includes('AGENTIC')
   const effectiveNavItems: WorkspaceNavItem[] = (() => {
-    if (!isOfficerWorkspace || !staffScope?.isSupervisor) return navItems
+    if (!isOfficerWorkspace || !staffScope?.isAdmin) return navItems
     const next = [...navItems]
     const currentPath = typeof window !== 'undefined' ? window.location.pathname : ''
-    if (!next.some((item) => item.id === 'team')) {
-      next.push({
-        id: 'team',
-        label: 'Team',
-        href: '/officer/team',
-        active:
-          currentPath.startsWith('/officer/team') ||
-          currentPath.startsWith('/officer/ai-supervisor'),
-        icon: React.createElement(NavIconWorkload),
-      })
-    }
     if (!next.some((item) => item.id === 'agent_ops')) {
       next.push({
         id: 'agent_ops',
-        label: 'Agent Ops',
+        label: tDynamic('officerNav.agentOps', undefined, 'Agent Ops'),
         href: '/officer/ai/operations',
         active: currentPath.startsWith('/officer/ai/operations'),
         icon: React.createElement(NavIconActivity),
@@ -165,7 +162,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
     userMenuItems.length > 0
       ? userMenuItems
       : workspaceLabel.toUpperCase().includes('OFFICER')
-        ? getOfficerUserMenuItems()
+        ? getOfficerUserMenuItems(tDynamic)
         : []
 
   useEffect(() => {
@@ -189,7 +186,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   }, [userMenuOpen])
 
   const renderSidebarItem = (item: WorkspaceNavItem, closeDrawer = false, collapsed = false) => {
-    const baseCls = `group relative flex w-full items-center rounded-[var(--ls-radius-control)] text-left text-sm transition-colors duration-[var(--ls-duration-hover)] ease-[var(--ls-ease-standard)] ${
+    const baseCls = `group relative flex min-h-[44px] w-full items-center rounded-[var(--ls-radius-control)] text-left text-sm transition-colors duration-[var(--ls-duration-hover)] ease-[var(--ls-ease-standard)] ${
       collapsed
         ? 'justify-center px-0 py-2 border-l-[3px]'
         : 'justify-between gap-2.5 px-3 py-2 border-l-[3px]'
@@ -289,7 +286,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
               type="button"
               onClick={() => setMobileMenuOpen((prev) => !prev)}
               aria-expanded={mobileMenuOpen}
-              aria-label={menuToggleLabel}
+              aria-label={resolvedMenuToggleLabel}
               className="inline-flex h-10 w-10 items-center justify-center rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink)] transition-colors duration-[var(--ls-duration-hover)] hover:bg-[var(--ls-hover)] lg:hidden"
             >
               <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2}>
@@ -302,6 +299,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
           </div>
 
           <div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2 sm:gap-3">
+            {isOfficerWorkspace && <OfficerModeSwitcher compact />}
             {showEmergencyCall && (
               <div className="hidden sm:block">
                 <EmergencyCallButton size="sm" variant="outline" />
@@ -310,7 +308,6 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
             {showLanguageAndA11y && (
               <>
                 <LanguageSelector compact />
-                <AccessibilityDialog />
               </>
             )}
             {(userLabel || effectiveUserMenuItems.length > 0 || onSignOut) && (
@@ -321,23 +318,14 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                   aria-haspopup="menu"
                   aria-expanded={userMenuOpen}
                   aria-label={t('common.userMenuAria')}
-                  className="inline-flex h-9 items-center gap-2 rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2.5 text-sm font-medium text-[var(--ls-ink)] transition-colors duration-[var(--ls-duration-hover)] hover:bg-[var(--ls-hover)]"
+                  title={userLabel || t('common.userLabel')}
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--ls-brand)] text-[11px] font-semibold text-[var(--ls-on-brand)] ring-1 ring-[var(--ls-divider)] transition-transform hover:scale-105 hover:bg-[var(--ls-brand-hover)]"
                 >
-                  <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--ls-brand)] text-[11px] font-semibold text-[var(--ls-on-brand)]">
-                    {avatarUrl ? (
-                      <img src={avatarUrl} alt="" className="h-full w-full object-cover" />
-                    ) : (
-                      getInitials(userLabel)
-                    )}
-                  </span>
-                  <span className="hidden sm:inline">{t('common.userLabel')}</span>
-                  <svg viewBox="0 0 20 20" className="h-4 w-4 text-[var(--ls-muted)]" fill="currentColor" aria-hidden="true">
-                    <path
-                      fillRule="evenodd"
-                      d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.168l3.71-3.938a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06Z"
-                      clipRule="evenodd"
-                    />
-                  </svg>
+                  {avatarUrl ? (
+                    <img src={avatarUrl} alt="" className="h-full w-full object-cover" />
+                  ) : (
+                    getInitials(userLabel)
+                  )}
                 </button>
 
                 {userMenuOpen && (
@@ -350,7 +338,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                     {userLabel && (
                       <div className="border-b border-[var(--ls-divider)] px-3.5 py-2">
                         <p className="text-[11px] font-medium text-[var(--ls-muted)]">
-                          Signed in as
+                          {tDynamic('officerNav.signedInAs', undefined, 'Signed in as')}
                         </p>
                         <p className="truncate text-xs font-semibold text-[var(--ls-ink)]">
                           {userLabel}
@@ -423,7 +411,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                             <polyline points="16 17 21 12 16 7" />
                             <line x1="21" y1="12" x2="9" y2="12" />
                           </svg>
-                          <span>{signOutLabel}</span>
+                          <span>{resolvedSignOutLabel}</span>
                         </button>
                       </div>
                     )}
@@ -451,21 +439,29 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
             >
               {!sidebarCollapsed && (
                 <div className="min-w-0">
-                  <p className="truncate text-xs font-semibold text-[var(--ls-ink)]">
+                  <p className="truncate text-sm font-semibold text-[var(--ls-ink)]">
                     {workspaceLabel}
                   </p>
-                  <p className="mt-0.5 truncate text-[11px] text-[var(--ls-muted)]">
-                    {'Maharashtra Civic Services'}
+                  <p className="mt-0.5 truncate text-sm text-[var(--ls-muted)]">
+                    {tDynamic('officerNav.civicServices', undefined, 'Maharashtra Civic Services')}
                   </p>
                 </div>
               )}
               <button
                 type="button"
                 onClick={toggleDesktopSidebar}
-                aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                aria-label={
+                  sidebarCollapsed
+                    ? tDynamic('officerNav.expandSidebar', undefined, 'Expand sidebar')
+                    : tDynamic('officerNav.collapseSidebar', undefined, 'Collapse sidebar')
+                }
                 aria-expanded={!sidebarCollapsed}
-                title={sidebarCollapsed ? 'Open sidebar' : 'Close sidebar'}
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink-secondary)] transition-colors duration-[var(--ls-duration-hover)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)]"
+                title={
+                  sidebarCollapsed
+                    ? tDynamic('officerNav.openSidebar', undefined, 'Open sidebar')
+                    : tDynamic('officerNav.closeSidebar', undefined, 'Close sidebar')
+                }
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink-secondary)] transition-colors duration-[var(--ls-duration-hover)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)]"
               >
                 <svg
                   viewBox="0 0 24 24"
@@ -496,7 +492,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
           <div className="shrink-0 space-y-1 border-t border-[var(--ls-divider)] pt-3">
             <a
               href={helpHref}
-              title={sidebarCollapsed ? helpLabel : undefined}
+              title={sidebarCollapsed ? resolvedHelpLabel : undefined}
               className={`group flex w-full items-center rounded-[var(--ls-radius-control)] border-l-[3px] border-transparent text-sm font-medium text-[var(--ls-ink-secondary)] transition-colors duration-[var(--ls-duration-hover)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)] ${
                 sidebarCollapsed ? 'justify-center px-0 py-2' : 'gap-2.5 px-3 py-2'
               }`}
@@ -517,7 +513,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                 <path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" />
                 <line x1="12" y1="17" x2="12.01" y2="17" />
               </svg>
-              <span className={sidebarCollapsed ? 'sr-only' : ''}>{helpLabel}</span>
+              <span className={sidebarCollapsed ? 'sr-only' : ''}>{resolvedHelpLabel}</span>
             </a>
           </div>
         </aside>
@@ -543,7 +539,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                     onClick={() => setMobileMenuOpen(false)}
                     className="rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
                   >
-                    {'Close'}
+                    {t('common.close')}
                   </button>
                 </div>
                 <p className="px-3 text-xs font-semibold text-[var(--ls-muted)]">
@@ -564,7 +560,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                   href={helpHref}
                   className="flex w-full items-center rounded-[var(--ls-radius-control)] px-3 py-2 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
                 >
-                  {helpLabel}
+                  {resolvedHelpLabel}
                 </a>
                 {onSignOut && (
                   <button
@@ -575,7 +571,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                     }}
                     className="flex w-full items-center justify-center rounded-[var(--ls-radius-control)] bg-[var(--ls-brand)] px-3 py-2 text-sm font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
                   >
-                    {signOutLabel}
+                    {resolvedSignOutLabel}
                   </button>
                 )}
               </div>
@@ -588,33 +584,45 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
           ref={mainRef}
           id="main-content"
           tabIndex={-1}
-          className="ls-workspace-pattern-bg min-w-0 max-w-full flex-1 overflow-x-hidden px-4 py-5 pb-24 focus:outline-none sm:px-6 lg:min-h-0 lg:overflow-y-auto lg:px-8 lg:pb-10 print:overflow-visible"
+          className={`ls-workspace-pattern-bg min-w-0 max-w-full flex-1 overflow-x-hidden px-4 py-4 pb-20 focus:outline-none sm:px-6 lg:min-h-0 lg:px-6 print:overflow-visible ${
+            lockedViewport
+              ? 'lg:flex lg:flex-col lg:overflow-hidden lg:pb-4'
+              : 'pb-24 lg:overflow-y-auto lg:pb-10'
+          }`}
         >
-          <div className={`${fluid ? 'w-full' : 'mx-auto max-w-[1360px]'} min-w-0 space-y-5`}>
+          <div
+            className={`${fluid ? 'w-full' : 'mx-auto max-w-[1360px]'} min-w-0 ${
+              lockedViewport ? 'flex min-h-0 flex-1 flex-col gap-3' : 'space-y-5'
+            }`}
+          >
             {bannerContent}
 
             {(breadcrumb || title || headerAction) && (
-              <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--ls-divider)] pb-4">
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--ls-divider)] pb-3">
                 <div className="min-w-0">
                   {breadcrumb && (
-                    <p className="text-xs font-medium text-[var(--ls-brand)]">
+                    <p className="text-sm font-medium text-[var(--ls-brand)]">
                       {breadcrumb}
                     </p>
                   )}
                   {title && (
-                    <h1 className="mt-0.5 text-xl font-semibold tracking-tight text-[var(--ls-ink)] sm:text-2xl">
+                    <h1 className="ls-serif mt-0.5 text-[28px] font-bold leading-tight tracking-tight text-[var(--ls-ink)] sm:text-[32px]">
                       {title}
                     </h1>
                   )}
                   {subtitle && (
-                    <p className="mt-1 text-sm text-[var(--ls-muted)]">{subtitle}</p>
+                    <p className="mt-0.5 line-clamp-1 text-sm text-[var(--ls-muted)]">{subtitle}</p>
                   )}
                 </div>
                 {headerAction && <div className="shrink-0">{headerAction}</div>}
               </div>
             )}
 
-            {children}
+            {lockedViewport ? (
+              <div className="flex min-h-0 flex-1 flex-col">{children}</div>
+            ) : (
+              children
+            )}
           </div>
         </main>
       </div>

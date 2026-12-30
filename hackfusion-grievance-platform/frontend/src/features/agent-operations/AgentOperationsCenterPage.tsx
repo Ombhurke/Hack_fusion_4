@@ -4,7 +4,6 @@ import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { navigateSpa } from '../ai-support/tourEngine'
 import {
-  decideAiApproval,
   executeDepartmentWorkItem,
   fetchStaffAiOverview,
 } from '../department-ai/api'
@@ -19,6 +18,7 @@ import {
   fetchPredictiveIntelligence,
   fetchSanitizedTraces,
 } from './api'
+import { AgentRegistryPanel } from './components/AgentRegistryPanel'
 import { AgentTimelineAndReplay } from './components/AgentTimelineAndReplay'
 import { DepartmentReadinessPanel } from './components/DepartmentReadinessPanel'
 import { DistrictIntelligencePanel } from './components/DistrictIntelligencePanel'
@@ -41,6 +41,7 @@ import type {
 
 type OpsTab =
   | 'workspace'
+  | 'registry'
   | 'inbox'
   | 'memory'
   | 'analytics'
@@ -51,6 +52,7 @@ type OpsTab =
 
 const TABS: Array<{ id: OpsTab; label: string }> = [
   { id: 'workspace', label: 'Investigation Workspace' },
+  { id: 'registry', label: 'Agent Registry & Health' },
   { id: 'inbox', label: 'Intervention Inbox' },
   { id: 'memory', label: 'Memory & Feedback' },
   { id: 'analytics', label: 'Analytics' },
@@ -72,8 +74,6 @@ const AgentOperationsCenterContent: React.FC = () => {
   const [kindFilter, setKindFilter] = useState<string>('all')
   const [busyItemId, setBusyItemId] = useState<string | null>(null)
   const [actionMessage, setActionMessage] = useState<string | null>(null)
-  const [rejectingId, setRejectingId] = useState<string | null>(null)
-  const [rejectReason, setRejectReason] = useState<string>('')
   const [selectedGrievanceRef, setSelectedGrievanceRef] = useState<string>('all')
   const [selectedRunId, setSelectedRunId] = useState<string>('all')
   const [mode, setMode] = useState<'live' | 'replay'>('live')
@@ -248,46 +248,6 @@ const AgentOperationsCenterContent: React.FC = () => {
     setActiveTab('workspace')
   }
 
-  const handleApprove = async (itemId: string, approvalId: string) => {
-    if (busyItemId) return
-    setBusyItemId(itemId)
-    setActionMessage(null)
-    try {
-      await decideAiApproval(approvalId, {
-        decision: 'approve',
-        decision_note: 'Approved from Agent Operations Center Intervention Inbox.',
-      })
-      setActionMessage('Approval recorded. Refreshing operational state...')
-      await refreshAll()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to approve action.')
-    } finally {
-      setBusyItemId(null)
-    }
-  }
-
-  const handleReject = async (itemId: string, approvalId: string) => {
-    if (busyItemId) return
-    const note = rejectReason.trim()
-    if (!note) {
-      setError('Enter a reason before rejecting this recommendation.')
-      return
-    }
-    setBusyItemId(itemId)
-    setActionMessage(null)
-    try {
-      await decideAiApproval(approvalId, { decision: 'reject', decision_note: note })
-      setRejectingId(null)
-      setRejectReason('')
-      setActionMessage('Rejection recorded. Refreshing operational state...')
-      await refreshAll()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to reject action.')
-    } finally {
-      setBusyItemId(null)
-    }
-  }
-
   const handleRetry = async (itemId: string, workItemId: string) => {
     if (busyItemId) return
     setBusyItemId(itemId)
@@ -306,10 +266,9 @@ const AgentOperationsCenterContent: React.FC = () => {
   return (
     <WorkspaceShell
       workspaceLabel="Agent Operations Center"
-      breadcrumb="LokSuno / Officer / AI Operations"
       title="Agent Operations Center"
-      subtitle="Monitor live departmental AI investigations, intervention approvals, and synchronized execution replay."
-      navItems={getOfficerNavItems('/officer/ai/operations', { isSupervisor: true })}
+      subtitle="Review live AI runs, approve sensitive actions, and replay every step."
+      navItems={getOfficerNavItems('/officer/ai/operations', { isAdmin: true })}
       showEmergencyCall={false}
     >
       <div className="space-y-4">
@@ -478,6 +437,8 @@ const AgentOperationsCenterContent: React.FC = () => {
           </section>
         ) : null}
 
+        {!loading && activeTab === 'registry' ? <AgentRegistryPanel /> : null}
+
         {!loading && activeTab === 'inbox' ? (
           <section className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -527,7 +488,6 @@ const AgentOperationsCenterContent: React.FC = () => {
               <div className="divide-y divide-[var(--ls-border)] rounded-xl border border-[var(--ls-border)] bg-white">
                 {inbox.items.map((item) => {
                   const isBusy = busyItemId === item.item_id
-                  const isRejecting = rejectingId === item.item_id
                   const wait = formatWaitingDuration(item.created_at)
                   return (
                     <article key={item.item_id} className="p-4 space-y-2.5">
@@ -557,29 +517,6 @@ const AgentOperationsCenterContent: React.FC = () => {
                           >
                             View in workspace
                           </button>
-                          {item.approval_id ? (
-                            <>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => void handleApprove(item.item_id, item.approval_id!)}
-                                className="rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1 font-medium text-emerald-900 disabled:opacity-60"
-                              >
-                                Approve
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => {
-                                  setRejectingId(isRejecting ? null : item.item_id)
-                                  setRejectReason('')
-                                }}
-                                className="rounded-md border border-rose-300 bg-rose-50 px-2.5 py-1 font-medium text-rose-900 disabled:opacity-60"
-                              >
-                                Reject
-                              </button>
-                            </>
-                          ) : null}
                           {item.kind === 'failed_investigation' && item.work_item_id ? (
                             <button
                               type="button"
@@ -601,25 +538,6 @@ const AgentOperationsCenterContent: React.FC = () => {
                           ) : null}
                         </div>
                       </div>
-                      {isRejecting && item.approval_id ? (
-                        <div className="flex flex-wrap items-center gap-2 border-t border-[var(--ls-border)] pt-2">
-                          <input
-                            type="text"
-                            value={rejectReason}
-                            onChange={(e) => setRejectReason(e.target.value)}
-                            placeholder="Reason for rejecting this recommendation"
-                            className="min-w-[220px] flex-1 rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-1 text-xs text-[var(--ls-ink)]"
-                          />
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => void handleReject(item.item_id, item.approval_id!)}
-                            className="rounded-md border border-rose-600 bg-rose-600 px-2.5 py-1 text-xs font-medium text-white disabled:opacity-60"
-                          >
-                            Confirm reject
-                          </button>
-                        </div>
-                      ) : null}
                     </article>
                   )
                 })}

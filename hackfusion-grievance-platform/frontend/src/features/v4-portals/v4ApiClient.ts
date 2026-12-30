@@ -617,7 +617,7 @@ export interface WorkOrderDecisionResponseDto {
 }
 
 export async function submitWorkOrderDecision(params: {
-  role: 'officer' | 'supervisor' | 'admin'
+  role: 'officer' | 'admin'
   caseId: string
   taskId: string
   expectedTaskRevision: number
@@ -655,12 +655,21 @@ export interface MatchedDirectoryContactDto {
   designation: string
   fieldTeam: string
   email: string
+  emailValid?: boolean
+  allowedChannels?: string[]
+  preferredChannel?: 'email' | 'whatsapp' | 'both'
+  whatsappPhoneMasked?: string | null
+  whatsappPhoneValid?: boolean
+  whatsappOptInStatus?: string
+  whatsappWindowActive?: boolean
+  whatsappReady?: boolean
+  whatsappBlockedReason?: string | null
   jurisdictionLabel?: string | null
   zoneOrWard?: string | null
   responsibilities: string
   limitations?: string | null
   availability?: string | null
-  documentVersionId: string
+  documentVersionId: string | null
   rowNumber: number
   score: number
   matchReasons: string[]
@@ -736,6 +745,9 @@ export interface CoordinationAttachmentDetailDto {
 
 export interface CoordinationCommunicationDto {
   commId: string
+  channel?: 'email' | 'whatsapp'
+  providerLabel?: string | null
+  maskedCounterparty?: string | null
   direction: string
   deliveryStatus: string
   senderEmail?: string | null
@@ -928,6 +940,8 @@ export interface V4CoordinationSnapshotDto {
   evidenceItems?: CoordinationEvidenceItemDto[]
   proofSummary?: CoordinationProofSummaryDto | null
   consultationSummary?: CoordinationConsultationSummaryDto | null
+  whatsappPreviewText?: string | null
+  whatsappPreviewLang?: string
   nextRequiredAction: string
 }
 
@@ -945,6 +959,10 @@ export interface ApproveAndSendDraftResponseDto {
   ackDueIso?: string | null
   commitmentDueIso?: string | null
   errorDetail?: string | null
+  selectedChannel?: 'email' | 'whatsapp' | 'both'
+  whatsappDispatchId?: string | null
+  whatsappStatus?: string | null
+  gmailNotice?: string | null
 }
 
 export interface SyncRepliesResponseDto {
@@ -971,7 +989,7 @@ export interface FinalOfficerDecisionResponseDto {
 }
 
 export async function fetchCaseCoordination(params: {
-  role: 'officer' | 'supervisor' | 'admin'
+  role: 'officer' | 'admin'
   caseId: string
   authToken: string
   apiBaseUrl?: string
@@ -986,7 +1004,7 @@ export async function fetchCaseCoordination(params: {
 }
 
 export async function saveCaseCoordinationDraft(params: {
-  role: 'officer' | 'supervisor' | 'admin'
+  role: 'officer' | 'admin'
   caseId: string
   contactDbId: string
   subject?: string
@@ -1012,11 +1030,14 @@ export async function saveCaseCoordinationDraft(params: {
 }
 
 export async function approveAndSendCoordinationDraft(params: {
-  role: 'officer' | 'supervisor' | 'admin'
+  role: 'officer' | 'admin'
   caseId: string
-  outboundEmailId: string
+  outboundEmailId?: string | null
+  contactDbId?: string | null
+  selectedChannel?: 'email' | 'whatsapp' | 'both'
   subject?: string
   bodyText?: string
+  whatsappBodyText?: string
   ackDueHours?: number
   commitmentDueHours?: number
   officerConfirmationNote?: string
@@ -1030,9 +1051,12 @@ export async function approveAndSendCoordinationDraft(params: {
     {
       method: 'POST',
       body: JSON.stringify({
-        outboundEmailId: params.outboundEmailId,
+        outboundEmailId: params.outboundEmailId ?? null,
+        contactDbId: params.contactDbId ?? null,
+        selectedChannel: params.selectedChannel ?? 'email',
         subject: params.subject ?? null,
         bodyText: params.bodyText ?? null,
+        whatsappBodyText: params.whatsappBodyText ?? null,
         ackDueHours: params.ackDueHours ?? 24,
         commitmentDueHours: params.commitmentDueHours ?? 72,
         officerConfirmationNote: params.officerConfirmationNote ?? '',
@@ -1042,7 +1066,7 @@ export async function approveAndSendCoordinationDraft(params: {
 }
 
 export async function syncCaseCoordinationReplies(params: {
-  role: 'officer' | 'supervisor' | 'admin'
+  role: 'officer' | 'admin'
   caseId: string
   authToken: string
   apiBaseUrl?: string
@@ -1056,7 +1080,7 @@ export async function syncCaseCoordinationReplies(params: {
 }
 
 export async function submitCaseInternalProof(params: {
-  role: 'officer' | 'supervisor' | 'admin'
+  role: 'officer' | 'admin'
   caseId: string
   note: string
   evidenceRefs?: string[]
@@ -1082,7 +1106,7 @@ export async function submitCaseInternalProof(params: {
 }
 
 export async function startCaseCitizenVerification(params: {
-  role: 'officer' | 'supervisor' | 'admin'
+  role: 'officer' | 'admin'
   caseId: string
   citizenWindowHours?: number
   authToken: string
@@ -1100,7 +1124,7 @@ export async function startCaseCitizenVerification(params: {
 }
 
 export async function ensureCaseProofPackage(params: {
-  role: 'officer' | 'supervisor' | 'admin'
+  role: 'officer' | 'admin'
   caseId: string
   noPhotoNote?: string | null
   authToken: string
@@ -1118,7 +1142,7 @@ export async function ensureCaseProofPackage(params: {
 }
 
 export async function reviewCaseEvidenceItem(params: {
-  role: 'officer' | 'supervisor' | 'admin'
+  role: 'officer' | 'admin'
   caseId: string
   sourceKind: 'v4_proof_evidence' | 'inbound_email_attachment'
   sourceRefId: string
@@ -1154,7 +1178,7 @@ export async function reviewCaseEvidenceItem(params: {
 }
 
 export async function createInboundAttachmentSignedLink(params: {
-  role: 'officer' | 'supervisor' | 'admin'
+  role: 'officer' | 'admin'
   caseId: string
   attachmentId: string
   authToken: string
@@ -1169,7 +1193,7 @@ export async function createInboundAttachmentSignedLink(params: {
 }
 
 export async function submitFinalOfficerDecision(params: {
-  role: 'officer' | 'supervisor' | 'admin'
+  role: 'officer' | 'admin'
   caseId: string
   decision: 'RESOLVE' | 'REQUEST_REWORK' | 'ESCALATE'
   rationale: string

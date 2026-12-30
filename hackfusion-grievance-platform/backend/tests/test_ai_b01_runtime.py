@@ -47,7 +47,7 @@ def _make_orchestrator() -> CaseIntelligenceOrchestrator:
     orch.registry.register(
         RegisteredTool(
             name=CaseDomainToolName.COPILOT_SUMMARISE_CASE,
-            allowed_scopes=frozenset({ActorScope.OFFICER, ActorScope.SUPERVISOR}),
+            allowed_scopes=frozenset({ActorScope.OFFICER, ActorScope.ADMIN}),
             input_schema=_EchoIn,
             output_schema=_EchoOut,
             handler=lambda inp, _ctx: _EchoOut(echoed=inp.text),  # type: ignore[attr-defined]

@@ -20,6 +20,7 @@ ValidationOutcome = Literal[
 DispatchStatus = Literal[
     "NOT_ELIGIBLE",
     "DISPATCHED_TO_EMPLOYEE",
+    "MANAGED_BY_V4_WORKFLOW",
     "EMPLOYEE_MISSING",
     "EMPLOYEE_UNPUBLISHED",
     "EMPLOYEE_PAUSED",
@@ -46,6 +47,27 @@ class CatalogueCategoryEntry(BaseModel):
     default_priority: PriorityLevel
     auto_resolution_allowed: bool
     policy_note: str = ""
+    required_fields: list[str] = Field(default_factory=list)
+    evidence_mode: str | None = None
+    escalation_supervisor_hours: int = 24
+    escalation_senior_hours: int = 12
+    policy_version: str = "V1"
+
+
+class CatalogueLocalRuleEntry(BaseModel):
+    """Authoritative V2-V4 category+taluka override loaded from `app.policy_local_rules`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    category_id: str
+    taluka_name: str
+    jurisdiction_id: UUID | None = None
+    department_id: UUID
+    source_department_id: str
+    department_name: str
+    sla_days: int
+    require_review: bool = False
+    policy_version: str = "V4"
 
 
 class CatalogueDepartmentEntry(BaseModel):
@@ -82,10 +104,12 @@ class ClassificationCatalogue(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     catalogue_version: str
+    policy_version: str = "V1"
     categories: list[CatalogueCategoryEntry]
     departments: list[CatalogueDepartmentEntry]
     jurisdictions: list[CatalogueJurisdictionEntry]
     routing_overrides: list[CatalogueRoutingOverride] = Field(default_factory=list)
+    local_rules: list[CatalogueLocalRuleEntry] = Field(default_factory=list)
 
     def category_map(self) -> dict[str, CatalogueCategoryEntry]:
         return {c.category_id: c for c in self.categories}
@@ -102,9 +126,110 @@ class ClassificationCatalogue(BaseModel):
     def jurisdiction_by_id(self) -> dict[UUID, CatalogueJurisdictionEntry]:
         return {j.id: j for j in self.jurisdictions}
 
+    def find_local_rule(
+        self,
+        category_id: str,
+        jurisdiction_id: UUID | None = None,
+        taluka_name: str | None = None,
+    ) -> CatalogueLocalRuleEntry | None:
+        """Look up the authoritative V2-V4 local rule for (category, taluka/jurisdiction)."""
+        cid = (category_id or "").strip().upper()
+        if not cid or not self.local_rules:
+            return None
+        resolved_taluka = (taluka_name or "").strip().lower()
+        if not resolved_taluka and jurisdiction_id is not None:
+            jur = self.jurisdiction_by_id().get(jurisdiction_id)
+            if jur is not None:
+                resolved_taluka = jur.name.strip().lower()
+        # Prefer exact jurisdiction_id match when present, then case-insensitive taluka match.
+        if jurisdiction_id is not None:
+            for lr in self.local_rules:
+                if lr.category_id.upper() == cid and lr.jurisdiction_id == jurisdiction_id:
+                    return lr
+        if resolved_taluka:
+            for lr in self.local_rules:
+                if lr.category_id.upper() == cid and lr.taluka_name.strip().lower() == resolved_taluka:
+                    return lr
+        return None
+
+    def resolve_effective_policy(
+        self,
+        category_id: str,
+        jurisdiction_id: UUID | None = None,
+        taluka_name: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Single canonical effective-policy lookup applying V2-V4 local rules over base."""
+        cid = (category_id or "").strip().upper()
+        cat = self.category_map().get(cid)
+        if cat is None:
+            return None
+        lr = self.find_local_rule(cid, jurisdiction_id=jurisdiction_id, taluka_name=taluka_name)
+        if lr is not None:
+            eff_dept_id = lr.department_id
+            eff_dept_code = lr.source_department_id
+            eff_dept_name = lr.department_name
+            eff_sla = lr.sla_days
+            eff_auto = (
+                cat.auto_resolution_allowed
+                and not cat.sensitive
+                and not cat.identity_hiding
+                and not lr.require_review
+            )
+            local_applied = True
+            local_require_review = bool(lr.require_review)
+            p_ver = lr.policy_version or self.policy_version
+            reasons = ["MASTER_CATEGORY_MATCHED", "LOCAL_RULE_OVERRIDE"]
+            if local_require_review:
+                reasons.append("LOCAL_RULE_REQUIRES_REVIEW")
+        else:
+            eff_dept_id = self.resolve_department_id(cid, jurisdiction_id, taluka_name=taluka_name) or cat.responsible_department_id
+            d_entry = self.department_by_id().get(eff_dept_id)
+            eff_dept_code = d_entry.source_department_id if d_entry else cat.source_department_id
+            eff_dept_name = d_entry.department_name if d_entry else cat.department_name
+            eff_sla = cat.sla_days
+            eff_auto = cat.auto_resolution_allowed and not cat.sensitive and not cat.identity_hiding
+            local_applied = False
+            local_require_review = False
+            p_ver = cat.policy_version or self.policy_version
+            reasons = ["MASTER_CATEGORY_MATCHED"]
+        if cat.sensitive:
+            reasons.append("SENSITIVE_PROTECTION")
+        if cat.identity_hiding:
+            reasons.append("IDENTITY_HIDING_ENABLED")
+        if not cat.auto_resolution_allowed:
+            reasons.append("MASTER_REQUIRES_HUMAN_REVIEW")
+        return {
+            "category_id": cat.category_id,
+            "department_id": eff_dept_id,
+            "source_department_id": eff_dept_code,
+            "department_name": eff_dept_name,
+            "sla_days": eff_sla,
+            "default_priority": cat.default_priority,
+            "policy_note": cat.policy_note,
+            "sensitive": cat.sensitive,
+            "identity_hiding": cat.identity_hiding,
+            "auto_resolution_allowed": eff_auto,
+            "requires_human_review": not eff_auto,
+            "local_rule_require_review": local_require_review,
+            "required_fields": list(cat.required_fields),
+            "evidence_mode": cat.evidence_mode,
+            "escalation_supervisor_hours": cat.escalation_supervisor_hours,
+            "escalation_senior_hours": cat.escalation_senior_hours,
+            "local_rule_applied": local_applied,
+            "reason_codes": reasons,
+            "policy_version": p_ver,
+        }
+
     def resolve_department_id(
-        self, category_id: str, jurisdiction_id: UUID | None = None
+        self,
+        category_id: str,
+        jurisdiction_id: UUID | None = None,
+        taluka_name: str | None = None,
     ) -> UUID | None:
+        # Authoritative V2-V4 local taluka rule always takes precedence over base category/overrides.
+        lr = self.find_local_rule(category_id, jurisdiction_id=jurisdiction_id, taluka_name=taluka_name)
+        if lr is not None:
+            return lr.department_id
         now_ts = datetime.now(UTC)
         if jurisdiction_id is not None:
             jur_matches = [

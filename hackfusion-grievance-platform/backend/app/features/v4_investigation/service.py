@@ -246,7 +246,7 @@ class InvestigationOrchestrator:
         else:
             intake_routing = "INVESTIGATED_READY"
             next_action = (
-                "PRE_BREACH_SUPERVISOR_ATTENTION"
+                "PRE_BREACH_OFFICER_ATTENTION"
                 if potential_delay
                 else "PROCEED_TO_INCIDENT_AND_ELIGIBILITY"
             )
@@ -409,7 +409,11 @@ def register_default_v4_a03_postgres_handler(
                        g.sla_due_at,
                        g.assigned_officer_id::text,
                        g.jurisdiction_id::text,
-                       dar.config_snapshot
+                       dar.config_snapshot,
+                       g.created_at,
+                       g.status,
+                       g.critical_ack_due_at,
+                       g.version
                 FROM app.grievances g
                 JOIN app.category_master cm ON cm.category_id = g.category_id
                 JOIN app.departments d ON d.id = g.department_id
@@ -453,6 +457,10 @@ def register_default_v4_a03_postgres_handler(
             jur_uuid = str(row[22]) if row[22] is not None else None
             canonical_sla_due_at = row[20]
             assigned_officer_id = str(row[21]) if row[21] is not None else None
+            canonical_created_at = row[24]
+            canonical_status = str(row[25] or "SUBMITTED")
+            canonical_critical_ack_due_at = row[26]
+            canonical_grievance_version = int(row[27] or 1)
             raw_snap = row[23]
             snap_dict = (
                 _json.loads(raw_snap)
@@ -467,27 +475,54 @@ def register_default_v4_a03_postgres_handler(
             )
 
             # Real permission-scoped PostgreSQL read providers (zero PII sent externally).
+            # Every branch DB call is serialized with a lock and isolated in its own SAVEPOINT
+            # so a single branch error (e.g. InsufficientPrivilege on historical_grievances)
+            # can NEVER leave the shared transaction in InFailedSqlTransaction or race on `conn`.
+            import threading as _threading
+            from typing import Any as _Any
+
+            _conn_lock = _threading.Lock()
+
+            def _run_with_savepoint(sp_name: str, fn: _Any) -> _Any:
+                with _conn_lock:
+                    conn.execute(f"SAVEPOINT {sp_name}")
+                    try:
+                        val = fn()
+                        conn.execute(f"RELEASE SAVEPOINT {sp_name}")
+                        return val
+                    except Exception:
+                        try:
+                            conn.execute(f"ROLLBACK TO SAVEPOINT {sp_name}")
+                            conn.execute(f"RELEASE SAVEPOINT {sp_name}")
+                        except Exception:
+                            pass
+                        raise
+
             def _pg_evidence_reader(inp: InvestigationIntakeInput) -> BranchReadResult:
-                att_rows = conn.execute(
-                    """
-                    SELECT id::text, COALESCE(verified_mime_type, declared_mime_type, 'unknown')
-                    FROM app.grievance_attachments
-                    WHERE grievance_id = %s::uuid AND deleted_at IS NULL
-                    ORDER BY created_at
-                    LIMIT 20
-                    """,
-                    (inp.case_id,),
-                ).fetchall()
-                proof_rows = conn.execute(
-                    """
-                    SELECT evidence_id, upload_state
-                    FROM app.v4_proof_evidence
-                    WHERE case_id = %s::uuid
-                    ORDER BY received_at DESC
-                    LIMIT 20
-                    """,
-                    (inp.case_id,),
-                ).fetchall()
+                def _do() -> tuple[list[_Any], list[_Any]]:
+                    att_rows = conn.execute(
+                        """
+                        SELECT id::text, COALESCE(verified_mime_type, declared_mime_type, 'unknown')
+                        FROM app.grievance_attachments
+                        WHERE grievance_id = %s::uuid AND deleted_at IS NULL
+                        ORDER BY created_at
+                        LIMIT 20
+                        """,
+                        (inp.case_id,),
+                    ).fetchall()
+                    proof_rows = conn.execute(
+                        """
+                        SELECT evidence_id, upload_state
+                        FROM app.v4_proof_evidence
+                        WHERE case_id = %s::uuid
+                        ORDER BY received_at DESC
+                        LIMIT 20
+                        """,
+                        (inp.case_id,),
+                    ).fetchall()
+                    return att_rows, proof_rows
+
+                att_rows, proof_rows = _run_with_savepoint("sp_a03_evidence", _do)
                 refs = [f"attachment:{r[0]}" for r in att_rows] + [
                     f"proof:{r[0]}" for r in proof_rows
                 ]
@@ -510,43 +545,133 @@ def register_default_v4_a03_postgres_handler(
                     cost_units=0.0,
                 )
 
+            hist_durations_hours: list[float] = []
+            hist_cited_ids: list[str] = []
+            hist_retrieval_mode: list[str] = ["db_historical_calendar_days"]
+            hist_pgvec_used: list[bool] = [False]
+
             def _pg_history_reader(inp: InvestigationIntakeInput) -> HistoricalOutcomeSummary:
-                h_row = conn.execute(
-                    """
-                    SELECT count(*),
-                           avg(EXTRACT(EPOCH FROM (updated_at - created_at)) / 86400.0)
-                    FROM app.grievances
-                    WHERE department_id = %s::uuid
-                      AND category_id = %s
-                      AND id <> %s::uuid
-                      AND status IN ('RESOLVED', 'CLOSED')
-                    """,
-                    (dept_uuid, inp.category_id, inp.case_id),
-                ).fetchone()
-                cnt = int(h_row[0] or 0) if h_row else 0
-                avg_d = float(h_row[1]) if (h_row and h_row[1] is not None) else None
+                """Read actual elapsed calendar-day durations and semantic precedents.
+
+                Keeps synthetic historical corpus strictly separate from active `app.grievances`,
+                excludes sensitive/identity-hiding and unresolved rows, computes duration strictly
+                from `resolution_date - submission_date` (NEVER `sla_days`), and ranks cited
+                resolved precedents using `app.historical_embeddings` (`pgvector`) when populated.
+                """
+                from app.features.versioned_policy.evaluator import (
+                    get_authoritative_protected_category_ids as _get_v4_protected_ids,
+                )
+
+                _hist_protected = sorted(_get_v4_protected_ids("V4"))
+                hist_rows = _run_with_savepoint(
+                    "sp_a03_history",
+                    lambda: conn.execute(
+                        """
+                        SELECT
+                            h.grievance_id,
+                            (h.resolution_date - h.submission_date)::float8 AS actual_calendar_days
+                        FROM app.historical_grievances h
+                        WHERE h.source_department_id = %s
+                          AND h.category_id = %s
+                          AND h.status IN ('Resolved', 'Closed')
+                          AND h.resolution_date IS NOT NULL
+                          AND h.resolution_date >= h.submission_date
+                          AND COALESCE(h.sensitive, false) = false
+                          AND COALESCE(h.identity_hiding, false) = false
+                          AND NOT EXISTS (
+                              SELECT 1
+                              FROM app.category_master cm
+                              WHERE cm.category_id = h.category_id
+                                AND (COALESCE(cm.sensitive, false) = true OR COALESCE(cm.identity_hiding, false) = true)
+                          )
+                          AND NOT (UPPER(COALESCE(h.category_id, '')) = ANY(%s))
+                        ORDER BY h.resolution_date DESC, h.grievance_id ASC
+                        LIMIT 50
+                        """,
+                        (inp.department_code, inp.category_id, _hist_protected),
+                    ).fetchall(),
+                )
+                durations = [float(r[1]) for r in hist_rows if r[1] is not None]
+                hist_durations_hours.clear()
+                hist_durations_hours.extend(d * 24.0 for d in durations)
+                fallback_cited = [str(r[0]) for r in hist_rows[:5] if r[0]]
+                semantic_cited: list[str] = []
+                if not (inp.is_sensitive or inp.identity_hiding):
+                    try:
+                        from app.core.config import get_settings as _get_hist_settings
+                        from app.features.department_ai.embedding_client import (
+                            HttpxEmbeddingTransport,
+                        )
+                        from app.features.department_ai.historical_case_retrieval import (
+                            load_pgvector_historical_embeddings,
+                            retrieve_historical_with_abstention,
+                        )
+
+                        _hs = _get_hist_settings()
+                        pg_entries = _run_with_savepoint(
+                            "sp_a03_hist_pgvec",
+                            lambda: load_pgvector_historical_embeddings(
+                                conn,
+                                model_name=_hs.embedding_model,
+                                model_version=_hs.embedding_version,
+                                department_code=inp.department_code,
+                                include_open_for_classification=False,
+                            ),
+                        )
+                        if pg_entries:
+                            emb_transport = HttpxEmbeddingTransport(_hs)
+                            if emb_transport.is_configured():
+                                sem_res = retrieve_historical_with_abstention(
+                                    query=f"{inp.title} {inp.description[:300]}",
+                                    department_id=inp.department_code,
+                                    index_entries=pg_entries,
+                                    transport=emb_transport,
+                                    top_k=5,
+                                    allow_cross_department_for_triage=False,
+                                    include_open_for_classification=False,
+                                )
+                                if not sem_res.abstained and sem_res.references:
+                                    semantic_cited = [r.grievance_id for r in sem_res.references]
+                                    hist_retrieval_mode[0] = sem_res.retrieval_mode
+                                    hist_pgvec_used[0] = sem_res.retrieval_mode in {
+                                        "semantic_vector",
+                                        "hybrid_semantic_lexical",
+                                    }
+                    except Exception:
+                        semantic_cited = []
+                hist_cited_ids.clear()
+                hist_cited_ids.extend(semantic_cited if semantic_cited else fallback_cited)
+                cnt = len(durations)
+                avg_d = (sum(durations) / cnt) if cnt else None
+                refs_suffix = f":refs={','.join(hist_cited_ids)}" if hist_cited_ids else ":no_match"
                 return HistoricalOutcomeSummary(
                     sample_count=cnt,
                     avg_resolution_days=round(avg_d, 2) if avg_d is not None else None,
-                    source_ref=f"app.grievances:{inp.department_code}:{inp.category_id}",
+                    source_ref=(
+                        f"app.historical_grievances:calendar_days:"
+                        f"{inp.department_code}:{inp.category_id}{refs_suffix}"
+                    ),
                 )
 
             def _pg_sop_reader(
                 _q: str | None, inp: InvestigationIntakeInput
             ) -> list[dict[str, object]]:
-                rows = conn.execute(
-                    """
-                    SELECT id::text, source_key, title, source_type, version
-                    FROM app.department_knowledge_sources
-                    WHERE department_id = %s::uuid
-                      AND is_active = true
-                      AND deleted_at IS NULL
-                      AND revoked_at IS NULL
-                    ORDER BY updated_at DESC
-                    LIMIT 5
-                    """,
-                    (dept_uuid,),
-                ).fetchall()
+                rows = _run_with_savepoint(
+                    "sp_a03_sops",
+                    lambda: conn.execute(
+                        """
+                        SELECT id::text, source_key, title, source_type, version
+                        FROM app.department_knowledge_sources
+                        WHERE department_id = %s::uuid
+                          AND is_active = true
+                          AND deleted_at IS NULL
+                          AND revoked_at IS NULL
+                        ORDER BY updated_at DESC
+                        LIMIT 5
+                        """,
+                        (dept_uuid,),
+                    ).fetchall(),
+                )
                 return [
                     {
                         "sop_id": str(r[1] or r[0]),
@@ -557,29 +682,49 @@ def register_default_v4_a03_postgres_handler(
                     for r in rows
                 ]
 
+            related_candidate_rows: list[dict[str, object]] = []
+
             def _pg_related_reader(inp: InvestigationIntakeInput) -> list[dict[str, object]]:
-                rel_rows = conn.execute(
-                    """
-                    SELECT g.tracking_ref, g.status, COALESCE(g.broad_locality, '')
-                    FROM app.grievances g
-                    WHERE g.department_id = %s::uuid
-                      AND g.category_id = %s
-                      AND g.id <> %s::uuid
-                      AND (%s::uuid IS NULL OR g.jurisdiction_id = %s::uuid)
-                      AND g.status NOT IN ('CLOSED', 'REJECTED', 'WITHDRAWN')
-                    ORDER BY g.created_at DESC
-                    LIMIT 5
-                    """,
-                    (dept_uuid, inp.category_id, inp.case_id, jur_uuid, jur_uuid),
-                ).fetchall()
-                return [
-                    {
-                        "incident_id": str(r[0]),
-                        "status": str(r[1]),
-                        "broad_locality": str(r[2]),
+                rel_rows = _run_with_savepoint(
+                    "sp_a03_related",
+                    lambda: conn.execute(
+                        """
+                        SELECT g.id::text, g.tracking_ref, g.title, COALESCE(g.public_summary, ''),
+                               g.status, COALESCE(g.broad_locality, ''), g.created_at, g.sla_due_at
+                        FROM app.grievances g
+                        WHERE g.department_id = %s::uuid
+                          AND g.category_id = %s
+                          AND g.id <> %s::uuid
+                          AND (%s::uuid IS NULL OR g.jurisdiction_id = %s::uuid)
+                          AND g.status NOT IN ('CLOSED', 'REJECTED', 'WITHDRAWN')
+                        ORDER BY g.created_at DESC
+                        LIMIT 5
+                        """,
+                        (dept_uuid, inp.category_id, inp.case_id, jur_uuid, jur_uuid),
+                    ).fetchall(),
+                )
+                related_candidate_rows.clear()
+                items: list[dict[str, object]] = []
+                for r in rel_rows:
+                    entry = {
+                        "case_id": str(r[0]),
+                        "tracking_ref": str(r[1]),
+                        "title": str(r[2] or ""),
+                        "description": str(r[3] or ""),
+                        "status": str(r[4]),
+                        "broad_locality": "" if (inp.is_sensitive or inp.identity_hiding) else str(r[5]),
+                        "created_at": r[6],
+                        "sla_due_at": r[7],
                     }
-                    for r in rel_rows
-                ]
+                    related_candidate_rows.append(entry)
+                    items.append(
+                        {
+                            "incident_id": str(r[1]),
+                            "status": str(r[4]),
+                            "broad_locality": entry["broad_locality"],
+                        }
+                    )
+                return items
 
             def _pg_ownership_reader(inp: InvestigationIntakeInput) -> list[OwnerRecord]:
                 if assigned_officer_id:
@@ -815,6 +960,276 @@ def register_default_v4_a03_postgres_handler(
             mem_proposal_status = prop_res.status
             mem_proposal_id = prop_res.memory_id
 
+        from app.features.sla.risk import compute_duration_stats, predict_sla_deadline_risk
+        from app.features.sla_escalation.service import classify_escalation
+        from app.features.specialists.runtime_bridge import (
+            build_specialist_handoff_receipt,
+            observe_specialist_step,
+            persist_specialist_audit_event,
+        )
+        from app.features.v4_incidents.matching import evaluate_candidate_match
+        from app.features.v4_incidents.schemas import IncidentReportCandidate
+
+        dept_code_str = str(row[6])
+        case_id_str = str(ctx.job.case_id)
+        ep_num = int(ctx.thread.epoch)
+        now_utc = datetime.now(UTC)
+        mem_branch = next((b for b in out.fanout_results if b.branch == "historical_outcomes"), None)
+        rel_branch = next((b for b in out.fanout_results if b.branch == "related_incidents"), None)
+
+        # 1. Real deterministic SLA deadline risk using canonical row fields
+        #    (created_at, status, critical_ack_due_at, sla_due_at) — NEVER submitted_at=now
+        #    and NEVER conflating civic severity (out.risk_level) with SLA risk.
+        hist_stats = compute_duration_stats(
+            hist_durations_hours,
+            source_label=f"app.historical_grievances:calendar_days:{dept_code_str}:{intake.category_id}",
+        )
+        sla_pred = predict_sla_deadline_risk(
+            submitted_at=canonical_created_at if isinstance(canonical_created_at, datetime) else now_utc,
+            sla_due_at=canonical_sla_due_at,
+            reference_now=now_utc,
+            canonical_status=canonical_status,
+            historical_stats=hist_stats,
+        )
+        esc_decision = classify_escalation(
+            now=now_utc,
+            canonical_status=canonical_status,
+            priority=out.risk_level,
+            sla_due_at=canonical_sla_due_at,
+            critical_ack_due_at=canonical_critical_ack_due_at,
+            risk_prediction=sla_pred,
+        )
+        esc_tier = esc_decision[0] if esc_decision else None
+        esc_trigger = esc_decision[1] if esc_decision else None
+        sla_dedup_key = (
+            f"sla-alert:{case_id_str}:e{ep_num}:{esc_tier or sla_pred.risk_level}"
+            if (esc_decision is not None or sla_pred.risk_level in {"APPROACHING", "AT_RISK", "OVERDUE"})
+            else None
+        )
+        # Idempotently persist qualifying pre-deadline / overdue alerts into app.sla_escalations
+        # (reusing existing table and UNIQUE idempotency_key; zero duplicate jobs).
+        esc_persist_status = "not_triggered"
+        esc_row_id: str | None = None
+        if esc_decision is not None and sla_dedup_key is not None:
+            try:
+                conn.execute("SAVEPOINT sp_a03_sla_esc")
+                ins_row = conn.execute(
+                    """
+                    INSERT INTO app.sla_escalations (
+                        grievance_id, escalation_tier, trigger_kind, idempotency_key
+                    )
+                    VALUES (%s::uuid, %s, %s, %s)
+                    ON CONFLICT (idempotency_key) DO NOTHING
+                    RETURNING id::text
+                    """,
+                    (grievance_uuid, esc_tier, esc_trigger, sla_dedup_key),
+                ).fetchone()
+                conn.execute("RELEASE SAVEPOINT sp_a03_sla_esc")
+                if ins_row is not None and ins_row[0]:
+                    esc_persist_status = "persisted"
+                    esc_row_id = str(ins_row[0])
+                else:
+                    esc_persist_status = "deduplicated"
+            except Exception as _esc_exc:
+                try:
+                    conn.execute("ROLLBACK TO SAVEPOINT sp_a03_sla_esc")
+                    conn.execute("RELEASE SAVEPOINT sp_a03_sla_esc")
+                except Exception:
+                    pass
+                esc_persist_status = f"unavailable:{type(_esc_exc).__name__}"
+
+        sla_risk_assessment = {
+            "risk_level": sla_pred.risk_level,
+            "basis": sla_pred.basis,
+            "canonical_status": canonical_status,
+            "sample_size": sla_pred.sample_size,
+            "duration_basis": "calendar_days",
+            "median_resolution_hours": sla_pred.median_resolution_hours,
+            "p75_resolution_hours": sla_pred.p75_resolution_hours,
+            "p90_resolution_hours": sla_pred.p90_resolution_hours,
+            "case_age_hours": sla_pred.case_age_hours,
+            "remaining_hours": sla_pred.remaining_hours,
+            "sla_window_hours": sla_pred.sla_window_hours,
+            "is_ml_model": False,
+            "uses_llm": False,
+            "escalation_tier": esc_tier,
+            "trigger_kind": esc_trigger,
+            "dedup_key": sla_dedup_key,
+            "escalation_persist_status": esc_persist_status,
+            "escalation_row_id": esc_row_id,
+            "explanation": sla_pred.explanation,
+        }
+
+        # 2. Real structural/geo/time incident matching over loaded live sibling candidates.
+        masked_geo = bool(intake.is_sensitive or intake.identity_hiding)
+        matched_refs: list[str] = []
+        uncertain_refs: list[str] = []
+        src_cand = IncidentReportCandidate(
+            case_id=grievance_uuid,
+            tracking_ref=intake.tracking_ref,
+            department_code=dept_code_str,
+            category_id=intake.category_id,
+            title=intake.title,
+            description=intake.description,
+            locality=None if masked_geo else intake.locality,
+            asset_id=intake.asset_id,
+            occurred_at=now_utc,
+            case_due_at=canonical_sla_due_at or (now_utc + timedelta(days=intake.sla_days)),
+        )
+        for raw_sib in related_candidate_rows:
+            sib_ts = raw_sib.get("created_at")
+            sib_occurred = sib_ts if isinstance(sib_ts, datetime) else now_utc
+            sib_due = raw_sib.get("sla_due_at")
+            sib_cand = IncidentReportCandidate(
+                case_id=str(raw_sib["case_id"]),
+                tracking_ref=str(raw_sib["tracking_ref"]),
+                department_code=dept_code_str,
+                category_id=intake.category_id,
+                title=str(raw_sib.get("title") or ""),
+                description=str(raw_sib.get("description") or ""),
+                locality=None if masked_geo else (str(raw_sib.get("broad_locality") or "") or None),
+                occurred_at=sib_occurred,
+                case_due_at=sib_due if isinstance(sib_due, datetime) else (sib_occurred + timedelta(days=intake.sla_days)),
+            )
+            expl = evaluate_candidate_match(src_cand, sib_cand)
+            if expl.classification in {"LIKELY_DUPLICATE", "SHARED_INCIDENT"}:
+                matched_refs.append(str(raw_sib["tracking_ref"]))
+            elif expl.requires_review:
+                uncertain_refs.append(str(raw_sib["tracking_ref"]))
+
+        # 3. Emit honest specialist receipts (actual tools invoked, confidence=None for deterministic),
+        #    observe real tracing spans (never claiming delivery when disabled), and persist AI_SYSTEM audit events.
+        mem_tools: list[str] = []
+        if mem_branch is not None:
+            mem_tools.append("app.historical_grievances.calendar_days_query")
+        if hist_pgvec_used[0]:
+            mem_tools.append("pgvector.historical_embeddings_search")
+        if mem_recall.status != "outage":
+            mem_tools.append("scoped_memory.recall_memories")
+        mem_status = (
+            "FAILED"
+            if (mem_branch and mem_branch.status in {"UNAVAILABLE", "TIMED_OUT"})
+            else ("DEGRADED" if mem_recall.status == "outage" else "COMPLETED")
+        )
+        effective_mem_mode = hist_retrieval_mode[0]
+        with observe_specialist_step(
+            "case_memory_agent",
+            case_id=case_id_str,
+            department_id=dept_code_str,
+            settings=get_settings(),
+            extra_metadata={
+                "retrieval_mode": effective_mem_mode,
+                "pgvector_used": hist_pgvec_used[0],
+                "sample_size": len(hist_durations_hours),
+            },
+        ) as mem_obs:
+            mem_trace_ok = bool(mem_obs is not None and getattr(mem_obs, "trace_id", None))
+            mem_receipt = build_specialist_handoff_receipt(
+                specialist_id="case_memory_agent",
+                case_id=case_id_str,
+                department_id=dept_code_str,
+                epoch=ep_num,
+                version=int(row[19] or 1),
+                specialist_revision="v4-a03-v2",
+                idempotency_key=f"v4-a03:{grievance_uuid}:e{ep_num}:case_memory_agent",
+                status=mem_status,
+                model="pgvector+db-history+scoped-memory-v1" if hist_pgvec_used[0] else "db-history+scoped-memory-v1",
+                confidence=None,
+                summary=(
+                    f"History samples={len(hist_durations_hours)} (calendar_days), "
+                    f"cited={len(hist_cited_ids)} ({effective_mem_mode}), "
+                    f"memory_recalled={len(mem_recall.items)}, "
+                    f"memory_status={mem_recall.status}."
+                ),
+                policy_gate="MEMORY_ADVISORY_ONLY",
+                tools_invoked=mem_tools,
+                source_ids=list(hist_cited_ids[:5]) + [f"memory:{m['id']}" for m in mem_recall.items[:4]],
+                retrieval_mode=effective_mem_mode,
+                trace_delivered=mem_trace_ok,
+            )
+
+        inc_status = (
+            "FAILED"
+            if (rel_branch and rel_branch.status in {"UNAVAILABLE", "TIMED_OUT"})
+            else ("HELD_FOR_REVIEW" if (masked_geo or uncertain_refs) else "COMPLETED")
+        )
+        with observe_specialist_step(
+            "incident_intelligence_agent",
+            case_id=case_id_str,
+            department_id=dept_code_str,
+            settings=get_settings(),
+            extra_metadata={"matched_count": len(matched_refs), "uncertain_count": len(uncertain_refs), "masked": masked_geo},
+        ) as inc_obs:
+            inc_trace_ok = bool(inc_obs is not None and getattr(inc_obs, "trace_id", None))
+            inc_receipt = build_specialist_handoff_receipt(
+                specialist_id="incident_intelligence_agent",
+                case_id=case_id_str,
+                department_id=dept_code_str,
+                epoch=ep_num,
+                version=int(row[19] or 1),
+                specialist_revision="v4-a03-v2",
+                idempotency_key=f"v4-a03:{grievance_uuid}:e{ep_num}:incident_intelligence_agent",
+                status=inc_status,
+                model="v4-incidents-structural-matcher-v1",
+                confidence=None,
+                summary=(
+                    f"Evaluated {len(related_candidate_rows)} live sibling(s): "
+                    f"matched={len(matched_refs)}, uncertain={len(uncertain_refs)}, "
+                    f"masked={masked_geo}."
+                ),
+                policy_gate="INCIDENT_ZERO_SILENT_MERGE",
+                tools_invoked=["v4_incidents.evaluate_candidate_match"] if related_candidate_rows else [],
+                source_ids=matched_refs[:6] + uncertain_refs[:6],
+                trace_delivered=inc_trace_ok,
+            )
+
+        with observe_specialist_step(
+            "predictive_intelligence_agent",
+            case_id=case_id_str,
+            department_id=dept_code_str,
+            settings=get_settings(),
+            extra_metadata={"sla_risk_level": sla_pred.risk_level, "sample_size": sla_pred.sample_size, "uses_llm": False},
+        ) as pred_obs:
+            pred_trace_ok = bool(pred_obs is not None and getattr(pred_obs, "trace_id", None))
+            pred_receipt = build_specialist_handoff_receipt(
+                specialist_id="predictive_intelligence_agent",
+                case_id=case_id_str,
+                department_id=dept_code_str,
+                epoch=ep_num,
+                version=int(row[19] or 1),
+                specialist_revision="v4-a03-v2",
+                idempotency_key=f"v4-a03:{grievance_uuid}:e{ep_num}:predictive_intelligence_agent",
+                status="COMPLETED",
+                model="deterministic-sla-risk-v1",
+                confidence=None,
+                summary=(
+                    f"SLA risk={sla_pred.risk_level} (basis={sla_pred.basis}, "
+                    f"n={sla_pred.sample_size}, civic_severity={out.risk_level}, "
+                    f"escalation={esc_tier or 'none'})."
+                ),
+                policy_gate=f"SLA_RISK_{sla_pred.risk_level}",
+                tools_invoked=["sla.compute_duration_stats", "sla.predict_sla_deadline_risk", "sla_escalation.classify_escalation"],
+                source_ids=[sla_dedup_key] if sla_dedup_key else [],
+                alert_dedup_key=sla_dedup_key,
+                trace_delivered=pred_trace_ok,
+            )
+
+        a03_receipts = [mem_receipt, inc_receipt, pred_receipt]
+        for _rcpt in a03_receipts:
+            _rcpt["version"] = canonical_grievance_version
+            _aud_res = persist_specialist_audit_event(
+                conn,
+                grievance_uuid=UUID(grievance_uuid),
+                receipt=_rcpt,
+                target_table="app.v4_investigation_runs",
+                target_id=inv_run_id,
+                fallback_settings=get_settings(),
+            )
+            _rcpt["audit_persist_status"] = _aud_res.status
+            _rcpt["audit_event_id"] = str(_aud_res.event_id) if _aud_res.event_id else None
+            if _aud_res.error_code:
+                _rcpt["audit_error_code"] = _aud_res.error_code
+
         checkpoint_payload = {
             "investigation_run_id": inv_run_id,
             "c2_packet_id": out.c2_packet.packet_id,
@@ -836,7 +1251,12 @@ def register_default_v4_a03_postgres_handler(
             ],
             "eligible_officer_pool_count": len(eligible_officer_rows),
             "risk_level": out.risk_level,
-            "department_code": str(row[6]),
+            "sla_risk_assessment": sla_risk_assessment,
+            "sla_alert_dedup_key": sla_dedup_key,
+            "incident_matched_refs": matched_refs,
+            "incident_uncertain_refs": uncertain_refs,
+            "specialist_receipts": a03_receipts,
+            "department_code": dept_code_str,
             "official_sla_due_at": (
                 canonical_sla_due_at.isoformat() if canonical_sla_due_at is not None else None
             ),
@@ -888,6 +1308,7 @@ def register_default_v4_a04_a05_plan_handler(
     """
     import hashlib
     import json as _json
+    from uuid import UUID as _UUID
 
     from app.core.database import open_backend_service_transaction
     from app.features.v4_runtime import (
@@ -909,7 +1330,8 @@ def register_default_v4_a04_a05_plan_handler(
                        d.source_department_id, g.department_id::text,
                        j.jurisdiction_code, g.broad_locality,
                        g.sla_due_at, g.assigned_officer_id::text,
-                       g.is_sensitive, g.identity_hiding, g.jurisdiction_id::text
+                       g.is_sensitive, g.identity_hiding, g.jurisdiction_id::text,
+                       g.version
                 FROM app.grievances g
                 JOIN app.departments d ON d.id = g.department_id
                 LEFT JOIN app.jurisdictions j ON j.id = g.jurisdiction_id
@@ -939,6 +1361,7 @@ def register_default_v4_a04_a05_plan_handler(
             is_sensitive = bool(g_row[10])
             identity_hiding = bool(g_row[11])
             jur_uuid = str(g_row[12]) if g_row[12] is not None else None
+            case_version = int(g_row[13]) if (len(g_row) > 13 and g_row[13] is not None) else 1
 
             inv_row = conn.execute(
                 """
@@ -1030,28 +1453,23 @@ def register_default_v4_a04_a05_plan_handler(
             )
 
             # A05: Verify active unexpired contractor providers + contracts (never invent matches).
-            c_rows = conn.execute(
-                """
-                SELECT cp.contractor_id, cp.contact_version, cp.directory_version,
-                       cc.contract_id, cc.work_code, cc.zone_or_ward
-                FROM app.v4_contractor_providers cp
-                JOIN app.v4_contractor_contracts cc ON cc.provider_pk = cp.id
-                WHERE cp.department_id = %s
-                  AND cp.contact_revoked = false
-                  AND cp.approval_status = 'APPROVED'
-                  AND cc.contract_status = 'ACTIVE'
-                  AND (cc.valid_to IS NULL OR cc.valid_to >= CURRENT_DATE)
-                  AND cc.active_jobs < cc.max_jobs
-                ORDER BY cp.contractor_id
-                LIMIT 10
-                """,
-                (dept_code,),
-            ).fetchall()
+            from app.features.work_orders.service import (
+                eligible_coordination_contacts_in_tx,
+                verified_contract_providers_in_tx,
+            )
 
+            c_rows = verified_contract_providers_in_tx(conn, department_code=dept_code)
+            coordination_contacts = eligible_coordination_contacts_in_tx(
+                conn, department_id=dept_uuid, jurisdiction_id=jur_uuid, category_id=cat_id
+            )
             exclusions: list[str] = []
             eligible_ids = [str(r[0]) for r in c_rows]
             if not eligible_ids:
-                exclusions.append("NO_VERIFIED_CONTRACTORS_IN_DIRECTORY")
+                exclusions.append(
+                    "NO_VERIFIED_CONTRACT_AUTHORITY"
+                    if coordination_contacts
+                    else "NO_VERIFIED_CONTRACTORS_IN_DIRECTORY"
+                )
             if assigned_officer_id is None:
                 exclusions.append("UNASSIGNED_OFFICER")
             att_cnt = conn.execute(
@@ -1064,23 +1482,163 @@ def register_default_v4_a04_a05_plan_handler(
             if int(att_cnt or 0) == 0:
                 exclusions.append("NO_CITIZEN_PHOTO_AT_INTAKE")
 
-            officer_pool = conn.execute(
+            # Hosted app.user_profiles has no is_active column; enforce canonical
+            # app.staff_assignments eligibility (active, unexpired, available, role).
+            # Never broaden eligibility to single-taluka officers if case jurisdiction is NULL!
+            officer_pool_rows = conn.execute(
                 """
-                SELECT sa.user_id::text
+                SELECT
+                    sa.user_id::text,
+                    sa.role,
+                    sa.is_active,
+                    (sa.expires_at IS NOT NULL AND sa.expires_at <= now()) AS is_expired,
+                    COALESCE(sa.availability_status, 'AVAILABLE') AS availability_status,
+                    (
+                        SELECT count(*)::int
+                        FROM app.grievances og
+                        WHERE og.assigned_officer_id = sa.user_id
+                          AND og.department_id = %s::uuid
+                          AND og.status NOT IN ('RESOLVED', 'CLOSED', 'REJECTED', 'WITHDRAWN')
+                    ) AS open_workload
                 FROM app.staff_assignments sa
                 WHERE sa.department_id = %s::uuid
                   AND sa.is_active = true
+                  AND sa.role IN ('officer', 'admin')
                   AND (sa.expires_at IS NULL OR sa.expires_at > now())
+                  AND COALESCE(sa.availability_status, 'AVAILABLE') = 'AVAILABLE'
                   AND (
-                      %s::uuid IS NULL
-                      OR sa.jurisdiction_id IS NULL
-                      OR sa.jurisdiction_id = %s::uuid
+                      (%s::uuid IS NULL AND sa.jurisdiction_id IS NULL)
+                      OR (%s::uuid IS NOT NULL AND (sa.jurisdiction_id = %s::uuid OR sa.jurisdiction_id IS NULL))
                   )
-                ORDER BY sa.user_id
-                LIMIT 5
+                ORDER BY open_workload ASC, sa.user_id ASC
+                LIMIT 25
                 """,
-                (dept_uuid, jur_uuid, jur_uuid),
+                (dept_uuid, dept_uuid, jur_uuid, jur_uuid, jur_uuid),
             ).fetchall()
+            officer_pool = [(r[0],) for r in officer_pool_rows]
+
+            # Reuse A09 deterministic workload/eligibility policy for officer selection!
+            from app.features.reassignment.v4_policy import (
+                RosterOfficerCandidate,
+                select_reassignment_target,
+            )
+
+            area_key = str(jur_uuid or dept_uuid)
+            roster_candidates = [
+                RosterOfficerCandidate(
+                    officer_id=str(r[0]),
+                    department_id=str(dept_uuid),
+                    area_id=area_key,
+                    role=str(r[1] or "officer"),
+                    is_active=bool(r[2]) and str(r[4]).upper() == "AVAILABLE",
+                    expired=bool(r[3]),
+                    conflicted=False,
+                    open_workload=max(0, int(r[5] or 0)),
+                )
+                for r in officer_pool_rows
+            ]
+            officer_selection = select_reassignment_target(
+                prior_owner_id=assigned_officer_id or None,
+                department_id=str(dept_uuid),
+                area_id=area_key,
+                roster=roster_candidates,
+            )
+            officer_assignment_decision: dict[str, object] = {
+                "outcome": (
+                    "ALREADY_ASSIGNED"
+                    if assigned_officer_id
+                    else (
+                        "PROPOSAL_PENDING_PERSIST"
+                        if officer_selection.selected_owner_id
+                        else "NO_ELIGIBLE_OFFICER_AVAILABLE"
+                    )
+                ),
+                "selected_officer_id": assigned_officer_id or officer_selection.selected_owner_id,
+                "policy_outcome_code": officer_selection.outcome_code,
+                "rationale": officer_selection.rationale,
+                "eligible_count": sum(1 for c in roster_candidates if c.is_active and not c.expired),
+                "expected_case_version": case_version,
+                "proposal_approval_id": None,
+                "proposal_error": None,
+            }
+            # Queue ONE version-fenced PROPOSE_ASSIGNMENT approval when unassigned & eligible.
+            # Savepoint wraps ALL potentially failing ops; NEVER report queued if persist fails!
+            if not assigned_officer_id and officer_selection.selected_owner_id and dept_uuid:
+                savepoint_open = False
+                try:
+                    conn.execute("SAVEPOINT v4_a05_assign_sp;")
+                    savepoint_open = True
+                    from app.features.department_ai.action_policy_and_execution import (
+                        APPROVAL_TTL_MINUTES as _AP_TTL,
+                        compute_action_digest as _ap_digest,
+                    )
+
+                    _assign_payload = {
+                        "ref_or_id": gid,
+                        "target_officer_id": officer_selection.selected_owner_id,
+                        "department_id": str(dept_uuid),
+                        "jurisdiction_id": str(jur_uuid) if jur_uuid else None,
+                        "expected_case_version": case_version,
+                        "rationale": officer_selection.rationale[:400],
+                        "selection_policy": "v4_workload_and_scope",
+                    }
+                    _ap_key = f"v4-a05-assign:{gid}:e{ctx.thread.epoch}"
+                    _dig = _ap_digest(
+                        action_type="PROPOSE_ASSIGNMENT",
+                        target_id=gid,
+                        action_payload=_assign_payload,
+                        department_id=_UUID(str(dept_uuid)),
+                    )
+                    _ap_row = conn.execute(
+                        """
+                        INSERT INTO app.ai_action_approvals (
+                            grievance_id, department_id, jurisdiction_id,
+                            tool_name, action_type, target_table, target_id,
+                            action_payload, action_digest, expected_case_version,
+                            scope_snapshot, rationale, status, expires_at,
+                            execution_idempotency_key
+                        )
+                        VALUES (
+                            %s::uuid, %s::uuid, %s::uuid,
+                            'assignment.propose', 'PROPOSE_ASSIGNMENT', 'app.grievances', %s,
+                            %s::jsonb, %s, %s,
+                            %s::jsonb, %s, 'PENDING', now() + make_interval(mins => %s),
+                            %s
+                        )
+                        ON CONFLICT (execution_idempotency_key) DO UPDATE
+                            SET updated_at = app.ai_action_approvals.updated_at
+                        RETURNING id::text
+                        """,
+                        (
+                            gid,
+                            str(dept_uuid),
+                            jur_uuid,
+                            gid,
+                            _json.dumps(_assign_payload),
+                            _dig,
+                            case_version,
+                            _json.dumps({"department_id": str(dept_uuid), "source": "v4_a05"}),
+                            officer_selection.rationale[:400],
+                            int(_AP_TTL),
+                            _ap_key,
+                        ),
+                    ).fetchone()
+                    conn.execute("RELEASE SAVEPOINT v4_a05_assign_sp;")
+                    savepoint_open = False
+                    if _ap_row is not None:
+                        officer_assignment_decision["outcome"] = "PROPOSAL_QUEUED"
+                        officer_assignment_decision["proposal_approval_id"] = str(_ap_row[0])
+                    else:
+                        officer_assignment_decision["outcome"] = "PROPOSAL_PERSIST_FAILED"
+                        officer_assignment_decision["proposal_error"] = "NO_ROW_RETURNED"
+                except Exception as _assign_exc:
+                    if savepoint_open:
+                        try:
+                            conn.execute("ROLLBACK TO SAVEPOINT v4_a05_assign_sp;")
+                        except Exception:
+                            pass
+                    officer_assignment_decision["outcome"] = "PROPOSAL_PERSIST_FAILED"
+                    officer_assignment_decision["proposal_error"] = type(_assign_exc).__name__
 
             elig_outcome = (
                 "ELIGIBLE"
@@ -1095,6 +1653,7 @@ def register_default_v4_a04_a05_plan_handler(
                     "jurisdiction_code": jur_code,
                     "assigned_officer_id": assigned_officer_id,
                     "eligible_officer_pool": [str(r[0]) for r in officer_pool],
+                    "officer_assignment_decision": officer_assignment_decision,
                     "reason_codes": exclusions,
                     "external_dispatch_allowed": False,
                 }
@@ -1211,7 +1770,7 @@ def register_default_v4_a04_a05_plan_handler(
                             cat_id,
                             f"Internal inspection & routing: {title[:120]}",
                             lead_owner,
-                            str(c_rows[0][0]) if c_rows else None,
+                            str(coordination_contacts[0].id) if coordination_contacts else None,
                             f"rubric:{dept_code.lower()}:v1",
                             asset_or_zone,
                             sla_due_at,
@@ -1230,9 +1789,28 @@ def register_default_v4_a04_a05_plan_handler(
             )
             prev_payload = dict(ctx.thread.checkpoint_payload or {})
             prev_payload.pop("advance_to_graph_revision", None)
+            from app.features.specialists.runtime_bridge import build_specialist_handoff_receipt
+
+            prior_rcpts = list(prev_payload.get("specialist_receipts") or [])
+            prior_rcpts.append(
+                build_specialist_handoff_receipt(
+                    specialist_id="incident_intelligence_agent",
+                    case_id=str(ctx.job.case_id),
+                    department_id=str(dept_code),
+                    version=int(ctx.thread.epoch),
+                    status="COMPLETED",
+                    model="v4-a04-a05-planner-v1",
+                    confidence=0.95,
+                    summary=f"Incident={inc_key}, eligibility={elig_outcome}, work_order={task_id} ({wo_status}).",
+                    policy_gate="A04_A05_PLAN_JOIN",
+                    tools_invoked=["incident.propose_link"],
+                    source_ids=[inc_key, task_id],
+                )
+            )
             prev_payload.update(
                 {
                     "investigation_run_id": inv_run_id,
+                    "specialist_receipts": prior_rcpts[-20:],
                     "incident_id": inc_key,
                     "incident_uuid": incident_uuid,
                     "eligibility_decision_id": elig_id,
@@ -1247,12 +1825,69 @@ def register_default_v4_a04_a05_plan_handler(
                     "official_sla_due_at": (
                         sla_due_at.isoformat() if sla_due_at is not None else None
                     ),
-                    "external_dispatch_allowed": bool(eligible_ids),
+                    "external_dispatch_allowed": bool(
+                        eligible_ids
+                        and assigned_officer_id
+                        and not is_sensitive
+                        and not identity_hiding
+                    ),
+                    "verified_coordination_contact_count": len(coordination_contacts),
                     "acknowledgement_due_at": None,
                     "committed_completion_at": None,
                     "citizen_response_due_at": None,
                 }
             )
+        # Check if this case is policy-authorized for autonomous routine execution
+        # (non-critical, non-sensitive, non-identity-hiding, no local require_review,
+        # verified officer + verified scoped Group 4 coordination contact + live channel).
+        should_attempt_auto = bool(
+            not is_sensitive
+            and not identity_hiding
+            and coordination_contacts
+            and (assigned_officer_id or officer_selection.selected_owner_id)
+            and jur_uuid is not None
+        )
+        if should_attempt_auto:
+            from app.features.v4_investigation.autonomous_execution import (
+                execute_policy_authorized_autonomous_flow,
+            )
+
+            try:
+                auto_res = execute_policy_authorized_autonomous_flow(
+                    settings,  # type: ignore[arg-type]
+                    grievance_id=gid,
+                    expected_case_version=case_version,
+                    expected_epoch=int(ctx.thread.epoch),
+                )
+            except Exception as _auto_exc:
+                auto_res = None
+                prev_payload["autonomous_error"] = type(_auto_exc).__name__
+            if auto_res is not None and auto_res.executed:
+                prev_payload.update(
+                    {
+                        "assigned_officer_id": auto_res.assigned_officer_id,
+                        "work_order_status": "DISPATCHED",
+                        "dispatch_state": "AWAITING_FIELD_RESPONSE",
+                        "dispatch_id": auto_res.dispatch_id,
+                        "dispatch_channel": auto_res.channel,
+                        "outbound_email_id": auto_res.outbound_email_id,
+                        "provider_message_id": auto_res.provider_message_id,
+                        "provider_thread_id": auto_res.provider_thread_id,
+                        "autonomous_authority_kind": auto_res.authority_kind,
+                        "contract_authority_verified": auto_res.contract_authority_verified,
+                        "external_dispatch_allowed": True,
+                        "blocker_summary": "",
+                        "next_permitted_action": "AWAIT_FIELD_REPLY_AND_EVIDENCE",
+                    }
+                )
+                return StepOutcome(
+                    outcome_kind="WAIT",
+                    wait_kind="EVENT_OR_TIMER",
+                    resume_event_kind="contractor.reply_correlated",
+                    next_cursor="a07:AWAITING_FIELD_RESPONSE",
+                    checkpoint_payload=prev_payload,
+                )
+
         # Durable WAIT releases worker lease cleanly until authenticated officer acts.
         return StepOutcome(
             outcome_kind="WAIT",
@@ -1269,84 +1904,526 @@ def register_default_v4_a07_dispatch_prep_handler(
     settings: object,
     *,
     graph_revision: str = "v4-a07-dispatch-prep-v1",
+    force_replace: bool = False,
+    comm_context_loader: object | None = None,
+    comm_approval_persister: object | None = None,
+    model_transport: object | None = None,
+    tx_factory: object | None = None,
 ) -> None:
-    """Register post-approval dispatch preparation step (NEVER auto-sends external mail).
+    """Register post-approval dispatch preparation step (NEVER auto-sends external messages).
 
-    Checks real mailbox connectivity and `EMAIL_DELIVERY_MODE` policy, records a safe
-    `dispatch.prepared_no_send` receipt on the work order, and parks the thread at
-    `a07:AWAITING_DISPATCH_OR_FIELD_PROOF` releasing the worker lease cleanly.
+    Integrates unified employee communication orchestration directly inside the sole V4
+    durable worker step (`v4_durable_workflow_step`):
+    - Selects approved contacts strictly in department/jurisdiction scope.
+    - Builds a pinned `EmployeeCommunicationProposal` (version/epoch/policy/work-order).
+    - Persists ONE idempotent `PROPOSE_COMMUNICATION` row in `app.ai_action_approvals` when
+      eligible (fails closed via savepoint if migration 20261230000500 is unapplied).
+    - Records `communication.proposed_awaiting_approval` or `communication.blocked` on
+      `app.v4_work_order_events` and parks at a durable `EVENT` wait.
+    - NEVER launches a duplicate legacy `execute_department_ai_work_item` job or auto-sends.
     """
     import json as _json
+    from datetime import UTC as _UTC, datetime as _datetime, timedelta as _timedelta
+    from uuid import UUID as _UUID
 
     from app.core.database import open_backend_service_transaction
     from app.core.email_delivery_policy import describe_email_delivery_mode
+    from app.features.department_ai.action_policy_and_execution import (
+        APPROVAL_TTL_MINUTES,
+        compute_action_digest,
+    )
+    from app.features.department_ai.employee_comm_orchestrator import (
+        ApprovedDirectoryContact,
+        build_employee_communication_proposal,
+        select_approved_department_contact,
+    )
     from app.features.v4_runtime import (
         StepOutcome,
         get_v4_worker_handler,
         register_v4_worker_handler,
     )
+    from app.features.work_orders.policy_incident_adapter import (
+        load_active_policy_pointer_safely,
+    )
 
-    if get_v4_worker_handler(graph_revision) is not None:
+    if not force_replace and get_v4_worker_handler(graph_revision) is not None:
         return
 
-    def _prep_handler(ctx: DurableExecutionContext) -> StepOutcome:
-        case_key = ctx.thread.grievance_id or ctx.thread.case_id
-        with open_backend_service_transaction(settings) as conn:  # type: ignore[arg-type]
-            g_row = conn.execute(
-                """
-                SELECT g.id::text, g.department_id::text, g.tracking_ref
-                FROM app.grievances g
-                WHERE g.id::text = %s OR g.tracking_ref = %s
-                LIMIT 1
-                """,
-                (str(case_key), str(case_key)),
-            ).fetchone()
-            gid = str(g_row[0]) if g_row else str(case_key)
-            dept_uuid = str(g_row[1]) if g_row else None
+    open_tx = tx_factory or (lambda: open_backend_service_transaction(settings))  # type: ignore[arg-type]
 
-            mb_status = "none"
-            if dept_uuid:
-                mb_row = conn.execute(
+    def _prep_handler(ctx: DurableExecutionContext) -> StepOutcome:
+        # Canonical resume after approved communication dispatch: consume the inbox event
+        # EXACTLY ONCE without rerunning A07 preparation or creating another approval!
+        resume_cursor = str(ctx.job.checkpoint_cursor or ctx.thread.checkpoint_cursor or "")
+        job_payload = dict(ctx.job.payload or {})
+        prev_resume_cp = dict(ctx.thread.checkpoint_payload or {})
+        if resume_cursor == "a07:COMMUNICATION_DISPATCH_RESULT" or (
+            job_payload.get("resume_event_kind") == "FIELD_PROOF_OR_DISPATCH_RESULT"
+            and prev_resume_cp.get("communication_approval_id")
+        ):
+            case_id_str = str(ctx.thread.grievance_id or ctx.thread.case_id)
+            epoch = int(ctx.thread.epoch)
+            bound_task_id = prev_resume_cp.get("last_dispatch_task_id") or prev_resume_cp.get("work_order_task_id")
+            resume_event_id = str(
+                job_payload.get("woke_by_event_id")
+                or prev_resume_cp.get("last_dispatch_resume_event_id")
+                or ""
+            )
+            preserved_wake_at = prev_resume_cp.get("last_dispatch_reply_due_at")
+            with open_tx() as rconn:  # type: ignore[operator]
+                # Fallback to canonical persisted wait record (real app.workflow_jobs has no payload col).
+                if not resume_event_id:
+                    wrow = rconn.execute(
+                        """
+                        SELECT woke_by_event_id, task_id, wake_at
+                        FROM app.v4_workflow_waits
+                        WHERE thread_id = %s::uuid
+                          AND pinned_epoch = %s
+                          AND status = 'WOKEN_BY_EVENT'
+                          AND resume_event_kind = 'FIELD_PROOF_OR_DISPATCH_RESULT'
+                        ORDER BY woken_at DESC NULLS LAST, created_at DESC
+                        LIMIT 1
+                        """,
+                        (str(ctx.thread.thread_id), epoch),
+                    ).fetchone()
+                    if wrow is not None:
+                        resume_event_id = str(wrow[0] or "")
+                        if not bound_task_id and wrow[1]:
+                            bound_task_id = str(wrow[1])
+                        if not preserved_wake_at and wrow[2] is not None:
+                            preserved_wake_at = (
+                                wrow[2].isoformat() if hasattr(wrow[2], "isoformat") else str(wrow[2])
+                            )
+                consumed_count = 0
+                if resume_event_id:
+                    crow = rconn.execute(
+                        """
+                        UPDATE app.v4_event_inbox
+                        SET processing_status = 'CONSUMED',
+                            consumed_at = COALESCE(consumed_at, now())
+                        WHERE event_id = %s
+                          AND case_id = %s
+                          AND epoch = %s
+                          AND (%s::text IS NULL OR task_id IS NULL OR task_id = %s::text)
+                          AND processing_status <> 'CONSUMED'
+                        RETURNING event_id
+                        """,
+                        (
+                            resume_event_id,
+                            case_id_str,
+                            epoch,
+                            bound_task_id,
+                            bound_task_id,
+                        ),
+                    ).fetchone()
+                    consumed_count = 1 if crow is not None else 0
+            prev_resume_cp.update(
+                {
+                    "dispatch_state": "AWAITING_FIELD_PROOF_OR_REPLY",
+                    "last_dispatch_resume_event_id": resume_event_id or None,
+                    "last_dispatch_task_id": bound_task_id,
+                    "last_dispatch_reply_due_at": preserved_wake_at,
+                    "last_dispatch_event_consumed": bool(consumed_count),
+                    "authority_version": int(ctx.thread.authority_version),
+                    "thread_revision": int(ctx.thread.revision),
+                    "a07_prep_rerun": False,
+                    "next_permitted_action": "AWAIT_REPLY_OR_FIELD_PROOF",
+                }
+            )
+            return StepOutcome(
+                outcome_kind="WAIT",
+                wait_kind="EVENT",
+                resume_event_kind="contractor.reply_correlated",
+                next_cursor="a07:AWAITING_FIELD_PROOF_OR_REPLY",
+                checkpoint_payload=prev_resume_cp,
+            )
+
+        case_key = ctx.thread.grievance_id or ctx.thread.case_id
+        with open_tx() as conn:  # type: ignore[operator]
+            if callable(comm_context_loader):
+                loaded = dict(comm_context_loader(conn, ctx))
+                gid = str(loaded["grievance_id"])
+                dept_uuid = loaded.get("department_id")
+                jur_uuid = loaded.get("jurisdiction_id")
+                tracking_ref = str(loaded.get("tracking_ref") or gid)
+                case_version = int(loaded.get("case_version") or 1)
+                case_title = str(loaded.get("title") or tracking_ref)
+                is_sensitive = bool(loaded.get("is_sensitive", False))
+                identity_hiding = bool(loaded.get("identity_hiding", False))
+                mb_status = str(loaded.get("mailbox_status") or "none")
+                wo_pk = loaded.get("work_order_pk")
+                wo_task_id = loaded.get("work_order_task_id")
+                wo_rev = loaded.get("work_order_revision")
+                wo_responsible = loaded.get("responsible_party_id")
+                contacts = list(loaded.get("contacts") or [])
+                policy_ver = str(loaded.get("policy_version") or "")
+                email_ready = bool(loaded.get("email_provider_ready", False))
+                wa_window_open = bool(loaded.get("whatsapp_window_open", False))
+                wa_template_ready = bool(loaded.get("whatsapp_template_ready", False))
+                req_channels = tuple(loaded.get("requested_channels") or ("whatsapp",))
+            else:
+                g_row = conn.execute(
                     """
-                    SELECT status FROM app.department_mailbox_connections
-                    WHERE department_id = %s::uuid
+                    SELECT g.id::text, g.department_id::text, g.jurisdiction_id::text,
+                           g.tracking_ref, g.version, g.title, g.is_sensitive,
+                           g.identity_hiding, g.category_id
+                    FROM app.grievances g
+                    WHERE g.id::text = %s OR g.tracking_ref = %s
+                    LIMIT 1
+                    """,
+                    (str(case_key), str(case_key)),
+                ).fetchone()
+                gid = str(g_row[0]) if g_row else str(case_key)
+                dept_uuid = str(g_row[1]) if (g_row and g_row[1]) else None
+                jur_uuid = str(g_row[2]) if (g_row and g_row[2]) else None
+                tracking_ref = str(g_row[3]) if g_row else str(case_key)
+                case_version = int(g_row[4]) if (g_row and g_row[4] is not None) else 1
+                case_title = str(g_row[5] or tracking_ref) if g_row else tracking_ref
+                is_sensitive = bool(g_row[6]) if g_row else False
+                identity_hiding = bool(g_row[7]) if g_row else False
+
+                mb_status = "none"
+                if dept_uuid:
+                    mb_row = conn.execute(
+                        """
+                        SELECT status FROM app.department_mailbox_connections
+                        WHERE department_id = %s::uuid
+                        ORDER BY updated_at DESC LIMIT 1
+                        """,
+                        (dept_uuid,),
+                    ).fetchone()
+                    if mb_row is not None:
+                        mb_status = str(mb_row[0])
+
+                wo_row = conn.execute(
+                    """
+                    SELECT id::text, task_id, status, responsible_party_id, task_revision
+                    FROM app.v4_work_order_tasks
+                    WHERE case_id = %s
                     ORDER BY updated_at DESC LIMIT 1
                     """,
-                    (dept_uuid,),
+                    (gid,),
                 ).fetchone()
-                if mb_row is not None:
-                    mb_status = str(mb_row[0])
+                wo_pk = str(wo_row[0]) if wo_row else None
+                wo_task_id = str(wo_row[1]) if wo_row else None
+                wo_responsible = str(wo_row[3]) if (wo_row and wo_row[3]) else None
+                wo_rev = int(wo_row[4]) if (wo_row and wo_row[4] is not None) else None
 
-            wo_row = conn.execute(
-                """
-                SELECT id::text, task_id, status, responsible_party_id
-                FROM app.v4_work_order_tasks
-                WHERE case_id = %s
-                ORDER BY updated_at DESC LIMIT 1
-                """,
-                (gid,),
-            ).fetchone()
+                ptr, _ = load_active_policy_pointer_safely(conn)
+                policy_ver = str(ptr.version_tag) if ptr is not None else ""
+                email_ready = mb_status == "connected" and (
+                    str(getattr(settings, "email_delivery_mode", "disabled") or "disabled").strip().lower()
+                    in {"sandbox", "live"}
+                )
+                wa_template_ready = bool(
+                    (getattr(settings, "meta_whatsapp_template_contractor_name", "") or "").strip()
+                    if str(getattr(settings, "whatsapp_provider", "") or "").strip().lower() == "meta_cloud"
+                    else (getattr(settings, "twilio_whatsapp_template_contractor_sid", "") or "").strip()
+                )
+                from app.features.work_orders.service import eligible_coordination_contacts_in_tx
+
+                approved_coordination = eligible_coordination_contacts_in_tx(
+                    conn,
+                    department_id=str(dept_uuid or ""),
+                    jurisdiction_id=jur_uuid,
+                    category_id=str(g_row[8] or "") if g_row else "",
+                )
+                approved_ids = {str(c.id) for c in approved_coordination}
+                contacts = []
+                wa_window_open = False
+                if (
+                    dept_uuid
+                    and approved_ids
+                    and wo_row
+                    and str(wo_row[2]) == "APPROVED_FOR_DISPATCH"
+                ):
+                    try:
+                        conn.execute("SAVEPOINT v4_a07_fc_sp;")
+                        fc_rows = conn.execute(
+                            """
+                            SELECT id::text, document_version_id::text, full_name, department_id::text,
+                                   jurisdiction_id::text, is_active, email, email_valid,
+                                   whatsapp_phone, whatsapp_phone_valid, whatsapp_opt_in_status,
+                                   allowed_channels, preferred_channel, voice_opt_in_status
+                            FROM app.field_contacts
+                            WHERE department_id = %s::uuid AND is_active = true
+                              AND id = ANY(%s::uuid[])
+                            ORDER BY id ASC
+                            """,
+                            (dept_uuid, sorted(approved_ids)),
+                        ).fetchall()
+                        conn.execute("RELEASE SAVEPOINT v4_a07_fc_sp;")
+                    except Exception:
+                        conn.execute("ROLLBACK TO SAVEPOINT v4_a07_fc_sp;")
+                        fc_rows = conn.execute(
+                            """
+                            SELECT id::text, document_version_id::text, full_name, department_id::text,
+                                   jurisdiction_id::text, is_active, email, email_valid,
+                                   whatsapp_phone, whatsapp_phone_valid, whatsapp_opt_in_status,
+                                   allowed_channels, preferred_channel, 'unknown'::text
+                            FROM app.field_contacts
+                            WHERE department_id = %s::uuid AND is_active = true
+                              AND id = ANY(%s::uuid[])
+                            ORDER BY id ASC
+                            """,
+                            (dept_uuid, sorted(approved_ids)),
+                        ).fetchall()
+                    for r in fc_rows:
+                        if str(r[0]) not in approved_ids:
+                            continue
+                        raw_ch = r[11]
+                        ch_tup = (
+                            tuple(str(x).strip().lower() for x in _json.loads(raw_ch))
+                            if isinstance(raw_ch, str)
+                            else (tuple(str(x).strip().lower() for x in raw_ch) if isinstance(raw_ch, list) else ("email",))
+                        )
+                        contacts.append(
+                            ApprovedDirectoryContact(
+                                contact_id=str(r[0]),
+                                contact_version=str(r[1] or "v1"),
+                                full_name=str(r[2] or ""),
+                                department_id=str(r[3]),
+                                jurisdiction_id=str(r[4]) if r[4] else None,
+                                is_active=bool(r[5]),
+                                email=str(r[6]) if (r[6] and bool(r[7])) else None,
+                                whatsapp_phone=str(r[8]) if r[8] else None,
+                                whatsapp_phone_valid=bool(r[9]),
+                                whatsapp_opt_in_status=str(r[10] or "unknown"),
+                                allowed_channels=ch_tup,
+                                preferred_channel=str(r[12] or "email"),
+                                voice_consent_confirmed=(str(r[13] or "unknown").lower() == "opted_in"),
+                            )
+                        )
+                # If the officer-approved internal work order has no explicit
+                # recipient, retain canonical workload/specialization ranking.
+                if not wo_responsible and contacts:
+                    available_ids = {c.contact_id for c in contacts}
+                    wo_responsible = next(
+                        (str(c.id) for c in approved_coordination if str(c.id) in available_ids),
+                        None,
+                    )
+                req_channels = ("whatsapp", "email") if email_ready else ("whatsapp",)
+
             delivery_notice = describe_email_delivery_mode(settings)  # type: ignore[arg-type]
             delivery_mode = str(getattr(settings, "email_delivery_mode", "disabled") or "disabled")
-            dispatch_state = (
-                "AWAITING_FIELD_PROOF_INTERNAL"
-                if (wo_row is None or wo_row[3] is None)
-                else ("READY_MANUAL_DRAFT" if mb_status == "connected" else "MANUAL_COPY")
+
+            # Optional scripted/model-driven channel selection inside the V4 worker step.
+            chosen_contact_id = wo_responsible
+            chosen_subject = f"Work order dispatch: {tracking_ref}"
+            chosen_body = (
+                f"LOKSUNO | FIELD INSPECTION REQUEST\n"
+                f"Reference: {tracking_ref}\n"
+                f"Reported issue: {case_title}\n\n"
+                "Required action: Inspect the reported issue and identify the cause. "
+                "Please acknowledge receipt, provide an estimated inspection time, "
+                "and report your findings and proposed corrective action. "
+                "Provide relevant supporting evidence when work is completed. "
+                "This request does not establish that the issue has been resolved."
             )
-            if wo_row is not None:
+            if model_transport is not None:
+                from app.features.department_ai.model_client import ModelTurnMessage
+
+                m_resp = model_transport.complete_turn(  # type: ignore[attr-defined]
+                    provider=str(getattr(settings, "llm_provider", "google_gemini")),
+                    model=str(getattr(settings, "llm_model", "gemini-2.5-flash")),
+                    temperature=0.0,
+                    messages=[
+                        ModelTurnMessage(
+                            role="system",
+                            content="Select approved contact and propose work-order communication for officer review.",
+                        ),
+                        ModelTurnMessage(
+                            role="user",
+                            content=f"Case {tracking_ref} ({case_title}), contacts={[c.contact_id for c in contacts]}",
+                        ),
+                    ],
+                    tools=[],
+                    timeout_seconds=10.0,
+                    max_tokens=512,
+                )
+                for tc in m_resp.tool_calls or []:
+                    if tc.tool_name == "communication.propose":
+                        chosen_contact_id = (
+                            str(tc.arguments.get("contact_id") or chosen_contact_id or "") or None
+                        )
+                        req_channels = (
+                            tuple(
+                                str(c).strip().lower()
+                                for c in (tc.arguments.get("requested_channels") or req_channels)
+                                if str(c).strip().lower() in {"email", "whatsapp", "voice"}
+                            )
+                            or req_channels
+                        )
+                        chosen_subject = str(tc.arguments.get("subject") or chosen_subject)[:220]
+                        chosen_body = str(tc.arguments.get("body_text") or chosen_body)[:4000]
+
+            # Core unified contact selection & pinned communication proposal (NO invented contacts!).
+            sel = select_approved_department_contact(
+                settings,  # type: ignore[arg-type]
+                contacts=contacts,
+                department_id=str(dept_uuid or ""),
+                jurisdiction_id=jur_uuid,
+                requested_contact_id=chosen_contact_id,
+                requested_channels=req_channels,  # type: ignore[arg-type]
+                email_provider_ready=email_ready,
+                whatsapp_window_open=wa_window_open,
+                whatsapp_template_ready=wa_template_ready,
+            )
+            proposal = build_employee_communication_proposal(
+                settings,  # type: ignore[arg-type]
+                grievance_id=gid,
+                tracking_ref=tracking_ref,
+                case_version=case_version,
+                current_case_version=case_version,
+                workflow_epoch=int(ctx.thread.epoch),
+                current_workflow_epoch=int(ctx.thread.epoch),
+                policy_version=policy_ver,
+                current_policy_version=policy_ver,
+                work_order_task_id=wo_task_id,
+                work_order_revision=wo_rev,
+                current_order_version=wo_rev,
+                selection=sel,
+                requested_channels=req_channels,  # type: ignore[arg-type]
+                subject=chosen_subject,
+                body_text=chosen_body,
+                sensitive_or_identity_hiding=(is_sensitive or identity_hiding),
+            )
+
+            blockers_json = [
+                {
+                    "channel": b.channel,
+                    "code": b.code,
+                    "detail": b.detail,
+                    "actionable_next_step": b.actionable_next_step,
+                }
+                for b in proposal.blockers
+            ]
+            approval_id_str: str | None = None
+            dispatch_state = "AWAITING_FIELD_PROOF_INTERNAL"
+            next_cursor = "a07:AWAITING_DISPATCH_OR_FIELD_PROOF"
+            event_kind = "communication.blocked"
+            if proposal.allowed_to_queue and dept_uuid:
+                approval_payload = {
+                    "proposal_id": proposal.proposal_id,
+                    "initiated_by": proposal.initiated_by,
+                    "grievance_id": proposal.grievance_id,
+                    "tracking_ref": proposal.tracking_ref,
+                    "case_version": proposal.case_version,
+                    "workflow_epoch": proposal.workflow_epoch,
+                    "policy_version": proposal.policy_version,
+                    "work_order_task_id": proposal.work_order_task_id,
+                    "work_order_revision": proposal.work_order_revision,
+                    "contact_id": proposal.contact_id,
+                    "contact_version": proposal.contact_version,
+                    "selected_channels": list(sel.available_channels),
+                    "requested_channels": list(proposal.selected_channels),
+                    "subject": proposal.subject,
+                    "body_text": proposal.body_text,
+                    "content_digest": proposal.content_digest,
+                    "sensitive_or_identity_hiding": proposal.sensitive_or_identity_hiding,
+                    "rationale": f"V4 A07 coordination proposal for {tracking_ref}.",
+                }
+                idem_key = f"v4-a07-comm:{gid}:e{ctx.thread.epoch}:wo{wo_rev or 0}:d{proposal.content_digest[:12]}"
+                digest = compute_action_digest(
+                    action_type="PROPOSE_COMMUNICATION",
+                    target_id=gid,
+                    action_payload=approval_payload,
+                    department_id=_UUID(str(dept_uuid)),
+                )
+                try:
+                    if callable(comm_approval_persister):
+                        approval_id_str = str(
+                            comm_approval_persister(
+                                conn,
+                                grievance_id=gid,
+                                department_id=str(dept_uuid),
+                                jurisdiction_id=jur_uuid,
+                                expected_case_version=case_version,
+                                action_payload=approval_payload,
+                                action_digest=digest,
+                                execution_idempotency_key=idem_key,
+                            )
+                        )
+                    else:
+                        conn.execute("SAVEPOINT v4_a07_ap_sp;")
+                        ap_row = conn.execute(
+                            """
+                            INSERT INTO app.ai_action_approvals (
+                                grievance_id, department_id, jurisdiction_id,
+                                tool_name, action_type, target_table, target_id,
+                                action_payload, action_digest, expected_case_version,
+                                scope_snapshot, rationale, status, expires_at,
+                                execution_idempotency_key
+                            )
+                            VALUES (
+                                %s::uuid, %s::uuid, %s::uuid,
+                                'communication.propose', 'PROPOSE_COMMUNICATION', 'app.grievances', %s,
+                                %s::jsonb, %s, %s,
+                                %s::jsonb, %s, 'PENDING', %s,
+                                %s
+                            )
+                            ON CONFLICT (execution_idempotency_key) DO UPDATE
+                                SET updated_at = app.ai_action_approvals.updated_at
+                            RETURNING id::text
+                            """,
+                            (
+                                gid,
+                                str(dept_uuid),
+                                jur_uuid,
+                                gid,
+                                _json.dumps(approval_payload),
+                                digest,
+                                case_version,
+                                _json.dumps({"department_id": str(dept_uuid), "source": "v4_a07"}),
+                                f"V4 A07 communication proposal for {tracking_ref}"[:500],
+                                _datetime.now(_UTC) + _timedelta(minutes=APPROVAL_TTL_MINUTES),
+                                idem_key,
+                            ),
+                        ).fetchone()
+                        conn.execute("RELEASE SAVEPOINT v4_a07_ap_sp;")
+                        approval_id_str = str(ap_row[0]) if ap_row else None
+                    dispatch_state = "AWAITING_COMMUNICATION_APPROVAL"
+                    next_cursor = "a07:AWAITING_COMMUNICATION_APPROVAL"
+                    event_kind = "communication.proposed_awaiting_approval"
+                except Exception as exc:
+                    try:
+                        conn.execute("ROLLBACK TO SAVEPOINT v4_a07_ap_sp;")
+                    except Exception:
+                        pass
+                    blockers_json.append(
+                        {
+                            "channel": "approval",
+                            "code": "PROPOSE_COMMUNICATION_SCHEMA_PENDING",
+                            "detail": f"Approval row could not be persisted ({type(exc).__name__}); review migration 20261230000500.",
+                            "actionable_next_step": "Review and approve migration 20261230000500 before enabling live proposals.",
+                        }
+                    )
+                    dispatch_state = "BLOCKED_SCHEMA_PENDING"
+                    event_kind = "communication.blocked_schema_pending"
+            elif wo_task_id is None:
+                dispatch_state = "AWAITING_FIELD_PROOF_INTERNAL"
+            else:
+                dispatch_state = "MANUAL_COPY" if not email_ready else "READY_MANUAL_DRAFT"
+
+            if wo_pk is not None:
                 conn.execute(
                     """
                     INSERT INTO app.v4_work_order_events (
                         work_order_task_pk, event_kind, actor_id, note, event_payload
                     )
-                    VALUES (%s::uuid, 'dispatch.prepared_no_send', 'backend_worker', %s, %s::jsonb)
+                    VALUES (%s::uuid, %s, 'backend_worker', %s, %s::jsonb)
                     """,
                     (
-                        str(wo_row[0]),
-                        f"Prepared {dispatch_state} (no automatic external email sent).",
+                        str(wo_pk),
+                        event_kind,
+                        f"Prepared {dispatch_state} (no automatic external message sent).",
                         _json.dumps(
                             {
                                 "dispatch_state": dispatch_state,
+                                "approval_id": approval_id_str,
+                                "selected_channels": list(sel.available_channels),
+                                "contact_id": proposal.contact_id,
+                                "blockers": blockers_json,
                                 "mailbox_status": mb_status,
                                 "email_delivery_mode": delivery_mode,
                                 "automatic_send": False,
@@ -1357,17 +2434,73 @@ def register_default_v4_a07_dispatch_prep_handler(
 
             prev_payload = dict(ctx.thread.checkpoint_payload or {})
             prev_payload.pop("advance_to_graph_revision", None)
+            from app.features.specialists.runtime_bridge import (
+                build_specialist_handoff_receipt,
+                observe_specialist_step,
+                persist_specialist_audit_event,
+            )
+
+            prior_a07_rcpts = list(prev_payload.get("specialist_receipts") or [])
+            a07_tools = ["communication.select_contact", "communication.propose"]
+            if wo_pk is not None:
+                a07_tools.append("v4_work_order_events.insert")
+            with observe_specialist_step(
+                "action_coordination_agent",
+                case_id=str(ctx.job.case_id),
+                department_id=str(prev_payload.get("department_code") or "UNMAPPED"),
+                settings=settings,
+                extra_metadata={
+                    "dispatch_state": dispatch_state,
+                    "approval_id": approval_id_str,
+                    "automatic_send": False,
+                },
+            ) as a07_obs:
+                a07_rcpt = build_specialist_handoff_receipt(
+                    specialist_id="action_coordination_agent",
+                    case_id=str(ctx.job.case_id),
+                    department_id=str(prev_payload.get("department_code") or "UNMAPPED"),
+                    epoch=int(ctx.thread.epoch),
+                    version=int(prev_payload.get("pinned_revision_number") or 1),
+                    specialist_revision="v4-a07-v3",
+                    idempotency_key=f"v4-a07:{gid}:e{ctx.thread.epoch}:action_coordination_agent",
+                    status="COMPLETED" if approval_id_str else "HELD",
+                    model="v4-a07-dispatch-prep-v1",
+                    confidence=None,
+                    summary=(
+                        f"Prepared {dispatch_state} "
+                        f"(approval_id={approval_id_str or 'none'}, blockers={len(blockers_json)}, automatic_send=False)."
+                    ),
+                    policy_gate="ACTION_NO_AUTO_EXTERNAL_SEND",
+                    tools_invoked=a07_tools,
+                    source_ids=[str(wo_task_id)] if wo_task_id is not None else [],
+                    trace_delivered=bool(a07_obs is not None and getattr(a07_obs, "trace_id", None)),
+                )
+            if not callable(comm_context_loader):
+                persist_specialist_audit_event(
+                    conn,
+                    grievance_uuid=_UUID(gid),
+                    receipt=a07_rcpt,
+                    target_table="app.v4_workflow_threads",
+                    target_id=str(ctx.thread.thread_id),
+                )
+            prior_a07_rcpts.append(a07_rcpt)
             prev_payload.update(
                 {
                     "dispatch_state": dispatch_state,
+                    "communication_approval_id": approval_id_str,
+                    "communication_proposal_digest": proposal.content_digest if approval_id_str else None,
+                    "communication_selected_channels": list(sel.available_channels),
+                    "communication_contact_id": proposal.contact_id,
+                    "communication_blockers": blockers_json,
+                    "specialist_receipts": prior_a07_rcpts[-20:],
                     "mailbox_status": mb_status,
                     "email_delivery_mode": delivery_mode,
                     "delivery_mode_notice": delivery_notice,
                     "automatic_send_executed": False,
                     "next_permitted_action": (
-                        "SUBMIT_FIELD_INSPECTION_PROOF"
-                        if dispatch_state == "AWAITING_FIELD_PROOF_INTERNAL"
-                        else "REVIEW_DRAFT_AND_DISPATCH_OR_SUBMIT_PROOF"
+                        "APPROVE_COMMUNICATION_PROPOSAL"
+                        if approval_id_str
+                        else ("RESOLVE_COMMUNICATION_BLOCKER" if blockers_json else "SUBMIT_FIELD_INSPECTION_PROOF")
                     ),
                 }
             )
@@ -1375,7 +2508,7 @@ def register_default_v4_a07_dispatch_prep_handler(
             outcome_kind="WAIT",
             wait_kind="EVENT",
             resume_event_kind="FIELD_PROOF_OR_DISPATCH_RESULT",
-            next_cursor="a07:AWAITING_DISPATCH_OR_FIELD_PROOF",
+            next_cursor=next_cursor,
             checkpoint_payload=prev_payload,
         )
 

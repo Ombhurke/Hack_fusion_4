@@ -1,5 +1,4 @@
-import { verifyAdminMe } from './adminApi'
-import { checkIsActiveOfficer, LokSunoApiError } from './loksunoApi'
+import { fetchPortalRoleFlags, LokSunoApiError } from './loksunoApi'
 
 export type ResolvedPortalRole = 'admin' | 'officer' | 'citizen'
 
@@ -63,26 +62,18 @@ export function classifyRoleLookupError(err: unknown): RoleLookupError {
 
 /**
  * Strictly determines whether the current authenticated user is a platform admin,
- * active officer/supervisor, or citizen.
+ * active officer/staff member, or citizen.
  *
  * Security rule (BL-02): a network/5xx/401 failure on admin or officer role checks
  * MUST throw RoleLookupError and must NEVER silently downgrade the user to citizen.
  */
 export async function resolveAuthenticatedPortalRole(): Promise<ResolvedPortalRole> {
   try {
-    const adminMe = await verifyAdminMe()
-    if (adminMe?.is_admin) {
+    const flags = await fetchPortalRoleFlags()
+    if (flags.is_admin) {
       return 'admin'
     }
-  } catch (err) {
-    if (!isExplicitDeniedStatus(err)) {
-      throw classifyRoleLookupError(err)
-    }
-  }
-
-  try {
-    const isOfficer = await checkIsActiveOfficer()
-    return isOfficer ? 'officer' : 'citizen'
+    return flags.is_officer ? 'officer' : 'citizen'
   } catch (err) {
     if (isExplicitDeniedStatus(err)) {
       return 'citizen'
