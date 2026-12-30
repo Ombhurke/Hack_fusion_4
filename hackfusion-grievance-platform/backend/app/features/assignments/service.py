@@ -423,7 +423,7 @@ def list_department_staff(
                     """
                     SELECT
                         sa.user_id,
-                        COALESCE(up.display_name, %s, sa.user_id::text),
+                        COALESCE(NULLIF(btrim(up.display_name), ''), NULLIF(btrim(%s), ''), sa.user_id::text),
                         sa.role,
                         sa.department_id,
                         sa.jurisdiction_id,

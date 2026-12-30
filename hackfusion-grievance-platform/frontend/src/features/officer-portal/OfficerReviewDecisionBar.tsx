@@ -503,7 +503,6 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
       <div className="space-y-3">
         <div>
           <h3 className="text-lg font-semibold text-[var(--ls-ink)]">Your decision</h3>
-          <p className="text-sm text-[var(--ls-muted)]">Every decision is saved with your name in the audit history.</p>
         </div>
         {!isTerminal ? (
           <div className="flex flex-wrap gap-2">

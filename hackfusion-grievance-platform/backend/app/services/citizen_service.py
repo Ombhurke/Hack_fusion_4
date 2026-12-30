@@ -1039,7 +1039,7 @@ def list_district_jurisdictions(
             """
         ).fetchall()
 
-    return [
+    items = [
         JurisdictionItem(
             id=r[0],
             jurisdiction_code=r[1],
@@ -1050,6 +1050,9 @@ def list_district_jurisdictions(
         )
         for r in rows
     ]
+    if settings.hackfusion_strict_profile:
+        items = [it for it in items if it.name.strip().lower() == "nanded"]
+    return items
 
 
 def list_taluka_jurisdictions(

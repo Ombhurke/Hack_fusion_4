@@ -51,13 +51,13 @@ class Settings(BaseSettings):
     api_port: int = 8000
     cors_origins: Annotated[list[str], NoDecode] = _DEFAULT_CORS_ORIGINS
 
-    # Authoritative deployment geographic metadata (statewide Maharashtra scope; no fixed district)
-    deployment_district_name: str = ""
+    # Authoritative deployment geographic metadata (strictly Nanded district & its 16 talukas)
+    deployment_district_name: str = "Nanded"
     deployment_state_name: str = "Maharashtra"
     # When True, enforces strict HackFusion 4.0 compliance profile:
     # - disables admin department_routing_overrides (category_master is strictly canonical)
     # - restricts active intake/routing geography to the 16 supplied Nanded talukas
-    hackfusion_strict_profile: bool = False
+    hackfusion_strict_profile: bool = True
 
     # Citizen Phone OTP Verification & Staged Rollout Policy
     # Fail-closed by default: no Twilio credit spent or SMS sent unless BOTH

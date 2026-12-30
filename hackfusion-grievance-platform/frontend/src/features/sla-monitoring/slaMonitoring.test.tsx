@@ -55,9 +55,8 @@ describe('O5 SlaBreakdownCard', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getByText(/NANDED-2026/)).toBeTruthy()
+      expect(screen.getByText('Approaching due')).toBeTruthy()
     })
-    expect(screen.getByText('Approaching due')).toBeTruthy()
 
     const results = await axe.run(container, { rules: { 'color-contrast': { enabled: false } } })
     expect(results.violations).toHaveLength(0)

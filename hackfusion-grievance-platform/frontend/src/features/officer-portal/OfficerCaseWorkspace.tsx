@@ -59,9 +59,7 @@ import { AuditComparisonSection } from './AuditComparisonPanel'
 import { B6EventFeedPanel } from './B6EventFeedPanel'
 import { isOverdue } from './caseDates'
 import { adaptExecutionEventsToB6, type B6OperationalEvent } from './b6OperationalEvents'
-import { deriveOfficerWorkflowStage } from './officerWorkflowStage'
 import { humanize } from './operations/format'
-import { OperationalPolicySummaryCard } from './OperationalPolicySummaryCard'
 import { ContractorAutomationPanel } from '../contractor-portal/ContractorAutomationPanel'
 import {
   formatCompactLocation,
@@ -83,6 +81,8 @@ import {
 } from './officerQueueVisuals'
 import { OfficerReviewDecisionBar } from './OfficerReviewDecisionBar'
 import { OfficerSchedulingPanel } from './OfficerSchedulingPanel'
+import { OperationalPolicySummaryCard } from './OperationalPolicySummaryCard'
+import { deriveOfficerWorkflowStage } from './officerWorkflowStage'
 import { PriorityIntelligenceCard } from './PriorityIntelligenceCard'
 import { SupportGroupSummaryCard } from './SupportGroupSummaryCard'
 import { fetchGrievanceEscalationHistory, type EscalationHistoryItem } from './group2Api'

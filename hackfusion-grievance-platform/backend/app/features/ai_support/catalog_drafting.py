@@ -58,6 +58,9 @@ _GENERIC_TITLES = frozenset(
         "civic grievance",
         "civic grievance draft",
         "grievance draft",
+        "new grievance draft",
+        "untitled grievance",
+        "grievance",
         "civic service request",
         "new grievance",
     }
