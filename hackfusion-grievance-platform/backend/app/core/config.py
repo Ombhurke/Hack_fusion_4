@@ -374,7 +374,8 @@ class Settings(BaseSettings):
     @field_validator("cors_origins", mode="before")
     @classmethod
     def _parse_cors_origins(cls, value: Any) -> list[str]:
-        return _parse_string_list(value, _DEFAULT_CORS_ORIGINS, "cors_origins")
+        origins = _parse_string_list(value, _DEFAULT_CORS_ORIGINS, "cors_origins")
+        return [origin.rstrip("/") for origin in origins if origin.rstrip("/")]
 
     @field_validator("evidence_allowed_mime_types", mode="before")
     @classmethod
