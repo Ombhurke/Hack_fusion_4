@@ -93,6 +93,11 @@ class ContractorCompletionEvidenceItem(BaseModel):
     gps_latitude: float | None = None
     gps_longitude: float | None = None
     gps_source: Literal["exif", "device_reported", "unavailable"] = "unavailable"
+    gps_distance_meters: float | None = None
+    gps_verification_status: Literal[
+        "WITHIN_RADIUS", "OUTSIDE_RADIUS", "GPS_MISSING", "CASE_LOCATION_MISSING"
+    ] = "GPS_MISSING"
+    duplicate_match_warning: str | None = None
     completion_notes: str = ""
     verification_status: EvidenceVerificationState
     review_reason: str | None = None

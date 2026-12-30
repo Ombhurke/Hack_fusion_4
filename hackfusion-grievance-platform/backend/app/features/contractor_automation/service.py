@@ -1739,6 +1739,49 @@ def upload_completion_evidence(
     )
 
     with open_backend_service_transaction(settings, actor_user_id=actor_uid) as conn:
+        # Check canonical grievance coordinates for GPS proximity verification (advisory flag!).
+        case_loc = conn.execute(
+            """
+            SELECT latitude, longitude
+            FROM app.grievance_locations
+            WHERE grievance_id = %s
+            ORDER BY updated_at DESC
+            LIMIT 1;
+            """,
+            (g_id,),
+        ).fetchone()
+        from app.features.contractor_automation.safety_helpers import evaluate_gps_proximity
+
+        prox = evaluate_gps_proximity(
+            photo_lat=exif_lat,
+            photo_lon=exif_lon,
+            case_lat=float(case_loc[0]) if (case_loc and case_loc[0] is not None) else None,
+            case_lon=float(case_loc[1]) if (case_loc and case_loc[1] is not None) else None,
+        )
+        # Check duplicate SHA-256 against citizen's before-photo & previous completion uploads!
+        dup_warning: str | None = None
+        dup_before = conn.execute(
+            """
+            SELECT 1 FROM app.grievance_attachments
+            WHERE grievance_id = %s AND sha256 = %s AND deleted_at IS NULL
+            LIMIT 1;
+            """,
+            (g_id, validated.sha256),
+        ).fetchone()
+        if dup_before is not None:
+            dup_warning = "MATCHES_CITIZEN_BEFORE_PHOTO"
+        else:
+            dup_prev = conn.execute(
+                """
+                SELECT 1 FROM app.contractor_completion_evidence
+                WHERE grievance_id = %s AND sha256 = %s
+                LIMIT 1;
+                """,
+                (g_id, validated.sha256),
+            ).fetchone()
+            if dup_prev is not None:
+                dup_warning = "DUPLICATE_PREVIOUS_COMPLETION_PHOTO"
+
         ev_row = conn.execute(
             """
             INSERT INTO app.contractor_completion_evidence (
@@ -1857,6 +1900,9 @@ def upload_completion_evidence(
         gps_latitude=ev_row[7],
         gps_longitude=ev_row[8],
         gps_source=ev_row[9],
+        gps_distance_meters=prox.distance_meters,
+        gps_verification_status=prox.status,
+        duplicate_match_warning=dup_warning,
         completion_notes=ev_row[10] or "",
         verification_status=ev_row[11],
         review_reason=ev_row[12],
@@ -1985,10 +2031,16 @@ def verify_completion_evidence(
                 if gps_lat is not None and gps_lon is not None
                 else "GPS unavailable"
             )
+            receipt_url_line = ""
+            try:
+                rlink = issue_citizen_receipt_link(settings, tracking_ref=str(tracking_ref))
+                receipt_url_line = f" View verified receipt, confirm resolution, and rate the work: {rlink}"
+            except Exception:
+                receipt_url_line = ""
             citizen_done_msg = (
                 f"LokSuno Grievance {tracking_ref} ({dept_name}) is now {target_status}. "
                 f"Completion evidence photo ({orig_name}, {gps_note}) has been verified "
-                "and approved by the reviewing officer."
+                f"and approved by the reviewing officer.{receipt_url_line}"
             )
             _dispatch_citizen_stage_notifications(
                 conn=conn,
@@ -2259,7 +2311,8 @@ def process_contractor_voice_fallback_job(
                    a.assignment_status,
                    a.phone_fallback_last_status,
                    fc.whatsapp_phone,
-                   fc.whatsapp_opt_in_status
+                   fc.whatsapp_opt_in_status,
+                   COALESCE(fc.voice_opt_in_status, 'unknown')
             FROM app.contractor_assignments a
             JOIN app.grievances g ON g.id = a.grievance_id
             JOIN app.field_contacts fc ON fc.id = a.contractor_contact_id
@@ -2280,8 +2333,14 @@ def process_contractor_voice_fallback_job(
     cur_status = str(row[4] or "")
     prior_status = str(row[5] or "")
     phone = row[6]
-    # Contractor phone alone is NOT explicit voice consent (dedicated voice consent table pending).
-    voice_consent_active = False
+    # Explicit voice consent ONLY from canonical `field_contacts.voice_opt_in_status`.
+    # Never inferred from WhatsApp opt-in or raw phone presence!
+    voice_consent_active = str(row[8] if len(row) > 8 else "unknown").strip().lower() == "opted_in"
+
+    from app.features.contractor_automation.safety_helpers import is_within_ist_calling_hours
+
+    if not is_within_ist_calling_hours():
+        return {"outcome": "DEFERRED_OUTSIDE_IST_CALLING_HOURS", "called": False, "idempotency_key": idempotency_key}
 
     if prior_status == "UNKNOWN_PENDING_RECONCILE":
         return {"outcome": "blocked_unknown_reconcile", "called": False, "idempotency_key": idempotency_key}
@@ -2437,6 +2496,23 @@ def sweep_confirmation_timeouts_and_calls(
             params,
         ).fetchall()
 
+        # Load active policy snapshot version on real DB connections so queued voice intents carry real authority.
+        active_policy_ver: str | None = None
+        if due_rows and hasattr(conn, "pgconn"):
+            try:
+                conn.execute("SAVEPOINT sp_g3_active_pol;")
+                active_pol_row = conn.execute(
+                    "SELECT version_tag FROM app.policy_snapshots WHERE is_active = true ORDER BY activated_at DESC NULLS LAST LIMIT 1;"
+                ).fetchone()
+                conn.execute("RELEASE SAVEPOINT sp_g3_active_pol;")
+                active_policy_ver = str(active_pol_row[0]) if active_pol_row and active_pol_row[0] else None
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK TO SAVEPOINT sp_g3_active_pol;")
+                except Exception:
+                    pass
+                active_policy_ver = None
+
         now = datetime.now(UTC)
         for row in due_rows:
             aid, gid, ref, officer_uid, phone, attempts, max_att, next_at = row[:8]
@@ -2447,7 +2523,7 @@ def sweep_confirmation_timeouts_and_calls(
 
             scanned += 1
             att_i = int(attempts or 0)
-            max_i = max(1, int(max_att or 2))
+            max_i = max(1, min(3, int(max_att or 3)))
             aware_next = (
                 next_at
                 if (next_at is None or next_at.tzinfo is not None)
@@ -2470,7 +2546,7 @@ def sweep_confirmation_timeouts_and_calls(
                     "case_version": case_ver,
                     "workflow_epoch": wf_epoch,
                     "order_version": order_ver,
-                    "policy_version": None,
+                    "policy_version": active_policy_ver,
                     "objective_type": "contractor_confirmation",
                     "attempt_number": attempt_num,
                 }
@@ -2766,3 +2842,264 @@ def notify_citizen_grievance_forwarded_best_effort(
         return True
     except Exception:
         return False
+
+
+# === Citizen Completion Receipt, Explicit YES/NO Confirmation & Separate Rating ===
+
+
+def _receipt_signing_secret(settings: Settings) -> str:
+    raw = (
+        getattr(settings, "voice_webhook_secret", None)
+        or getattr(settings, "meta_whatsapp_app_secret", None)
+        or getattr(settings, "supabase_secret_key", None)
+        or ""
+    ).strip()
+    if len(raw) < 16:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Receipt signing secret is not configured on the server.",
+        )
+    return raw
+
+
+def issue_citizen_receipt_link(
+    settings: Settings,
+    *,
+    tracking_ref: str,
+    epoch: int = 1,
+    ttl_seconds: int = 86_400 * 7,
+) -> str:
+    """Issue a signed citizen completion receipt URL scoped to case ref & epoch."""
+    from app.features.contractor_automation.safety_helpers import build_signed_action_token
+
+    tok = build_signed_action_token(
+        secret=_receipt_signing_secret(settings),
+        purpose="citizen_receipt",
+        target_id=str(tracking_ref).strip().upper(),
+        epoch=epoch,
+        ttl_seconds=ttl_seconds,
+    )
+    base = (getattr(settings, "frontend_base_url", None) or "http://127.0.0.1:5173").rstrip("/")
+    return f"{base}/receipt?ref={tracking_ref}&token={tok}"
+
+
+def get_citizen_completion_receipt(
+    *,
+    tracking_ref: str,
+    settings: Settings,
+    token: str | None = None,
+    actor: AuthenticatedCitizen | None = None,
+) -> dict[str, Any]:
+    """Read privacy-safe completion receipt (signed token OR authenticated citizen owner)."""
+    from app.features.contractor_automation.safety_helpers import verify_signed_action_token
+
+    ref = (tracking_ref or "").strip().upper()
+    if actor is None:
+        if not token:
+            raise HTTPException(status_code=401, detail="Signed receipt token or sign-in required.")
+        ok, err = verify_signed_action_token(
+            secret=_receipt_signing_secret(settings),
+            token=token,
+            expected_purpose="citizen_receipt",
+            expected_target_id=ref,
+        )
+        if not ok:
+            raise HTTPException(status_code=403, detail=f"Invalid receipt link ({err}).")
+
+    with open_backend_service_transaction(settings) as conn:
+        row = conn.execute(
+            """
+            SELECT g.id::text, g.tracking_ref, g.citizen_user_id::text, g.title,
+                   g.status::text, g.broad_locality, g.broad_taluka,
+                   g.sla_due_at, g.resolved_at, g.updated_at,
+                   d.department_name, c.category_name,
+                   COALESCE(g.is_sensitive, false) OR COALESCE(c.sensitive, false) AS is_sens,
+                   COALESCE(g.identity_hiding, false) OR COALESCE(c.identity_hiding, false) AS id_hide,
+                   COALESCE(c.auto_resolution_allowed, false) AS auto_res
+            FROM app.grievances g
+            LEFT JOIN app.departments d ON d.id = g.department_id
+            LEFT JOIN app.category_master c ON c.category_id = g.category_id
+            WHERE upper(g.tracking_ref) = %s
+            LIMIT 1;
+            """,
+            (ref,),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Grievance receipt not found.")
+        if actor is not None and str(row[2]) != str(actor.user_id):
+            raise HTTPException(status_code=403, detail="Not authorized to view this receipt.")
+
+        gid = row[0]
+        protected = bool(row[12] or row[13])
+        ev = conn.execute(
+            """
+            SELECT id::text, storage_bucket, storage_object_key, original_filename,
+                   gps_latitude, gps_longitude, gps_source, verification_status,
+                   review_reason, submitted_at, reviewed_at
+            FROM app.contractor_completion_evidence
+            WHERE grievance_id = %s::uuid
+              AND verification_status = 'APPROVED'
+            ORDER BY reviewed_at DESC NULLS LAST, submitted_at DESC
+            LIMIT 1;
+            """,
+            (gid,),
+        ).fetchone()
+
+    after_image_url: str | None = None
+    evidence_summary: dict[str, Any] | None = None
+    if ev is not None:
+        if not protected and ev[1] and ev[2]:
+            try:
+                after_image_url = create_signed_url_server_side(
+                    settings=settings,
+                    bucket=str(ev[1]),
+                    object_key=str(ev[2]),
+                    expires_in=int(settings.evidence_signed_url_ttl_seconds),
+                )
+            except Exception:
+                after_image_url = None
+        evidence_summary = {
+            "evidence_id": str(ev[0]),
+            "filename": str(ev[3] or "completion_photo"),
+            "gps_source": str(ev[6] or "unavailable"),
+            "gps_available": ev[4] is not None and ev[5] is not None,
+            "verification_status": str(ev[7]),
+            "review_reason": ev[8],
+            "submitted_at": ev[9].isoformat() if ev[9] else None,
+            "reviewed_at": ev[10].isoformat() if ev[10] else None,
+            "after_image_url": after_image_url,
+            "image_redacted_for_privacy": protected,
+        }
+
+    loc_parts = [p.strip() for p in (row[5], row[6]) if p and str(p).strip()]
+    return {
+        "tracking_ref": str(row[1]),
+        "title": "Protected grievance (details restricted)" if protected else str(row[3] or ""),
+        "status": str(row[4]),
+        "department_name": str(row[10] or ""),
+        "category_name": str(row[11] or ""),
+        "area": "Restricted (sensitive case)" if protected else (", ".join(dict.fromkeys(loc_parts)) or "Not specified"),
+        "sla_due_at": row[7].isoformat() if row[7] else None,
+        "resolved_at": row[8].isoformat() if row[8] else None,
+        "updated_at": row[9].isoformat() if row[9] else None,
+        "protected": protected,
+        "requires_officer_final": protected or not bool(row[14]),
+        "evidence": evidence_summary,
+    }
+
+
+def submit_citizen_completion_feedback(
+    *,
+    tracking_ref: str,
+    is_resolved: str,
+    rating: int | None,
+    comment: str | None,
+    settings: Settings,
+    token: str | None = None,
+    actor: AuthenticatedCitizen | None = None,
+) -> dict[str, Any]:
+    """Record explicit YES/NO resolution confirmation SEPARATELY from optional 1–5 star rating."""
+    import json
+
+    from app.features.contractor_automation.safety_helpers import (
+        evaluate_citizen_receipt_submission,
+        verify_signed_action_token,
+    )
+    from app.features.v4_investigation.policy_decision import compute_post_trigger_escalation
+
+    ref = (tracking_ref or "").strip().upper()
+    if actor is None:
+        if not token:
+            raise HTTPException(status_code=401, detail="Signed receipt token or sign-in required.")
+        ok, err = verify_signed_action_token(
+            secret=_receipt_signing_secret(settings),
+            token=token,
+            expected_purpose="citizen_receipt",
+            expected_target_id=ref,
+        )
+        if not ok:
+            raise HTTPException(status_code=403, detail=f"Invalid receipt link ({err}).")
+
+    clean_ans = (is_resolved or "none").strip().lower()
+    if clean_ans not in {"yes", "no", "unsure", "none"}:
+        raise HTTPException(status_code=422, detail="is_resolved must be yes, no, unsure, or none.")
+    if rating is not None and not (1 <= int(rating) <= 5):
+        raise HTTPException(status_code=422, detail="rating must be between 1 and 5.")
+
+    with open_backend_service_transaction(settings) as conn:
+        row = conn.execute(
+            """
+            SELECT g.id::text, g.citizen_user_id::text, g.status::text,
+                   COALESCE(g.is_sensitive, false) OR COALESCE(c.sensitive, false)
+                       OR COALESCE(g.identity_hiding, false) OR COALESCE(c.identity_hiding, false) AS protected,
+                   COALESCE(c.auto_resolution_allowed, false) AS auto_res,
+                   c.escalation_supervisor_hours, c.escalation_senior_hours
+            FROM app.grievances g
+            LEFT JOIN app.category_master c ON c.category_id = g.category_id
+            WHERE upper(g.tracking_ref) = %s
+            LIMIT 1;
+            """,
+            (ref,),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Grievance not found.")
+        if actor is not None and str(row[1]) != str(actor.user_id):
+            raise HTTPException(status_code=403, detail="Not authorized to submit feedback for this case.")
+
+        gid, _, cur_status, protected, auto_res, sup_h, sen_h = row
+        decision = evaluate_citizen_receipt_submission(
+            is_resolved=clean_ans,  # type: ignore[arg-type]
+            rating=int(rating) if rating is not None else None,
+            requires_officer_final=(bool(protected) or not bool(auto_res)),
+            sensitive_or_protected=bool(protected),
+        )
+        esc_info: dict[str, Any] | None = None
+        if decision.trigger_escalation:
+            esc = compute_post_trigger_escalation(
+                triggered_at=datetime.now(UTC),
+                current_level=0,
+                supervisor_hours=int(sup_h) if sup_h else None,
+                senior_hours=int(sen_h) if sen_h else None,
+            )
+            esc_info = {
+                "level": esc.level,
+                "hours_allowed": esc.hours_allowed,
+                "escalated_due_at": esc.escalated_due_at.isoformat(),
+                "preserve_original_sla": True,
+            }
+
+        conn.execute(
+            """
+            SELECT event_id, was_inserted
+            FROM app.append_system_audit_event(
+                %s::uuid, 'citizen'::text, 'CITIZEN_RECEIPT_FEEDBACK'::text,
+                'app.grievances'::text, %s::text, 'receipt-v1'::text,
+                'SUCCEEDED'::text, %s::jsonb
+            )
+            """,
+            (
+                gid,
+                gid,
+                json.dumps({
+                    "tracking_ref": ref,
+                    "is_resolved": clean_ans,
+                    "rating": decision.rating,
+                    "next_action": decision.next_action,
+                    "reason_code": decision.reason_code,
+                    "comment_preview": (comment or "").strip()[:240],
+                    "escalation": esc_info,
+                    "status_at_feedback": cur_status,
+                }),
+            ),
+        )
+
+    return {
+        "tracking_ref": ref,
+        "resolution_confirmed": decision.resolution_confirmed,
+        "rating": decision.rating,
+        "can_close_case": decision.can_close_case,
+        "trigger_escalation": decision.trigger_escalation,
+        "next_action": decision.next_action,
+        "reason_code": decision.reason_code,
+        "escalation": esc_info,
+    }
