@@ -272,9 +272,12 @@ def load_pgvector_historical_embeddings(
 
     Returns [] cleanly if table is empty or restricted; never leaks sensitive/identity-hiding rows.
     """
+    # Enforce BOTH historical row flags AND authoritative category_master protection flags
+    # (catches V2-V4 protected categories such as C005 even when V1 historical CSV rows are false).
     clauses = [
-        "h.sensitive = false",
-        "h.identity_hiding = false",
+        "COALESCE(h.sensitive, false) = false",
+        "COALESCE(h.identity_hiding, false) = false",
+        "NOT EXISTS (SELECT 1 FROM app.category_master cm WHERE cm.category_id = h.category_id AND (COALESCE(cm.sensitive, false) = true OR COALESCE(cm.identity_hiding, false) = true))",
         "e.model_name = %s",
     ]
     params: list[Any] = [model_name]

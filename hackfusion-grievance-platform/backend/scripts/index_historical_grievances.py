@@ -71,7 +71,7 @@ def main(argv: list[str] | None = None) -> int:
                 "dry_run": report.dry_run,
                 "total_scanned": report.total_scanned,
                 "eligible_non_sensitive": report.eligible_non_sensitive,
-                "skipped_sensitive_or_open": report.skipped_sensitive_or_open,
+                "skipped_sensitive_or_identity_hiding": report.skipped_sensitive_or_identity_hiding,
                 "deduplicated_unchanged": report.deduplicated_unchanged,
                 "embedded_count": report.embedded_count,
                 "persisted_index_path": persisted_path,

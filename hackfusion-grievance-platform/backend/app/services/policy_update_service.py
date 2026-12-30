@@ -805,6 +805,8 @@ def apply_policy_snapshot(
                     eff_dept_id != old_dept
                     or sla.sla_due_at != old_due
                     or str(old_ver) != ver
+                    or eff_sensitive != bool(g_sens)
+                    or eff_id_hide != bool(g_id_hide)
                 ):
                     cur.execute(
                         """

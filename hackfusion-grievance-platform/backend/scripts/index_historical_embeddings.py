@@ -24,12 +24,30 @@ from app.features.department_ai.historical_case_retrieval import (
 
 
 def _load_unique_eligible(csv_path: Path) -> tuple[int, int, dict[str, tuple[str, list[str]]]]:
+    # Exclude ANY category marked sensitive or identity_hiding in V1 OR active V4 policy master
+    # (e.g. C005 is false in V1 CSV but true/true in V2-V4!).
+    protected_cat_ids: set[str] = set()
+    try:
+        from app.features.versioned_policy.evaluator import load_policy_snapshot
+
+        v4_snap = load_policy_snapshot("V4")
+        for c in v4_snap.categories.values():
+            if bool(c.sensitive) or bool(c.identity_hiding):
+                protected_cat_ids.add(str(c.category_id).strip().upper())
+    except Exception:
+        pass
+
     total_eligible = 0
     resolved_eligible = 0
     by_hash: dict[str, tuple[str, list[str]]] = {}
     with csv_path.open("r", encoding="utf-8-sig", newline="") as fh:
         for row in csv.DictReader(fh):
-            if _parse_bool(row.get("sensitive")) or _parse_bool(row.get("identity_hiding")):
+            cid = (row.get("category_id") or "").strip().upper()
+            if (
+                _parse_bool(row.get("sensitive"))
+                or _parse_bool(row.get("identity_hiding"))
+                or cid in protected_cat_ids
+            ):
                 continue
             gid = (row.get("grievance_id") or "").strip()
             txt = (row.get("complaint_text") or "").strip()

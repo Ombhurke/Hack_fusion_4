@@ -571,8 +571,14 @@ def register_default_v4_a03_postgres_handler(
                           AND h.status IN ('Resolved', 'Closed')
                           AND h.resolution_date IS NOT NULL
                           AND h.resolution_date >= h.submission_date
-                          AND h.sensitive = false
-                          AND h.identity_hiding = false
+                          AND COALESCE(h.sensitive, false) = false
+                          AND COALESCE(h.identity_hiding, false) = false
+                          AND NOT EXISTS (
+                              SELECT 1
+                              FROM app.category_master cm
+                              WHERE cm.category_id = h.category_id
+                                AND (COALESCE(cm.sensitive, false) = true OR COALESCE(cm.identity_hiding, false) = true)
+                          )
                         ORDER BY h.resolution_date DESC, h.grievance_id ASC
                         LIMIT 50
                         """,

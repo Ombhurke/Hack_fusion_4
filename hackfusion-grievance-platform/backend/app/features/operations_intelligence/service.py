@@ -1284,12 +1284,13 @@ def _city_case(
             visit_date=visit.isoformat() if visit else None,
             resolution_deadline=row["resolution_deadline"],
         )
+    protected = bool(row.get("is_sensitive") or row.get("identity_hiding"))
     worst = max(incidents, key=lambda i: _SEVERITY_SCORE[i.severity], default=None)
     return sc.CityGrievance(
         grievance_id=str(row["id"]),
         tracking_ref=row["tracking_ref"],
         title="Sensitive grievance"
-        if row["is_sensitive"]
+        if protected
         else redact_text(str(row["title"]), max_len=120),
         category_id=row["category_id"],
         category_name=str(row["category_name"] or row["category_id"]),
@@ -1297,22 +1298,22 @@ def _city_case(
         department_name=row["department_name"],
         priority=row["priority"],
         status=row["status"],
-        is_sensitive=row["is_sensitive"],
-        area_label=None if row["is_sensitive"] else area,
-        taluka=None if row["is_sensitive"] else row["broad_taluka"],
+        is_sensitive=protected,
+        area_label=None if protected else area,
+        taluka=None if protected else row["broad_taluka"],
         policy_version=_text(row["policy_version"]),
-        shared_incident_id=None if row["is_sensitive"] else _text(row["shared_incident_id"]),
+        shared_incident_id=None if protected else _text(row["shared_incident_id"]),
         position=sc.CityPosition(
             latitude=place["latitude"],
             longitude=place["longitude"],
             accuracy_metres=place["accuracy_metres"],
         )
-        if place and not row["is_sensitive"]
+        if place and not protected
         else None,
         location_basis="confirmed_point"
-        if place and not row["is_sensitive"]
+        if place and not protected
         else "unavailable"
-        if row["is_sensitive"] or not area
+        if protected or not area
         else "assignment_location"
         if row["work_order_id"]
         else "area_only",

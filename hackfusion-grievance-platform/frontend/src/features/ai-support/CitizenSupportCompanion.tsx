@@ -219,6 +219,10 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
   const [handoffError, setHandoffError] = useState<string | null>(null)
   const [guidanceState, setGuidanceState] = useState<GuidanceSessionState | null>(null)
   const [draftFlow, setDraftFlow] = useState<AgentDraftFlowState>(INITIAL_DRAFT_FLOW)
+  const draftFlowRef = useRef<AgentDraftFlowState>(draftFlow)
+  useEffect(() => {
+    draftFlowRef.current = draftFlow
+  }, [draftFlow])
   const [draftSummaries, setDraftSummaries] = useState<GrievanceDraftSummary[]>([])
   const [activeDraftId, setActiveDraftId] = useState<string | null>(null)
   const draftEpochRef = useRef(0)
@@ -2989,14 +2993,15 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           { id: nextId('vu'), role: 'citizen', content: voiceRes.transcript },
         ])
         // Handle voice confirmation during local photo prompt using unified negation-aware parser (B01)
-        if (draftFlow.step === 'asking_photo_choice') {
+        const liveDraftFlow = draftFlowRef.current
+        if (liveDraftFlow.step === 'asking_photo_choice') {
           const decision = classifyEvidenceChoice(voiceRes.transcript)
           if (decision === 'accept') {
             await handlePhotoChoice(true)
             return
           }
           if (decision === 'decline') {
-            await finalizeAndFillRaiseGrievance(draftFlow)
+            await finalizeAndFillRaiseGrievance(liveDraftFlow)
             return
           }
           if (decision === 'question_or_edit') {
@@ -3004,10 +3009,10 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           }
         }
         if (
-          draftFlow.step === 'uploading_photo' &&
+          liveDraftFlow.step === 'uploading_photo' &&
           isEvidenceUploadDoneIntent(voiceRes.transcript)
         ) {
-          await finalizeAndFillRaiseGrievance(draftFlow)
+          await finalizeAndFillRaiseGrievance(liveDraftFlow)
           return
         }
       }
@@ -3017,7 +3022,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       )
       const offersVoiceLocation = Boolean(
         isActiveVoiceQa &&
-          !draftFlow.gpsLocation &&
+          !draftFlowRef.current.gpsLocation &&
           voiceRes.draft_state?.missing_fields?.some((f) => /loc|gps|address|taluka/i.test(f)),
       )
       if (voiceRes.assistant_reply) {

@@ -264,8 +264,10 @@ def list_nearby_grievances(
             LEFT JOIN app.departments d ON d.id = g.department_id
             LEFT JOIN app.grievance_locations gl ON gl.grievance_id = g.id
             WHERE COALESCE(g.is_sensitive, false) = false
+              AND COALESCE(g.identity_hiding, false) = false
               AND COALESCE(cm.sensitive, false) = false
-              AND g.status NOT IN ('CLOSED', 'REJECTED', 'DRAFT')
+              AND COALESCE(cm.identity_hiding, false) = false
+              AND g.status NOT IN ('CLOSED', 'REJECTED', 'DRAFT', 'WITHDRAWN')
             ORDER BY g.created_at DESC
             LIMIT 250;
             """
@@ -355,8 +357,9 @@ def _lookup_grievance_row(conn: Any, ref_or_id: str) -> tuple[Any, ...] | None:
     return conn.execute(
         f"""
         SELECT
-            g.id, g.tracking_ref, g.citizen_user_id, g.is_sensitive,
-            COALESCE(cm.sensitive, false) AS cat_sensitive,
+            g.id, g.tracking_ref, g.citizen_user_id,
+            (COALESCE(g.is_sensitive, false) OR COALESCE(g.identity_hiding, false)) AS is_sensitive,
+            (COALESCE(cm.sensitive, false) OR COALESCE(cm.identity_hiding, false)) AS cat_sensitive,
             g.broad_locality, g.broad_taluka, g.priority, cm.sla_days,
             g.status, ST_Y(gl.exact_point::geometry), ST_X(gl.exact_point::geometry)
         FROM app.grievances g
@@ -377,7 +380,12 @@ def add_grievance_support(
     """Record 1 verified nearby support vote per citizen with anti-spam rate limit."""
     with open_backend_service_transaction(settings) as conn:
         grow = _lookup_grievance_row(conn, ref_or_id)
-        if grow is None or bool(grow[3]) or bool(grow[4]):
+        if (
+            grow is None
+            or bool(grow[3])
+            or bool(grow[4])
+            or str(grow[9] or "").upper() in {"CLOSED", "REJECTED", "DRAFT", "WITHDRAWN"}
+        ):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Nearby grievance not found or unavailable for community support.",
