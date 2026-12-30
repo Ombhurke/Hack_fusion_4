@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import { Button, InlineNotice } from '../../components/ui'
 import { WorkspaceShell, type WorkspaceNavItem } from '../../components/WorkspaceShell'
@@ -10,7 +10,7 @@ import {
   type CitizenAuthSession,
 } from '../../services/authService'
 import { CitizenLoginPage } from '../public/AuthPages'
-import { deriveStationStates, workflowStage, type StationId } from './agenticEventMapper'
+import { deriveStationStates, hasRejectionOrReassignment, workflowStage, type StationId } from './agenticEventMapper'
 import { getAgenticNavItems, getOfficerUserMenuItems } from './officerNav'
 import { OfficerShellSkeleton } from './OfficerSkeleton'
 import type { Pick } from './operations/cityEngine'
@@ -26,7 +26,9 @@ import { fetchExecution, OperationsApiError, type Execution, type OperationsEven
 import { Age, Empty, Panel, SyncBadge } from './operations/parts'
 import { ReplayBar } from './operations/ReplayBar'
 import { useReplay } from './operations/replayClock'
-import { useOperationsFeed } from './operations/useOperationsFeed'
+import { mergeEvents, useOperationsFeed } from './operations/useOperationsFeed'
+
+const AgenticDigitalTwin3D = lazy(() => import('./AgenticDigitalTwin3D'))
 
 const prefersReducedMotion = () =>
   typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -70,6 +72,7 @@ export const AgenticCommandCenterContent: React.FC = () => {
   const visible = cases
 
   // A selected case opens its own map. Otherwise the user's choice counts, then the busiest map.
+  const isWorkflowView = chosenMap === 'workflow'
   const isTalukaMap = chosenMap === 'full-taluka'
   const isHotspotMap = chosenMap === 'hotspot'
   const isDistrictMap = isTalukaMap || isHotspotMap
@@ -114,8 +117,19 @@ export const AgenticCommandCenterContent: React.FC = () => {
     return new Set([...byCase].filter(([, events]) => crewOnSite(events)).map(([id]) => id))
   }, [replaying, played, cases])
 
-  const states = useMemo(() => deriveStationStates(selected ? played : []), [selected, played])
-  const liveStage = selected ? currentStage(played) : null
+  const selectedLiveEvents = useMemo(
+    () => selectedId ? feed.events.filter((event) => event.grievance_id === selectedId) : [],
+    [selectedId, feed.events],
+  )
+  const stageEvents = useMemo(
+    () => isWorkflowView && !replaying && selectedLiveEvents.length
+      ? mergeEvents(played, selectedLiveEvents, Infinity).events
+      : played,
+    [isWorkflowView, replaying, played, selectedLiveEvents],
+  )
+  const states = useMemo(() => deriveStationStates(selected ? stageEvents : []), [selected, stageEvents])
+  const showReassignment = useMemo(() => selected !== null && hasRejectionOrReassignment(stageEvents), [selected, stageEvents])
+  const liveStage = selected ? currentStage(stageEvents) : null
 
   const pick = useCallback((next: Pick, add = false) => {
     exitReplay()
@@ -230,10 +244,10 @@ export const AgenticCommandCenterContent: React.FC = () => {
                   <button
                     key={m.id}
                     type="button"
-                    aria-pressed={!isDistrictMap && m === map}
+                    aria-pressed={!isWorkflowView && !isDistrictMap && m === map}
                     title={m.name}
                     onClick={() => { if (isDistrictMap || m !== map) clear(); setChosenMap(m.id) }}
-                    className={mapTabClass(!isDistrictMap && m === map)}
+                    className={mapTabClass(!isWorkflowView && !isDistrictMap && m === map)}
                   >
                     {m.id === 'nanded' ? 'Nanded City' : m.name.split(',')[0]} <span className="ml-1 font-normal opacity-90">({onMap[i]})</span>
                   </button>
@@ -246,6 +260,14 @@ export const AgenticCommandCenterContent: React.FC = () => {
                   className={mapTabClass(isHotspotMap)}
                 >
                   Hotspot Map <span className="ml-1 font-normal opacity-90">({visible.length})</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={isWorkflowView}
+                  onClick={() => setChosenMap('workflow')}
+                  className={mapTabClass(isWorkflowView)}
+                >
+                  Workflow 3D
                 </button>
               </div>
               <span role="status" className="text-xs font-medium tabular-nums text-[var(--ls-muted)]">
@@ -264,7 +286,42 @@ export const AgenticCommandCenterContent: React.FC = () => {
                     : 'h-[min(74vh,700px)] min-h-[440px]'
                 }
               >
-                {isDistrictMap ? (
+                {isWorkflowView ? (
+                  <div className="flex h-full min-h-0 flex-col gap-2">
+                    <label className="flex shrink-0 flex-wrap items-center gap-2 px-2 pt-2 text-xs text-[var(--ls-ink)]">
+                      Grievance
+                      <select
+                        className="min-w-0 max-w-full rounded-md border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2 py-1.5"
+                        value={selected?.grievance_id ?? ''}
+                        onChange={(e) => {
+                          if (e.target.value) showCase(e.target.value)
+                          else clear()
+                        }}
+                      >
+                        <option value="">Select a grievance to see recorded stages</option>
+                        {cases.map((item) => (
+                          <option key={item.grievance_id} value={item.grievance_id}>{item.tracking_ref} ? {item.title}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <div className="min-h-0 flex-1">
+                      <Suspense fallback={<div role="status" className="p-4 text-sm">Loading workflow?</div>}>
+                        <AgenticDigitalTwin3D
+                          stationStates={states}
+                          caseId={selected?.grievance_id ?? null}
+                          liveEvents={selectedLiveEvents}
+                          replaying={replaying}
+                          selectedStationId={stage ?? liveStage}
+                          onSelectStation={pickStage}
+                          hasRejection={showReassignment}
+                          reducedMotion={!motion}
+                          isFullscreen={fullscreen}
+                          onToggleFullscreen={toggleFullscreen}
+                        />
+                      </Suspense>
+                    </div>
+                  </div>
+                ) : isDistrictMap ? (
                   <NandedTalukaMap
                     key={isHotspotMap ? 'hotspot' : 'pins'}
                     mode={isHotspotMap ? 'hotspot' : 'pins'}
