@@ -14,7 +14,7 @@ import { Age, Empty, Facts, Panel, SmallButton } from './parts'
 function locationText(c: CityCase) {
   if (c.position) {
     const accuracy = c.position.accuracy_metres ? `, within about ${Math.round(c.position.accuracy_metres)} m` : ''
-    return `${c.area_label ? `${shortArea(c.area_label)}. ` : ''}Exact place confirmed by the citizen${accuracy}${mapOf(c) ? '' : '. It lies outside both maps'}`
+    return `${c.area_label ? `${shortArea(c.area_label)}. ` : ''}Exact place confirmed by the citizen${accuracy}${mapOf(c) ? '' : '. It lies outside every map'}`
   }
   return c.area_label ? `${shortArea(c.area_label)}. Area name only, no exact place was given` : 'Not given, or hidden to protect the citizen'
 }
@@ -228,8 +228,8 @@ export const GroupInspector: React.FC<{ cases: CityCase[]; onOpen: (id: string) 
 /** Cases that have no pin on the map in view, with the reason. They are never given a made-up place. */
 export const ElsewherePanel: React.FC<{ cases: CityCase[]; map: CityMap; onSelect: (id: string) => void }> = ({ cases, map, onSelect }) => {
   const groups: [string, CityCase[]][] = [
-    ...MAPS.filter((m) => m !== map).map((m): [string, CityCase[]] => [`On the other map: ${m.name}`, cases.filter((c) => mapOf(c) === m)]),
-    ['Exact place is outside both maps', cases.filter((c) => c.position && !mapOf(c))],
+    ...MAPS.filter((m) => m !== map).map((m): [string, CityCase[]] => [`On another map: ${m.name}`, cases.filter((c) => mapOf(c) === m)]),
+    ['Exact place is outside every map', cases.filter((c) => c.position && !mapOf(c))],
     ['Only an area name was given', cases.filter((c) => !c.position && c.area_label)],
     ['Place not given or hidden', cases.filter((c) => !c.position && !c.area_label)],
   ]

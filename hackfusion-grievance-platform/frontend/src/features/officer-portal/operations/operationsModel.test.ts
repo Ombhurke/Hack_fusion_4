@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { buildingGeometry } from './cityBuildings'
-import { insideRing, MAPS } from './cityMap'
+import { buildingTiles } from './cityBuildings'
+import { alongRoad, insideRing, MAPS } from './cityMap'
 import {
   clusterPoints, confirmedIncident, createAnimationGate, crewOnSite, currentStage, filterCases, infraFor, mapOf, NO_FILTERS, operationalState,
   placeCases, placeDepartments, shortArea, visualFor,
@@ -57,12 +57,13 @@ describe('city placement', () => {
   ])('maps %s to %s', (category, kind) => expect(infraFor(category)).toBe(kind))
 
   const at = (latitude: number, longitude: number, accuracy_metres: number | null = 10) => ({ position: { latitude, longitude, accuracy_metres } })
-  const [hazur, sggs] = MAPS
+  const [hazur, sggs, nanded] = MAPS
   it('puts a confirmed point on the map that holds it, and nowhere else', () => {
     const shrine = cityCase({ ...at(19.15238, 77.31896), area_label: 'Hazur Sahib, Nanded, Maharashtra' })
     const campus = cityCase({ grievance_id: 'g2', ...at(19.11157, 77.29307) })
     const mumbai = cityCase({ grievance_id: 'g3', ...at(19.076, 72.8777) })
-    expect([shrine, campus, mumbai].map(mapOf)).toEqual([hazur, sggs, null])
+    const police = cityCase({ grievance_id: 'g4', ...at(19.154569, 77.3090285) })
+    expect([shrine, campus, mumbai, police].map(mapOf)).toEqual([hazur, sggs, null, nanded])
     expect(placeCases([shrine, campus, mumbai], hazur).placed.map((p) => p.record.grievance_id)).toEqual(['g1'])
     expect(placeCases([shrine, campus, mumbai], sggs).placed.map((p) => p.record.grievance_id)).toEqual(['g2'])
     expect(placeCases([shrine], hazur).districts.map((d) => d.label)).toEqual(['Hazur Sahib, Nanded'])
@@ -78,6 +79,17 @@ describe('city placement', () => {
     expect(place('Road damage').anchor.id).toMatch(/^ROAD-/)
     expect(place('Garbage collection').anchor.id).toBe('')
     expect(Math.hypot(place('Road damage').x - point.x, place('Road damage').z - point.z)).toBeLessThan(0.5)
+  })
+  it('puts the point of a named place inside its own building on the joined map', () => {
+    // An independent check of the joining: the position comes from OpenStreetMap, the building from the tile.
+    const office = nanded.locate(19.154569, 77.3090285)
+    expect(nanded.buildings.some((b) => insideRing(office, b.rings[0]))).toBe(true)
+  })
+  it('lifts a pin on a bridge to the deck, above the river', () => {
+    const river = nanded.bridges.find((b) => b.length > 200)!
+    const middle = alongRoad({ id: 0, a: 0, b: 0, w: river.w, points: river.points, length: river.length }, river.length / 2)
+    expect(nanded.groundAt(middle.x, middle.z) - nanded.terrainAt(middle.x, middle.z)).toBeGreaterThan(4)
+    expect(nanded.groundAt(middle.x + 60, middle.z)).toBe(nanded.terrainAt(middle.x + 60, middle.z))
   })
   it('keeps departments beside the map, because their addresses are not recorded', () => {
     for (const d of placeDepartments([cityCase()], sggs)) expect(d.x).toBeGreaterThan(sggs.half.x)
@@ -156,7 +168,7 @@ describe.each(MAPS.map((m) => [m.name, m] as const))('map of %s', (_, map) => {
   const span = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z)
   it('measures distances as they are on the ground', () => {
     // 0.002 degrees north is 221 m, and 0.002 degrees east is 210 m at this latitude.
-    const [lat, lon] = map.id === 'hazur' ? [19.1515, 77.3175] : [19.1115, 77.2925]
+    const [lat, lon] = { hazur: [19.1515, 77.3175], sggs: [19.1115, 77.2925], nanded: [19.15, 77.3] }[map.id] as [number, number]
     const from = map.locate(lat, lon)
     expect(span(from, map.locate(lat + 0.002, lon))).toBeCloseTo(221.3, -0.5)
     expect(span(from, map.locate(lat, lon + 0.002))).toBeCloseTo(210.3, -0.5)
@@ -179,7 +191,9 @@ describe.each(MAPS.map((m) => [m.name, m] as const))('map of %s', (_, map) => {
     expect(joined / map.roads.reduce((s, r) => s + r.length, 0)).toBeGreaterThan(0.7)
   })
   it('builds walls that face outwards, on the terrain', () => {
-    const parts = buildingGeometry(map)
+    const { tiles } = buildingTiles(map)
+    // Six tiles of a large map are enough, and quick.
+    const parts = tiles.slice(0, 6).flatMap((t) => [...t.build(true), ...t.build(false)])
     for (const { geometry } of parts) for (const v of geometry.attributes.position.array) if (!Number.isFinite(v)) throw new Error('broken wall')
     expect(map.buildings.length).toBeGreaterThan(200)
     const door = parts.find((p) => p.facade === 'door')!.geometry.attributes

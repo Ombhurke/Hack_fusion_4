@@ -1,5 +1,6 @@
 // Turns a Mini Skyline 3MF of a real place into the data that the city uses.
-// Run: node scripts/build-city-map.mjs <hazur|sggs> <path to the .3mf or .3mf.zip>
+// Run: node scripts/build-city-map.mjs <hazur|sggs|nanded> <path to the .3mf, .3mf.zip or project .zip>
+// A project of several tiles becomes one map: each tile goes to its recorded row and column.
 // Output is in metres from the middle of the map: +X is east, +Z is south, Y is up.
 // The model records its own latitude and longitude, so a confirmed point lands on its true place.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -24,25 +25,96 @@ const PLACES = {
     // South of the highway lies the campus, which has no shop fronts.
     quiet: (x, z) => z > -70 - x * 0.668,
   },
+  nanded: {
+    name: 'Nanded city and Godavari',
+    labels: [['SP Office', 19.154569, 77.3090285], ['Rayat General Hospital', 19.155925, 77.305928], ['Mathurai Hospital', 19.157549, 77.30493], ['Galaxy Hospital', 19.152335, 77.307983], ['Godavari River', 19.146, 77.2985]],
+    // Named when the building is clicked. As labels they would cover the map.
+    named: [
+      ['Bokare Hospital', 19.157964, 77.308152],
+      ['Toshniwal Chest Hospital Maternity and Nursing Home', 19.158919, 77.308634],
+      ['Motewar Netrlaya', 19.158809, 77.307584],
+      ['Mahale Hospital', 19.151658, 77.307952],
+      ['Tungenwar Orthopaedic and Maternity Hospital', 19.15619, 77.307008],
+      ['Dr Komawar Hospital', 19.158943, 77.306995],
+      ['Kadam Hospital', 19.157055, 77.308181],
+      ['Lotus Hospital and Critical Care Centre', 19.158241, 77.308951],
+      ['Jayashree Ent and Maternity Nursing Home', 19.157701, 77.308871],
+      ['Vishwa Institute Urology and Kidney Centre', 19.155113, 77.306625],
+      ['Kardile Hospital', 19.150203, 77.309265],
+      ['Marathwada Children Hospital', 19.151235, 77.30859],
+      ['Motewar Hospital', 19.156572, 77.307015],
+      ['Patil Hospital', 19.157936, 77.306463],
+      ['Arham Hospital Maternity & Surgical Home', 19.153952, 77.308303],
+      ['Sai Netralaya Hospital', 19.154975, 77.306508],
+      ['Patil Eye Hospital and Maternity Home', 19.157743, 77.308388],
+      ['Ashtvinayak Hospital and ICU', 19.158487, 77.308667],
+      ['Umrekar Multispeciality Hospital', 19.158047, 77.307799],
+      ['Dr. Santosh Malpani Hospital', 19.156871, 77.305972],
+      ['Gayakwad Hospital', 19.150942, 77.308345],
+      ['Shree Yogeshwari Hospital', 19.152223, 77.308781],
+      ['Omsai Surgical and Leproscopy Centre', 19.150404, 77.308751],
+      ['Mangalmurti Hospital', 19.158627, 77.307806],
+      ['Shri Chidrawar Super Specality Hospital', 19.15791, 77.308593],
+      ['Rayet Hospital', 19.155136, 77.307919],
+      ['Vighnharta Hospital', 19.151279, 77.308928],
+      ['Katte Hospital', 19.15109, 77.308559],
+      ['Bannalikar Children\'s Hospital', 19.158426, 77.307286],
+      ['Jeevan Jyoti Hospital', 19.154032, 77.30917],
+      ['Sanvedana Skin Care Hospital', 19.158946, 77.307462],
+      ['Adhav Hospitals Nirmal Neurocare And Superspeciality Center', 19.158756, 77.307563],
+    ],
+    // OpenStreetMap ways marked as bridges. The print lays them flat, so they are lifted off the water. Widths are estimates.
+    bridges: [
+      { w: 8.5, line: [[19.150347, 77.3091211], [19.1489462, 77.3086213], [19.1489013, 77.3086093], [19.1488385, 77.308596], [19.1484475, 77.308533], [19.1484258, 77.3085298], [19.1458301, 77.3083293], [19.1450297, 77.3082716], [19.1442137, 77.3081938], [19.1441527, 77.3081873], [19.1439503, 77.3081635], [19.1438909, 77.3081481], [19.1437964, 77.3081203], [19.1436792, 77.3080695], [19.143597, 77.3080324], [19.1434943, 77.3079634], [19.1433907, 77.3078758], [19.1432948, 77.3077753], [19.1429534, 77.3071896]] },
+      { w: 8.5, line: [[19.1430157, 77.3071247], [19.1433315, 77.3076407], [19.1433475, 77.3076615], [19.1433629, 77.3076766], [19.1435581, 77.3078436], [19.1436166, 77.307888], [19.1436805, 77.3079241], [19.1437291, 77.3079487], [19.1438691, 77.3079977], [19.1438978, 77.3080059], [19.1439276, 77.3080117], [19.1454429, 77.3081604], [19.1454758, 77.3081631], [19.1469404, 77.3082583], [19.1486114, 77.3083978], [19.1486456, 77.3084032], [19.148676, 77.3084099], [19.1491777, 77.3085628], [19.1492246, 77.3085802], [19.1492715, 77.3086016], [19.1503864, 77.309037]] },
+      { w: 7, line: [[19.1439393, 77.2913611], [19.1446488, 77.2914416], [19.1461767, 77.291632], [19.1474182, 77.2917822]] },
+      { w: 5, line: [[19.1528636, 77.3008619], [19.1532253, 77.30119]] },
+      { w: 5, line: [[19.1562559, 77.3004432], [19.15609, 77.3004294]] },
+      { w: 6.5, line: [[19.1558497, 77.2976605], [19.1559974, 77.2978495]] },
+      { w: 5, line: [[19.1502638, 77.3011827], [19.1503827, 77.301436]] },
+    ],
+    treeGap: 13,
+  },
 }
 const [, , id, source] = process.argv
 const PLACE = PLACES[id]
-if (!PLACE || !source) throw new Error('Usage: node scripts/build-city-map.mjs <hazur|sggs> <file>')
+if (!PLACE || !source) throw new Error('Usage: node scripts/build-city-map.mjs <hazur|sggs|nanded> <file>')
 const LAYOUT = new URL(`../src/features/officer-portal/operations/maps/${id}.json`, import.meta.url)
 mkdirSync(new URL('.', LAYOUT), { recursive: true })
 mkdirSync(OUT, { recursive: true })
 
 const files = unzipSync(readFileSync(source))
-const text = (name) => new TextDecoder().decode(files[name])
-const record = JSON.parse(text('Metadata/miniskylines_sources.json')).browserGeneration
-const { widthMeters, heightMeters } = record.dataSourceMap.selection
+const decode = (data) => new TextDecoder().decode(data)
+const project = files['project-manifest.json'] && JSON.parse(decode(files['project-manifest.json']))
+if (project && (project.coordinates.frameRotationDegrees || project.chunks.some((c) => c.plates.length !== 1))) throw new Error('This project layout is not supported.')
+const plates = project ? Object.fromEntries([...new Set(project.chunks.map((c) => c.plates[0].path))].map((path) => [path, unzipSync(files[path])])) : { '': files }
+const recordOf = (all) => JSON.parse(decode(all['Metadata/miniskylines_sources.json']))
+const mmPerMetre = project?.layout.sizing.mmPerMeter
+const { widthMeters, heightMeters } = project
+  ? { widthMeters: project.layout.sizing.printedWidthMm / mmPerMetre, heightMeters: project.layout.sizing.printedHeightMm / mmPerMetre }
+  : recordOf(files).browserGeneration.dataSourceMap.selection
 const SCALE = widthMeters / 160 // every model is printed 160 mm wide
-const [west, south, east, north] = record.sourceProvenance.bbox
+const [west, south, east, north] = project
+  ? ['west', 'south', 'east', 'north'].map((side) => project.coordinates.bounds[side])
+  : recordOf(files).browserGeneration.sourceProvenance.bbox
 const parts = {}
-for (const [, name, body] of text('3D/3dmodel.model').matchAll(/<object id="\d+"[^>]*? name="([^"]*)"[^>]*>(.*?)<\/object>/gs)) {
-  const v = [...body.matchAll(/<vertex x="([^"]+)" y="([^"]+)" z="([^"]+)"/g)].map((m) => [m[1] * SCALE, m[3] * SCALE, -m[2] * SCALE])
-  const f = [...body.matchAll(/<triangle v1="(\d+)" v2="(\d+)" v3="(\d+)"/g)].map((m) => [+m[1], +m[2], +m[3]])
-  parts[name.replace(/&amp;/g, '&')] = { v, f }
+for (const [path, plate] of Object.entries(plates)) {
+  const objects = new Map([...decode(plate['3D/3dmodel.model']).matchAll(/<object id="(\d+)"[^>]*? name="([^"]*)"[^>]*>(.*?)<\/object>/gs)].map(([, key, name, body]) => [key, { name: name.replace(/&amp;/g, '&'), body }]))
+  /** Every tile has its own middle at 0, 0. Its place on the print plate means nothing here. */
+  const tiles = !project ? [{ keys: [...objects.keys()], dx: 0, dz: 0 }] : project.chunks.filter((c) => c.plates[0].path === path).map((c) => {
+    const { u0, u1, v0, v1 } = c.projectCellBounds
+    return {
+      keys: [...objects.get(String(c.plates[0].wrapperId)).body.matchAll(/objectid="(\d+)"/g)].map((m) => m[1]),
+      dx: ((u0 + u1) / 2 - 0.5) * widthMeters, dz: ((v0 + v1) / 2 - 0.5) * heightMeters,
+    }
+  })
+  for (const { keys, dx, dz } of tiles) for (const key of keys) {
+    const { name, body } = objects.get(key)
+    const part = (parts[name] ??= { v: [], f: [] })
+    const first = part.v.length
+    for (const m of body.matchAll(/<vertex x="([^"]+)" y="([^"]+)" z="([^"]+)"/g)) part.v.push([m[1] * SCALE + dx, m[3] * SCALE, -m[2] * SCALE + dz])
+    for (const m of body.matchAll(/<triangle v1="(\d+)" v2="(\d+)" v3="(\d+)"/g)) part.f.push([+m[1] + first, +m[2] + first, +m[3] + first])
+  }
 }
 const HX = widthMeters / 2
 const HZ = heightMeters / 2
@@ -103,6 +175,20 @@ function distance(grid) {
 
 // --- Terrain: one height every 4 m, taken from the open ground ---------------------------------
 const roadMask = mask('Roads')
+const toWater = distance(mask('Water'))
+/** The part of every bridge that crosses water, with a little of the street on both sides. */
+const bridges = (PLACE.bridges ?? []).flatMap(({ w, line }) => {
+  const corners = line.map(([lat, lon]) => toMap(lat, lon))
+  const path = corners.slice(1).flatMap(([x, z], i) => {
+    const [px, pz] = corners[i]
+    const n = Math.max(1, Math.ceil(Math.hypot(x - px, z - pz)))
+    return Array.from({ length: n }, (_, k) => [px + ((x - px) * k) / n, pz + ((z - pz) * k) / n])
+  }).filter(([x, z]) => Math.abs(x) < HX && Math.abs(z) < HZ)
+  const wet = path.map(([x, z]) => toWater[cell(z) * N + cell(x)] < w)
+  if (!wet.includes(true)) return []
+  return [{ w, path: path.slice(Math.max(0, wet.indexOf(true) - 14), wet.lastIndexOf(true) + 15) }]
+})
+const onBridge = ([x, z]) => toWater[cell(z) * N + cell(x)] < 3 && bridges.some(({ w, path }) => path.some(([a, b]) => Math.hypot(a - x, b - z) < w / 2 + 1.5))
 const height = new Float32Array(N * N).fill(NaN)
 const highest = (y, held) => (held === held ? Math.max(y, held) : y)
 for (const name of ['Land', 'Urban / Built-up Land', 'Parks & Grass', 'Terrain Forest', 'Terrain Shrub', 'Terrain Barren Ground', 'Terrain Agriculture', 'Sidewalks']) {
@@ -112,6 +198,11 @@ for (const name of ['Land', 'Urban / Built-up Land', 'Parks & Grass', 'Terrain F
 // The land is hollow under streets and water, so the ground there comes from its edges.
 const hollow = mask('Roads', 'Water')
 for (let k = 0; k < N * N; k += 1) if (hollow[k]) height[k] = NaN
+// A river has a level surface of its own, above a bed. A narrow drain just lies on the ground.
+const spread = (part, t) => { const [p, q, r] = t.map((k) => part.v[k]); return Math.abs((q[0] - p[0]) * (r[2] - p[2]) - (r[0] - p[0]) * (q[2] - p[2])) / 2 }
+const river = new Set((parts.Water ? components(parts.Water) : []).map((g) => g.filter((t) => normal(parts.Water, t)[1] > 0.5)).filter((g) => g.reduce((s, t) => s + spread(parts.Water, t), 0) > 20000).flat())
+const BED = 2
+for (const [a, b, c] of river) paint(height, parts.Water.v[a], parts.Water.v[b], parts.Water.v[c], (y) => y - BED)
 const G = 151
 const [stepX, stepZ] = [(HX * 2) / (G - 1), (HZ * 2) / (G - 1)]
 let field = new Float32Array(G * G)
@@ -135,11 +226,13 @@ for (let pass = 0; pass < 3; pass += 1) {
   })
 }
 const low = field.reduce((a, b) => Math.min(a, b))
-const quantised = Uint8Array.from(field, (h) => Math.min(255, Math.round((h - low) * 10)))
+// One byte per height. A step of 10 cm fits 25 m of relief, more relief gets a larger step.
+const unit = Math.max(0.1, Math.ceil(((field.reduce((a, b) => Math.max(a, b)) - low) / 255) * 100) / 100)
+const quantised = Uint8Array.from(field, (h) => Math.round((h - low) / unit))
 const groundAt = (x, z) => {
   const [u, w] = [(x + HX) / stepX, (z + HZ) / stepZ].map((m) => Math.min(G - 1.001, Math.max(0, m)))
   const [i, j] = [Math.floor(u), Math.floor(w)]
-  const at = (a, b) => quantised[b * G + a] / 10
+  const at = (a, b) => quantised[b * G + a] * unit
   const [s, t] = [u - i, w - j]
   return (at(i, j) * (1 - s) + at(i + 1, j) * s) * (1 - t) + (at(i, j + 1) * (1 - s) + at(i + 1, j + 1) * s) * t
 }
@@ -330,8 +423,9 @@ const [forest, shrub, open] = [mask('Terrain Forest'), mask('Terrain Shrub'), ma
 let seed = 7
 const random = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 }
 const trees = []
-for (let z = -HZ + 5; z < HZ - 4; z += 7.5) for (let x = -HX + 5; x < HX - 4; x += 7.5) {
-  const [px, pz] = [x + (random() - 0.5) * 6, z + (random() - 0.5) * 6]
+const TREE_GAP = PLACE.treeGap ?? 7.5
+for (let z = -HZ + 5; z < HZ - 4; z += TREE_GAP) for (let x = -HX + 5; x < HX - 4; x += TREE_GAP) {
+  const [px, pz] = [x + (random() - 0.5) * (TREE_GAP - 1.5), z + (random() - 0.5) * (TREE_GAP - 1.5)]
   const k = cell(pz) * N + cell(px)
   const court = enclosure[1] && inRing(px, pz, enclosure[1])
   const chance = forest[k] ? 0.85 : shrub[k] ? 0.35 : open[k] ? 0.05 : court ? (Math.hypot(px - 25, pz - 37) < 32 ? 0 : 0.1) : paved[k] < 5 ? 0.6 : 0.22
@@ -344,13 +438,15 @@ const id2 = (n) => { if (!ids.has(n)) ids.set(n, ids.size); return ids.get(n) }
 const outlines = (name) => (parts[name] ? loops(parts[name], tops(parts[name])).map(straight).filter((l) => l.length > 2 && Math.abs(area(l)) > 8).map((l) => simplify([...l, l[0]].map((p) => [p[0], p[2]]), 0.8).slice(0, -1).flatMap(([x, z]) => [dm(x), dm(z)])) : [])
 writeFileSync(LAYOUT, JSON.stringify({
   id, name: PLACE.name, bbox: [west, south, east, north], half: [dm(HX), dm(HZ)],
-  ground: { n: G, heights: Buffer.from(quantised).toString('base64') },
+  ground: { n: G, ...(unit > 0.1 && { unit }), heights: Buffer.from(quantised).toString('base64') },
   roads: pieces.map((r) => ({ a: id2(r.a), b: id2(r.b), w: dm(r.w), p: r.p.flatMap(([x, z]) => [dm(x), dm(z)]) })),
   buildings: buildings.map((b) => (PLACE.quiet?.(b.p[0][0] / 10, b.p[0][1] / 10) ? { ...b, quiet: true } : b)),
   enclosure: enclosure.map((l) => l.flatMap((p) => [dm(p[0]), dm(p[2])])), trees,
   water: outlines('Water'),
+  ...(bridges.length && { bridges: bridges.map(({ w, path }) => ({ w: dm(w), p: simplify(path, 0.3).flatMap(([x, z]) => [dm(x), dm(z)]) })) }),
   land: { forest: outlines('Terrain Forest'), shrub: outlines('Terrain Shrub'), dry: outlines('Terrain Barren Ground'), farm: outlines('Terrain Agriculture') },
   labels: PLACE.labels.map(([name, lat, lon]) => { const [x, z] = toMap(lat, lon); return { name, x: dm(x), z: dm(z) } }),
+  ...(PLACE.named && { named: PLACE.named.map(([name, lat, lon]) => { const [x, z] = toMap(lat, lon); return { name, x: dm(x), z: dm(z) } }) }),
 }))
 
 // --- GLB: surfaces draped on the terrain, and the coloured shrine --------------------------------
@@ -385,10 +481,16 @@ function fine([p, q, r], limit = 4.5) {
   return [...fine([a, m, c], limit), ...fine([m, b, c], limit)]
 }
 const LIFT = { Sidewalks: 0.2, Roads: 0.14, 'Paths & Trails': 0.17, 'Parks & Grass': 0.1, Water: 0.08 }
+/** Coarser terrain needs more room between the ground and the streets on it. */
+const CLEAR = stepX > 6 ? 0.2 : 0
 const layers3d = Object.entries(LIFT).filter(([name]) => tops(parts[name]).length).map(([name, lift]) => mesh(
   name.split(' ')[0].toLowerCase(),
-  tops(parts[name]).flatMap((t) => fine(t.map((k) => [parts[name].v[k][0], parts[name].v[k][2]]))).flatMap(([x, z]) => [x, groundAt(x, z) + lift, z]),
+  tops(parts[name]).filter((t) => !river.has(t)).flatMap((t) => fine(t.map((k) => [parts[name].v[k][0], parts[name].v[k][2]]), Math.max(4.5, stepX)))
+    // The city draws the deck of a bridge itself.
+    .filter((_, i, all) => name !== 'Roads' || !bridges.length || !onBridge([0, 1].map((k) => all.slice(i - (i % 3), i - (i % 3) + 3).reduce((sum, p) => sum + p[k], 0) / 3)))
+    .flatMap(([x, z]) => [x, groundAt(x, z) + lift + CLEAR, z]),
 ))
+if (river.size) layers3d.push(mesh('water', [...river].flatMap((t) => t.flatMap((k) => { const [x, y, z] = parts.Water.v[k]; return [x, y - low + 0.2, z] }))))
 await save(`${id}_ground.glb`, layers3d)
 
 const MARBLE = [246, 241, 230]
@@ -420,7 +522,9 @@ for (const group of holyParts) {
   }
 }
 if (holyParts.length) await save('hazur_sahib.glb', Object.entries(layers).filter(([, [p]]) => p.length).map(([name, [p, c]]) => mesh(name, p, c, name === 'metal' ? 0.75 : 0)))
-writeFileSync(new URL(`${id}-CREDITS.txt`, OUT), `Changed by LokSuno: recoloured, terrain resampled, building outlines redrawn with illustrative walls, windows, trees and street objects.\n\n${text('Metadata/miniskylines_attribution.txt')}`)
-writeFileSync(new URL(`${id}-sources.json`, OUT), JSON.stringify(JSON.parse(text('Metadata/miniskylines_sources.json'))))
-console.log({ low, relief: Math.max(...quantised) / 10, roads: pieces.length, buildings: buildings.length, trees: trees.length / 2, enclosure: enclosure.map((l) => [l.length, Math.round(area(l))]) })
+const credits = project ? decode(files['MiniSkyline-Attribution.txt']) : decode(files['Metadata/miniskylines_attribution.txt'])
+const sources = project ? JSON.parse(decode(files['MiniSkyline-Sources.json'])) : recordOf(files)
+writeFileSync(new URL(`${id}-CREDITS.txt`, OUT), `Changed by LokSuno: ${project ? 'tiles joined, bridges lifted off the water, ' : ''}recoloured, terrain resampled, building outlines redrawn with illustrative walls, windows, trees and street objects.\n\n${credits}`)
+writeFileSync(new URL(`${id}-sources.json`, OUT), JSON.stringify(sources))
+console.log({ low, relief: Math.max(...quantised) * unit, bridges: bridges.map((b) => b.path.length), roads: pieces.length, buildings: buildings.length, trees: trees.length / 2, enclosure: enclosure.map((l) => [l.length, Math.round(area(l))]) })
 if (process.env.STATS) writeFileSync(process.env.STATS, JSON.stringify(stats))

@@ -36,7 +36,7 @@ success nor failure, and blocks retry of that case until a person reconciles it.
 | Backend tests | `backend/tests/test_operations_intelligence.py`, and `..._postgres.py`, which needs a local database (`OPS_TEST_DATABASE_URL`) |
 | Frontend data | `features/officer-portal/operations/{operationsApi,useOperationsFeed,replayClock,cityModel}.ts` |
 | Frontend UI | `features/officer-portal/operations/*.tsx`, `cityEngine.ts` (three.js), `AgenticCommandCenterPage.tsx` |
-| City maps | `operations/maps/<map>.json` and `public/city/<map>_ground.glb` (and `hazur_sahib.glb`), made by `scripts/build-city-map.mjs` from the owner's Mini Skyline models. `cityMap.ts` turns latitude and longitude into map metres; `cityBuildings.ts` draws walls, roofs and ground. Map data under ODbL: keep the credits. To add a map, add its name to the script and to `MAPS` |
+| City maps | `operations/maps/<map>.json` and `public/city/<map>_ground.glb` (and `hazur_sahib.glb`), made by `scripts/build-city-map.mjs` from the owner's Mini Skyline models. `cityMap.ts` turns latitude and longitude into map metres; `cityBuildings.ts` draws walls, roofs and ground. Map data under ODbL: keep the credits. To add a map, add its name to the script and to `MAPS` A project of several tiles becomes one map. A map with more than 1,500 buildings draws distant tiles without small parts. |
 | Street objects | The other `public/city/*.glb`, made by `scripts/build-city-assets.mjs`. Original work |
 | Extension | `extension/*`, `frontend/src/features/browser-extension/ExtensionConnectPage.tsx`, `backend/app/features/browser_extension/*`, `docs/reports/browser-extension-security-qa.md` |
 

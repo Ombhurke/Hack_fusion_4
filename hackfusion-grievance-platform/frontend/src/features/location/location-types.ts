@@ -16,6 +16,8 @@ export type LocationCaptureStatus =
   | 'idle'
   | 'consent_prompt'
   | 'locating'
+  /** The map is open and waits for a tap. There is no pin yet. */
+  | 'choosing_on_map'
   | 'pin_unconfirmed'
   | 'pin_confirmed'
   | 'manual_fallback'
@@ -50,6 +52,7 @@ export type LocationAction =
     }
   | { type: 'GPS_ERROR'; errorCode: GpsErrorCode }
   | { type: 'SELECT_GEOCODED_LOCATION'; coords: Coordinates; displayAddress: string }
+  | { type: 'CHOOSE_ON_MAP' }
   | { type: 'MOVE_PIN'; coords: Coordinates }
   | { type: 'RESET_PIN_TO_GPS' }
   | { type: 'CONFIRM_PIN' }

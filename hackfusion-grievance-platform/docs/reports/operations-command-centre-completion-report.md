@@ -177,6 +177,28 @@ Vishnupuri. Two buttons above the city switch between them, in 3D and 2D. Select
 - Checks: 58 page tests and 19 local-database tests pass, 0 accessibility problems on 12 views, 7 ms per frame while turning. The full
   frontend suite has one failure that is not in the earlier baseline, in `NearbyGrievancesSection.tsx`, which this work did not touch.
 
+## Addition: third map and choosing a place on a map
+**Nanded city and Godavari.** The owner's project of four tiles is now one map of 2 km by 2 km, with 4,330 buildings.
+- **Joining:** every tile goes to its recorded row and column. 86 of 87 street ends on the joins meet within about 1 m. The point that
+  OpenStreetMap has for the SP Office lies inside its building in the model, and a test checks this.
+- **Bridges:** the model draws them flat on the water. They now rise above it, and a pin on a bridge stands on the deck. Their lines are
+  mapped, their height, piers and railings are illustrative.
+- **Speed:** distant buildings are drawn without small parts, and street objects only near the view. 7 to 8 ms per frame while turning,
+  against 7 ms on the Hazur Sahib map.
+- **Names:** 36 landmarks and hospitals carry OpenStreetMap names (click a building). OpenStreetMap has no neighbourhood names here, so none are shown.
+- The three maps do not touch. A point between them is listed under "Not on this map".
+- Rebuild: `node scripts/build-city-map.mjs nanded <path to nanded-india-project.zip>`. The other two maps come out unchanged.
+
+**Citizen form.** "Choose on the map" opens Nanded city without a pin; a tap, or a button for keyboard users, places it. GPS and search work as
+before, and all three end in the same confirmation. The form explains why a pin helps, but keeps it optional. Place search asks for
+"<text>, Nanded" first and for all of India only when that finds nothing. Texts are in English, Hindi and Marathi.
+
+**For the citizen app.** It can send the same `location` object to `POST /api/v1/grievances`. No database change is needed.
+
+Checks: a synthetic citizen tapped a street, submitted, and the officer's map showed the pin on that street (local database). GPS was tested in a browser with a
+simulated position (12 m accuracy, saved correctly), not on a phone. Full page suite: 583 tests, 537 passed, 46 failed. Five of these are not in the earlier baseline and fail in the
+same way without this work. Search and related server tests: 16 passed. 0 accessibility problems on the new map (3D and 2D) and the citizen map at phone width.
+
 ## 18. Remaining work
 1. Owner: approve the remaining incident time limits.
 2. Verify with real operational data after deployment.
