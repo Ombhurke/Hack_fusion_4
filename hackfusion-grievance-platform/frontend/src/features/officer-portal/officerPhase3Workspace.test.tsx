@@ -16,7 +16,7 @@ import { RedactionEditor } from '../evidence-redaction/RedactionEditor'
 import { StatusTransitionPanel } from '../status-transitions'
 import { OfficerCaseWorkspace } from './OfficerCaseWorkspace'
 import { OfficerInboxPage } from './OfficerInboxPage'
-import { getOfficerNavItems } from './officerNav'
+import { getAgenticNavItems, getOfficerNavItems } from './officerNav'
 import { loadOfficerWorkspacePrefs, saveOfficerWorkspacePrefs } from './officerPrefs'
 
 function mockStaffAuth(uid = '00000000-0000-4000-8000-000000000201') {
@@ -458,6 +458,7 @@ describe('Phase 3 Officer & Supervisor Workspace Redesign', () => {
     expect(getOfficerNavItems('/officer').find((i) => i.id === 'command_center')?.active).toBe(true)
     expect(getOfficerNavItems('/officer/escalations').find((i) => i.id === 'inbox')?.active).toBe(true)
     expect(getOfficerNavItems('/officer/inbox').find((i) => i.id === 'inbox')?.active).toBe(true)
-    expect(getOfficerNavItems('/officer/ai-capabilities').find((i) => i.id === 'ai')?.active).toBe(true)
+    expect(getAgenticNavItems('/officer/ai-capabilities').find((i) => i.id === 'ai')?.active).toBe(true)
+    expect(getOfficerNavItems('/officer').some((i) => i.id === 'ai')).toBe(false)
   })
 })

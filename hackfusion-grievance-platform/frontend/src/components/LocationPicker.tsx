@@ -18,6 +18,8 @@ interface LocationPickerProps {
   categories?: CategoryMasterItem[]
   validationError?: string | null
   onClearValidation?: () => void
+  /** False for sensitive categories: a pin stays possible, but the citizen is not asked for one. */
+  askForPin?: boolean
   onSuggestLocality?: (suggestedLocality: string) => void
   onDetectedAddress?: (displayAddress: string) => void
 }
@@ -29,6 +31,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
       categories,
       validationError,
       onClearValidation,
+      askForPin = true,
       onSuggestLocality,
       onDetectedAddress,
     },
@@ -41,6 +44,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
       openConsentPrompt,
       confirmConsentAndLocate,
       selectGeocodedLocation,
+      chooseOnMap,
       movePin,
       resetPinToGps,
       confirmPin,
@@ -69,6 +73,20 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
     const isMapActive =
       (state.status === 'pin_unconfirmed' || state.status === 'pin_confirmed') &&
       state.pinCoords !== null
+
+    const mapPicker = (
+      <LocationMapPicker
+        pinCoords={state.pinCoords}
+        gpsOrigin={state.gpsOrigin}
+        accuracyMetres={state.accuracyMetres}
+        categories={categories}
+        onMovePin={(coords) => {
+          onClearValidation?.()
+          setReverseResult(null)
+          movePin(coords)
+        }}
+      />
+    )
 
     const isGpsOrigin = state.selectionOrigin === 'browser_gps'
 
@@ -233,6 +251,31 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
           ) : null}
         </div>
 
+        {askForPin && (state.status === 'idle' || state.status === 'manual_fallback') ? (
+          <p className="mt-3 rounded border border-[var(--ls-brand-800)]/30 bg-[var(--ls-brand-100)]/60 px-2.5 py-1.5 text-xs text-[var(--ls-ink)]">
+            {t('newGrievance.pinHelps')}
+          </p>
+        ) : null}
+
+        {state.status === 'choosing_on_map' ? (
+          <div className="mt-3 space-y-2.5">
+            <p role="status" className="text-xs font-medium text-[var(--ls-ink)]">
+              {t('newGrievance.chooseOnMapHelp')}
+            </p>
+            {mapPicker}
+            <button
+              type="button"
+              onClick={() => {
+                onClearValidation?.()
+                selectManualFallback()
+              }}
+              className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-slate-100"
+            >
+              {t('newGrievance.continueManualArea')}
+            </button>
+          </div>
+        ) : null}
+
         {state.status === 'idle' ? (
           <div className="mt-3 flex flex-wrap items-center gap-2.5">
             <button
@@ -244,6 +287,17 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
               className="inline-flex items-center gap-1.5 rounded-md border border-[var(--ls-brand-800)] bg-white px-3.5 py-2 text-xs font-medium text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-100)]"
             >
               {t('newGrievance.useCurrentLocation')}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onClearValidation?.()
+                setReverseResult(null)
+                chooseOnMap()
+              }}
+              className="inline-flex items-center rounded-md border border-[var(--ls-brand-800)] bg-white px-3.5 py-2 text-xs font-medium text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-100)]"
+            >
+              {t('newGrievance.chooseOnMap')}
             </button>
             <button
               type="button"
@@ -326,6 +380,17 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
                 type="button"
                 onClick={() => {
                   onClearValidation?.()
+                  setReverseResult(null)
+                  chooseOnMap()
+                }}
+                className="inline-flex items-center rounded-md border border-[var(--ls-brand-800)] bg-white px-3.5 py-2 text-xs font-medium text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-100)]"
+              >
+                {t('newGrievance.chooseOnMap')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onClearValidation?.()
                   selectManualFallback()
                 }}
                 className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 font-medium text-[var(--ls-ink)] hover:bg-slate-100"
@@ -339,6 +404,17 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
         {state.status === 'manual_fallback' ? (
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-md border border-[var(--ls-border)] bg-white px-3.5 py-2.5 text-xs text-[var(--ls-ink)]">
             <span>{t('newGrievance.manualFallbackNote')}</span>
+            <button
+              type="button"
+              onClick={() => {
+                onClearValidation?.()
+                setReverseResult(null)
+                chooseOnMap()
+              }}
+              className="inline-flex items-center rounded-md border border-[var(--ls-brand-800)] bg-white px-3.5 py-2 text-xs font-medium text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-100)]"
+            >
+              {t('newGrievance.chooseOnMap')}
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -371,7 +447,11 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
                 </span>
                 {!isGpsOrigin ? (
                   <span className="inline-flex items-center rounded-full border border-[var(--ls-brand-800)]/30 bg-[var(--ls-brand-100)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ls-brand-900)]">
-                    {t('newGrievance.geocoding.sourceSearchBadge')}
+                    {t(
+                      state.selectedAddressLabel
+                        ? 'newGrievance.geocoding.sourceSearchBadge'
+                        : 'newGrievance.sourceMapBadge',
+                    )}
                   </span>
                 ) : null}
               </div>
@@ -412,17 +492,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
                 </div>
               ) : null}
               <div className={mapExpanded ? 'min-h-0 flex-1 overflow-auto sm:overflow-visible' : undefined}>
-                <LocationMapPicker
-                  pinCoords={state.pinCoords}
-                  gpsOrigin={state.gpsOrigin}
-                  accuracyMetres={state.accuracyMetres}
-                  categories={categories}
-                  onMovePin={(coords) => {
-                    onClearValidation?.()
-                    setReverseResult(null)
-                    movePin(coords)
-                  }}
-                />
+                {mapPicker}
               </div>
             </div>
 

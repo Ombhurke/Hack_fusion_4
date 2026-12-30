@@ -669,9 +669,13 @@ def get_officer_workload_calendar(
         ),
         data_availability=CalendarDataAvailability(
             timezone="Asia/Kolkata",
-            sla_engine_integrated=False,
+            sla_engine_integrated=len(missing_sla_grievances) == 0,
             assignment_timestamps_available=False,
-            sla_unavailable_reason=SLA_UNAVAILABLE_REASON,
+            sla_unavailable_reason=(
+                f"{len(missing_sla_grievances)} grievance(s) do not have a verified SLA deadline yet and are marked unavailable."
+                if missing_sla_grievances
+                else ""
+            ),
         ),
         is_empty=len(events) == 0,
     )

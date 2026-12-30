@@ -78,11 +78,11 @@ export const CityMap2D: React.FC<Props> = ({ map, placed, districts, departments
         {map.labels.map((l) => (
           <g key={l.name}>
             <circle cx={l.x} cy={l.z} r={unit * 0.5} fill="#7a5a10" />
-            <text x={l.x} y={l.z - unit} textAnchor="middle" fontSize={Math.min(9, unit * 1.6)} fontWeight={600} fill="#5b4408" stroke="#fff" strokeWidth={unit * 0.35} paintOrder="stroke">{l.name}</text>
+            <text x={l.x} y={l.z - unit} textAnchor="middle" fontSize={Math.min(FULL.size * 0.015, unit * 1.6)} fontWeight={600} fill="#5b4408" stroke="#fff" strokeWidth={unit * 0.35} paintOrder="stroke">{l.name}</text>
           </g>
         ))}
         {districts.map((d) => (
-          <text key={d.label} x={d.x} y={d.z} textAnchor="middle" fontSize={Math.min(10, unit * 1.9)} fontWeight={600} fill="#2e4a66" stroke="#fff" strokeWidth={unit * 0.35} paintOrder="stroke">{d.label}</text>
+          <text key={d.label} x={d.x} y={d.z} textAnchor="middle" fontSize={Math.min(FULL.size * 0.0165, unit * 1.9)} fontWeight={600} fill="#2e4a66" stroke="#fff" strokeWidth={unit * 0.35} paintOrder="stroke">{d.label}</text>
         ))}
         {selected ? <circle cx={selected.x} cy={selected.z} r={unit * 4} fill={INFRA_COLORS[selected.infra]} opacity={0.22} /> : null}
         {departments.map((d) => (

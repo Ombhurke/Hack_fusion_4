@@ -403,7 +403,10 @@ class PostgresIntakeDependencies:
             return row[0] if row else None
 
     def assert_eligible(self, settings: Settings, citizen: AuthenticatedCitizen) -> None:
-        citizen_service.assert_citizen_submission_eligible(settings, citizen)
+        from app.core.database import open_rls_transaction
+
+        with open_rls_transaction(citizen.user_id, settings=settings) as conn:
+            citizen_service.assert_citizen_submission_eligible(conn, citizen.user_id, settings)
 
     def submit_manual(
         self,
@@ -412,10 +415,10 @@ class PostgresIntakeDependencies:
         payload: CreateGrievanceRequest,
         idempotency_key: str,
     ) -> dict[str, Any]:
-        created = citizen_service.create_manual_grievance(
-            settings,
+        created, _was_created = grievance_intake_service.create_manual_grievance_idempotent(
             citizen,
             payload,
+            settings,
             idempotency_key=idempotency_key,
         )
         return created.model_dump() if hasattr(created, "model_dump") else dict(created)
@@ -482,7 +485,7 @@ class StatusReader(Protocol):
 
 class PostgresStatusReader:
     def get_detail(self, settings: Settings, citizen: AuthenticatedCitizen, grievance_id: uuid.UUID) -> dict[str, Any]:
-        detail = citizen_service.get_citizen_grievance_detail(settings, citizen, grievance_id)
+        detail = citizen_service.get_citizen_grievance_detail(citizen, str(grievance_id), settings)
         return detail.model_dump() if hasattr(detail, "model_dump") else dict(detail)
 
 

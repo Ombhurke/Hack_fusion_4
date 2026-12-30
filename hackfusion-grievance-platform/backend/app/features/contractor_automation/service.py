@@ -837,14 +837,15 @@ def create_contractor_assignment(
         win_end = payload.visit_window_end.strftime("%H:%M")
         win_str = f"{win_start} - {win_end}"
         contractor_msg = (
-            f"LokSuno Work Assignment [{tracking_ref}]\n"
+            f"LokSuno Task [{tracking_ref}]\n"
             f"Issue: {g_title}\n"
             f"Location: {loc_label}\n"
             f"Instructions: {payload.work_instructions.strip()}\n"
-            f"Scheduled Visit: {payload.visit_date.isoformat()} ({win_str})\n"
-            f"Confirm By: {conf_dl.strftime('%Y-%m-%d %H:%M UTC')}\n"
-            f"Resolution Deadline: {res_dl.strftime('%Y-%m-%d %H:%M UTC')}\n"
-            f"Reply ACCEPT or REJECT via WhatsApp, or confirm securely here: {confirm_url}"
+            f"Visit: {payload.visit_date.isoformat()} ({win_str})\n"
+            f"Confirm by: {conf_dl.strftime('%Y-%m-%d %H:%M UTC')}\n"
+            f"Deadline: {res_dl.strftime('%Y-%m-%d %H:%M UTC')}\n\n"
+            f"Reply ACCEPT or REJECT on WhatsApp.\n"
+            f"Upload proof photo & GPS form: {confirm_url}"
         )
 
         if con_email:
@@ -1532,12 +1533,14 @@ def reassign_contractor(
         confirm_url = f"{base_portal}/contractor/respond?assignment={new_aid}&token={raw_token}"
         win_str = f"{ws.strftime('%H:%M')} - {we.strftime('%H:%M')}"
         contractor_msg = (
-            f"LokSuno Reassigned Work [{tracking_ref}]\n"
-            f"Issue: {g_title}\nLocation: {loc_label}\n"
+            f"LokSuno Reassigned Task [{tracking_ref}]\n"
+            f"Issue: {g_title}\n"
+            f"Location: {loc_label}\n"
             f"Instructions: {work_inst}\n"
             f"Visit: {v_date.isoformat()} ({win_str})\n"
-            f"Confirm By: {conf_dl.strftime('%Y-%m-%d %H:%M UTC')}\n"
-            f"Confirm securely: {confirm_url}"
+            f"Confirm by: {conf_dl.strftime('%Y-%m-%d %H:%M UTC')}\n\n"
+            f"Reply ACCEPT or REJECT on WhatsApp.\n"
+            f"Upload proof photo & GPS form: {confirm_url}"
         )
         if new_email:
             e_out = dispatcher.send_email(
@@ -1651,31 +1654,6 @@ def upload_completion_evidence(
     if not raw_bytes:
         raise HTTPException(status_code=422, detail="Uploaded photo cannot be empty.")
 
-    exif_lat, exif_lon, gps_source = extract_gps_from_image_bytes(raw_bytes)
-    if exif_lat is None and device_latitude is not None and device_longitude is not None:
-        exif_lat, exif_lon, gps_source = (
-            round(float(device_latitude), 6),
-            round(float(device_longitude), 6),
-            "device_reported",
-        )
-
-    try:
-        validated = validate_lifecycle_media_payload(
-            raw_filename=filename,
-            declared_mime_type=content_type,
-            raw_bytes=raw_bytes,
-            kind="resolution",
-            settings=settings,
-            scope_id=str(assignment_id),
-        )
-    except EvidenceValidationError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    if validated.verified_mime_type not in {"image/jpeg", "image/png", "image/webp"}:
-        raise HTTPException(
-            status_code=422, detail="Completion evidence must be a valid JPEG, PNG, or WebP photo."
-        )
-
     # Verify auth (token OR scoped officer)
     if actor is None:
         if not token or not token.strip():
@@ -1728,14 +1706,38 @@ def upload_completion_evidence(
             detail=f"Cannot upload completion photos while assignment is {a_status}.",
         )
 
+    # The photo is read only after the sender is known. GPS is taken before the metadata is removed.
+    exif_lat, exif_lon, gps_source = extract_gps_from_image_bytes(raw_bytes)
+    if exif_lat is None and device_latitude is not None and device_longitude is not None:
+        exif_lat, exif_lon, gps_source = (
+            round(float(device_latitude), 6),
+            round(float(device_longitude), 6),
+            "device_reported",
+        )
+    try:
+        validated = validate_lifecycle_media_payload(
+            raw_bytes=raw_bytes,
+            raw_filename=filename,
+            declared_mime_type=content_type,
+            purpose="RESOLUTION_EVIDENCE",
+            grievance_id=g_id,
+            scope_id=assignment_id,
+            max_image_size_mb=settings.resolution_image_max_file_size_mb,
+            max_image_dimension_px=settings.resolution_image_max_dimension_px,
+            video_enabled=False,
+            max_video_size_mb=settings.resolution_video_max_file_size_mb,
+        )
+    except EvidenceValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     object_key = f"contractor-completion/{assignment_id}/{validated.storage_object_key}"
     bucket = settings.evidence_storage_bucket
     upload_storage_object_server_side(
         settings=settings,
         bucket=bucket,
         object_key=object_key,
-        payload=validated.sanitized_bytes,
-        mime_type=validated.verified_mime_type,
+        data=validated.sanitized_bytes,
+        content_type=validated.verified_mime_type,
     )
 
     with open_backend_service_transaction(settings, actor_user_id=actor_uid) as conn:
@@ -2183,7 +2185,7 @@ def get_evidence_signed_url(
         settings=settings,
         bucket=bucket,
         object_key=obj_key,
-        expires_in=settings.evidence_signed_url_ttl_seconds,
+        expires_in_seconds=settings.evidence_signed_url_ttl_seconds,
     )
     return {
         "signed_url": signed_url,
@@ -2734,7 +2736,7 @@ def notify_citizen_grievance_forwarded_best_effort(
     settings: Settings,
 ) -> bool:
     """Non-fatal milestone update when an officer forwards/routes a grievance to a department."""
-    if not getattr(settings, "database_url", None) and not settings.supabase_db_password:
+    if not settings.database_url:
         return False
     try:
         with open_backend_service_transaction(settings) as conn:

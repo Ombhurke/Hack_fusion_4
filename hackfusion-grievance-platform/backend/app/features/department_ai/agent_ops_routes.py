@@ -184,7 +184,7 @@ def list_ai_interventions(
                     department_name=asn.target_department_name,
                     responsible_agent="department_coordinator",
                     reason=sanitize_safe_summary(
-                        asn.result_summary or "Responsibility conflict", 240
+                        asn.result_summary or "Responsibility conflict", max_len=240
                     ),
                     required_decision="Resolve department responsibility ownership",
                     status=asn.status,

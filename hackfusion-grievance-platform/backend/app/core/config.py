@@ -264,7 +264,7 @@ class Settings(BaseSettings):
     mailbox_poll_interval_seconds: float = 60.0
     mailbox_poll_max_threads_per_cycle: int = 10
 
-    # I3 Outbound Notification SMTP Transport
+    # I3 Outbound Notification SMTP Transport (preserved rollback path)
     smtp_host: str | None = None
     smtp_port: int = 587
     smtp_username: str | None = None
@@ -272,6 +272,12 @@ class Settings(BaseSettings):
     smtp_from_email: str | None = None
     smtp_use_tls: bool = True
     smtp_timeout_seconds: float = 10.0
+
+    # Preferred Transactional Email Transport — Resend (requires verified domain & API key)
+    resend_api_key: str | None = None
+    resend_from_email: str | None = None
+    resend_base_url: str = "https://api.resend.com"
+    resend_timeout_seconds: float = 10.0
 
     # Development / Demo Outbound Email Delivery Override (disabled by default; fail-closed)
     email_delivery_mode: Literal["disabled", "sandbox", "live"] = "disabled"
@@ -334,6 +340,37 @@ class Settings(BaseSettings):
     langsmith_project: str = "loksuno-grievance-platform"
     langsmith_tracing: bool | None = None
 
+    # n8n Central Communication Orchestration (rollback-safe feature flag)
+    communication_orchestrator_mode: Literal["python", "n8n", "shadow"] = "python"
+    n8n_base_url: str = "https://grievance.app.n8n.cloud"
+    n8n_webhook_url: str | None = None
+    n8n_webhook_secret: str | None = None
+    n8n_dispatcher_header_secret: str | None = None
+    n8n_api_key: str | None = None
+    n8n_request_timeout_seconds: float = 10.0
+    communications_internal_token: str | None = None
+    communications_action_token_secret: str | None = None
+    communications_action_token_ttl_hours: int = 24
+    worker_email_ack_timeout_minutes: int = 30
+    worker_whatsapp_ack_timeout_minutes: int = 30
+    worker_contact_tz: str = "Asia/Kolkata"
+    worker_contact_start_hour: int = 8
+    worker_contact_end_hour: int = 20
+    public_app_base_url: str = "http://localhost:5173"
+    public_api_base_url: str = "http://127.0.0.1:8000"
+
+    # Twilio WhatsApp & Outbound Voice Telephony
+    twilio_account_sid: str | None = None
+    twilio_auth_token: str | None = None
+    twilio_whatsapp_from: str | None = None
+    twilio_phone_number: str | None = None
+
+    # ElevenLabs Conversational AI Outbound Calling
+    elevenlabs_agent_id: str | None = None
+    elevenlabs_agent_phone_number_id: str | None = None
+    elevenlabs_webhook_secret: str | None = None
+    elevenlabs_api_key: str | None = None
+
     @field_validator("whatsapp_provider", mode="before")
     @classmethod
     def _normalize_whatsapp_provider(cls, value: Any) -> Any:
@@ -359,3 +396,54 @@ class Settings(BaseSettings):
 def get_settings() -> Settings:
     """Return cached application settings instance."""
     return Settings()
+
+
+def _is_insecure_or_local_url(url: str) -> bool:
+    low = (url or "").strip().lower()
+    if not low.startswith("https://"):
+        return True
+    from urllib.parse import urlparse
+
+    host = (urlparse(low).hostname or "").strip().lower()
+    return (
+        not host
+        or host in {"localhost", "127.0.0.1", "0.0.0.0"}
+        or host.endswith(".local")
+        or host.endswith(".example")
+    )
+
+
+def validate_production_communications_config(settings: Settings) -> list[str]:
+    """Return structured validation errors for production URLs & communication secrets.
+
+    Never includes secret values or raw URLs with query strings in error text.
+    """
+    if (settings.app_env or "").strip().lower() != "production":
+        return []
+    errs: list[str] = []
+    for name in ("public_api_base_url", "public_app_base_url", "n8n_base_url"):
+        val = (getattr(settings, name, None) or "").strip()
+        if not val or _is_insecure_or_local_url(val):
+            errs.append(f"{name.upper()} must be a non-local HTTPS URL in production.")
+    geo_email = (settings.geocoding_contact_email or "").strip().lower()
+    if not geo_email or geo_email.endswith(".example") or geo_email.endswith(".local"):
+        errs.append("GEOCODING_CONTACT_EMAIL must be a real contact email in production.")
+    if (settings.email_delivery_mode or "").strip().lower() == "sandbox":
+        errs.append("EMAIL_DELIVERY_MODE=sandbox is forbidden in production.")
+    for email_key in ("smtp_from_email", "resend_from_email"):
+        addr = (getattr(settings, email_key, None) or "").strip().lower()
+        if addr and (addr.endswith(".local") or addr.endswith(".example")):
+            errs.append(f"{email_key.upper()} cannot use a .local or .example domain.")
+    if settings.communication_orchestrator_mode != "python":
+        wh_url = (settings.n8n_webhook_url or "").strip()
+        if not wh_url or _is_insecure_or_local_url(wh_url):
+            errs.append("N8N_WEBHOOK_URL must be a non-local HTTPS URL when orchestration is on.")
+        if len((settings.n8n_webhook_secret or "").strip()) < 16:
+            errs.append("N8N_WEBHOOK_SECRET (>=16 chars) is required in production.")
+        if len((settings.communications_internal_token or "").strip()) < 16:
+            errs.append("COMMUNICATIONS_INTERNAL_TOKEN (>=16 chars) is required in production.")
+        if len((settings.communications_action_token_secret or "").strip()) < 16:
+            errs.append(
+                "COMMUNICATIONS_ACTION_TOKEN_SECRET (>=16 chars) is required in production."
+            )
+    return errs

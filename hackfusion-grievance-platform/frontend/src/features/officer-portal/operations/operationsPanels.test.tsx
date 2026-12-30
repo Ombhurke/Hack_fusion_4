@@ -236,7 +236,7 @@ describe('cases without a pin', () => {
     ]
     render(<ElsewherePanel cases={cases} map={MAPS[0]} onSelect={noop} />)
     expect(screen.getByRole('region', { name: 'Not on this map (4)' })).toBeInTheDocument()
-    for (const text of [/^On the other map: SGGS.*\(1\)$/, 'Exact place is outside both maps (1)', 'Only an area name was given (1)', 'Place not given or hidden (1)']) expect(screen.getByText(text)).toBeInTheDocument()
+    for (const text of [/^On another map: SGGS.*\(1\)$/, 'Exact place is outside every map (1)', 'Only an area name was given (1)', 'Place not given or hidden (1)']) expect(screen.getByText(text)).toBeInTheDocument()
   })
 })
 

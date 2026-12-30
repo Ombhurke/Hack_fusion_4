@@ -684,6 +684,33 @@ export async function cancelAiRun(
   )
 }
 
+export interface AiProposal {
+  id: string
+  action_type: string
+  action_payload: Record<string, unknown>
+  rationale: string
+  expected_case_version: number
+  status: string
+  expires_at: string
+}
+
+export async function fetchPendingAiProposals(grievanceId: string): Promise<AiProposal[]> {
+  return requestDepartmentAi<AiProposal[]>(
+    `/officer/ai/approvals?status_filter=pending&grievance_ref_or_id=${encodeURIComponent(grievanceId)}`,
+  )
+}
+
+export async function decideAiProposal(
+  proposal: AiProposal,
+  decision: 'approve' | 'reject',
+  note: string,
+): Promise<{ approval: { status: string; execution_result: Record<string, unknown> | null }; execution_performed: boolean }> {
+  return requestDepartmentAi(`/officer/ai/approvals/${encodeURIComponent(proposal.id)}/decide`, {
+    method: 'POST',
+    body: JSON.stringify({ decision, decision_note: note, expected_case_version: proposal.expected_case_version }),
+  })
+}
+
 export async function retryWorkflowJob(
   jobId: string,
   payload: { force?: boolean; reason: string },

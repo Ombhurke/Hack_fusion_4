@@ -42,13 +42,15 @@ def get_active_staff_assignments(
     conn: Connection[Any],
     user_id: uuid.UUID,
 ) -> list[StaffAssignmentScope]:
-    """Load active staff assignments for `user_id` without trusting client headers."""
+    """Load active, non-expired staff assignments for `user_id` without trusting client headers."""
     with conn.cursor() as cur:
         cur.execute(
             """
             SELECT role, department_id, jurisdiction_id
             FROM app.staff_assignments
-            WHERE user_id = %s AND is_active = true
+            WHERE user_id = %s
+              AND is_active = true
+              AND (expires_at IS NULL OR expires_at > now())
             """,
             (user_id,),
         )

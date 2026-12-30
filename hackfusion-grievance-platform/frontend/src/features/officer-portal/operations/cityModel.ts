@@ -74,7 +74,7 @@ export function placeCases(cases: CityCase[], map: CityMap): { placed: PlacedCas
 /** Departments stand beside the map, because no office address is recorded for them. */
 export function placeDepartments(cases: CityCase[], map: CityMap) {
   const names = [...new Map(cases.map((c) => [c.department_id, c.department_name]))].sort((a, b) => a[1].localeCompare(b[1]))
-  return names.map(([id, name], i) => ({ id, name, x: map.half.x + 45, z: (i / Math.max(6, names.length) - 0.45) * map.half.z * 1.6 }))
+  return names.map(([id, name], i) => ({ id, name, x: map.half.x * 1.15, z: (i / Math.max(6, names.length) - 0.45) * map.half.z * 1.6 }))
 }
 export type PlacedDepartment = ReturnType<typeof placeDepartments>[number]
 

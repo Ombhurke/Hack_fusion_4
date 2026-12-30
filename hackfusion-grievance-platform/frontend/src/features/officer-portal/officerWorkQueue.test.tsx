@@ -254,7 +254,7 @@ describe('LokSuno O7 Department Work Queue UI', () => {
       expect(screen.getByText('LS-2026-W021')).toBeInTheDocument()
     })
 
-    // Open integrated case workspace cleanly with six focused tabs
+    // Open integrated case workspace cleanly with five focused tabs
     fireEvent.click(screen.getByRole('button', { name: 'Open case' }))
     expect(
       screen.getByRole('region', { name: 'Authorized queue case summary' }),
@@ -262,8 +262,7 @@ describe('LokSuno O7 Department Work Queue UI', () => {
     expect(screen.getByRole('tab', { name: 'Overview' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Communication' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Evidence & Verification' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Work Orders' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Activity Timeline' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Work Orders & Timeline' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Final Review' })).toBeInTheDocument()
 
     const results = await axe.run(container, {

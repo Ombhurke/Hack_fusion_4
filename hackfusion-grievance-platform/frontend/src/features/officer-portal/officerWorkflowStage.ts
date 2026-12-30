@@ -66,7 +66,7 @@ export function deriveOfficerWorkflowStage(params: {
         tone: 'danger',
         actor: 'Officer review needed',
         blocker: 'An automatic step stopped.',
-        nextAction: 'Continue by hand: decide below, or escalate. Details are in Activity Timeline.',
+        nextAction: 'Continue by hand: decide below, or escalate. Details are in Work Orders & Timeline.',
         source: 'v4',
       }
     }
@@ -92,7 +92,7 @@ export function deriveOfficerWorkflowStage(params: {
         blocker: !snap.workOrderOwningOfficerId
           ? 'No officer assigned.'
           : 'Work order awaiting approval.',
-        nextAction: 'Review and approve it in Work Orders.',
+        nextAction: snap.workOrderOwningOfficerId ? 'Approve the work order in Final Review.' : 'Assign an officer, then approve the work order in Final Review.',
         source: 'v4',
       }
     }

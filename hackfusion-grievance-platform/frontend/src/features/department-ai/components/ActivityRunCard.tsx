@@ -71,27 +71,23 @@ export function ActivityRunCard({
 
   return (
     <div
-      className="rounded-md border border-[var(--ls-border)] bg-white p-3 text-xs"
+      className="min-w-0 overflow-hidden rounded-lg border border-[var(--ls-divider)] bg-white p-3 text-xs"
       data-testid={`activity-run-${run.id}`}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className={`rounded border px-2 py-0.5 text-[11px] font-semibold ${statusBadge.classes}`}>
-            {statusBadge.label}
-          </span>
-          <span className="font-mono text-[11px] text-[var(--ls-muted)]">
-            Pinned Rev v{run.published_revision_number}
-          </span>
-          <span className="font-mono text-[11px] text-[var(--ls-muted)]">
-            {run.model_provider} · {run.model_name}
-          </span>
-        </div>
-        <div className="font-mono text-[11px] text-[var(--ls-muted)]">
-          {run.steps_used} step{run.steps_used === 1 ? '' : 's'} · {run.tool_calls_used} tool call
-          {run.tool_calls_used === 1 ? '' : 's'}
-          {run.duration_ms !== null ? ` · ${run.duration_ms}ms` : ''}
-        </div>
+      <div className="flex min-w-0 items-center justify-between gap-2">
+        <span
+          className={`shrink-0 rounded-full border px-2 py-0.5 text-[10.5px] font-semibold ${statusBadge.classes}`}
+        >
+          {statusBadge.label}
+        </span>
+        <span className="truncate font-mono text-[10.5px] text-[var(--ls-muted)]">
+          v{run.published_revision_number} · {run.steps_used}s · {run.tool_calls_used}t
+          {run.duration_ms !== null ? ` · ${(run.duration_ms / 1000).toFixed(1)}s` : ''}
+        </span>
       </div>
+      <p className="mt-1 truncate font-mono text-[10.5px] text-[var(--ls-muted)]">
+        {run.model_name}
+      </p>
 
       {run.status === 'interrupted' ? (
         <div

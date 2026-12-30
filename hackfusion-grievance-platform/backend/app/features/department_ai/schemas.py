@@ -29,7 +29,7 @@ class OperationalLimits(BaseModel):
     max_steps_per_run: int = Field(default=8, ge=1, le=25)
     max_tool_calls_per_run: int = Field(default=12, ge=1, le=50)
     max_daily_runs: int = Field(default=200, ge=1, le=5000)
-    max_tokens_per_run: int = Field(default=24576, ge=512, le=64000)
+    max_tokens_per_run: int = Field(default=64000, ge=512, le=256000)
     timeout_seconds: int = Field(default=90, ge=5, le=300)
 
 

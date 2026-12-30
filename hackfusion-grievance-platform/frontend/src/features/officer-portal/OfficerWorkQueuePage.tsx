@@ -38,7 +38,7 @@ import { BulkAssignmentPanel, type BulkOfficerOption } from '../bulk-assignment'
 import { CitizenLoginPage } from '../public/AuthPages'
 import { isOverdue } from './caseDates'
 import { OfficerCaseWorkspace } from './OfficerCaseWorkspace'
-import { getOfficerNavItems } from './officerNav'
+import { getAgenticNavItems, getOfficerNavItems, getOfficerUserMenuItems } from './officerNav'
 import {
   loadOfficerWorkspacePrefs,
   loadPersistedInboxState,
@@ -144,6 +144,10 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
     return p.get('layout') === 'calendar' || window.location.pathname.startsWith('/officer/calendar')
       ? 'calendar'
       : 'list'
+  })
+  const [isAgenticMode, setIsAgenticMode] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false
+    return new URLSearchParams(window.location.search).get('mode') === 'agentic'
   })
   const [scopeTab, setScopeTab] = useState<QueueScopeOption>(() => {
     if (initialViewMode === 'priority_queue') return 'priority'
@@ -694,8 +698,9 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
       window.history?.pushState &&
       window.location.pathname.startsWith('/officer')
     ) {
-      const targetUrl = `/officer/grievances/${encodeURIComponent(item.tracking_ref)}`
-      if (window.location.pathname !== targetUrl) {
+      const targetPath = `/officer/grievances/${encodeURIComponent(item.tracking_ref)}`
+      const targetUrl = isAgenticMode ? `${targetPath}?mode=agentic` : targetPath
+      if (`${window.location.pathname}${window.location.search}` !== targetUrl) {
         window.history.pushState({}, '', targetUrl)
       }
     }
@@ -846,6 +851,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
           ? 'calendar'
           : 'list'
       setLayoutMode(nextLayout)
+      setIsAgenticMode(p.get('mode') === 'agentic')
     }
     window.addEventListener('popstate', syncLayoutFromUrl)
     return () => window.removeEventListener('popstate', syncLayoutFromUrl)
@@ -1604,8 +1610,13 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   return (
     <StaffScopeContext.Provider value={effectiveStaffScope}>
       <WorkspaceShell
-        workspaceLabel="OFFICER WORKSPACE"
-        navItems={getOfficerNavItems('/officer/grievances', { isAdmin })}
+        workspaceLabel={isAgenticMode ? 'AGENTIC OPERATIONS' : 'OFFICER WORKSPACE'}
+        navItems={
+          isAgenticMode
+            ? getAgenticNavItems('/officer/grievances', { isAdmin })
+            : getOfficerNavItems('/officer/grievances', { isAdmin })
+        }
+        userMenuItems={getOfficerUserMenuItems(tDynamic)}
         userLabel={authSession.email}
         onSignOut={() => void signOutAndRedirectToLogin()}
         helpHref="/help"

@@ -1,4 +1,5 @@
 import hazur from './maps/hazur.json'
+import nanded from './maps/nanded.json'
 import sggs from './maps/sggs.json'
 
 /**
@@ -13,7 +14,8 @@ interface Layout {
   name: string
   bbox: number[]
   half: number[]
-  ground: { n: number; heights: string }
+  /** One byte per height, `unit` metres each. */
+  ground: { n: number; heights: string; unit?: number }
   roads: { a: number; b: number; w: number; p: number[] }[]
   buildings: { h: number; p: number[][]; quiet?: boolean }[]
   enclosure: number[][]
@@ -21,6 +23,9 @@ interface Layout {
   water: number[][]
   land: Record<'forest' | 'shrub' | 'dry' | 'farm', number[][]>
   labels: { name: string; x: number; z: number }[]
+  /** Named when clicked, not labelled on the map. */
+  named?: { name: string; x: number; z: number }[]
+  bridges?: { w: number; p: number[] }[]
 }
 
 const points = (flat: number[]): Point[] => Array.from({ length: flat.length / 2 }, (_, i) => ({ x: flat[i * 2] / 10, z: flat[i * 2 + 1] / 10 }))
@@ -67,31 +72,84 @@ function createMap(layout: Layout) {
     return { h: b.h / 10, area, rings, quiet: Boolean(b.quiet), x: outer.reduce((s, p) => s + p.x, 0) / outer.length, z: outer.reduce((s, p) => s + p.z, 0) / outer.length }
   })
   const heights = Uint8Array.from(atob(layout.ground.heights), (c) => c.charCodeAt(0))
+  const unit = layout.ground.unit ?? 0.1
   /** Height of the terrain in metres. Outside the area the nearest edge counts. */
-  function groundAt(x: number, z: number) {
+  function terrainAt(x: number, z: number) {
     const n = layout.ground.n
     const [u, v] = [x / half.x, z / half.z].map((m) => Math.min(n - 1.001, Math.max(0, ((m + 1) / 2) * (n - 1))))
     const [i, j] = [Math.floor(u), Math.floor(v)]
     const [s, t] = [u - i, v - j]
-    const at = (a: number, b: number) => heights[b * n + a] / 10
+    const at = (a: number, b: number) => heights[b * n + a] * unit
     return (at(i, j) * (1 - s) + at(i + 1, j) * s) * (1 - t) + (at(i, j + 1) * (1 - s) + at(i + 1, j + 1) * s) * t
+  }
+  /** Bridges rise from bank to bank. The rise is illustrative, the line is mapped. */
+  const bridges = (layout.bridges ?? []).map((b) => {
+    const path = points(b.p)
+    const starts = path.reduce<number[]>((sum, p, i) => [...sum, i ? sum[i - 1] + gap(p, path[i - 1]) : 0], [])
+    const length = starts[starts.length - 1]
+    const [from, to] = [path[0], path[path.length - 1]].map((p) => terrainAt(p.x, p.z))
+    return {
+      w: b.w / 10, points: path, starts, length,
+      heightAt: (t: number) => from + (to - from) * t + Math.min(6, length * 0.02) * 4 * t * (1 - t),
+      left: Math.min(...path.map((p) => p.x)) - b.w / 10, right: Math.max(...path.map((p) => p.x)) + b.w / 10,
+      top: Math.min(...path.map((p) => p.z)) - b.w / 10, bottom: Math.max(...path.map((p) => p.z)) + b.w / 10,
+    }
+  })
+  /** The height on which things stand: a bridge deck where there is one, else the terrain. */
+  function groundAt(x: number, z: number) {
+    for (const b of bridges) {
+      if (x < b.left || x > b.right || z < b.top || z > b.bottom) continue
+      for (let i = 1; i < b.points.length; i += 1) {
+        const [p, q] = [b.points[i - 1], b.points[i]]
+        const d = b.starts[i] - b.starts[i - 1]
+        const t = ((x - p.x) * (q.x - p.x) + (z - p.z) * (q.z - p.z)) / (d * d || 1)
+        if (t >= 0 && t <= 1 && Math.hypot(p.x + (q.x - p.x) * t - x, p.z + (q.z - p.z) * t - z) <= b.w / 2 + 1.7) return b.heightAt((b.starts[i - 1] + d * t) / b.length)
+      }
+    }
+    return terrainAt(x, z)
+  }
+
+  // Every building wall asks for its nearest street, so street segments are kept in 40 m squares.
+  const SQUARE = 40
+  const square = (x: number, z: number) => [Math.floor((x + half.x) / SQUARE), Math.floor((z + half.z) / SQUARE)]
+  const squares = new Map<string, { road: Road; i: number; before: number }[]>()
+  for (const road of roads) {
+    let before = 0
+    for (let i = 1; i < road.points.length; i += 1) {
+      const [p, q] = [road.points[i - 1], road.points[i]]
+      const [[ax, az], [bx, bz]] = [square(Math.min(p.x, q.x), Math.min(p.z, q.z)), square(Math.max(p.x, q.x), Math.max(p.z, q.z))]
+      for (let sx = ax; sx <= bx; sx += 1) for (let sz = az; sz <= bz; sz += 1) {
+        const key = `${sx},${sz}`
+        const held = squares.get(key)
+        if (held) held.push({ road, i, before })
+        else squares.set(key, [{ road, i, before }])
+      }
+      before += gap(p, q)
+    }
   }
   function nearestRoad(from: Point) {
     let best = { road: roads[0], x: 0, z: 0, at: 0, distance: Infinity }
-    for (const road of roads) {
-      let before = 0
-      for (let i = 1; i < road.points.length; i += 1) {
-        const [p, q] = [road.points[i - 1], road.points[i]]
-        const d = gap(p, q)
-        const t = Math.min(1, Math.max(0, ((from.x - p.x) * (q.x - p.x) + (from.z - p.z) * (q.z - p.z)) / (d * d || 1)))
-        const [x, z] = [p.x + (q.x - p.x) * t, p.z + (q.z - p.z) * t]
-        const distance = Math.hypot(x - from.x, z - from.z)
-        if (distance < best.distance) best = { road, x, z, at: before + d * t, distance }
-        before += d
+    // A point beside the map starts its search at the edge of the map.
+    const start = { x: Math.min(half.x, Math.max(-half.x, from.x)), z: Math.min(half.z, Math.max(-half.z, from.z)) }
+    const beside = gap(start, from)
+    const [cx, cz] = square(start.x, start.z)
+    const rings = Math.ceil((Math.max(half.x, half.z) * 2) / SQUARE) + 1
+    for (let ring = 0; ring <= rings && best.distance > (ring - 1) * SQUARE - beside; ring += 1) {
+      for (let sx = cx - ring; sx <= cx + ring; sx += 1) for (let sz = cz - ring; sz <= cz + ring; sz += Math.abs(sx - cx) === ring || ring === 0 ? 1 : ring * 2) {
+        for (const { road, i, before } of squares.get(`${sx},${sz}`) ?? []) {
+          const [p, q] = [road.points[i - 1], road.points[i]]
+          const d = gap(p, q)
+          const t = Math.min(1, Math.max(0, ((from.x - p.x) * (q.x - p.x) + (from.z - p.z) * (q.z - p.z)) / (d * d || 1)))
+          const [x, z] = [p.x + (q.x - p.x) * t, p.z + (q.z - p.z) * t]
+          const distance = Math.hypot(x - from.x, z - from.z)
+          if (distance < best.distance) best = { road, x, z, at: before + d * t, distance }
+        }
       }
     }
     return best
   }
+  const streetsAt = new Map<number, Road[]>()
+  for (const road of roads) for (const n of new Set([road.a, road.b])) streetsAt.set(n, [...(streetsAt.get(n) ?? []), road])
   /** The shortest way along the streets. It is an illustration, not navigation or GPS. */
   function streetRoute(from: Point, to: Point): Point[] {
     const [s, e] = [nearestRoad(from), nearestRoad(to)]
@@ -102,8 +160,7 @@ function createMap(layout: Layout) {
     while (open.size) {
       const n = [...open].reduce((a, b) => ((cost.get(b) as number) < (cost.get(a) as number) ? b : a))
       open.delete(n)
-      for (const road of roads) {
-        if (road.a !== n && road.b !== n) continue
+      for (const road of streetsAt.get(n) ?? []) {
         const next = road.a === n ? road.b : road.a
         const total = (cost.get(n) as number) + road.length
         if (total < (cost.get(next) ?? Infinity) - 1e-6) { cost.set(next, total); via.set(next, road); open.add(next) }
@@ -138,10 +195,14 @@ function createMap(layout: Layout) {
     trees: points(layout.trees),
     water: layout.water.map(points),
     land: { forest: layout.land.forest.map(points), shrub: layout.land.shrub.map(points), dry: layout.land.dry.map(points), farm: layout.land.farm.map(points) },
+    bridges,
     labels: layout.labels.map((l) => ({ name: l.name, x: l.x / 10, z: l.z / 10 })),
+    /** Every place whose name is known, also those without a label. */
+    places: [...layout.labels, ...(layout.named ?? [])].map((l) => ({ name: l.name, x: l.x / 10, z: l.z / 10 })),
     /** Illustrative street lights, two on each piece of street. */
     poles: roads.filter((r) => r.length > 12).flatMap((r) =>
       [0.25, 0.75].map((t, n) => ({ id: `POLE-${r.id + 1}-${n + 1}`, road: r.id, ...alongRoad(r, r.length * t, -r.w / 2 - 0.9) }))),
+    terrainAt,
     groundAt,
     nearestRoad,
     streetRoute,
@@ -156,4 +217,4 @@ function createMap(layout: Layout) {
 }
 
 export type CityMap = ReturnType<typeof createMap>
-export const MAPS: CityMap[] = [createMap(hazur), createMap(sggs)]
+export const MAPS: CityMap[] = [createMap(hazur), createMap(sggs), createMap(nanded)]

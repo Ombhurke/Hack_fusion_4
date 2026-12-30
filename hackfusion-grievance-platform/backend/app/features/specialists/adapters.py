@@ -789,7 +789,10 @@ def run_evidence_verification_specialist(
             decision_outcome="REOPENED_BY_DISPUTE" if reopen_res.reopen_applied else "HELD_FOR_HUMAN_REVIEW",
             dispute_reopened=reopen_res.reopen_applied,
             new_epoch=reopen_res.new_epoch,
-            rationale=reopen_res.rationale,
+            rationale=(
+                f"Citizen disputed the resolution. Case status is {reopen_res.resulting_case_status} "
+                f"(cycle {reopen_res.new_epoch})."
+            ),
         )
 
     # 2. Classify inbound reply and block prompt injections / stale epoch / off-topic noise.

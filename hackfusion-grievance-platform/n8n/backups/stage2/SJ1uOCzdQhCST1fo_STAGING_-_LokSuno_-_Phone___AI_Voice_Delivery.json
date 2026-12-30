@@ -1,0 +1,79 @@
+{
+  "id": "SJ1uOCzdQhCST1fo",
+  "name": "STAGING - LokSuno - Phone & AI Voice Delivery",
+  "active": false,
+  "publicationStatus": {
+    "status": "not_published",
+    "versionId": null,
+    "liveVersionId": null,
+    "pendingVersionId": null,
+    "triggers": [],
+    "errorMessage": null
+  },
+  "isArchived": false,
+  "versionId": "d0581693-4ac6-4016-b0b0-5c129e3bfd24",
+  "activeVersionId": null,
+  "triggerCount": 0,
+  "nodeCount": 2,
+  "createdAt": "2026-12-29T14:41:54.319Z",
+  "updatedAt": "2026-12-29T14:41:54.319Z",
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false,
+    "availableInMCP": true
+  },
+  "tags": [],
+  "parentFolderId": null,
+  "description": "Isolated staging voice suppressor \u2014 blocks citizens and never places real calls.",
+  "canExecute": true,
+  "connections": {
+    "When Called by Staging Workflow": {
+      "main": [
+        [
+          {
+            "node": "Staging Sandbox Voice Suppressor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "nodes": [
+    {
+      "id": "593a3504-468a-495a-ac03-342ae077936b",
+      "name": "When Called by Staging Workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "5b023b69-f840-4059-b548-f3966a4c01a5",
+      "name": "Staging Sandbox Voice Suppressor",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const input = $input.first().json || {};\nif (String(input.audience || '').toLowerCase() === 'citizen') {\n  return [{ json: { status: 'blocked_citizen_voice_forbidden', provider: 'voice_staging_mock', reason: 'citizens_never_called', event_id: input.event_id || null } }];\n}\nif (!input.allowed || input.can_initiate_voice_call === false) {\n  return [{ json: { status: 'blocked_policy', provider: 'voice_staging_mock', reason: 'voice_not_eligible', event_id: input.event_id || null } }];\n}\nreturn [{ json: { status: 'sandbox_suppressed', provider: 'voice_staging_mock', reason: 'staging_never_places_real_calls', event_id: input.event_id || null, correlation_id: input.correlation_id || null } }];"
+      }
+    }
+  ],
+  "nodeGroups": [],
+  "activeVersion": null,
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  }
+}

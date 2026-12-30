@@ -10,34 +10,17 @@ import {
 import { StaffScopeContext } from '../../services/staffScopeContext'
 import type {
   ConversationPageResponse,
+  EvidenceSignedUrlResponse,
   GrievanceAttachmentItem,
   OfficerResolutionContextResponse,
 } from '../../types/citizen'
 import type { OfficerQueueCaseCardItem } from '../../types/officer'
-import {
-  EvidenceAnalysisCard,
-  generateOfficerCopilotBrief,
-  OfficerCopilotPanel,
-  type EvidenceAnalysisResult,
-  type OfficerCopilotBrief,
-} from '../ai-case'
 import { AssignmentControlPanel } from '../assignments'
 import { fetchDepartmentStaff } from '../assignments/api'
-import { FieldWorkTasksPanel } from '../department-ai/components/FieldWorkTasksPanel'
-import { RelatedIncidentsReviewPanel } from '../department-ai/components/RelatedIncidentsReviewPanel'
-import { RunActivityPanel } from '../department-ai/components/RunActivityPanel'
 import { TriageRoutingReviewCard } from '../department-ai/components/TriageRoutingReviewCard'
 import type { DepartmentAiRunRecord, ExecutionEventItem } from '../department-ai/types'
 import { fetchOperationalTimeline } from '../event-replay/api'
-import { OperationalReplayStudio } from '../event-replay/OperationalReplayStudio'
 import type { OperationalReplayResponse } from '../event-replay/types'
-import { validateAndDeriveEvidence } from '../evidence-derivatives/api'
-import { EvidenceDerivativeGallery } from '../evidence-derivatives/EvidenceDerivativeGallery'
-import type { EvidenceValidationResponse } from '../evidence-derivatives/types'
-import { RedactionEditor } from '../evidence-redaction/RedactionEditor'
-import { fetchAnonymisedGrievance } from '../identity-anonymisation/api'
-import { AnonymisationInspector } from '../identity-anonymisation/AnonymisationInspector'
-import type { AnonymisedGrievanceProjection, DisclosureAudience } from '../identity-anonymisation/types'
 import { InternalOfficerNotesPanel } from '../internal-notes'
 import { ReassignmentPanel, type OfficerOption } from '../reassignment'
 import { featureAuthFetch } from '../sharedAuthFetch'
@@ -49,17 +32,18 @@ import {
   requestStaffLifecycleSignedUrl,
 } from '../status-transitions/api'
 import {
+  createInboundAttachmentSignedLink,
   fetchCaseCoordination,
-  submitWorkOrderDecision,
+  refreshSignedProofLink,
+  type CoordinationEvidenceItemDto,
   type V4CoordinationSnapshotDto,
-  type WorkOrderDecisionKind,
 } from '../v4-portals/v4ApiClient'
 import { V4CoordinationPanel } from '../v4-portals/V4CoordinationPanel'
+import { AiProposalsCard } from './AiProposalsCard'
 import { AuditComparisonSection } from './AuditComparisonPanel'
 import { isOverdue } from './caseDates'
 import { type B6OperationalEvent } from './b6OperationalEvents'
 import { humanize } from './operations/format'
-import { ContractorAutomationPanel } from '../contractor-portal/ContractorAutomationPanel'
 import {
   formatCompactLocation,
   getNextStepKeyFromStage,
@@ -79,14 +63,13 @@ import {
   NextStepBadge,
 } from './officerQueueVisuals'
 import { OfficerReviewDecisionBar } from './OfficerReviewDecisionBar'
-import { OfficerSchedulingPanel } from './OfficerSchedulingPanel'
 import { OperationalPolicySummaryCard } from './OperationalPolicySummaryCard'
 import { deriveOfficerWorkflowStage } from './officerWorkflowStage'
 import { PriorityIntelligenceCard } from './PriorityIntelligenceCard'
 import { SupportGroupSummaryCard } from './SupportGroupSummaryCard'
 import { fetchGrievanceEscalationHistory, type EscalationHistoryItem } from './group2Api'
 import { useCaseAiActivity } from './useCaseAiActivity'
-import { OfficerVoiceFollowUpPanel } from '../voice/VoicePortalWidgets'
+import { awaitsWorkOrderDecision, WorkOrderDecisionCard } from './WorkOrderDecisionCard'
 
 export interface OfficerCaseWorkspaceProps {
   item: OfficerQueueCaseCardItem
@@ -137,7 +120,6 @@ type WorkspaceTab =
   | 'conversation'
   | 'evidence'
   | 'work_orders'
-  | 'activity'
   | 'final_review'
 
 function statusTone(canonicalStatus: string): 'success' | 'danger' | 'info' | 'warning' | 'neutral' {
@@ -155,7 +137,6 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
   onCaseUpdated,
   aiRuns = [],
   aiExecutionEvents = [],
-  onRefreshAiRuns,
 }) => {
   const { t, tDynamic, formatDateTime, language } = useLocale()
   const staffScope = useContext(StaffScopeContext)
@@ -166,10 +147,6 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
   const liveAi = useCaseAiActivity(item.tracking_ref, { enabled: !hasParentAiEvents })
   const effectiveAiEvents = hasParentAiEvents ? aiExecutionEvents : liveAi.aiExecutionEvents
   const effectiveAiRuns = aiRuns.length > 0 ? aiRuns : liveAi.aiRuns
-  const handleRefreshAi = () => {
-    if (onRefreshAiRuns) onRefreshAiRuns()
-    liveAi.refresh()
-  }
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('overview')
   const [commChannel, setCommChannel] = useState<'email' | 'whatsapp' | 'citizen' | 'internal'>('email')
@@ -188,9 +165,6 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
   const [v4Snapshot, setV4Snapshot] = useState<V4CoordinationSnapshotDto | null>(null)
   const [v4RefreshTick, setV4RefreshTick] = useState(0)
   const coordSeqRef = React.useRef(0)
-  const [woBusy, setWoBusy] = useState(false)
-  const [woRationale, setWoRationale] = useState('')
-  const [woMessage, setWoMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
 
   // Citizen-Department thread
   const [messagesPage, setMessagesPage] = useState<ConversationPageResponse | null>(null)
@@ -198,22 +172,16 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
   const [replyBusy, setReplyBusy] = useState(false)
   const [replyError, setReplyError] = useState<string | null>(null)
 
-  // Evidence & Privacy
-  const [audience, setAudience] = useState<DisclosureAudience>('PUBLIC')
-  const [projection, setProjection] = useState<AnonymisedGrievanceProjection | null>(null)
+  // Evidence previews (citizen + contractor proof)
   const [caseAttachments, setCaseAttachments] = useState<GrievanceAttachmentItem[]>([])
-  const [evidenceAnalysis, setEvidenceAnalysis] = useState<EvidenceAnalysisResult | null>(null)
-  const [evidenceBusyId, setEvidenceBusyId] = useState<string | null>(null)
+  const [previewMap, setPreviewMap] = useState<
+    Record<string, { url: string; mimeType: string; filename: string }>
+  >({})
+  const [previewBusyKey, setPreviewBusyKey] = useState<string | null>(null)
   const [evidenceError, setEvidenceError] = useState<string | null>(null)
-  const [attachmentIdInput, setAttachmentIdInput] = useState('')
-  const [derivativeFile, setDerivativeFile] = useState<File | null>(null)
-  const [derivativeRes, setDerivativeRes] = useState<EvidenceValidationResponse | null>(null)
-  const [showRedactor, setShowRedactor] = useState(false)
 
-  // Replay & Copilot
+  // Read-only work timeline
   const [replayTimeline, setReplayTimeline] = useState<OperationalReplayResponse | null>(null)
-  const [copilotBrief, setCopilotBrief] = useState<OfficerCopilotBrief | null>(null)
-  const [copilotBusy, setCopilotBusy] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -324,13 +292,6 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
           if (active) setMessagesPage(null)
         })
     } else if (activeTab === 'evidence') {
-      void fetchAnonymisedGrievance(item.tracking_ref, audience)
-        .then((proj) => {
-          if (active) setProjection(proj)
-        })
-        .catch(() => {
-          if (active) setProjection(null)
-        })
       void featureAuthFetch(`/officer/grievances/${encodeURIComponent(item.tracking_ref)}/attachments`)
         .then(async (r) => (r.ok ? ((await r.json()) as GrievanceAttachmentItem[]) : []))
         .then((atts) => {
@@ -351,10 +312,10 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
           setResolutionCtxError(
             err instanceof Error
               ? err.message
-              : 'Lifecycle evidence view is restricted or unavailable.',
+              : 'Evidence unavailable.',
           )
         })
-    } else if (activeTab === 'activity') {
+    } else if (activeTab === 'work_orders') {
       void fetchOperationalTimeline(item.id)
         .then((tl) => {
           if (active) setReplayTimeline(tl)
@@ -366,54 +327,95 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
     return () => {
       active = false
     }
-  }, [activeTab, audience, commChannel, item.id, item.tracking_ref])
+  }, [activeTab, commChannel, item.id, item.tracking_ref])
 
-  const handleWorkOrderDecision = async (decision: WorkOrderDecisionKind) => {
-    if (!v4Auth?.token || !v4Snapshot?.workOrderTaskId) return
-    const rationale =
-      woRationale.trim() ||
-      (decision === 'APPROVE'
-        ? 'Approved internal inspection plan.'
-        : decision === 'REQUEST_CHANGES'
-          ? 'Requested revision before dispatch.'
-          : 'Cancelled work order task.')
-    if (rationale.length < 3) return
-    setWoBusy(true)
-    setWoMessage(null)
-    const res = await submitWorkOrderDecision({
-      role: v4Role,
-      caseId: item.id,
-      taskId: v4Snapshot.workOrderTaskId,
-      expectedTaskRevision: v4Snapshot.workOrderRevision,
-      expectedEpoch: v4Snapshot.epoch,
-      decision,
-      rationale,
-      authToken: v4Auth.token,
-    })
-    setWoBusy(false)
-    if (!res.ok) {
-      setWoMessage({ kind: 'error', text: res.message })
+  const handleToggleCitizenPreview = async (att: GrievanceAttachmentItem) => {
+    const key = `citizen:${att.id}`
+    if (previewMap[key]) {
+      setPreviewMap((prev) => {
+        const next = { ...prev }
+        delete next[key]
+        return next
+      })
       return
     }
-    setWoRationale('')
-    setV4Snapshot((prev) =>
-      prev && prev.caseId === item.id
-        ? {
-            ...prev,
-            workOrderStatus: res.data.status,
-            workOrderRevision: res.data.taskRevision,
-            workOrderOfficerReviewed: res.data.officerReviewed,
-            workOrderOwningOfficerId: res.data.owningOfficerId,
-            threadStatus: res.data.threadStatus,
-            checkpointCursor: res.data.checkpointCursor,
-          }
-        : prev,
-    )
-    setWoMessage({
-      kind: 'ok',
-      text: `Work order updated to ${res.data.status}.`,
-    })
-    handleMutated()
+    setPreviewBusyKey(key)
+    setEvidenceError(null)
+    try {
+      const res = await featureAuthFetch(
+        `/officer/grievances/${encodeURIComponent(item.tracking_ref)}/attachments/${encodeURIComponent(att.id)}/signed-url`,
+        { method: 'POST' },
+      )
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}))
+        throw new Error(err.detail || `Unable to open preview (${res.status})`)
+      }
+      const data = (await res.json()) as EvidenceSignedUrlResponse
+      setPreviewMap((prev) => ({
+        ...prev,
+        [key]: {
+          url: data.signed_url,
+          mimeType: data.verified_mime_type,
+          filename: data.filename,
+        },
+      }))
+    } catch (err) {
+      setEvidenceError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setPreviewBusyKey(null)
+    }
+  }
+
+  const handleToggleProofPreview = async (ei: CoordinationEvidenceItemDto) => {
+    const key = `${ei.sourceKind}:${ei.sourceRefId}`
+    if (previewMap[key]) {
+      setPreviewMap((prev) => {
+        const next = { ...prev }
+        delete next[key]
+        return next
+      })
+      return
+    }
+    if (!v4Auth?.token) return
+    setPreviewBusyKey(key)
+    setEvidenceError(null)
+    try {
+      if (ei.sourceKind === 'v4_proof_evidence') {
+        const res = await refreshSignedProofLink({
+          evidenceId: ei.sourceRefId,
+          authToken: v4Auth.token,
+        })
+        if (!res.ok) throw new Error(res.message)
+        setPreviewMap((prev) => ({
+          ...prev,
+          [key]: {
+            url: res.data.signed_url,
+            mimeType: ei.mimeType,
+            filename: ei.filename,
+          },
+        }))
+      } else {
+        const res = await createInboundAttachmentSignedLink({
+          role: v4Role,
+          caseId: item.id,
+          attachmentId: ei.sourceRefId,
+          authToken: v4Auth.token,
+        })
+        if (!res.ok) throw new Error(res.message)
+        setPreviewMap((prev) => ({
+          ...prev,
+          [key]: {
+            url: res.data.signed_url,
+            mimeType: res.data.mime_type || ei.mimeType,
+            filename: res.data.filename || ei.filename,
+          },
+        }))
+      }
+    } catch (err) {
+      setEvidenceError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setPreviewBusyKey(null)
+    }
   }
 
   const handleSendOfficerReply = async (e: React.FormEvent) => {
@@ -448,66 +450,6 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
     }
   }
 
-  const handleRunCopilot = async () => {
-    setCopilotBusy(true)
-    try {
-      const brief = await generateOfficerCopilotBrief({
-        grievance_id: item.id,
-        department_code: item.department_name || 'DEPT-ROADS',
-        title: item.title,
-        description: item.public_summary,
-      })
-      setCopilotBrief(brief)
-    } finally {
-      setCopilotBusy(false)
-    }
-  }
-
-  const handleInspectAttachment = async (attachmentId: string) => {
-    setAttachmentIdInput(attachmentId)
-    setEvidenceBusyId(attachmentId)
-    setEvidenceError(null)
-    try {
-      const res = await featureAuthFetch(
-        `/officer/grievances/${encodeURIComponent(item.tracking_ref)}/attachments/${encodeURIComponent(attachmentId)}/analyse`,
-        { method: 'POST' },
-      )
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}))
-        throw new Error(err.detail || `Server-side evidence inspection failed (${res.status})`)
-      }
-      setEvidenceAnalysis((await res.json()) as EvidenceAnalysisResult)
-    } catch (err) {
-      setEvidenceError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setEvidenceBusyId(null)
-    }
-  }
-
-  const handleValidateSampleDerivative = async () => {
-    if (!derivativeFile) return
-    try {
-      const contentBase64 = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader()
-        reader.onload = () => {
-          const raw = typeof reader.result === 'string' ? reader.result : ''
-          resolve(raw.includes(',') ? raw.split(',')[1] : raw)
-        }
-        reader.onerror = () => reject(new Error('Failed to read selected file'))
-        reader.readAsDataURL(derivativeFile)
-      })
-      const res = await validateAndDeriveEvidence({
-        attachment_id: attachmentIdInput.trim() || null,
-        filename: derivativeFile.name,
-        declared_mime_type: derivativeFile.type || 'image/jpeg',
-        content_base64: contentBase64,
-      })
-      setDerivativeRes(res)
-    } catch {
-      setDerivativeRes(null)
-    }
-  }
-
   const stage = deriveOfficerWorkflowStage({
     canonicalStatus: v4Snapshot?.officialStatus ?? item.canonical_status,
     snap: v4Snapshot,
@@ -530,14 +472,9 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
     ['overview', 'Overview'],
     ['conversation', 'Communication'],
     ['evidence', 'Evidence & Verification'],
-    ['work_orders', 'Work Orders'],
-    ['activity', 'Activity Timeline'],
+    ['work_orders', 'Work Orders & Timeline'],
     ['final_review', 'Final Review'],
   ]
-
-  const canApproveWorkOrder =
-    v4Snapshot?.workOrderTaskId &&
-    ['PLANNED', 'REWORK_REQUIRED'].includes(v4Snapshot.workOrderStatus ?? '')
 
   const fullComplaint =
     caseDetailMeta?.raw_complaint_text?.trim() ||
@@ -548,94 +485,51 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
   const locationDisplay = formatCompactLocation(item.locality, item.taluka_name)
   const readableReviewReason = humanizePolicyReason(caseDetailMeta?.policy_review_reason)
   const latestAiRun = effectiveAiRuns[0] ?? null
-  const workOrderCard = v4Snapshot?.workOrderTaskId ? (
-    <div className="space-y-2.5 rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4 text-xs">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
-            {v4Snapshot.workOrderTitle || 'Internal work order'}
-          </h3>
-          <p className="font-mono text-[11px] text-[var(--ls-muted)]">
-            Revision {v4Snapshot.workOrderRevision} ·{' '}
-            {v4Snapshot.workOrderOfficerReviewed ? 'Officer reviewed' : 'Pending review'}
-          </p>
-        </div>
-        <StatusBadge
-          label={v4Snapshot.workOrderStatus ?? 'UNKNOWN'}
-          tone={
-            v4Snapshot.workOrderStatus === 'COMPLETED'
-              ? 'success'
-              : v4Snapshot.workOrderStatus === 'PLANNED' ||
-                  v4Snapshot.workOrderStatus === 'REWORK_REQUIRED'
-                ? 'warning'
-                : 'info'
-          }
-        />
-      </div>
-      {v4Snapshot.workOrderBlockerReasons && v4Snapshot.workOrderBlockerReasons.length > 0 ? (
-        <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-amber-900">
-          {v4Snapshot.workOrderBlockerReasons.map((b, i) => (
-            <li key={i}>{b}</li>
-          ))}
-        </ul>
-      ) : null}
-      {woMessage ? (
-        <p
-          role={woMessage.kind === 'error' ? 'alert' : 'status'}
-          className={`rounded border px-2.5 py-1.5 text-[11px] ${
-            woMessage.kind === 'error'
-              ? 'border-red-200 bg-red-50 text-red-900'
-              : 'border-[var(--ls-divider)] bg-[var(--ls-canvas)] text-[var(--ls-ink)]'
-          }`}
-        >
-          {woMessage.text}
-        </p>
-      ) : null}
-      {canApproveWorkOrder ? (
-        <div className="space-y-2 border-t border-[var(--ls-divider)] pt-2.5">
-          <input
-            type="text"
-            value={woRationale}
-            onChange={(e) => setWoRationale(e.target.value)}
-            disabled={woBusy}
-            placeholder="Optional approval or revision note"
-            className="w-full rounded-md border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)] focus:border-[var(--ls-brand)] focus:outline-none focus:ring-1 focus:ring-[var(--ls-brand)]"
-          />
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              disabled={woBusy || !v4Snapshot.workOrderOwningOfficerId}
-              onClick={() => void handleWorkOrderDecision('APPROVE')}
-              className="rounded-md bg-[var(--ls-brand)] px-3 py-1.5 text-xs font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] disabled:opacity-50"
-            >
-              Approve work order
-            </button>
-            <button
-              type="button"
-              disabled={woBusy}
-              onClick={() => void handleWorkOrderDecision('REQUEST_CHANGES')}
-              className="rounded-md border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)] disabled:opacity-50"
-            >
-              Request changes
-            </button>
-            <button
-              type="button"
-              disabled={woBusy}
-              onClick={() => void handleWorkOrderDecision('CANCEL')}
-              className="rounded-md border border-red-200 bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-red-800 hover:bg-red-50 disabled:opacity-50"
-            >
-              Cancel task
-            </button>
-          </div>
-          {!v4Snapshot.workOrderOwningOfficerId ? (
-            <p className="text-[11px] text-amber-900">
-              Assign an officer before approving this work order.
-            </p>
-          ) : null}
-        </div>
-      ) : null}
-    </div>
-  ) : null
+
+  const combinedWorkTimeline = React.useMemo(() => {
+    const entries: Array<{
+      id: string
+      timestamp: string
+      badge: string
+      actor: string
+      summary: string
+      status?: string | null
+    }> = []
+
+    for (const ev of replayTimeline?.events ?? []) {
+      entries.push({
+        id: `replay:${ev.event_id}`,
+        timestamp: ev.timestamp,
+        badge: humanize(ev.event_type),
+        actor: humanize(ev.actor_kind),
+        summary: ev.summary,
+        status: typeof ev.payload?.to_status === 'string' ? ev.payload.to_status : null,
+      })
+    }
+
+    for (const ev of effectiveAiEvents) {
+      const payload = ev.safe_payload ?? {}
+      const payloadSummary =
+        typeof payload.summary === 'string'
+          ? payload.summary
+          : typeof payload.message === 'string'
+            ? payload.message
+            : humanize(ev.event_type)
+      const payloadStatus = typeof payload.status === 'string' ? payload.status : null
+      entries.push({
+        id: `ai:${ev.seq_id}`,
+        timestamp: ev.occurred_at,
+        badge: 'Agent',
+        actor: typeof payload.agent_name === 'string' ? payload.agent_name : 'AI Agent',
+        summary: payloadSummary,
+        status: payloadStatus,
+      })
+    }
+
+    return entries.sort(
+      (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime(),
+    )
+  }, [effectiveAiEvents, replayTimeline?.events])
 
   return (
     <section
@@ -925,10 +819,10 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                   </p>
                   <button
                     type="button"
-                    onClick={() => setActiveTab('activity')}
+                    onClick={() => setActiveTab('work_orders')}
                     className="mt-2.5 text-sm font-medium text-[var(--ls-brand)] hover:underline"
                   >
-                    Open activity timeline
+                    Open work timeline
                   </button>
                 </section>
               </div>
@@ -1059,28 +953,70 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
         )}
 
         {activeTab === 'work_orders' && (
-          <div className="space-y-5">
-            {workOrderCard}
-            <ContractorAutomationPanel
-              departmentId={item.department_id}
-              grievanceRefOrId={item.tracking_ref}
-              allowCreate={true}
-              onMutated={handleMutated}
-            />
-            <div className="grid items-start gap-4 xl:grid-cols-2">
-              <OfficerSchedulingPanel
-                departmentId={item.department_id}
-                grievanceId={item.id}
-                defaultTrackingRef={item.tracking_ref}
-                onScheduleChanged={handleMutated}
-              />
-              <FieldWorkTasksPanel
-                grievanceId={item.id}
-                departmentId={item.department_id}
-                trackingRef={item.tracking_ref}
-                onCaseUpdated={handleMutated}
-              />
-            </div>
+          <div className="space-y-4">
+            {v4Snapshot?.workOrderTaskId ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-canvas)] px-4 py-3 text-sm">
+                <div className="min-w-0">
+                  <h3 className="truncate font-semibold text-[var(--ls-ink)]">
+                    {v4Snapshot.workOrderTitle || 'Work order'}
+                  </h3>
+                  <p className="font-mono text-xs text-[var(--ls-muted)]">
+                    Rev {v4Snapshot.workOrderRevision}
+                  </p>
+                </div>
+                <StatusBadge
+                  label={v4Snapshot.workOrderStatus ?? 'UNKNOWN'}
+                  tone={
+                    v4Snapshot.workOrderStatus === 'COMPLETED'
+                      ? 'success'
+                      : v4Snapshot.workOrderStatus === 'PLANNED' ||
+                          v4Snapshot.workOrderStatus === 'REWORK_REQUIRED'
+                        ? 'warning'
+                        : 'info'
+                  }
+                />
+              </div>
+            ) : null}
+
+            {awaitsWorkOrderDecision(v4Snapshot) ? (
+              <button type="button" onClick={() => setActiveTab('final_review')} className="text-sm font-semibold text-[var(--ls-brand)] underline">
+                This work order waits for your decision. Open Final Review
+              </button>
+            ) : null}
+
+            {combinedWorkTimeline.length === 0 ? (
+              <p className="rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-canvas)] px-4 py-6 text-center text-sm text-[var(--ls-muted)]">
+                No work timeline entries yet.
+              </p>
+            ) : (
+              <ol className="relative ml-2 space-y-4 border-l border-[var(--ls-divider)] pl-5">
+                {combinedWorkTimeline.map((entry) => (
+                  <li key={entry.id} className="relative">
+                    <span
+                      aria-hidden="true"
+                      className="absolute -left-[25px] top-1.5 h-2.5 w-2.5 rounded-full border-2 border-[var(--ls-surface)] bg-[var(--ls-brand)]"
+                    />
+                    <div className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3.5 py-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded bg-[var(--ls-surface-subtle)] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--ls-brand)]">
+                            {entry.badge}
+                          </span>
+                          <span className="text-xs text-[var(--ls-muted)]">{entry.actor}</span>
+                          {entry.status ? (
+                            <StatusBadge size="sm" label={humanize(entry.status)} tone={statusTone(entry.status)} />
+                          ) : null}
+                        </div>
+                        <time className="font-mono text-[11px] tabular-nums text-[var(--ls-muted)]">
+                          {formatDateTime(entry.timestamp)}
+                        </time>
+                      </div>
+                      <p className="mt-1 text-sm text-[var(--ls-ink)]">{entry.summary}</p>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            )}
           </div>
         )}
 
@@ -1197,214 +1133,189 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
         )}
 
         {activeTab === 'evidence' && (
-          <div className="space-y-4">
-            {v4Auth ? (
-              <V4CoordinationPanel
-                caseId={item.id}
-                role={v4Role}
-                authToken={v4Auth.token}
-                refreshToken={v4RefreshTick}
-                onMutated={handleMutated}
-                onSnapshotLoaded={handleSnapshotLoaded}
-                section="evidence"
-              />
+          <div className="space-y-5">
+            {evidenceError ? (
+              <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900">
+                {evidenceError}
+              </div>
             ) : null}
 
-            <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-xs font-medium text-slate-900">
-                    Uploaded citizen attachments
-                  </h3>
-                  <p className="text-[11px] text-slate-500">
-                    Server-side visual inspection runs strictly for authorized officers.
-                  </p>
-                </div>
-                <span className="font-mono text-[11px] text-slate-600">
-                  {caseAttachments.length} file{caseAttachments.length === 1 ? '' : 's'}
-                </span>
+            {/* Citizen Evidence */}
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-[var(--ls-ink)]">Citizen evidence</h3>
+                <StatusBadge size="sm" label="Citizen" tone="info" />
               </div>
-
               {caseAttachments.length === 0 ? (
-                <p className="text-xs text-slate-500">No citizen attachments uploaded.</p>
+                <p className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-canvas)] px-3.5 py-3 text-xs text-[var(--ls-muted)]">
+                  No files
+                </p>
               ) : (
-                <ul className="divide-y divide-slate-100 rounded border border-slate-200 bg-slate-50/50">
-                  {caseAttachments.map((att) => (
-                    <li
-                      key={att.id}
-                      className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5 text-xs"
-                    >
-                      <div className="min-w-0">
-                        <p translate="no" className="notranslate truncate font-medium text-slate-900">
-                          {att.original_filename}
-                        </p>
-                        <p className="font-mono text-[11px] text-slate-500">
-                          {att.verified_mime_type} · {Math.max(1, Math.round(att.file_size_bytes / 1024))} KB
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={evidenceBusyId === att.id}
-                          onClick={() => void handleInspectAttachment(att.id)}
-                          className="rounded bg-[#24586D] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
-                        >
-                          {evidenceBusyId === att.id ? 'Inspecting…' : 'Inspect'}
-                        </button>
-                        {(att.verified_mime_type || '').startsWith('image/') ? (
+                <ul className="space-y-2">
+                  {caseAttachments.map((att) => {
+                    const key = `citizen:${att.id}`
+                    const preview = previewMap[key]
+                    return (
+                      <li key={att.id} className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-canvas)] p-3 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p translate="no" className="notranslate truncate font-medium text-[var(--ls-ink)]">
+                              {att.original_filename}
+                            </p>
+                            <p className="font-mono text-[11px] text-[var(--ls-muted)]">
+                              {Math.max(1, Math.round(att.file_size_bytes / 1024))} KB
+                            </p>
+                          </div>
                           <button
                             type="button"
-                            onClick={() => {
-                              setAttachmentIdInput(att.id)
-                              setShowRedactor(true)
-                            }}
-                            className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50"
+                            disabled={previewBusyKey === key}
+                            onClick={() => void handleToggleCitizenPreview(att)}
+                            className="rounded-md border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)] disabled:opacity-50"
                           >
-                            Redact
+                            {previewBusyKey === key ? 'Loading…' : preview ? 'Hide' : 'View'}
                           </button>
+                        </div>
+                        {preview ? (
+                          <div className="mt-2.5 rounded border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-2">
+                            {preview.mimeType.startsWith('image/') ? (
+                              <img src={preview.url} alt={preview.filename} className="max-h-72 w-auto rounded object-contain" />
+                            ) : preview.mimeType.startsWith('video/') ? (
+                              <video controls preload="metadata" src={preview.url} className="max-h-72 w-full rounded bg-slate-950" />
+                            ) : (
+                              <a href={preview.url} target="_blank" rel="noopener noreferrer" className="font-medium text-[var(--ls-brand)] underline">
+                                Open {preview.filename}
+                              </a>
+                            )}
+                          </div>
                         ) : null}
-                      </div>
-                    </li>
-                  ))}
+                      </li>
+                    )
+                  })}
                 </ul>
-              )}
-
-              {(evidenceBusyId !== null || evidenceError !== null || evidenceAnalysis !== null) && (
-                <EvidenceAnalysisCard
-                  analysis={evidenceAnalysis}
-                  isLoading={evidenceBusyId !== null}
-                  error={evidenceError}
-                />
-              )}
-            </div>
-
-            <section className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">
-              <h3 className="text-xs font-medium text-slate-900">
-                Proof &amp; dispute evidence provenance
-              </h3>
-              {resolutionCtxError ? (
-                <div role="alert" className="rounded border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-950">
-                  {resolutionCtxError}
-                </div>
-              ) : (
-                <>
-                  <LifecycleEvidenceGallery
-                    title="Submitted resolution proof"
-                    items={(resolutionCtx?.attempts ?? []).flatMap((a) => a.evidence ?? [])}
-                    emptyText="No finalized resolution evidence uploaded yet."
-                    onRequestSignedUrl={(evidenceId) =>
-                      requestStaffLifecycleSignedUrl(item.tracking_ref, evidenceId)
-                    }
-                  />
-                  <LifecycleEvidenceGallery
-                    title="Finalized citizen dispute evidence"
-                    items={resolutionCtx?.dispute_evidence ?? []}
-                    emptyText="No finalized dispute counter-evidence attached."
-                    onRequestSignedUrl={(evidenceId) =>
-                      requestStaffLifecycleSignedUrl(item.tracking_ref, evidenceId)
-                    }
-                  />
-                </>
               )}
             </section>
 
-            <details className="rounded-lg border border-slate-200 bg-white p-3">
-              <summary className="cursor-pointer text-base font-semibold text-slate-900">
-                Privacy projection &amp; redaction tools
-              </summary>
-              <div className="mt-3 space-y-4">
-                <AnonymisationInspector
-                  projection={projection}
-                  onAudienceChange={(nextAud) => setAudience(nextAud)}
+            {/* Contractor Proof of Solution */}
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-[var(--ls-ink)]">Contractor proof of solution</h3>
+                <StatusBadge size="sm" label="Contractor" tone="success" />
+              </div>
+
+              {(v4Snapshot?.evidenceItems ?? []).length > 0 ? (
+                <ul className="space-y-2">
+                  {(v4Snapshot?.evidenceItems ?? []).map((ei) => {
+                    const key = `${ei.sourceKind}:${ei.sourceRefId}`
+                    const preview = previewMap[key]
+                    return (
+                      <li key={key} className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-canvas)] p-3 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p translate="no" className="notranslate truncate font-medium text-[var(--ls-ink)]">
+                                {ei.filename}
+                              </p>
+                              <StatusBadge
+                                size="sm"
+                                label={
+                                  ei.verificationStatus === 'verified'
+                                    ? 'Verified'
+                                    : ei.verificationStatus === 'rejected'
+                                      ? 'Rejected'
+                                      : 'Pending'
+                                }
+                                tone={
+                                  ei.verificationStatus === 'verified'
+                                    ? 'success'
+                                    : ei.verificationStatus === 'rejected'
+                                      ? 'danger'
+                                      : 'warning'
+                                }
+                              />
+                            </div>
+                            <p className="font-mono text-[11px] text-[var(--ls-muted)]">
+                              {ei.sourceRole === 'contractor_email' ? 'Contractor' : humanize(ei.sourceRole)} · {formatDateTime(ei.receivedAtIso)}
+                            </p>
+                          </div>
+                          {ei.canSignLink ? (
+                            <button
+                              type="button"
+                              disabled={previewBusyKey === key}
+                              onClick={() => void handleToggleProofPreview(ei)}
+                              className="rounded-md border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)] disabled:opacity-50"
+                            >
+                              {previewBusyKey === key ? 'Loading…' : preview ? 'Hide' : 'View'}
+                            </button>
+                          ) : null}
+                        </div>
+                        {preview ? (
+                          <div className="mt-2.5 rounded border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-2">
+                            {preview.mimeType.startsWith('image/') ? (
+                              <img src={preview.url} alt={preview.filename} className="max-h-72 w-auto rounded object-contain" />
+                            ) : preview.mimeType.startsWith('video/') ? (
+                              <video controls preload="metadata" src={preview.url} className="max-h-72 w-full rounded bg-slate-950" />
+                            ) : (
+                              <a href={preview.url} target="_blank" rel="noopener noreferrer" className="font-medium text-[var(--ls-brand)] underline">
+                                Open {preview.filename}
+                              </a>
+                            )}
+                          </div>
+                        ) : null}
+                      </li>
+                    )
+                  })}
+                </ul>
+              ) : null}
+
+              {!resolutionCtxError && (resolutionCtx?.attempts ?? []).flatMap((a) => a.evidence ?? []).length > 0 ? (
+                <LifecycleEvidenceGallery
+                  items={(resolutionCtx?.attempts ?? []).flatMap((a) => a.evidence ?? [])}
+                  onRequestSignedUrl={(evidenceId) =>
+                    requestStaffLifecycleSignedUrl(item.tracking_ref, evidenceId)
+                  }
                 />
-                {showRedactor && (attachmentIdInput.trim() || caseAttachments[0]?.id) ? (
-                  <RedactionEditor
-                    attachmentId={attachmentIdInput.trim() || caseAttachments[0]?.id || ''}
-                    onClose={() => setShowRedactor(false)}
-                  />
-                ) : null}
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp"
-                    aria-label="Select image file for derivative generation"
-                    onChange={(e) => setDerivativeFile(e.target.files?.[0] ?? null)}
-                    className="text-xs text-slate-700"
-                  />
-                  <button
-                    type="button"
-                    disabled={!derivativeFile}
-                    onClick={() => void handleValidateSampleDerivative()}
-                    className="rounded border border-slate-300 bg-white px-3 py-1 text-xs font-medium text-slate-800 disabled:opacity-50"
-                  >
-                    Check safe derivatives
-                  </button>
-                </div>
-                {derivativeRes ? <EvidenceDerivativeGallery validationResult={derivativeRes} /> : null}
-              </div>
-            </details>
-          </div>
-        )}
+              ) : null}
 
-        {activeTab === 'activity' && (
-          <div className="space-y-4">
-            {liveAi.error ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                <span>{liveAi.error}</span>
-                <button type="button" onClick={handleRefreshAi} className="font-medium underline">
-                  Retry
-                </button>
-              </div>
-            ) : null}
-
-            <RunActivityPanel
-              runs={effectiveAiRuns}
-              executionEvents={effectiveAiEvents}
-              refreshing={liveAi.loading}
-              onRefresh={handleRefreshAi}
-            />
-
-            <OfficerVoiceFollowUpPanel
-              caseRef={item.tracking_ref}
-              departmentId={item.department_id}
-            />
-
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
-              <div>
-                <h3 className="text-xs font-medium text-slate-900">Officer investigation copilot</h3>
-                <p className="text-[11px] text-slate-600">
-                  Generate an SOP-grounded investigation checklist and draft reply.
+              {(v4Snapshot?.evidenceItems ?? []).length === 0 &&
+              (resolutionCtx?.attempts ?? []).flatMap((a) => a.evidence ?? []).length === 0 ? (
+                <p className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-canvas)] px-3.5 py-3 text-xs text-[var(--ls-muted)]">
+                  No files
                 </p>
-              </div>
-              <button
-                type="button"
-                disabled={copilotBusy}
-                onClick={() => void handleRunCopilot()}
-                className="rounded bg-[#24586D] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
-              >
-                {copilotBusy ? 'Generating…' : 'Run copilot'}
-              </button>
-            </div>
-            <OfficerCopilotPanel brief={copilotBrief} isLoading={copilotBusy} />
+              ) : null}
+            </section>
 
-            <details className="rounded-lg border border-slate-200 bg-white p-3">
-              <summary className="cursor-pointer text-base font-semibold text-slate-900">
-                Related incidents &amp; operational replay
-              </summary>
-              <div className="mt-3 space-y-4">
-                <RelatedIncidentsReviewPanel
-                  initialGrievanceRef={item.tracking_ref}
-                  grievanceId={item.id}
-                  departmentId={item.department_id}
+            {/* Citizen dispute evidence (only when present) */}
+            {!resolutionCtxError && (resolutionCtx?.dispute_evidence ?? []).length > 0 ? (
+              <section className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-[var(--ls-ink)]">Citizen dispute evidence</h3>
+                  <StatusBadge size="sm" label="Dispute" tone="warning" />
+                </div>
+                <LifecycleEvidenceGallery
+                  items={resolutionCtx?.dispute_evidence ?? []}
+                  onRequestSignedUrl={(evidenceId) =>
+                    requestStaffLifecycleSignedUrl(item.tracking_ref, evidenceId)
+                  }
                 />
-                <OperationalReplayStudio timeline={replayTimeline} />
-              </div>
-            </details>
+              </section>
+            ) : null}
           </div>
         )}
 
         {activeTab === 'final_review' && (
           <div className="space-y-4">
+            {v4Auth && v4Snapshot ? (
+              <WorkOrderDecisionCard
+                key={item.id}
+                caseId={item.id}
+                role={v4Role}
+                authToken={v4Auth.token}
+                snapshot={v4Snapshot}
+                hasOfficer={Boolean(item.assigned_officer_id)}
+                onDecided={handleMutated}
+              />
+            ) : null}
+            <AiProposalsCard key={`proposals-${item.id}`} grievanceId={item.id} refreshToken={v4RefreshTick} onDecided={handleMutated} />
             {v4Auth ? (
               <V4CoordinationPanel
                 caseId={item.id}

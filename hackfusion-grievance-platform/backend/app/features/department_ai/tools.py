@@ -202,6 +202,55 @@ class SelectContactArgs(BaseModel):
     )
 
 
+class PredictiveCaseRiskArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    grievance_ref: str = Field(min_length=2, max_length=128)
+    include_reasons: bool = Field(default=True)
+
+
+class PredictiveHotspotsArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    category_id: str | None = Field(default=None, max_length=32)
+    window_days: int = Field(default=1095, ge=7, le=1825)
+    geography_scope: str = Field(default="authorized_scope", max_length=64)
+    source_kind: str = Field(default="SYNTHETIC_DEMO", max_length=32)
+    limit: int = Field(default=10, ge=1, le=25)
+
+    @field_validator("category_id", mode="before")
+    @classmethod
+    def _norm_cat(cls, value: Any) -> Any:
+        return _normalize_optional_filter_str(value)
+
+
+class PredictiveDemandArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    horizon_days: int = Field(default=14, ge=1, le=90)
+    geography_scope: str = Field(default="department_all", max_length=64)
+    source_kind: str = Field(default="SYNTHETIC_DEMO", max_length=32)
+
+
+class PredictivePreventiveArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    geography_scope: str = Field(default="authorized_scope", max_length=64)
+    source_kind: str = Field(default="SYNTHETIC_DEMO", max_length=32)
+    limit: int = Field(default=8, ge=1, le=20)
+
+
+class PredictiveModelHealthArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model_name: str | None = Field(default=None, max_length=64)
+
+    @field_validator("model_name", mode="before")
+    @classmethod
+    def _norm_model(cls, value: Any) -> Any:
+        return _normalize_optional_filter_str(value)
+
+
 @dataclass(frozen=True)
 class Phase2ReadToolSpec:
     tool_name: str
@@ -309,6 +358,51 @@ PHASE2_READ_TOOLS: dict[str, Phase2ReadToolSpec] = {
             "(missing consent, closed window/no template, unavailable provider)."
         ),
         args_model=SelectContactArgs,
+    ),
+    "predictive.case_risk": Phase2ReadToolSpec(
+        tool_name="predictive.case_risk",
+        description=(
+            "Return authoritative deterministic SLA risk plus optional experimental "
+            "SYNTHETIC_DEMO ML SLA-breach probability, reasons, and policy gates for one "
+            "authorized grievance in this department (read-only)."
+        ),
+        args_model=PredictiveCaseRiskArgs,
+    ),
+    "predictive.hotspots": Phase2ReadToolSpec(
+        tool_name="predictive.hotspots",
+        description=(
+            "Return k-suppressed, sensitive-excluded hotspot locality/category clusters "
+            "strictly scoped to this department and separated by SYNTHETIC_DEMO vs "
+            "LIVE_OPERATIONAL source (read-only)."
+        ),
+        args_model=PredictiveHotspotsArgs,
+    ),
+    "predictive.department_demand": Phase2ReadToolSpec(
+        tool_name="predictive.department_demand",
+        description=(
+            "Return descriptive weekly volume trend or explicit INSUFFICIENT_DATA status "
+            "when history volume cannot support demand forecasting for this department "
+            "(read-only)."
+        ),
+        args_model=PredictiveDemandArgs,
+    ),
+    "predictive.preventive_recommendations": Phase2ReadToolSpec(
+        tool_name="predictive.preventive_recommendations",
+        description=(
+            "Return read-only candidate preventive inspection recommendations citing "
+            "supporting case references and uncertainty notes for this department "
+            "(never dispatches or alters case state)."
+        ),
+        args_model=PredictivePreventiveArgs,
+    ),
+    "predictive.model_health": Phase2ReadToolSpec(
+        tool_name="predictive.model_health",
+        description=(
+            "Return active predictive models, checksum verification, SYNTHETIC_DEMO vs "
+            "LIVE status, evaluation metrics, baselines, calibration state, and deferred "
+            "capabilities (read-only)."
+        ),
+        args_model=PredictiveModelHealthArgs,
     ),
 }
 
@@ -702,7 +796,11 @@ class PostgresDepartmentCaseDataReader:
         ]
         if topic:
             q = topic.strip().lower()
-            q_tokens = {tok for tok in q.replace("/", " ").split() if len(tok) >= 3 and tok not in {"the", "and", "for", "sla", "policy"}}
+            q_tokens = {
+                tok
+                for tok in q.replace("/", " ").split()
+                if len(tok) >= 3 and tok not in {"the", "and", "for", "sla", "policy"}
+            }
             filtered_sops = [
                 s
                 for s in sops
@@ -716,7 +814,8 @@ class PostgresDepartmentCaseDataReader:
                     key=lambda c: sum(
                         1
                         for tok in q_tokens
-                        if tok in f"{c['category_id']} {c['category_name']} {c['subcategory']} {c['policy_note']}".lower()
+                        if tok
+                        in f"{c['category_id']} {c['category_name']} {c['subcategory']} {c['policy_note']}".lower()
                     ),
                     reverse=True,
                 )
@@ -726,7 +825,8 @@ class PostgresDepartmentCaseDataReader:
                     if sum(
                         1
                         for tok in q_tokens
-                        if tok in f"{c['category_id']} {c['category_name']} {c['subcategory']} {c['policy_note']}".lower()
+                        if tok
+                        in f"{c['category_id']} {c['category_name']} {c['subcategory']} {c['policy_note']}".lower()
                     )
                     > 0
                 ]
@@ -2091,6 +2191,140 @@ class Phase2ToolExecutor:
                         }
                     ),
                 )
+
+            if tool_name.startswith("predictive."):
+                from app.features.predictive_intelligence.service import (
+                    build_predictive_intelligence_service,
+                )
+
+                pred_svc = build_predictive_intelligence_service(self._settings)
+
+                if tool_name == "predictive.case_risk":
+                    pr_args = validated_args  # type: ignore[assignment]
+                    res = pred_svc.get_case_risk(
+                        actor_user_id=ctx.actor_user_id,
+                        grievance_ref_or_id=pr_args.grievance_ref,
+                        pinned_department_id=ctx.department_id,
+                        allowed_jurisdiction_ids=ctx.allowed_jurisdiction_ids,
+                        scope_mode=ctx.scope_mode,
+                        include_reasons=pr_args.include_reasons,
+                    )
+                    if res is None:
+                        return ToolGateOutcome(
+                            allowed=False,
+                            policy_outcome="DENIED",
+                            safe_summary=(
+                                f"Grievance '{pr_args.grievance_ref}' not found in "
+                                f"{ctx.source_department_id} scope."
+                            ),
+                            result_payload={
+                                "found": False,
+                                "allowed": False,
+                                "error_code": "OUT_OF_SCOPE_OR_NOT_FOUND",
+                                "message": "Grievance not found within authorized department scope.",
+                            },
+                        )
+                    g_id = uuid.UUID(res.grievance_id) if res.grievance_id else None
+                    ml_score = res.ml_prediction.score if res.ml_prediction else None
+                    return ToolGateOutcome(
+                        allowed=True,
+                        policy_outcome="SUCCEEDED",
+                        safe_summary=(
+                            f"Case risk for {res.grievance_ref}: det={res.deterministic_sla.get('risk_level')} "
+                            f"ml={ml_score} (SYNTHETIC_DEMO, read-only)."
+                        ),
+                        result_payload=_cap_and_sanitize_payload(res.model_dump(mode="json")),
+                        grievance_id=g_id,
+                    )
+
+                if tool_name == "predictive.hotspots":
+                    ph_args = validated_args  # type: ignore[assignment]
+                    src = (
+                        "LIVE_OPERATIONAL"
+                        if str(ph_args.source_kind).strip().upper() == "LIVE_OPERATIONAL"
+                        else "SYNTHETIC_DEMO"
+                    )
+                    h_res = pred_svc.get_hotspots(
+                        actor_user_id=ctx.actor_user_id,
+                        department_code=ctx.source_department_id,
+                        category_id=ph_args.category_id,
+                        window_days=ph_args.window_days,
+                        geography_scope=ph_args.geography_scope,
+                        source_kind=src,  # type: ignore[arg-type]
+                        min_cell_threshold=3,
+                        limit=ph_args.limit,
+                    )
+                    return ToolGateOutcome(
+                        allowed=True,
+                        policy_outcome="SUCCEEDED",
+                        safe_summary=(
+                            f"Found {len(h_res.hotspots)} hotspot bucket(s) for "
+                            f"{ctx.source_department_id} ({h_res.source_kind}, "
+                            f"suppressed={h_res.suppressed_bucket_count})."
+                        ),
+                        result_payload=_cap_and_sanitize_payload(h_res.model_dump(mode="json")),
+                    )
+
+                if tool_name == "predictive.department_demand":
+                    pd_args = validated_args  # type: ignore[assignment]
+                    src = (
+                        "LIVE_OPERATIONAL"
+                        if str(pd_args.source_kind).strip().upper() == "LIVE_OPERATIONAL"
+                        else "SYNTHETIC_DEMO"
+                    )
+                    d_res = pred_svc.get_department_demand(
+                        department_code=ctx.source_department_id,
+                        horizon_days=pd_args.horizon_days,
+                        geography_scope=pd_args.geography_scope,
+                        source_kind=src,  # type: ignore[arg-type]
+                        actor_user_id=ctx.actor_user_id,
+                    )
+                    return ToolGateOutcome(
+                        allowed=True,
+                        policy_outcome="SUCCEEDED",
+                        safe_summary=(
+                            f"Demand status for {ctx.source_department_id}: {d_res.status} "
+                            f"({d_res.source_kind}, n={d_res.observed_record_count})."
+                        ),
+                        result_payload=_cap_and_sanitize_payload(d_res.model_dump(mode="json")),
+                    )
+
+                if tool_name == "predictive.preventive_recommendations":
+                    pp_args = validated_args  # type: ignore[assignment]
+                    src = (
+                        "LIVE_OPERATIONAL"
+                        if str(pp_args.source_kind).strip().upper() == "LIVE_OPERATIONAL"
+                        else "SYNTHETIC_DEMO"
+                    )
+                    r_res = pred_svc.get_preventive_recommendations(
+                        actor_user_id=ctx.actor_user_id,
+                        department_code=ctx.source_department_id,
+                        geography_scope=pp_args.geography_scope,
+                        source_kind=src,  # type: ignore[arg-type]
+                        limit=pp_args.limit,
+                    )
+                    return ToolGateOutcome(
+                        allowed=True,
+                        policy_outcome="SUCCEEDED",
+                        safe_summary=(
+                            f"Generated {len(r_res.recommendations)} read-only preventive "
+                            f"recommendation(s) for {ctx.source_department_id} ({r_res.source_kind})."
+                        ),
+                        result_payload=_cap_and_sanitize_payload(r_res.model_dump(mode="json")),
+                    )
+
+                if tool_name == "predictive.model_health":
+                    pm_args = validated_args  # type: ignore[assignment]
+                    m_res = pred_svc.get_model_health(model_name=pm_args.model_name)
+                    return ToolGateOutcome(
+                        allowed=True,
+                        policy_outcome="SUCCEEDED",
+                        safe_summary=(
+                            f"Loaded health metadata for {len(m_res.models)} predictive model(s) "
+                            f"(gate={m_res.active_release_gate})."
+                        ),
+                        result_payload=_cap_and_sanitize_payload(m_res.model_dump(mode="json")),
+                    )
         except HTTPException as exc:
             return ToolGateOutcome(
                 allowed=False,

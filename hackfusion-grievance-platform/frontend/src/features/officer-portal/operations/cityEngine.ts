@@ -3,8 +3,8 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { buildingGeometry, facadeTexture, groundTexture } from './cityBuildings'
-import { alongRoad, insideRing, type CityMap, type Point } from './cityMap'
+import { buildingTiles, facadeTexture, groundTexture } from './cityBuildings'
+import { alongRoad, insideRing, type CityMap, type Point, type Road } from './cityMap'
 import { INFRA_COLORS, INFRA_LABELS, type EventVisual, type InfraKind, type PlacedCase, type PlacedDepartment } from './cityModel'
 
 export type Pick =
@@ -39,6 +39,8 @@ const MODELS = [
 ]
 const SHRINE_LABEL = 'Takht Sachkhand Sri Hazur Sahib'
 const OVERVIEW = { position: new THREE.Vector3(240, 305, 420), target: new THREE.Vector3(0, 0, 30) }
+/** The whole of a large map, seen from the south. */
+const LARGE_OVERVIEW = { position: new THREE.Vector3(260, 1330, 1720), target: new THREE.Vector3(40, 0, 90) }
 const NEAR_DETAIL = 210
 
 /** Slight tints, so parked cars do not look copied. */
@@ -141,7 +143,11 @@ export function createCityEngine(container: HTMLElement, options: {
   onReady: () => void
   onLost: () => void
 }) {
-  const { map, map: { half, roads, buildings, poles, groundAt, nearestRoad } } = options
+  const { map, map: { half, roads, buildings, poles, terrainAt, groundAt, nearestRoad } } = options
+  /** The first maps are 600 m wide. A larger one is seen from further away. */
+  const large = half.x > 500
+  const reach = large ? half.x / 300 : 1
+  const overview = large ? LARGE_OVERVIEW : OVERVIEW
   /** Messages start beside the map, because no office address is recorded. */
   const DESK: Point = { x: -half.x - 14, z: 0 }
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
@@ -159,7 +165,7 @@ export function createCityEngine(container: HTMLElement, options: {
 
   const scene = new THREE.Scene()
   scene.background = new THREE.Color(0xdcecf8)
-  scene.fog = new THREE.Fog(0xdcecf8, 620, 1500)
+  scene.fog = new THREE.Fog(0xdcecf8, 620 * reach, 1500 * reach)
   const pmrem = new THREE.PMREMGenerator(renderer)
   const room = new RoomEnvironment()
   const environment = pmrem.fromScene(room, 0.04)
@@ -168,14 +174,14 @@ export function createCityEngine(container: HTMLElement, options: {
   room.dispose()
   pmrem.dispose()
 
-  const camera = new THREE.PerspectiveCamera(34, 1, 1.5, 2400)
-  camera.position.copy(OVERVIEW.position)
+  const camera = new THREE.PerspectiveCamera(34, 1, 1.5, 2400 * reach)
+  camera.position.copy(overview.position)
   const controls = new OrbitControls(camera, canvas)
-  controls.target.copy(OVERVIEW.target)
+  controls.target.copy(overview.target)
   controls.enableDamping = options.motion
   controls.dampingFactor = 0.09
   controls.minDistance = 18
-  controls.maxDistance = 760
+  controls.maxDistance = 760 * reach
   controls.maxPolarAngle = 1.42
   controls.screenSpacePanning = false
 
@@ -229,10 +235,10 @@ export function createCityEngine(container: HTMLElement, options: {
   scene.add(ground)
   const texture = own(groundTexture(map))
   {
-    const cells = 150
+    const cells = large ? 300 : 150
     const plane = own(new THREE.PlaneGeometry(half.x * 2, half.z * 2, cells, cells).rotateX(-Math.PI / 2))
     const at = plane.attributes.position
-    for (let i = 0; i < at.count; i += 1) at.setY(i, groundAt(at.getX(i), at.getZ(i)))
+    for (let i = 0; i < at.count; i += 1) at.setY(i, terrainAt(at.getX(i), at.getZ(i)))
     plane.computeVertexNormals()
     ground.add(new THREE.Mesh(plane, own(new THREE.MeshStandardMaterial({ map: texture, roughness: 0.96 }))))
     // The model ends at its mapped edge. Nothing is invented beyond it.
@@ -244,7 +250,7 @@ export function createCityEngine(container: HTMLElement, options: {
     }
     for (let turn = 0; turn < 4; turn += 1) for (let k = 0; k < n; k += 1) {
       const [[ax, az], [bx, bz]] = [edge(k, turn), edge(k + 1, turn)]
-      const [ay, by] = [groundAt(ax, az), groundAt(bx, bz)]
+      const [ay, by] = [terrainAt(ax, az), terrainAt(bx, bz)]
       side.push(ax, -9, az, bx, -9, bz, bx, by, bz, ax, -9, az, bx, by, bz, ax, ay, az)
     }
     const skirt = own(new THREE.BufferGeometry())
@@ -258,7 +264,7 @@ export function createCityEngine(container: HTMLElement, options: {
     const soil = new THREE.Mesh(own(new THREE.PlaneGeometry(half.x * 2, half.z * 2).rotateX(-Math.PI / 2)), standard(0xe2cfaa))
     soil.position.y = -8.8
     ground.add(soil)
-    const table = new THREE.Mesh(own(new THREE.CircleGeometry(1700, 48).rotateX(-Math.PI / 2)), standard(0xd3e3ee))
+    const table = new THREE.Mesh(own(new THREE.CircleGeometry(1700 * reach, 48).rotateX(-Math.PI / 2)), standard(0xd3e3ee))
     table.position.y = -13.9
     ground.add(table)
     for (const mesh of ground.children) mesh.receiveShadow = true
@@ -279,6 +285,44 @@ export function createCityEngine(container: HTMLElement, options: {
       quaternion.setFromAxisAngle(up, -m.angle)
       mesh.setMatrixAt(i, matrix.compose(new THREE.Vector3(m.x, groundAt(m.x, m.z) + 0.27, m.z), quaternion, new THREE.Vector3(long, 0.04, wide)))
     })
+    mesh.receiveShadow = true
+    mesh.computeBoundingSphere()
+    ground.add(mesh)
+  }
+  // Bridge decks with railings and piers. Their look is illustrative.
+  if (map.bridges.length) {
+    const concrete = standard(0xd9d4c8)
+    const beams: { x: number; y: number; z: number; turn: THREE.Quaternion; size: [number, number, number] }[] = []
+    for (const b of map.bridges) {
+      const line: Road = { id: -1, a: 0, b: 0, w: b.w, points: b.points, length: b.length }
+      const steps = Math.max(1, Math.round(b.length / 5))
+      for (let k = 0; k < steps; k += 1) {
+        const [t0, t1] = [k / steps, (k + 1) / steps]
+        const [p, q] = [alongRoad(line, b.length * t0), alongRoad(line, b.length * t1)]
+        const [y0, y1] = [b.heightAt(t0), b.heightAt(t1)]
+        const along = new THREE.Vector3(q.x - p.x, y1 - y0, q.z - p.z)
+        const long = along.length() + 0.1
+        const turn = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -Math.atan2(along.z, along.x), Math.asin(along.y / along.length()), 'YXZ'))
+        const middle = alongRoad(line, (b.length * (t0 + t1)) / 2)
+        const y = (y0 + y1) / 2
+        beams.push({ x: middle.x, y: y - 0.55, z: middle.z, turn, size: [long, 1.2, b.w + 2.4] })
+        for (const side of [-1, 1]) {
+          const rail = alongRoad(line, (b.length * (t0 + t1)) / 2, side * (b.w / 2 + 1.05))
+          beams.push({ x: rail.x, y: y + 0.55, z: rail.z, turn, size: [long, 0.9, 0.25] })
+        }
+        const bed = terrainAt(middle.x, middle.z) - 2
+        if (b.length > 60 && k % 6 === 3 && y - bed > 3) beams.push({ x: middle.x, y: (y - 1 + bed) / 2, z: middle.z, turn: new THREE.Quaternion().setFromAxisAngle(up, -middle.angle), size: [1.6, y - 1 - bed, b.w * 0.75] })
+      }
+      const deck = new THREE.Mesh(own(ribbon(b.points, b.w, 0.14)), surfaces.roads)
+      deck.geometry.computeVertexNormals()
+      deck.receiveShadow = true
+      deck.userData.pickAt = (at: THREE.Vector3): Pick => ({ kind: 'asset', infra: 'road', id: `ROAD-${nearestRoad(at).road.id + 1}`, label: 'Bridge' })
+      pickable.push(deck)
+      ground.add(deck)
+    }
+    const mesh = new THREE.InstancedMesh(box, concrete, beams.length)
+    beams.forEach((m, i) => mesh.setMatrixAt(i, matrix.compose(new THREE.Vector3(m.x, m.y, m.z), m.turn, new THREE.Vector3(...m.size))))
+    mesh.castShadow = true
     mesh.receiveShadow = true
     mesh.computeBoundingSphere()
     ground.add(mesh)
@@ -343,13 +387,14 @@ export function createCityEngine(container: HTMLElement, options: {
 
   // --- Models ----------------------------------------------------------------------------
   const city = new THREE.Group()
+  const streets = new THREE.Group()
   const nearDetail = new THREE.Group()
   const farDetail = new THREE.Group()
   const sites = new THREE.Group()
   const overlay = new THREE.Group()
   const links = new THREE.Group()
   const effects = new THREE.Group()
-  scene.add(city, nearDetail, farDetail, sites, overlay, links, effects)
+  scene.add(city, streets, nearDetail, farDetail, sites, overlay, links, effects)
 
   const NO_SHADOW = new Set(['bench', 'cone', 'citizen', 'tree_far', 'pothole'])
   function place(parent: THREE.Object3D, parts: Map<string, Parts>, items: Placement[], split: boolean) {
@@ -358,11 +403,17 @@ export function createCityEngine(container: HTMLElement, options: {
       // One batch per tile of the city, so batches outside the view are culled.
       const quarter = split ? `${Math.floor(item.x / 150)}:${Math.floor(item.z / 150)}` : ''
       const key = `${item.model}|${quarter}`
-      groups.set(key, [...(groups.get(key) ?? []), item])
+      const held = groups.get(key)
+      if (held) held.push(item)
+      else groups.set(key, [item])
     }
     for (const [key, list] of groups) {
-      const model = key.split('|')[0]
-      for (const part of parts.get(model) ?? []) instanced(parent, part.geometry, shared[part.material] ?? shared.matte, list, !NO_SHADOW.has(model))
+      const [model, tile] = key.split('|')
+      for (const part of parts.get(model) ?? []) {
+        const mesh = instanced(parent, part.geometry, shared[part.material] ?? shared.matte, list, !NO_SHADOW.has(model))
+        const [x, z] = tile.split(':').map((n) => (Number(n) + 0.5) * 150)
+        mesh.userData.middle = { x, z }
+      }
     }
   }
 
@@ -384,10 +435,13 @@ export function createCityEngine(container: HTMLElement, options: {
     const [x, z] = [at.x - (normal?.x ?? 0) * 0.6, at.z - (normal?.z ?? 0) * 0.6]
     const index = buildings.findIndex((b) => insideRing({ x, z }, b.rings[0]))
     if (index < 0) return undefined
-    const named = map.labels.find((l) => insideRing(l, buildings[index].rings[0]))
+    const named = map.places.find((l) => insideRing(l, buildings[index].rings[0]))
     return { kind: 'asset', infra: 'building', id: `BUILDING-${index + 1}`, label: named?.name ?? `Building, about ${Math.round(buildings[index].h)} m high` }
   }
 
+  /** Building tiles of a large map: simple from afar, with all their parts nearby. */
+  const blocks: { x: number; z: number; far: THREE.Mesh[]; near: THREE.Mesh[] | null; draw: () => THREE.Mesh[] }[] = []
+  let settled = ''
   let parts: Map<string, Parts> | null = null
   let state: CityState | null = null
   let siteKey = ''
@@ -417,26 +471,33 @@ export function createCityEngine(container: HTMLElement, options: {
       mesh.userData.pickAt = pickAt
       pickable.push(mesh)
       city.add(mesh)
+      return mesh
     }
     for (const part of loaded.get('hazur_sahib') ?? []) {
       solid(part.geometry, part.material === 'metal' ? gold : shared.matte, () => ({ kind: 'asset', infra: 'building', id: 'HAZUR-SAHIB', label: SHRINE_LABEL }))
     }
     const facades = new Map<string, THREE.Material>()
-    for (const { facade, geometry } of buildingGeometry(map)) {
-      let material = facades.get(facade)
-      if (!material) {
-        const map = facadeTexture(facade)
-        if (map) own(map)
-        material = own(new THREE.MeshStandardMaterial({ map, vertexColors: true, roughness: facade === 'office' ? 0.45 : 0.86, side: facade === 'plain' ? THREE.DoubleSide : THREE.FrontSide }))
-        facades.set(facade, material)
-      }
-      solid(own(geometry), material, buildingAt)
+    const facadeMaterial = (facade: Parameters<typeof facadeTexture>[0]) => {
+      const held = facades.get(facade)
+      if (held) return held
+      const picture = facadeTexture(facade)
+      if (picture) own(picture)
+      const material = own(new THREE.MeshStandardMaterial({ map: picture, vertexColors: true, roughness: facade === 'office' ? 0.45 : 0.86, side: facade === 'plain' ? THREE.DoubleSide : THREE.FrontSide }))
+      facades.set(facade, material)
+      return material
+    }
+    const { many, tiles } = buildingTiles(map)
+    for (const tile of tiles) {
+      const draw = (detailed: boolean) => tile.build(detailed).map(({ facade, geometry }) => solid(own(geometry), facadeMaterial(facade), buildingAt))
+      const first = draw(!many)
+      if (many) blocks.push({ x: tile.x, z: tile.z, far: first, near: null, draw: () => draw(true) })
     }
     const all = streetPlacements(map)
     const near = new Set(['tree', 'citizen'])
-    place(city, loaded, all.filter((p) => !near.has(p.model) && p.model !== 'tree_far'), true)
+    place(streets, loaded, all.filter((p) => !near.has(p.model) && p.model !== 'tree_far'), true)
     place(nearDetail, loaded, all.filter((p) => near.has(p.model)), true)
     place(farDetail, loaded, all.filter((p) => p.model === 'tree_far'), true)
+    settled = ''
     if (state) update(state)
     requestShadows()
     options.onReady()
@@ -515,7 +576,7 @@ export function createCityEngine(container: HTMLElement, options: {
       const row = across + 1
       if (i) for (let k = 0; k < across; k += 1) {
         const [c, d] = [(i - 1) * row + k, i * row + k]
-        index.push(c, c + 1, d, c + 1, d + 1, d)
+        index.push(c, d, c + 1, c + 1, d, d + 1)
       }
     })
     const g = new THREE.BufferGeometry()
@@ -650,8 +711,8 @@ export function createCityEngine(container: HTMLElement, options: {
     const reach = Math.max(58, bounds.getSize(new THREE.Vector3()).length() * 1.7)
     fly(center, center.clone().add(clearView(center, reach)))
   }
-  const overviewPosition = () => OVERVIEW.position.clone().multiplyScalar(Math.max(1, 1.5 / camera.aspect))
-  const reset = () => fly(OVERVIEW.target, overviewPosition())
+  const overviewPosition = () => overview.position.clone().multiplyScalar(Math.max(1, 1.5 / camera.aspect))
+  const reset = () => fly(overview.target, overviewPosition())
 
   function nudge(action: 'left' | 'right' | 'up' | 'down' | 'in' | 'out' | 'turn-left' | 'turn-right') {
     const offset = camera.position.clone().sub(controls.target)
@@ -680,7 +741,7 @@ export function createCityEngine(container: HTMLElement, options: {
     if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5 || e.button !== 0) return
     const rect = canvas.getBoundingClientRect()
     raycaster.setFromCamera(new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1), camera)
-    const targets = pickable.filter((o) => (o.userData.buried ? buried.visible : true) && o.parent?.visible)
+    const targets = pickable.filter((o) => (o.userData.buried ? buried.visible : true) && o.visible && o.parent?.visible)
     const hits = raycaster.intersectObjects(targets, false)
     // A revealed pipe lies below the see-through road, so it wins over the road above it.
     const hit = hits.find((h) => h.object.userData.buried && hits[0].object === road) ?? hits[0]
@@ -720,6 +781,44 @@ export function createCityEngine(container: HTMLElement, options: {
       visible: projected.z < 1 && Math.abs(projected.x) < 1.05 && Math.abs(projected.y) < 1.05,
     }
   }
+  /** On a large map only the surroundings of the target get small parts, street objects and sharp shadows. */
+  function settle() {
+    const distance = camera.position.distanceTo(controls.target)
+    const { x, z } = controls.target
+    const key = [x / 50, z / 50, Math.log2(distance) * 3].map(Math.round).join()
+    if (key === settled) return
+    settled = key
+    // Far away, a near plane further out keeps the streets from flickering through the ground.
+    camera.near = Math.max(1.5, distance * 0.015)
+    camera.updateProjectionMatrix()
+    const within = (at: Point, metres: number) => Math.hypot(at.x - x, at.z - z) < metres
+    const close = distance < NEAR_DETAIL
+    for (const mesh of nearDetail.children) mesh.visible = close && within(mesh.userData.middle as Point, 330)
+    for (const mesh of farDetail.children) mesh.visible = !(close && within(mesh.userData.middle as Point, 330))
+    for (const mesh of streets.children) mesh.visible = distance < 620 && within(mesh.userData.middle as Point, 480)
+    let built = 0
+    for (const block of blocks) {
+      const wanted = distance < 480 && within(block, 400)
+      // Two tiles a frame, so a flight stays smooth.
+      if (wanted && !block.near) {
+        if (built === 2) { settled = ''; dirty = true; continue }
+        built += 1
+        block.near = block.draw()
+      }
+      for (const mesh of block.far) mesh.visible = !wanted
+      for (const mesh of block.near ?? []) mesh.visible = wanted
+    }
+    const wide = THREE.MathUtils.clamp(distance / 520, 0.6, reach)
+    const middle = wide === reach ? { x: 0, z: 0 } : { x, z }
+    sun.position.set(middle.x + 230 * wide, 330 * wide, middle.z + 170 * wide)
+    sun.target.position.set(middle.x, 0, middle.z)
+    sun.target.updateMatrixWorld()
+    sun.shadow.normalBias = 0.3 * wide
+    Object.assign(sun.shadow.camera, { left: -390 * wide, right: 390 * wide, top: 330 * wide, bottom: -330 * wide, near: 40 * wide, far: 900 * wide })
+    sun.shadow.camera.updateProjectionMatrix()
+    renderer.shadowMap.needsUpdate = true
+  }
+
   let raf = 0
   const loop = (now: number) => {
     raf = requestAnimationFrame(loop)
@@ -729,8 +828,11 @@ export function createCityEngine(container: HTMLElement, options: {
     if (!dirty && !effects.children.length && !pulsing) return
     dirty = false
     if (pulsing) for (const mesh of pulses) mesh.scale.setScalar(1 + Math.sin(now / 420) * 0.07)
-    const near = camera.position.distanceTo(controls.target) < NEAR_DETAIL
-    if (nearDetail.visible !== near) { nearDetail.visible = near; farDetail.visible = !near; renderer.shadowMap.needsUpdate = true }
+    if (large) settle()
+    else {
+      const near = camera.position.distanceTo(controls.target) < NEAR_DETAIL
+      if (nearDetail.visible !== near) { nearDetail.visible = near; farDetail.visible = !near; renderer.shadowMap.needsUpdate = true }
+    }
     renderer.render(scene, camera)
     options.onFrame(project)
   }
@@ -753,7 +855,7 @@ export function createCityEngine(container: HTMLElement, options: {
       resizer.disconnect()
       gsap.killTweensOf([camera.position, controls.target])
       for (const mesh of effects.children) gsap.killTweensOf([mesh.scale, (mesh as THREE.Mesh).material])
-      for (const group of [sites, overlay, links, effects, city, nearDetail, farDetail]) clear(group)
+      for (const group of [sites, overlay, links, effects, city, streets, nearDetail, farDetail]) clear(group)
       for (const child of [...ground.children, ...buried.children]) if (child instanceof THREE.InstancedMesh) child.dispose()
       owned.forEach((item) => item.dispose())
       // The shared model geometry stays cached; only this context's copies are released.

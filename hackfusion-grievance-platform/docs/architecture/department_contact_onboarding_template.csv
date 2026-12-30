@@ -1,0 +1,3 @@
+source_department_id,department_name,jurisdiction_code,official_email,contact_owner_name,verification_evidence_ref,mailbox_mode,notification_policy_approved,is_real_contact,approved_by_admin_ref,approved_at_iso
+# Example row (DELETE before import — NEVER use .example/.local or invented addresses):
+# DEPT-001,<Official Department Name>,<JURISDICTION_CODE>,<verified-official-address>,<Verified Nodal Officer>,<TICKET-OR-LETTER-REF>,gmail_oauth,true,true,<ADMIN_USER_REF>,<YYYY-MM-DDTHH:MM:SSZ>

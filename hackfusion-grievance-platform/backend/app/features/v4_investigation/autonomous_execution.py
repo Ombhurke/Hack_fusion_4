@@ -361,7 +361,10 @@ def execute_policy_authorized_autonomous_flow(
     """
     from app.features.department_ai.email_service import build_department_email_service
     from app.features.v4_workspace.reply_lifecycle import resolve_case_evidence_policy
-    from app.features.work_orders.service import eligible_coordination_contacts_in_tx
+    from app.features.work_orders.service import (
+        eligible_coordination_contacts_in_tx,
+        verified_contract_providers_in_tx,
+    )
 
     open_tx = tx_factory or (lambda: open_backend_service_transaction(settings))
     now = datetime.now(UTC)
@@ -495,18 +498,9 @@ def execute_policy_authorized_autonomous_flow(
             jurisdiction_id=str(jur_uuid) if jur_uuid else None,
             category_id=str(cat_id),
         )
-        c_auth_row = conn.execute(
-            """
-            SELECT count(*) FROM app.v4_contractor_providers cp
-            JOIN app.v4_contractor_contracts cc ON cc.provider_pk = cp.id
-            WHERE cp.department_id = %s AND cp.contact_revoked = false
-              AND cp.approval_status = 'APPROVED' AND cc.contract_status = 'ACTIVE'
-              AND (cc.valid_to IS NULL OR cc.valid_to >= CURRENT_DATE)
-              AND cc.active_jobs < cc.max_jobs
-            """,
-            (str(dept_code),),
-        ).fetchone()
-        has_contract_auth = bool(c_auth_row and int(c_auth_row[0] or 0) > 0)
+        has_contract_auth = bool(
+            verified_contract_providers_in_tx(conn, department_code=str(dept_code))
+        )
 
         elig = evaluate_autonomous_execution_eligibility(
             priority=str(g_prio),

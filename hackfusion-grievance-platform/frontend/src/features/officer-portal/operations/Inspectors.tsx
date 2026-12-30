@@ -14,7 +14,7 @@ import { Age, Empty, Facts, Panel, SmallButton } from './parts'
 function locationText(c: CityCase) {
   if (c.position) {
     const accuracy = c.position.accuracy_metres ? `, within about ${Math.round(c.position.accuracy_metres)} m` : ''
-    return `${c.area_label ? `${shortArea(c.area_label)}. ` : ''}Exact place confirmed by the citizen${accuracy}${mapOf(c) ? '' : '. It lies outside both maps'}`
+    return `${c.area_label ? `${shortArea(c.area_label)}. ` : ''}Exact place confirmed by the citizen${accuracy}${mapOf(c) ? '' : '. It lies outside every map'}`
   }
   return c.area_label ? `${shortArea(c.area_label)}. Area name only, no exact place was given` : 'Not given, or hidden to protect the citizen'
 }
@@ -54,7 +54,7 @@ export const GrievanceInspector: React.FC<{
   /** Cases that a person linked to the same incident, this one included. */
   linked?: CityCase[]
   onShowLinked?: () => void
-  onOpenIncident: (id: string) => void
+  onOpenIncident?: (id: string) => void
   onClose: () => void
 }> = ({ record: c, execution, executionError, incidents, replaying = false, linked = [], onShowLinked, onOpenIncident, onClose }) => {
   const [comparing, setComparing] = useState(false)
@@ -116,7 +116,11 @@ export const GrievanceInspector: React.FC<{
           <ul className="space-y-1.5">
             {incidents.map((i) => (
               <li key={i.incident_id} className="flex items-center justify-between gap-2">
-                <button type="button" onClick={() => onOpenIncident(i.incident_id)} className="text-left text-xs font-medium text-[var(--ls-ink)] underline-offset-2 hover:underline">{i.title}</button>
+                {onOpenIncident ? (
+                  <button type="button" onClick={() => onOpenIncident(i.incident_id)} className="text-left text-xs font-medium text-[var(--ls-ink)] underline-offset-2 hover:underline">{i.title}</button>
+                ) : (
+                  <span className="text-left text-xs font-medium text-[var(--ls-ink)]">{i.title}</span>
+                )}
                 <StatusBadge size="sm" tone={SEVERITY_TONE[i.severity]} label={humanize(i.severity)} />
               </li>
             ))}
@@ -224,8 +228,8 @@ export const GroupInspector: React.FC<{ cases: CityCase[]; onOpen: (id: string) 
 /** Cases that have no pin on the map in view, with the reason. They are never given a made-up place. */
 export const ElsewherePanel: React.FC<{ cases: CityCase[]; map: CityMap; onSelect: (id: string) => void }> = ({ cases, map, onSelect }) => {
   const groups: [string, CityCase[]][] = [
-    ...MAPS.filter((m) => m !== map).map((m): [string, CityCase[]] => [`On the other map: ${m.name}`, cases.filter((c) => mapOf(c) === m)]),
-    ['Exact place is outside both maps', cases.filter((c) => c.position && !mapOf(c))],
+    ...MAPS.filter((m) => m !== map).map((m): [string, CityCase[]] => [`On another map: ${m.name}`, cases.filter((c) => mapOf(c) === m)]),
+    ['Exact place is outside every map', cases.filter((c) => c.position && !mapOf(c))],
     ['Only an area name was given', cases.filter((c) => !c.position && c.area_label)],
     ['Place not given or hidden', cases.filter((c) => !c.position && !c.area_label)],
   ]
@@ -233,7 +237,7 @@ export const ElsewherePanel: React.FC<{ cases: CityCase[]; map: CityMap; onSelec
   const total = shown.reduce((n, [, list]) => n + list.length, 0)
   if (!total) return null
   return (
-    <Panel title={`Not on this map (${total})`} note="A pin needs the exact place that the citizen confirmed.">
+    <Panel title={`Not on this map (${total})`} note="Missing verified pin.">
       <div className="space-y-2">
         {shown.map(([label, list]) => (
           <details key={label} className="rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] px-3 py-2">
