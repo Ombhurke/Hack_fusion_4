@@ -91,7 +91,7 @@ def _check_window_and_dedup(
             SELECT 1
             FROM app.audit_events
             WHERE action = %s
-              AND entity_id = %s
+              AND target_id = %s
               AND outcome = 'SUCCEEDED'
             LIMIT 1
             """,
