@@ -9,6 +9,7 @@ import { CitizenSupportCompanion } from '../ai-support/CitizenSupportCompanion'
 import { NearbyGrievancesSection } from './NearbyGrievancesSection'
 import {
   OfflineDraftBanner,
+  useOfflineConnectivity,
   useOfflineDraft,
   type OfflineDraftStorage,
 } from '../offline-drafts'
@@ -24,6 +25,7 @@ interface DashboardScreenProps {
   onViewAll: () => void
   onOpenDetail: (refOrId: string) => void
   onNavigateRoute?: (route: string) => void
+  onRetryQueuedDraft?: () => void
   draftStorage?: OfflineDraftStorage
 }
 
@@ -38,9 +40,11 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   onViewAll,
   onOpenDetail,
   onNavigateRoute,
+  onRetryQueuedDraft,
   draftStorage,
 }) => {
   const { t, tDynamic, nativeLanguage, formatDate } = useLocale()
+  const connectivity = useOfflineConnectivity()
   const [receiptError, setReceiptError] = useState<string | null>(null)
   const { existingDraft, clearDraft } = useOfflineDraft({
     userId: profile.id,
@@ -344,6 +348,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           <OfflineDraftBanner
             draft={existingDraft}
             variant="dashboard"
+            isOnline={connectivity.isOnline}
+            onRetrySync={onRetryQueuedDraft}
             onResume={() => {
               if (onResumeDraft) {
                 onResumeDraft()

@@ -45,6 +45,19 @@ import type {
 import { OPEN_NEW_GRIEVANCE_EVENT } from '../ai-support/grievanceDraftBridge'
 import { CitizenSupportCompanion } from '../ai-support/CitizenSupportCompanion'
 import { navigateSpa } from '../ai-support/tourEngine'
+import {
+  clearOfflineSessionSnapshot,
+  isLikelyNetworkError,
+  loadOfflineCatalogCache,
+  loadOfflineSessionSnapshot,
+  OfflineStatusNotice,
+  reportNetworkFailure,
+  saveOfflineCatalogCache,
+  saveOfflineSessionSnapshot,
+  syncQueuedOfflineDraft,
+  useOfflineConnectivity,
+  useOfflineDraft,
+} from '../offline-drafts'
 import { DashboardScreen } from './DashboardScreen'
 import { GrievanceDetailScreen } from './GrievanceDetailScreen'
 import { MyGrievancesScreen } from './MyGrievancesScreen'
@@ -79,6 +92,12 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
   }, [t])
 
   const [authSession, setAuthSession] = useState<CitizenAuthSession | null>(null)
+  const connectivity = useOfflineConnectivity()
+  const [syncNotice, setSyncNotice] = useState<{
+    kind: 'syncing' | 'synced' | 'error' | 'auth_required'
+    message: string
+    trackingRef?: string
+  } | null>(null)
   const [isVerifyingCallback, setIsVerifyingCallback] = useState(() =>
     detectAuthCallbackInWindow(),
   )
@@ -142,6 +161,8 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
   const [justSubmittedRef, setJustSubmittedRef] = useState<string | null>(null)
   const [autoResumeDraft, setAutoResumeDraft] = useState(false)
   const [routeVoiceMode, setRouteVoiceMode] = useState<boolean>(initialResolved.voiceMode)
+  const portalDraftState = useOfflineDraft({ userId: profile?.id ?? authSession?.userId ?? null })
+  const wasOfflineRef = useRef(!connectivity.isOnline)
 
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -285,7 +306,19 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
   const handleApiFailure = useCallback(
     (err: unknown, fallbackMessage: string): string => {
       if (err instanceof LokSunoApiError) {
+        if (err.status === 0 || isLikelyNetworkError(err)) {
+          reportNetworkFailure(
+            typeof navigator !== 'undefined' && navigator.onLine === false
+              ? 'navigator_offline'
+              : 'network_error',
+          )
+          return 'Offline — unable to reach LokSuno right now. Your drafts stay saved locally until connection returns.'
+        }
         if (err.status === 401) {
+          if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            reportNetworkFailure('navigator_offline')
+            return 'Offline — keeping you signed in locally until connection returns.'
+          }
           void signOutCitizenSession().then((res) => {
             if (!res.ok) {
               setSignOutError(res.error?.message || 'Session expired, but local sign-out did not complete.')
@@ -297,9 +330,6 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
             resetOnSignOut()
           })
           return tRef.current('common.sessionExpired')
-        }
-        if (err.status === 0) {
-          return tRef.current('common.serverUnreachable')
         }
         return err.message
       }
@@ -320,9 +350,29 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
       }
       setProfile(loaded)
       applyProfilePreference(loaded.preferred_language)
+      saveOfflineSessionSnapshot(
+        { userId: loaded.id, email: loaded.email ?? authSession?.email ?? null },
+        loaded,
+      )
     } catch (err) {
       if (startEpoch !== sessionEpochRef.current || activeUserIdRef.current !== startUserId) {
         return
+      }
+      const isOfflineErr =
+        (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+        isLikelyNetworkError(err)
+      if (isOfflineErr) {
+        const cached = loadOfflineSessionSnapshot()
+        if (cached?.profile && (!startUserId || cached.userId === startUserId)) {
+          setProfile(cached.profile)
+          setProfileError(null)
+          reportNetworkFailure(
+            typeof navigator !== 'undefined' && navigator.onLine === false
+              ? 'navigator_offline'
+              : 'network_error',
+          )
+          return
+        }
       }
       setProfileError(handleApiFailure(err, tRef.current('portal.loadProfileError')))
     } finally {
@@ -330,7 +380,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
         setProfileLoading(false)
       }
     }
-  }, [applyProfilePreference, handleApiFailure])
+  }, [applyProfilePreference, authSession?.email, handleApiFailure])
 
   const loadGrievances = useCallback(
     async (filterValue: GrievanceFilterGroup, silent = false) => {
@@ -392,8 +442,31 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
       setCategories(cats)
       setJurisdictions(juris)
       setDistricts(dists)
+      saveOfflineCatalogCache(cats, juris, dists)
     } catch (err) {
       if (startEpoch !== sessionEpochRef.current || activeUserIdRef.current !== startUserId) {
+        return
+      }
+      const isOfflineErr =
+        (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+        isLikelyNetworkError(err)
+      if (isOfflineErr) {
+        reportNetworkFailure(
+          typeof navigator !== 'undefined' && navigator.onLine === false
+            ? 'navigator_offline'
+            : 'network_error',
+        )
+        const cached = loadOfflineCatalogCache()
+        if (cached && (cached.categories.length > 0 || cached.jurisdictions.length > 0)) {
+          setCategories(cached.categories)
+          setJurisdictions(cached.jurisdictions)
+          setDistricts(cached.districts)
+          setCatalogError(null)
+          return
+        }
+        setCatalogError(
+          'Offline — department and taluka lists are unavailable right now. You can still type your complaint and save it as a local draft.',
+        )
         return
       }
       setCatalogError(handleApiFailure(err, tRef.current('portal.loadCatalogError')))
@@ -527,6 +600,34 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
         if (res.session) {
           activeUserIdRef.current = res.session.userId
           setAuthSession(res.session)
+          saveOfflineSessionSnapshot(res.session, null)
+        } else if (
+          res.callbackOutcome === 'none' &&
+          typeof navigator !== 'undefined' &&
+          navigator.onLine === false
+        ) {
+          const cached = loadOfflineSessionSnapshot()
+          if (cached) {
+            reportNetworkFailure('navigator_offline')
+            activeUserIdRef.current = cached.userId
+            setVerifiedCitizenUserId(cached.userId)
+            setAuthSession({
+              isAuthenticated: true,
+              userId: cached.userId,
+              email: cached.email,
+              accountRole: 'citizen',
+              restoredFromStorage: true,
+            })
+            if (cached.profile) {
+              setProfile(cached.profile)
+            }
+            const cachedCatalog = loadOfflineCatalogCache()
+            if (cachedCatalog) {
+              setCategories(cachedCatalog.categories)
+              setJurisdictions(cachedCatalog.jurisdictions)
+              setDistricts(cachedCatalog.districts)
+            }
+          }
         }
         if (res.callbackOutcome === 'signed_in' && res.session) {
           setAuthCallbackError(null)
@@ -586,6 +687,16 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
       if (!active || callbackPending) return
       const nextUid = nextSession?.userId ?? null
       const prevUid = activeUserIdRef.current
+      // Never log out a signed-in citizen purely because the browser went offline during token refresh.
+      if (
+        !nextSession &&
+        prevUid &&
+        typeof navigator !== 'undefined' &&
+        navigator.onLine === false
+      ) {
+        reportNetworkFailure('navigator_offline')
+        return
+      }
       if (!nextSession || (prevUid && nextUid && prevUid !== nextUid)) {
         activeUserIdRef.current = nextUid
         resetAuthenticatedData()
@@ -629,6 +740,19 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
         })
         .catch((err) => {
           if (!active) return
+          const isOfflineErr =
+            (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+            isLikelyNetworkError(err)
+          if (isOfflineErr && loadOfflineSessionSnapshot()?.userId === currentUserId) {
+            reportNetworkFailure(
+              typeof navigator !== 'undefined' && navigator.onLine === false
+                ? 'navigator_offline'
+                : 'network_error',
+            )
+            setRoleError(null)
+            setVerifiedCitizenUserId(currentUserId)
+            return
+          }
           const classified = classifyRoleLookupError(err)
           setRoleError(classified.message)
         })
@@ -697,8 +821,61 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
     selectedRef,
   ])
 
+  const runQueuedDraftSync = useCallback(async () => {
+    const uid = profile?.id ?? authSession?.userId
+    if (!uid) return
+    const current = await portalDraftState.refreshDraft()
+    if (!current || current.offlineState !== 'queued_for_sync') return
+    setSyncNotice({ kind: 'syncing', message: 'Sending your queued offline draft...' })
+    const result = await syncQueuedOfflineDraft({
+      userId: uid,
+      subcategoryLookup: (catId) =>
+        categories.find((c) => c.category_id === catId)?.subcategory,
+      onSynced: (synced) => {
+        setSyncNotice({
+          kind: 'synced',
+          message:
+            synced.failedAttachmentCount > 0
+              ? `Queued draft submitted (${synced.failedAttachmentCount} attachment(s) could not upload).`
+              : 'Queued offline draft submitted successfully.',
+          trackingRef: synced.created.tracking_ref,
+        })
+        void loadGrievances('all', true)
+      },
+      onAuthRequired: (msg) => {
+        setSyncNotice({ kind: 'auth_required', message: msg })
+      },
+    })
+    if (result.status === 'failed') {
+      setSyncNotice({ kind: 'error', message: result.message })
+    } else if (result.status === 'offline') {
+      setSyncNotice(null)
+    }
+    await portalDraftState.refreshDraft()
+  }, [authSession?.userId, categories, loadGrievances, portalDraftState, profile?.id])
+
+  useEffect(() => {
+    if (!authSession?.isAuthenticated || !profile?.id) return
+    if (!connectivity.isOnline) {
+      wasOfflineRef.current = true
+      return
+    }
+    const cameBackOnline = wasOfflineRef.current
+    wasOfflineRef.current = false
+    if (cameBackOnline || portalDraftState.existingDraft?.offlineState === 'queued_for_sync') {
+      void runQueuedDraftSync()
+    }
+  }, [
+    authSession?.isAuthenticated,
+    connectivity.isOnline,
+    portalDraftState.existingDraft?.offlineState,
+    profile?.id,
+    runQueuedDraftSync,
+  ])
+
   const handleSignOut = async () => {
     setSignOutError(null)
+    clearOfflineSessionSnapshot()
     const res = await signOutCitizenSession()
     if (!res.ok) {
       setSignOutError(
@@ -942,6 +1119,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
             }}
             onOpenDetail={(refOrId) => handleOpenDetail(refOrId, false)}
             onNavigateRoute={navigateSpa}
+            onRetryQueuedDraft={() => void runQueuedDraftSync()}
           />
         )
       case 'new_grievance':
@@ -1098,6 +1276,28 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
       }}
       onSignOut={() => void handleSignOut()}
     >
+      <OfflineStatusNotice
+        status={connectivity.status}
+        isOnline={connectivity.isOnline}
+        popupDismissed={connectivity.popupDismissedForEpisode}
+        showManualFormAction={route !== 'new_grievance'}
+        hasIncompleteDraft={portalDraftState.existingDraft?.offlineState === 'incomplete_offline'}
+        hasQueuedDraft={portalDraftState.existingDraft?.offlineState === 'queued_for_sync'}
+        syncNotice={syncNotice}
+        onDismissPopup={connectivity.dismissPopup}
+        onCheckConnection={() => void connectivity.checkNow()}
+        onOpenManualForm={() => {
+          setJustSubmittedRef(null)
+          setAutoResumeDraft(Boolean(portalDraftState.existingDraft))
+          navigateTo('new_grievance')
+        }}
+        onOpenDraft={() => {
+          setJustSubmittedRef(null)
+          setAutoResumeDraft(true)
+          navigateTo('new_grievance')
+        }}
+        onDismissSyncNotice={() => setSyncNotice(null)}
+      />
       {signOutError ? (
         <div
           role="alert"

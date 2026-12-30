@@ -75,6 +75,11 @@ import {
 import { resolveCurrentPageMetadata } from './pageContext'
 import { captureSafePageObservation, observeLivePage } from './pageObserver'
 import { navigateSpa } from './tourEngine'
+import {
+  isLikelyNetworkError,
+  mergeOfflineDraftUpdate,
+  reportNetworkFailure,
+} from '../offline-drafts'
 import { createHandsFreeVoiceAgent, type HandsFreeVoiceHandle } from './voiceAgent'
 import {
   cancelHandoffTicket,
@@ -2458,16 +2463,20 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           ])
           return
         }
-        const matched = matchJurisdictionFromText(trimmed, draftFlow.jurisdictions)
+        const userOptedOutOfSaving = /\b(?:don['’]?t|do\s+not|never)\s+save\b/i.test(trimmed)
+        const cleanedTaluka = sanitizeLocalityText(trimmed)
+        const matched = matchJurisdictionFromText(cleanedTaluka || trimmed, draftFlow.jurisdictions)
         const jurisdictionId = matched?.id ?? ''
-        const talukaName = matched?.name ?? trimmed
-        saveCitizenDraftMemory(
-          {
-            ...(jurisdictionId ? { jurisdictionId } : {}),
-            talukaName,
-          },
-          activeUserId,
-        )
+        const talukaName = matched?.name ?? (cleanedTaluka || trimmed)
+        if (!userOptedOutOfSaving) {
+          saveCitizenDraftMemory(
+            {
+              ...(jurisdictionId ? { jurisdictionId } : {}),
+              talukaName,
+            },
+            activeUserId,
+          )
+        }
         advanceDraftWizard({ ...draftFlow, jurisdictionId, talukaName })
         return
       }
@@ -2547,6 +2556,122 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         await runAutoDraftWithIssue(undefined, snapshot)
         return
       }
+    }
+
+    const persistMidChatOfflineDraft = async (
+      pendingText: string,
+      pendingFiles: File[],
+    ): Promise<boolean> => {
+      if (!activeUserId) return false
+      const latestDraftFromMsgs = extractAiDraftFromMessages(snapshot)
+      const latestMsgDraft =
+        [...snapshot].reverse().find((m) => m.grievanceDraft)?.grievanceDraft ?? null
+      const combinedDescription =
+        draftFlow.description.trim() ||
+        latestMsgDraft?.description?.trim() ||
+        latestDraftFromMsgs?.description?.trim() ||
+        snapshot
+          .filter((m) => m.role === 'citizen' && m.content.trim().length >= 8)
+          .map((m) => m.content.trim())
+          .join('\n')
+          .slice(0, 4500)
+      const combinedTitle =
+        draftFlow.title.trim() ||
+        latestMsgDraft?.title?.trim() ||
+        latestDraftFromMsgs?.title?.trim() ||
+        (looksLikeCivicProblem(pendingText) ? pendingText.slice(0, 120) : '')
+      const allFiles = mergeUniqueFiles(
+        draftFlow.stagedFiles,
+        mergeUniqueFiles(sessionAttachableFilesRef.current, pendingFiles),
+      )
+      const saved = await mergeOfflineDraftUpdate(
+        activeUserId,
+        {
+          title: combinedTitle,
+          description: combinedDescription,
+          categoryId: draftFlow.categoryId || latestMsgDraft?.category_id || '',
+          categoryName:
+            draftFlow.categoryName ||
+            latestMsgDraft?.category_name ||
+            latestMsgDraft?.category_hint ||
+            '',
+          jurisdictionId: draftFlow.jurisdictionId || latestMsgDraft?.jurisdiction_id || '',
+          locality: draftFlow.locality || latestMsgDraft?.locality || '',
+          incidentDate: draftFlow.incidentDate || latestMsgDraft?.incident_date || '',
+          incidentDuration: (draftFlow.incidentDuration ||
+            latestMsgDraft?.incident_duration ||
+            '') as IncidentDurationCode | '',
+          referenceNumber:
+            draftFlow.referenceNumber || latestMsgDraft?.reference_number || '',
+          desiredOutcome:
+            draftFlow.desiredOutcome || latestMsgDraft?.desired_outcome || '',
+          locationPin: draftFlow.gpsLocation
+            ? {
+                lat: draftFlow.gpsLocation.latitude,
+                lng: draftFlow.gpsLocation.longitude,
+                accuracyMetres: draftFlow.gpsLocation.accuracyMetres,
+                capturedAt: draftFlow.gpsLocation.capturedAt,
+                displayAddress: draftFlow.gpsLocation.displayAddress ?? null,
+              }
+            : undefined,
+          offlineState: 'incomplete_offline',
+          pendingChatMessages: pendingText
+            ? [{ id: nextId('off-msg'), text: pendingText, createdAt: new Date().toISOString() }]
+            : undefined,
+        },
+        'chat',
+        allFiles,
+      ).catch(() => null)
+      return Boolean(saved)
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      reportNetworkFailure('navigator_offline')
+      const savedLocally = await persistMidChatOfflineDraft(trimmed, filesToSend)
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: nextId('offline'),
+          role: 'assistant',
+          intent: 'offline_saved',
+          content: savedLocally
+            ? 'You are offline. Your chat details and this message were saved on this device as an incomplete draft. Open the manual form to continue or retry once connection returns.'
+            : 'You are offline. Live assistant replies are paused until connection returns. Please use the manual form to save a draft locally.',
+          canDraftGrievance: false,
+          errorRetryText: trimmed,
+        },
+      ])
+      return
+    }
+
+    const inFlightId = nextId('inflight')
+    let handledOfflineAbort = false
+    const onOfflineDuringSend = () => {
+      if (handledOfflineAbort) return
+      handledOfflineAbort = true
+      reportNetworkFailure('navigator_offline')
+      setLoading(false)
+      void persistMidChatOfflineDraft(trimmed, filesToSend).then((savedLocally) => {
+        setMessages((prev) => {
+          if (prev.some((m) => m.id === `${inFlightId}-off`)) return prev
+          return [
+            ...prev,
+            {
+              id: `${inFlightId}-off`,
+              role: 'assistant',
+              intent: 'offline_saved',
+              content: savedLocally
+                ? 'Connection dropped mid-chat. Every detail entered so far and this message were saved locally as an incomplete draft. Open the manual form to continue or retry once connection returns.'
+                : 'Connection dropped mid-chat. Please open the manual form to save your draft locally or retry when back online.',
+              canDraftGrievance: false,
+              errorRetryText: trimmed,
+            },
+          ]
+        })
+      })
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('offline', onOfflineDuringSend, { once: true })
     }
 
     setLoading(true)
@@ -2806,6 +2931,34 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         shouldPromptEvidence,
       )
     } catch (err) {
+      if (handledOfflineAbort) {
+        return
+      }
+      if (isLikelyNetworkError(err)) {
+        reportNetworkFailure(
+          typeof navigator !== 'undefined' && navigator.onLine === false
+            ? 'navigator_offline'
+            : 'network_error',
+        )
+        const savedLocally = await persistMidChatOfflineDraft(trimmed, filesToSend)
+        setMessages((prev) => {
+          if (prev.some((m) => m.id === `${inFlightId}-off`)) return prev
+          return [
+            ...prev,
+            {
+              id: `${inFlightId}-off`,
+              role: 'assistant',
+              intent: 'offline_saved',
+              content: savedLocally
+                ? 'Connection dropped or the authentication service is unreachable offline. Every detail entered so far and this message were saved locally as an incomplete draft. Open the manual form to continue or retry once connection returns.'
+                : 'You appear to be offline and live support is temporarily paused. Open the manual form to save a draft locally or retry once connection returns.',
+              canDraftGrievance: false,
+              errorRetryText: trimmed,
+            },
+          ]
+        })
+        return
+      }
       const detail = err instanceof Error && err.message.trim() ? ` (${err.message.trim()})` : ''
       setMessages((prev) => [
         ...prev,
@@ -2818,6 +2971,9 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         },
       ])
     } finally {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('offline', onOfflineDuringSend)
+      }
       setLoading(false)
     }
   }

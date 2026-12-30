@@ -11,6 +11,12 @@ import {
   classifyRoleLookupError,
   resolveAuthenticatedPortalRole,
 } from '../../services/roleResolution'
+import {
+  loadOfflineSessionSnapshot,
+  OfflineStatusNotice,
+  reportNetworkFailure,
+  useOfflineConnectivity,
+} from '../offline-drafts'
 import { navigateSpa } from '../ai-support/tourEngine'
 import { CitizenLoginPage } from '../public/AuthPages'
 
@@ -32,6 +38,7 @@ export const CitizenRouteGuard: React.FC<CitizenRouteGuardProps> = ({
   currentPath,
 }) => {
   const { t } = useLocale()
+  const connectivity = useOfflineConnectivity()
   const [guardState, setGuardState] = useState<CitizenGuardState>('checking')
   const [redirectTarget, setRedirectTarget] = useState<'/admin' | '/officer'>('/officer')
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
@@ -62,6 +69,12 @@ export const CitizenRouteGuard: React.FC<CitizenRouteGuardProps> = ({
       const res = await processAuthCallbackAndRestoreSession()
       if (!active || epoch !== requestEpoch) return
       if (!res.session?.isAuthenticated) {
+        const offline = typeof navigator !== 'undefined' && navigator.onLine === false
+        if (offline && loadOfflineSessionSnapshot()) {
+          reportNetworkFailure('navigator_offline')
+          setGuardState('authorized')
+          return
+        }
         setGuardState('unauthenticated')
         return
       }
@@ -98,6 +111,18 @@ export const CitizenRouteGuard: React.FC<CitizenRouteGuardProps> = ({
         setGuardState('authorized')
       } catch (err) {
         if (!active || epoch !== requestEpoch) return
+        const isOfflineNow =
+          (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+          (err instanceof LokSunoApiError && err.status === 0)
+        if (isOfflineNow && loadOfflineSessionSnapshot()) {
+          reportNetworkFailure(
+            typeof navigator !== 'undefined' && navigator.onLine === false
+              ? 'navigator_offline'
+              : 'network_error',
+          )
+          setGuardState('authorized')
+          return
+        }
         if (err instanceof LokSunoApiError && err.status === 401) {
           setGuardState('unauthenticated')
           return
@@ -116,6 +141,11 @@ export const CitizenRouteGuard: React.FC<CitizenRouteGuardProps> = ({
     const unsubscribe = subscribeCitizenAuthState((nextSession) => {
       if (!active) return
       if (!nextSession?.isAuthenticated) {
+        const offlineNow = typeof navigator !== 'undefined' && navigator.onLine === false
+        if (offlineNow && loadOfflineSessionSnapshot()) {
+          reportNetworkFailure('navigator_offline')
+          return
+        }
         requestEpoch += 1
         setGuardState('unauthenticated')
       } else {
@@ -231,5 +261,22 @@ export const CitizenRouteGuard: React.FC<CitizenRouteGuardProps> = ({
     )
   }
 
-  return <>{children}</>
+  return (
+    <>
+      {!connectivity.isOnline ? (
+        <div className="mx-auto max-w-6xl px-4 pt-3">
+          <OfflineStatusNotice
+            status={connectivity.status}
+            isOnline={connectivity.isOnline}
+            popupDismissed={connectivity.popupDismissedForEpisode}
+            showManualFormAction={true}
+            onDismissPopup={connectivity.dismissPopup}
+            onCheckConnection={() => void connectivity.checkNow()}
+            onOpenManualForm={() => navigateSpa('/portal?view=new_grievance')}
+          />
+        </div>
+      ) : null}
+      {children}
+    </>
+  )
 }

@@ -1,19 +1,57 @@
 export { OfflineDraftBanner } from './OfflineDraftBanner'
+export { OfflineStatusNotice, type OfflineStatusNoticeProps } from './OfflineStatusNotice'
+export {
+  clearOfflineSessionSnapshot,
+  dismissOfflinePopup,
+  getConnectivitySnapshot,
+  isLikelyNetworkError,
+  loadOfflineCatalogCache,
+  loadOfflineSessionSnapshot,
+  probeServerReachability,
+  reportNetworkFailure,
+  reportNetworkSuccess,
+  resetConnectivityForTests,
+  saveOfflineCatalogCache,
+  saveOfflineSessionSnapshot,
+  subscribeConnectivity,
+  useOfflineConnectivity,
+  type CachedOfflineCatalogSnapshot,
+  type CachedOfflineSessionSnapshot,
+  type ConnectivitySnapshot,
+  type ConnectivityStatus,
+  type OfflineReason,
+} from './offlineConnectivity'
 export {
   createIndexedDbDraftStorage,
   createMemoryDraftStorage,
   getDefaultOfflineDraftStorage,
+  mergeOfflineDraftUpdate,
+  notifyOfflineDraftChanged,
 } from './offlineDraftStorage'
+export { syncQueuedOfflineDraft, type SyncQueuedDraftOptions, type SyncQueuedDraftResult } from './offlineDraftSync'
 export {
+  computeFileFingerprint,
   EMPTY_DRAFT_FIELDS,
+  generateDraftIdempotencyKey,
   hasMeaningfulDraftContent,
   isDraftExpired,
+  isDraftReadyToQueue,
+  MAX_OFFLINE_ATTACHMENT_BYTES,
+  MAX_OFFLINE_ATTACHMENTS,
+  MAX_OFFLINE_TOTAL_ATTACHMENT_BYTES,
   OFFLINE_DRAFT_SCHEMA_VERSION,
   OFFLINE_DRAFT_TTL_MS,
+  OFFLINE_DRAFT_UPDATED_EVENT,
   sanitizeDraftFields,
   validateDraftRecord,
+  type OfflineAttachmentMeta,
   type OfflineDraftFields,
+  type OfflineDraftSource,
+  type OfflineDraftState,
   type OfflineDraftStorage,
   type OfflineGrievanceDraft,
+  type OfflineLocationPin,
+  type OfflinePendingChatMessage,
+  type SaveAttachmentsResult,
 } from './offlineDraftTypes'
 export { useOfflineDraft, type DraftSaveState, type UseOfflineDraftResult } from './useOfflineDraft'
