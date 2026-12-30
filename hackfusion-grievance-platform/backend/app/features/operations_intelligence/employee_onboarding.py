@@ -103,6 +103,7 @@ DEFAULT_READ_ALLOW_TOOLS: tuple[str, ...] = (
     "evaluate_sla_followup",
     "knowledge.retrieve",
     "history.search",
+    "communication.select_contact",
 )
 DEFAULT_PROPOSE_ALLOW_TOOLS: tuple[str, ...] = (
     "recommend_triage",
@@ -114,6 +115,7 @@ DEFAULT_APPROVAL_REQUIRED_TOOLS: tuple[str, ...] = (
     "assignment.propose",
     "copilot_draft_reply",
     "verify_resolution",
+    "communication.propose",
 )
 
 DEFAULT_OPERATIONAL_LIMITS = OperationalLimits(

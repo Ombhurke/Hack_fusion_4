@@ -788,6 +788,38 @@ class _Phase4ApprovalRepoMixin:
                         }
                         executed = True
 
+                    elif action_type == "PROPOSE_COMMUNICATION":
+                        pinned_contact = str(action_payload.get("contact_id") or "").strip()
+                        pinned_channels = list(action_payload.get("selected_channels") or [])
+                        pinned_digest = str(action_payload.get("content_digest") or "").strip()
+                        pinned_policy = str(action_payload.get("policy_version") or "").strip()
+                        if (
+                            not pinned_contact
+                            or not pinned_channels
+                            or len(pinned_digest) != 64
+                            or not pinned_policy
+                            or pinned_policy.lower() == "unresolved"
+                        ):
+                            raise HTTPException(
+                                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                                detail=(
+                                    "PROPOSE_COMMUNICATION requires pinned contact_id, "
+                                    "selected_channels, 64-char content_digest, and active policy_version."
+                                ),
+                            )
+                        # Actual external dispatch executes OUTSIDE DB lock via unified gateways;
+                        # approval remains APPROVED until the dispatcher records receipt & EXECUTED.
+                        executed = False
+                        exec_res = {
+                            "action_type": action_type,
+                            "applied": False,
+                            "dispatch_status": "APPROVED",
+                            "contact_id": pinned_contact,
+                            "selected_channels": pinned_channels,
+                            "content_digest": pinned_digest,
+                            "policy_version": pinned_policy,
+                        }
+
                     elif action_type == "SEND_DEPARTMENT_EMAIL":
                         upd_out = conn.execute(
                             """

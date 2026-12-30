@@ -32,6 +32,7 @@ PHASE4_OPERATIONAL_TOOLS = frozenset(
         "assignment.propose",
         "copilot_draft_reply",
         "verify_resolution",
+        "communication.propose",
     }
 )
 
@@ -91,6 +92,22 @@ class DelegateTaskArgs(BaseModel):
     mode: Literal["work", "consult"] = "work"
 
 
+class ProposeCommunicationArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ref_or_id: str = Field(min_length=2, max_length=128)
+    contact_id: str | None = Field(default=None, max_length=128)
+    requested_channels: list[Literal["email", "whatsapp", "voice"]] = Field(
+        default_factory=lambda: ["whatsapp"], min_length=1, max_length=3
+    )
+    subject: str = Field(min_length=3, max_length=220)
+    body_text: str = Field(min_length=5, max_length=4000)
+    voice_objective: Literal["clarification", "resolution_verification", "contractor_followup"] | None = None
+    voice_cycle_id: str | None = Field(default=None, max_length=128)
+    work_order_task_id: str | None = Field(default=None, max_length=128)
+    rationale: str = Field(min_length=3, max_length=500)
+
+
 PHASE4_TOOL_SCHEMAS: dict[str, ToolSchemaSpec] = {
     "status.propose": ToolSchemaSpec(
         name="status.propose",
@@ -127,6 +144,15 @@ PHASE4_TOOL_SCHEMAS: dict[str, ToolSchemaSpec] = {
             "human officer review before sending."
         ),
         parameters_schema=SendEmailArgs.model_json_schema(),
+    ),
+    "communication.propose": ToolSchemaSpec(
+        name="communication.propose",
+        description=(
+            "Propose one pinned, auditable email, WhatsApp-only, dual-channel, or voice "
+            "communication bound to case version, epoch, policy version, and approved directory "
+            "contact for mandatory human officer approval (never dispatches directly)."
+        ),
+        parameters_schema=ProposeCommunicationArgs.model_json_schema(),
     ),
 }
 
@@ -268,6 +294,53 @@ def evaluate_propose_action_policy(
             requires_human_approval=True,
             action_type="VERIFY_RESOLUTION",
             reason="Resolution verification requires human officer sign-off.",
+        )
+
+    if tool_name == "communication.propose":
+        from app.features.ai_case.guardrails import inspect_untrusted_text
+
+        subj = str(args.get("subject") or "")
+        body = str(args.get("body_text") or "")
+        guard = inspect_untrusted_text(f"{subj}\n{body}")
+        if not guard.allowed:
+            return ActionPolicyDecision(
+                permitted=False,
+                requires_human_approval=False,
+                error_code="PROMPT_INJECTION_BLOCKED",
+                reason="Communication proposal blocked by untrusted-instruction safety check.",
+            )
+        channels = [str(c).strip().lower() for c in (args.get("requested_channels") or [])]
+        if not channels or any(c not in {"email", "whatsapp", "voice"} for c in channels):
+            return ActionPolicyDecision(
+                permitted=False,
+                requires_human_approval=False,
+                error_code="INVALID_CHANNEL",
+                reason="requested_channels must contain only email, whatsapp, or voice.",
+            )
+        if "voice" in channels:
+            v_obj = args.get("voice_objective")
+            if v_obj not in {"clarification", "resolution_verification", "contractor_followup"}:
+                return ActionPolicyDecision(
+                    permitted=False,
+                    requires_human_approval=False,
+                    error_code="MISSING_VOICE_OBJECTIVE",
+                    reason="Voice proposals require a validated objective.",
+                )
+            if v_obj == "resolution_verification" and not str(args.get("voice_cycle_id") or "").strip():
+                return ActionPolicyDecision(
+                    permitted=False,
+                    requires_human_approval=False,
+                    error_code="MISSING_VERIFICATION_CYCLE",
+                    reason="Resolution verification voice proposals require an active cycle_id.",
+                )
+        return ActionPolicyDecision(
+            permitted=True,
+            requires_human_approval=True,
+            action_type="PROPOSE_COMMUNICATION",
+            reason=(
+                "Unified communication proposal queued for mandatory officer review "
+                "before any external dispatch."
+            ),
         )
 
     if tool_name == "email_send":

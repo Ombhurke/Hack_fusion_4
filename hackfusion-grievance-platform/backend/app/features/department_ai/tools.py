@@ -190,6 +190,18 @@ class GetEmailArgs(BaseModel):
     )
 
 
+class SelectContactArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ref_or_id: str | None = Field(default=None, max_length=128)
+    contact_id: str | None = Field(default=None, max_length=128)
+    requested_channels: list[str] = Field(
+        default_factory=lambda: ["whatsapp"],
+        min_length=1,
+        max_length=3,
+    )
+
+
 @dataclass(frozen=True)
 class Phase2ReadToolSpec:
     tool_name: str
@@ -288,6 +300,15 @@ PHASE2_READ_TOOLS: dict[str, Phase2ReadToolSpec] = {
             "intake UUID or Gmail message ID."
         ),
         args_model=GetEmailArgs,
+    ),
+    "communication.select_contact": Phase2ReadToolSpec(
+        tool_name="communication.select_contact",
+        description=(
+            "Select an active approved contact strictly within this department and "
+            "jurisdiction scope, returning available channels and explicit blockers "
+            "(missing consent, closed window/no template, unavailable provider)."
+        ),
+        args_model=SelectContactArgs,
     ),
 }
 
@@ -1088,11 +1109,13 @@ class Phase2ToolExecutor:
         knowledge_service: Any = None,
         incident_service: Any = None,
         vision_transport: DepartmentModelTransport | None = None,
+        settings: Settings | None = None,
     ) -> None:
         self._reader = reader
         self._knowledge_service = knowledge_service
         self._incident_service = incident_service
         self._vision_transport = vision_transport
+        self._settings = settings or getattr(reader, "_settings", None)
 
     def _resolve_vision_transport(self) -> DepartmentModelTransport | None:
         if self._vision_transport is not None:
@@ -1987,6 +2010,85 @@ class Phase2ToolExecutor:
                     safe_summary=f"Retrieved department email '{eg_args.email_id}' (read-only).",
                     result_payload=_cap_and_sanitize_payload(
                         {"found": True, "access_mode": "read_only", "email": email_item}
+                    ),
+                )
+
+            if tool_name == "communication.select_contact":
+                from app.features.department_ai.employee_comm_orchestrator import (
+                    select_approved_department_contact,
+                )
+
+                sc_args = validated_args  # type: ignore[assignment]
+                list_fn = getattr(self._reader, "list_scoped_contacts", None)
+                if not callable(list_fn):
+                    return ToolGateOutcome(
+                        allowed=False,
+                        policy_outcome="ERROR",
+                        safe_summary="Approved contact directory reader is unavailable.",
+                        result_payload={
+                            "allowed": False,
+                            "error_code": "CONTACT_DIRECTORY_UNAVAILABLE",
+                            "message": "Approved contact directory reader is not configured.",
+                        },
+                    )
+                contacts, comm_meta = list_fn(ctx, ref_or_id=sc_args.ref_or_id)
+                req_chs = tuple(
+                    ch
+                    for ch in (str(x).strip().lower() for x in sc_args.requested_channels)
+                    if ch in {"email", "whatsapp", "voice"}
+                ) or ("whatsapp",)
+                from app.core.config import get_settings as _get_settings
+
+                eff_settings = self._settings or _get_settings()
+                sel = select_approved_department_contact(
+                    eff_settings,
+                    contacts=list(contacts),
+                    department_id=str(ctx.department_id),
+                    jurisdiction_id=comm_meta.get("jurisdiction_id"),
+                    requested_contact_id=sc_args.contact_id,
+                    requested_channels=req_chs,  # type: ignore[arg-type]
+                    email_provider_ready=bool(comm_meta.get("email_provider_ready", False)),
+                    whatsapp_window_open=bool(comm_meta.get("whatsapp_window_open", False)),
+                    whatsapp_template_ready=bool(comm_meta.get("whatsapp_template_ready", False)),
+                    daily_voice_calls_used=int(comm_meta.get("daily_voice_calls_used", 0)),
+                )
+                return ToolGateOutcome(
+                    allowed=True,
+                    policy_outcome="SUCCEEDED" if sel.selected is not None else "BLOCKED",
+                    safe_summary=(
+                        f"Selected contact {sel.selected.contact_id} "
+                        f"(available={list(sel.available_channels)}, blockers={len(sel.blockers)})."
+                        if sel.selected is not None
+                        else f"No approved contact selected ({len(sel.blockers)} blocker(s))."
+                    ),
+                    result_payload=_cap_and_sanitize_payload(
+                        {
+                            "selected_contact": (
+                                {
+                                    "contact_id": sel.selected.contact_id,
+                                    "contact_version": sel.selected.contact_version,
+                                    "full_name": sel.selected.full_name,
+                                    "department_id": sel.selected.department_id,
+                                    "jurisdiction_id": sel.selected.jurisdiction_id,
+                                    "preferred_channel": sel.selected.preferred_channel,
+                                    "allowed_channels": list(sel.selected.allowed_channels),
+                                    "whatsapp_opt_in_status": sel.selected.whatsapp_opt_in_status,
+                                    "voice_consent_confirmed": sel.selected.voice_consent_confirmed,
+                                }
+                                if sel.selected is not None
+                                else None
+                            ),
+                            "available_channels": list(sel.available_channels),
+                            "blockers": [
+                                {
+                                    "channel": b.channel,
+                                    "code": b.code,
+                                    "detail": b.detail,
+                                    "actionable_next_step": b.actionable_next_step,
+                                }
+                                for b in sel.blockers
+                            ],
+                        }
                     ),
                 )
         except HTTPException as exc:

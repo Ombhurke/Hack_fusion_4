@@ -25,9 +25,11 @@ class AiApprovalService:
         self,
         repo: Phase4Repository,
         on_email_approval_executed: Callable[[AuthenticatedCitizen, UUID], None] | None = None,
+        on_communication_approval_executed: Callable[[AuthenticatedCitizen, AiActionApprovalRecord], None] | None = None,
     ) -> None:
         self._repo = repo
         self._on_email_approval_executed = on_email_approval_executed
+        self._on_communication_approval_executed = on_communication_approval_executed
 
     def list_approvals(
         self,
@@ -75,6 +77,16 @@ class AiApprovalService:
             approval_id,
             payload,
         )
+        if (
+            approval.action_type == "PROPOSE_COMMUNICATION"
+            and approval.status == "APPROVED"
+            and self._on_communication_approval_executed is not None
+        ):
+            self._on_communication_approval_executed(actor, approval)
+            approval = self._repo.get_approval(actor.user_id, approval.id)
+            executed = approval.status == "EXECUTED"
+            if approval.work_item_id is not None:
+                work_item = self._repo.get_work_item_detail(actor.user_id, approval.work_item_id)
         if (
             approval.action_type == "SEND_DEPARTMENT_EMAIL"
             and approval.status == "APPROVED"

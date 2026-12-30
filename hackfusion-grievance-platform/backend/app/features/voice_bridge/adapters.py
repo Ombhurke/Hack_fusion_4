@@ -127,10 +127,31 @@ class PostgresCoreCaseReader:
             except Exception:
                 conn.execute("ROLLBACK TO SAVEPOINT voice_cyc_sp;")
 
-            # IMPORTANT: WhatsApp opt-in is NOT voice consent. Keep voice_consent_active strictly
-            # false until a dedicated explicit voice consent record exists (fail closed).
+            # Explicit voice consent ONLY from app.consent_records (never inferred from WhatsApp or caller ID).
             voice_consent_active = False
             voice_opted_out = False
+            try:
+                conn.execute("SAVEPOINT voice_consent_sp;")
+                c_row = conn.execute(
+                    """
+                    SELECT status
+                    FROM app.consent_records
+                    WHERE actor_user_id = %s::uuid
+                      AND purpose IN ('VOICE_OUTBOUND_CALL', 'VOICE_BROWSER_SESSION')
+                      AND (grievance_id IS NULL OR grievance_id = %s::uuid)
+                    ORDER BY granted_at DESC
+                    LIMIT 1;
+                    """,
+                    (citizen_user_id, grievance_id),
+                ).fetchone()
+                if c_row is not None:
+                    st_val = str(c_row[0] or "").upper()
+                    voice_consent_active = st_val == "GRANTED"
+                    voice_opted_out = st_val == "REVOKED"
+                conn.execute("RELEASE SAVEPOINT voice_consent_sp;")
+            except Exception:
+                conn.execute("ROLLBACK TO SAVEPOINT voice_consent_sp;")
+                voice_consent_active = False
 
             missing_fields: list[str] = []
             if not (row[10] or "").strip():
