@@ -46,6 +46,7 @@ V4_RUNTIME_JOB_TYPES = frozenset(
     }
 )
 WHATSAPP_JOB_TYPES = frozenset({"process_whatsapp_inbound"})
+VOICE_FALLBACK_JOB_TYPES = frozenset({"contractor_voice_fallback_intent"})
 SUPPORTED_BACKGROUND_JOB_TYPES = (
     frozenset(
         {
@@ -56,6 +57,7 @@ SUPPORTED_BACKGROUND_JOB_TYPES = (
     | WORK_ITEM_JOB_TYPES
     | V4_RUNTIME_JOB_TYPES
     | WHATSAPP_JOB_TYPES
+    | VOICE_FALLBACK_JOB_TYPES
 )
 V4JobRunner = Callable[["ClaimedWorkflowJob"], None]
 
@@ -1614,6 +1616,23 @@ class PostgresWorkflowWorker:
         )
         logger.info("Processed inbound WhatsApp job %s (%s): %s", job.id, msg_sid, outcome.get("outcome"))
 
+    def _run_contractor_voice_fallback_job(self, job: ClaimedWorkflowJob) -> None:
+        """Process a durably persisted contractor confirmation voice fallback intent."""
+        from app.features.contractor_automation.service import process_contractor_voice_fallback_job
+
+        key = str(job.idempotency_key or "")
+        if not key:
+            raise WorkflowJobExecutionError(
+                "MISSING_VOICE_FALLBACK_IDEMPOTENCY_KEY",
+                "Contractor voice fallback job is missing idempotency_key.",
+                retryable=False,
+            )
+        outcome = process_contractor_voice_fallback_job(
+            self._settings,
+            idempotency_key=key,
+        )
+        logger.info("Processed contractor voice fallback job %s (%s): %s", job.id, key, outcome.get("outcome"))
+
     def run_whatsapp_outbox_cycle(self) -> int:
         """Drain queued outbound WhatsApp rows ONLY when live sending is explicitly enabled."""
         if not (self._settings.whatsapp_enabled and self._settings.whatsapp_send_enabled):
@@ -1658,6 +1677,8 @@ class PostgresWorkflowWorker:
                     return "deferred"
             elif job.job_type in WHATSAPP_JOB_TYPES:
                 self._run_whatsapp_inbound_job(job)
+            elif job.job_type in VOICE_FALLBACK_JOB_TYPES:
+                self._run_contractor_voice_fallback_job(job)
             elif job.job_type == "department_ai_turn":
                 # Inline conversation-turn lease owned by app.start_department_ai_run /
                 # app.finish_department_ai_run. Never blindly retry in the background worker;

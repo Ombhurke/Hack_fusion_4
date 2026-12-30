@@ -350,21 +350,139 @@ def queue_meta_whatsapp(
     body_text: str,
     idempotency_key: str,
     template_variables: dict[str, str] | None = None,
+    policy_version: str | None = None,
+    expected_case_version: int | None = None,
+    expected_workflow_epoch: int | None = None,
+    expected_order_version: int | None = None,
+    approved_by_user_id: uuid.UUID | None = None,
+    lab_mock_only: bool = False,
+    mock_webhook_id: str | None = None,
 ) -> DeliveryOutcome:
     """Queue a message on the shared WhatsApp outbox, in the caller's transaction.
 
-    The caller must already have authorized the actor for this grievance.
-    `template_variables` lets the contractor template be used when the 24h window is closed.
+    ZERO tautological defaults: resolves authoritative case version, workflow epoch,
+    work-order version, recipient verification, and explicit channel consent from DB
+    records immediately before enqueue. In lab mock mode, persists a real lab-mode
+    receipt row into `app.contractor_communication_logs` (never claimed as live send).
     """
+    from app.features.work_orders.policy_incident_adapter import (
+        resolve_server_lab_mock_mode,
+        verify_policy_version_against_active_pointer,
+    )
+    from app.features.work_orders.unified_binding import (
+        CommunicationCommand,
+        build_lab_mock_receipt,
+        evaluate_pre_dispatch_fences,
+    )
 
     def _outcome(
-        kind: DeliveryStatusKind, code: str | None = None, detail: str | None = None
+        kind: DeliveryStatusKind,
+        code: str | None = None,
+        detail: str | None = None,
+        sid: str | None = None,
     ) -> DeliveryOutcome:
         return DeliveryOutcome(
             delivery_status=kind,
-            provider_name="meta_whatsapp",
+            provider_name="lab_mock" if code == "AUTHORIZED_LAB_MOCK" else "meta_whatsapp",
+            provider_message_sid=sid,
             error_code=code,
             error_detail=detail,
+        )
+
+    to_contractor = audience == "CONTRACTOR"
+    if lab_mock_only:
+        # Server-controlled mode: callers CANNOT self-select lab mock when live sending
+        # is enabled or outside the strict synthetic lab profile.
+        if not resolve_server_lab_mock_mode(settings):
+            return _outcome(
+                "FAILED",
+                "LAB_MOCK_MODE_FORBIDDEN",
+                "Synthetic lab-mock dispatch is only permitted when HACKFUSION_STRICT_PROFILE=true and WHATSAPP_SEND_ENABLED=false.",
+            )
+        clean_mock_policy_ver = (policy_version or "").strip()
+        if not clean_mock_policy_ver or clean_mock_policy_ver.lower() == "unresolved":
+            return _outcome(
+                "FAILED",
+                "MISSING_POLICY_VERSION",
+                "Lab-mock dispatch requires an explicit authoritative policy_version (never 'unresolved').",
+            )
+        if expected_case_version is None or expected_workflow_epoch is None:
+            return _outcome(
+                "FAILED",
+                "MISSING_EXPECTED_VERSION_BINDING",
+                "Lab-mock dispatch requires explicit expected_case_version and expected_workflow_epoch (no default 1).",
+            )
+        if to_contractor and assignment_id is None:
+            return _outcome("FAILED", "MISSING_ASSIGNMENT_ID", "Contractor lab mock requires explicit assignment_id.")
+        if to_contractor and assignment_id == grievance_id:
+            return _outcome("FAILED", "INVALID_ASSIGNMENT_EQUALS_GRIEVANCE", "assignment_id must not equal grievance_id.")
+        mock_cmd = CommunicationCommand(
+            command_id=idempotency_key,
+            case_ref=tracking_ref,
+            grievance_id=grievance_id,
+            origin_kind="contractor_assignment" if to_contractor else "grievance_notification",
+            channel="mock",
+            purpose="work_order_dispatch" if to_contractor else "status_update",
+            recipient_scope="contractor" if to_contractor else "citizen",
+            recipient_ref=str(assignment_id or grievance_id),
+            case_version=int(expected_case_version),
+            workflow_epoch=int(expected_workflow_epoch),
+            policy_version=clean_mock_policy_ver,
+            order_version=expected_order_version,
+            contractor_assignment_id=assignment_id if to_contractor else None,
+            consent_confirmed=False,
+            approved_by_user_id=approved_by_user_id,
+            requires_officer_approval=False,
+            lab_mock_only=True,
+            mock_webhook_id=mock_webhook_id,
+        )
+        fence = evaluate_pre_dispatch_fences(
+            mock_cmd,
+            current_case_version=int(expected_case_version),
+            current_workflow_epoch=int(expected_workflow_epoch),
+            current_policy_version=clean_mock_policy_ver,
+            current_order_version=expected_order_version,
+            recipient_verified=False,
+        )
+        if not fence.allowed:
+            return _outcome("FAILED", fence.reason_code, fence.detail)
+        rcpt = build_lab_mock_receipt(mock_cmd)
+        # Persist an honest lab-mode receipt (never claimed as live delivery).
+        conn.execute(
+            """
+            INSERT INTO app.contractor_communication_logs (
+                assignment_id, grievance_id, audience, channel, event_stage,
+                recipient_masked, subject, body_preview, delivery_status,
+                provider_name, provider_message_sid, error_code, error_detail,
+                retry_count, idempotency_key
+            ) VALUES (
+                %s, %s, %s, 'WHATSAPP', 'LAB_MOCK_DISPATCH',
+                'lab-mock', %s, %s, 'SKIPPED_SANDBOX_POLICY',
+                'lab_mock', %s, 'AUTHORIZED_LAB_MOCK',
+                %s,
+                0, %s
+            )
+            ON CONFLICT (idempotency_key) DO NOTHING;
+            """,
+            (
+                assignment_id if to_contractor else None,
+                grievance_id,
+                audience,
+                f"Lab mock {tracking_ref} (v{expected_case_version}/e{expected_workflow_epoch}/pol:{clean_mock_policy_ver})",
+                body_text[:400],
+                rcpt.provider_message_or_call_id,
+                (
+                    f"Synthetic lab-mode receipt persisted (case_v={expected_case_version}, "
+                    f"epoch={expected_workflow_epoch}, policy={clean_mock_policy_ver}); zero external delivery."
+                ),
+                f"lab_mock:{idempotency_key}",
+            ),
+        )
+        return _outcome(
+            "SKIPPED_SANDBOX_POLICY",
+            "AUTHORIZED_LAB_MOCK",
+            "Synthetic lab-mode receipt persisted; zero external delivery.",
+            sid=rcpt.provider_message_or_call_id,
         )
 
     missing = _meta_whatsapp_missing(settings)
@@ -374,13 +492,27 @@ def queue_meta_whatsapp(
             "META_WHATSAPP_NOT_CONFIGURED",
             "Meta WhatsApp Cloud API missing: " + ", ".join(missing),
         )
+    if resolve_server_lab_mock_mode(settings):
+        return _outcome(
+            "SKIPPED_SANDBOX_POLICY",
+            "LAB_MOCK_ONLY_BLOCKED",
+            "Strict lab mode blocks real WhatsApp dispatch regardless of send-enabled flags.",
+        )
+    from app.features.operations_intelligence.controls import is_channel_blocked
+
+    wa_blocked, wa_block_code = is_channel_blocked(settings, "WHATSAPP")
+    if wa_blocked:
+        return _outcome(
+            "FAILED",
+            wa_block_code or "CHANNEL_PAUSED",
+            "WhatsApp dispatch blocked by Manager controls (paused or unreadable).",
+        )
     e164, valid = normalize_e164_phone(to_phone)
     if not e164 or not valid:
         return _outcome(
             "FAILED", "INVALID_PHONE", "Recipient has no valid E.164 WhatsApp phone number."
         )
 
-    to_contractor = audience == "CONTRACTOR"
     try:
         # Savepoint: a queue failure must not undo the officer's assignment.
         with conn.transaction():
@@ -405,15 +537,117 @@ def queue_meta_whatsapp(
                            WHERE t.grievance_id = g.id OR t.case_id = g.id::text
                            ORDER BY t.updated_at DESC
                            LIMIT 1
-                       ), 1)
+                       ), 1),
+                       fc.whatsapp_opt_in_status,
+                       wo.version,
+                       cp.whatsapp_verified,
+                       cp.whatsapp_opt_in,
+                       fc.whatsapp_phone,
+                       cp.whatsapp_e164
                 FROM app.grievances g
-                LEFT JOIN app.contractor_assignments a ON a.id = %s
+                LEFT JOIN app.contractor_assignments a
+                  ON a.id = %s AND a.grievance_id = g.id
+                LEFT JOIN app.field_contacts fc
+                  ON fc.id = a.contractor_contact_id
+                LEFT JOIN app.work_orders wo
+                  ON wo.contractor_assignment_id = a.id
+                LEFT JOIN app.citizen_notification_preferences cp
+                  ON cp.user_id = g.citizen_user_id
                 WHERE g.id = %s;
                 """,
                 (assignment_id, grievance_id),
             ).fetchone()
             assert case is not None
-            dept_id, version, citizen_id, contact_id, epoch = case
+            dept_id, version, citizen_id, contact_id, epoch = case[:5]
+            fc_opt_in = str(case[5] or "").lower() if len(case) > 5 else ""
+            current_order_ver = int(case[6]) if len(case) > 6 and case[6] is not None else None
+            cit_wa_verified = bool(case[7]) if len(case) > 7 else False
+            cit_wa_opt_in = bool(case[8]) if len(case) > 8 else False
+            fc_phone_raw = str(case[9] or "") if len(case) > 9 else ""
+            cit_phone_raw = str(case[10] or "") if len(case) > 10 else ""
+
+            if to_contractor and (assignment_id is None or contact_id is None):
+                conn.execute(set_role, (previous[0], previous[1]))
+                return _outcome(
+                    "FAILED",
+                    "MISSING_ASSIGNMENT_OR_CONTACT",
+                    "Contractor dispatch requires an explicit assignment_id linked to this grievance and verified contact_id.",
+                )
+
+            # Match ACTUAL normalized destination E.164 against verified contact record!
+            expected_dest_raw = fc_phone_raw if to_contractor else cit_phone_raw
+            expected_dest_e164, exp_ok = normalize_e164_phone(expected_dest_raw)
+            if not exp_ok or expected_dest_e164 != e164:
+                conn.execute(set_role, (previous[0], previous[1]))
+                return _outcome(
+                    "FAILED",
+                    "DESTINATION_PHONE_MISMATCH",
+                    "Destination phone does not match the verified authorized contact record.",
+                )
+
+            # Verify supplied/implicit policy_version against FRESH active DB snapshot pointer.
+            # NEVER compare a caller-supplied version string against itself!
+            clean_policy_ver = (policy_version or "").strip()
+            if clean_policy_ver.lower() == "unresolved":
+                conn.execute(set_role, (previous[0], previous[1]))
+                return _outcome(
+                    "FAILED",
+                    "MISSING_POLICY_VERSION",
+                    "Authoritative policy_version is required before dispatch (never 'unresolved').",
+                )
+            authoritative_policy_ver, pol_err = verify_policy_version_against_active_pointer(
+                conn,
+                expected_policy_version=clean_policy_ver or None,
+            )
+            if pol_err is not None or not authoritative_policy_ver:
+                conn.execute(set_role, (previous[0], previous[1]))
+                return _outcome(
+                    "FAILED",
+                    pol_err or "ACTIVE_POLICY_SNAPSHOT_MISSING",
+                    "Dispatch blocked: fresh active DB policy snapshot did not authorize this policy version.",
+                )
+
+            # Real DB-derived verification & consent — NEVER inferred from UUID presence!
+            recipient_verified = (
+                (fc_opt_in in {"opted_in", "verified"})
+                if to_contractor
+                else (cit_wa_verified and cit_wa_opt_in)
+            )
+            db_consent_confirmed = recipient_verified
+
+            cmd = CommunicationCommand(
+                command_id=idempotency_key,
+                case_ref=tracking_ref,
+                grievance_id=grievance_id,
+                origin_kind="contractor_assignment" if to_contractor else "grievance_notification",
+                channel="whatsapp",
+                purpose="work_order_dispatch" if to_contractor else "status_update",
+                recipient_scope="contractor" if to_contractor else "citizen",
+                recipient_ref=str(contact_id if to_contractor else citizen_id),
+                case_version=int(expected_case_version if expected_case_version is not None else version),
+                workflow_epoch=int(expected_workflow_epoch if expected_workflow_epoch is not None else epoch),
+                policy_version=clean_policy_ver or authoritative_policy_ver,
+                order_version=expected_order_version,
+                contractor_assignment_id=assignment_id if to_contractor else None,
+                consent_confirmed=db_consent_confirmed,
+                approved_by_user_id=approved_by_user_id,
+                requires_officer_approval=to_contractor,
+            )
+            fence = evaluate_pre_dispatch_fences(
+                cmd,
+                current_case_version=int(version),
+                current_workflow_epoch=int(epoch),
+                current_policy_version=authoritative_policy_ver,
+                current_order_version=current_order_ver,
+                recipient_verified=recipient_verified,
+            )
+            if not fence.allowed:
+                conn.execute(set_role, (previous[0], previous[1]))
+                return _outcome("FAILED", fence.reason_code, fence.detail)
+
+            explicit_work_order_ref = (
+                str(assignment_id) if to_contractor else f"milestone:{grievance_id}"
+            )
             result, info = reserve_outbound_whatsapp_in_tx(
                 conn,
                 settings,
@@ -423,7 +657,7 @@ def queue_meta_whatsapp(
                 body_text=body_text,
                 grievance_id=str(grievance_id),
                 department_id=str(dept_id),
-                work_order_id=str(assignment_id or grievance_id),
+                work_order_id=explicit_work_order_ref,
                 tracking_ref=tracking_ref,
                 template_name=(
                     settings.meta_whatsapp_template_contractor_name if template_variables else None

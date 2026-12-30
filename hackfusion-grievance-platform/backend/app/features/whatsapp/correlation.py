@@ -37,6 +37,7 @@ class OpenContractorDispatch:
     outbound_message_sids: frozenset[str]
     contact_e164: str
     task_revision: int | None = None
+    explicit_assignment_id: str | None = None
 
 
 @dataclass(frozen=True)

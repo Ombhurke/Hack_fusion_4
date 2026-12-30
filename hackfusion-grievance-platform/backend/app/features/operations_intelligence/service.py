@@ -208,6 +208,24 @@ def reconcile(
         writes = lg.plan_reconcile(findings, held, may_resolve=may_resolve)
         for write in writes:
             repo.append_ledger(conn, write, actor_kind=actor_kind, actor_id=actor_id)
+        if writes:
+            from app.features.operations_intelligence.manager_agent import diagnose_findings
+
+            changed_ids = {
+                w.incident_id
+                for w in writes
+                if w.event_type in {lg.DETECTED, lg.UPDATED, lg.REOPENED}
+            }
+            changed_findings = [f for f in findings if str(f.incident_id) in changed_ids]
+            if changed_findings:
+                diagnose_findings(
+                    findings=changed_findings,
+                    settings=settings,
+                    actor_kind=actor_kind,
+                    actor_id=actor_id,
+                    use_model=False,
+                    conn=conn,
+                )
     counts = Counter(w.event_type for w in writes)
     return sc.ReconcileResponse(
         generated_at=now,
@@ -718,12 +736,13 @@ def get_overview(actor: AuthenticatedCitizen, settings: Settings) -> sc.Overview
             item.note if item else "No configuration information.",
         )
 
+    voice_rows = [*by_channel["PHONE_CALL"], *repo.load_voice_bridge_channel_rows(scope)]
     channels = [
         channel_health(
             "WhatsApp", *configured("python_meta_whatsapp"), by_channel["WHATSAPP"], now
         ),
         channel_health("Email", *configured("python_email_smtp"), by_channel["EMAIL"], now),
-        channel_health("Voice", *configured("python_twilio_voice"), by_channel["PHONE_CALL"], now),
+        channel_health("Voice", *configured("python_twilio_voice"), voice_rows, now),
         _mailbox_health(loaded.rows.get("mailboxes", []), now),
     ]
     open_orders = [w for w in s.work_orders if w["status"] in OPEN_WORK_ORDER]

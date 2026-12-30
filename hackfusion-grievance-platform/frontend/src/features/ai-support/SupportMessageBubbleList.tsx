@@ -9,6 +9,8 @@ import {
 } from './supportCompanionTypes'
 import type { PrefilledGrievanceDraft } from './supportTypes'
 
+import { describeVoiceStatusText } from './voicePlayback'
+
 interface SupportMessageBubbleListProps {
   messages: ChatEntry[]
   locale?: LanguageCode
@@ -22,7 +24,12 @@ interface SupportMessageBubbleListProps {
   onAudioLoadedMetadata?: (e: React.SyntheticEvent<HTMLAudioElement>) => void
   onAudioTimeUpdate?: (e: React.SyntheticEvent<HTMLAudioElement>) => void
   onAudioEnded?: (e: React.SyntheticEvent<HTMLAudioElement>) => void
+  onAudioError?: (e: React.SyntheticEvent<HTMLAudioElement>) => void
   voiceStatus: 'idle' | 'initializing' | 'listening' | 'speaking'
+  assistantSpeaking?: boolean
+  autoplayBlocked?: boolean
+  onEnableAudioPlayback?: () => void
+  onInterruptSpeech?: () => void
   onNavigateSafe: (route: string) => void
   onTriggerDraftWorkflow: (seedDraft?: PrefilledGrievanceDraft | null) => void
   onOpenPrefilledDraft?: (draft: PrefilledGrievanceDraft) => Promise<void>
@@ -162,7 +169,12 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
   onAudioLoadedMetadata,
   onAudioTimeUpdate,
   onAudioEnded,
+  onAudioError,
   voiceStatus,
+  assistantSpeaking = false,
+  autoplayBlocked = false,
+  onEnableAudioPlayback,
+  onInterruptSpeech,
   onNavigateSafe,
   onTriggerDraftWorkflow,
   onOpenPrefilledDraft,
@@ -604,21 +616,48 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
         onLoadedMetadata={onAudioLoadedMetadata}
         onTimeUpdate={onAudioTimeUpdate}
         onEnded={onAudioEnded}
+        onError={onAudioError}
         className="h-8 w-full"
       >
         <track kind="captions" />
       </audio>
     )}
 
-    {voiceStatus !== 'idle' && (
-      <p className="text-[11px] font-medium text-[#15803d]">
-        {voiceStatus === 'initializing'
-          ? 'Loading human-voice noise filter...'
-          : voiceStatus === 'speaking'
-            ? 'Human voice detected — listening...'
-            : 'Hands-free Voice Agent active (listening for human voice)...'}
-      </p>
-    )}
+    {(() => {
+      const statusText = describeVoiceStatusText({
+        voiceStatus,
+        assistantSpeaking,
+        autoplayBlocked,
+      })
+      if (!statusText && !autoplayBlocked && !assistantSpeaking) return null
+      return (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-hover)] px-2.5 py-1.5">
+          <p className={`text-[11px] font-medium ${autoplayBlocked ? 'text-amber-800' : 'text-[var(--ls-ink-secondary)]'}`}>
+            {statusText}
+          </p>
+          <div className="flex items-center gap-1.5">
+            {autoplayBlocked && onEnableAudioPlayback && (
+              <button
+                type="button"
+                onClick={onEnableAudioPlayback}
+                className="rounded-md bg-[#24586D] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-[#1E4B5D]"
+              >
+                Enable voice playback
+              </button>
+            )}
+            {assistantSpeaking && onInterruptSpeech && (
+              <button
+                type="button"
+                onClick={onInterruptSpeech}
+                className="rounded-md border border-[var(--ls-divider)] bg-white px-2.5 py-1 text-[11px] font-medium text-[var(--ls-ink)] transition hover:border-[#24586D]"
+              >
+                Stop speaking
+              </button>
+            )}
+          </div>
+        </div>
+      )
+    })()}
   </div>
   )
 }

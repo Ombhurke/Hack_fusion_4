@@ -460,12 +460,14 @@ class DepartmentWorkExecutionService:
         tool_executor: Phase2ToolExecutor,
         settings: Settings | None = None,
         memory_repo: Any | None = None,
+        budget_manager: Any | None = None,
     ) -> None:
         self._repo = repo
         self._transport = transport
         self._tool_executor = tool_executor
         self._settings = settings or get_settings()
         self._memory_repo = memory_repo
+        self._budget_manager = budget_manager
 
     def list_work_items(
         self, actor: AuthenticatedCitizen, *, department_id: UUID | None = None
@@ -738,7 +740,11 @@ class DepartmentWorkExecutionService:
 
             from app.jobs.provider_budget import PostgresProviderBudgetManager
 
-            budget_mgr = PostgresProviderBudgetManager(self._settings)
+            budget_mgr = (
+                self._budget_manager
+                if self._budget_manager is not None
+                else PostgresProviderBudgetManager(self._settings)
+            )
             budget_checked = False
             est_tokens = max(
                 400,

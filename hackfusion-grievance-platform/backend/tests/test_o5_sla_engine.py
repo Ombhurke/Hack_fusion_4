@@ -157,7 +157,7 @@ def test_o5_api_endpoints_auth_and_breakdown() -> None:
     def _sla_rls(_uid: uuid.UUID, settings: Settings | None = None) -> Iterator[_FakeConnection]:
         yield _FakeConnection(
             [
-                (1,),
+                (1,),  # _ensure_staff
                 (
                     gid,
                     "LS-2026-SLA1",
@@ -170,9 +170,16 @@ def test_o5_api_endpoints_auth_and_breakdown() -> None:
                     "NANDED-2026",
                     created_at,
                     None,
+                    "C001",  # g.category_id (row[11])
                 ),
-                ("NANDED-2026", "Asia/Kolkata", [1, 2, 3, 4, 5], False),
-                [(date(2026, 12, 7),)],
+                ("NANDED-2026", "Asia/Kolkata", [1, 2, 3, 4, 5], False),  # _load_department_calendar
+                [(date(2026, 12, 7),)],  # _load_state_holidays
+                None,  # SAVEPOINT d3_hist_dur_src
+                [(24.0,), (36.0,), (48.0,)],  # historical durations (n=3)
+                None,  # RELEASE SAVEPOINT d3_hist_dur_src
+                None,  # SAVEPOINT d3_live_dur_cat
+                [],  # live resolved durations
+                None,  # RELEASE SAVEPOINT d3_live_dur_cat
             ]
         )
 

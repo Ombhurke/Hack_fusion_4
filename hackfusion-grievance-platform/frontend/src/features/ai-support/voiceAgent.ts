@@ -5,10 +5,18 @@ export interface HandsFreeVoiceCallbacks {
   onError?: (message: string) => void
 }
 
+export interface VoiceAgentMetrics {
+  uploadedBytes: number
+  utteranceCount: number
+  lastUtteranceDurationMs: number
+  rejectedNoiseCount: number
+}
+
 export interface HandsFreeVoiceHandle {
   pause: () => Promise<void>
   resume: () => Promise<void>
   destroy: () => Promise<void>
+  getMetrics: () => VoiceAgentMetrics
 }
 
 function downsampleTo16k(samples: Float32Array, inputSampleRate: number): Float32Array {
@@ -62,9 +70,10 @@ function encodeWav16k(samples: Float32Array): Blob {
 /**
  * Continuous client-side Voice Agent:
  * - Hardware DSP (`echoCancellation`, `noiseSuppression`, `autoGainControl`)
- * - 250 Hz - 3400 Hz human vocal bandpass filter
+ * - 140 Hz - 4500 Hz vocal bandpass filter (preserves Marathi/Hindi/English consonants & sibilants)
  * - 250ms pre-roll ring buffer + trailing-silence trimming so ONLY the spoken
  *   slice (never empty silence) is encoded to 16kHz WAV and sent to the backend.
+ * - Single-submission-per-turn guard (`turnInFlight`) + full state reset on pause/barge-in.
  */
 export async function createHandsFreeVoiceAgent(
   callbacks: HandsFreeVoiceCallbacks,
@@ -119,6 +128,11 @@ export async function createHandsFreeVoiceAgent(
   let peakRms = 0
   let noiseFloor = 0.01
   let calibrated = 0
+  let turnInFlight = false
+  let uploadedBytes = 0
+  let utteranceCount = 0
+  let lastUtteranceDurationMs = 0
+  let rejectedNoiseCount = 0
 
   const finalizeUtterance = () => {
     // Strip leading/trailing silence AND long internal silence gaps (>3 silent chunks)
@@ -148,8 +162,12 @@ export async function createHandsFreeVoiceAgent(
     const totalLen = keptChunks.reduce((acc, c) => acc + c.length, 0)
     const durationMs = (totalLen / sampleRate) * 1000
     const voicedCount = keptFlags.filter(Boolean).length
-    if (durationMs < 480 || voicedCount < 4 || peakRms < Math.max(0.040, noiseFloor * 2.8)) {
+    if (durationMs < 480 || voicedCount < 4 || peakRms < Math.max(0.04, noiseFloor * 2.8)) {
+      rejectedNoiseCount += 1
       return // Drop micro-bursts, clicks, and ambient noise
+    }
+    if (turnInFlight || destroyed || paused) {
+      return // Prevent duplicate concurrent uploads for the same turn
     }
     const merged = new Float32Array(totalLen)
     let pos = 0
@@ -159,7 +177,17 @@ export async function createHandsFreeVoiceAgent(
     }
     const pcm16k = downsampleTo16k(merged, sampleRate)
     const wavBlob = encodeWav16k(pcm16k)
-    void callbacks.onUserUtterance(wavBlob)
+    uploadedBytes += wavBlob.size
+    utteranceCount += 1
+    lastUtteranceDurationMs = Math.round(durationMs)
+    turnInFlight = true
+    Promise.resolve(callbacks.onUserUtterance(wavBlob))
+      .catch((err) => {
+        callbacks.onError?.(err instanceof Error ? err.message : 'Voice turn submission failed.')
+      })
+      .finally(() => {
+        turnInFlight = false
+      })
   }
 
   processor.onaudioprocess = (ev) => {
@@ -224,19 +252,36 @@ export async function createHandsFreeVoiceAgent(
     pause: async () => {
       paused = true
       isSpeaking = false
+      speechStartMs = 0
+      preRoll.length = 0
       activeChunks = []
       activeFlags = []
     },
     resume: async () => {
+      if (destroyed) return
+      speechStartMs = 0
+      preRoll.length = 0
       paused = false
       callbacks.onStatusChange?.('listening')
     },
     destroy: async () => {
+      if (destroyed) return
       destroyed = true
+      paused = true
+      isSpeaking = false
+      preRoll.length = 0
+      activeChunks = []
+      activeFlags = []
       processor.disconnect()
       silentGain.disconnect()
       rawStream.getTracks().forEach((t) => t.stop())
       await audioCtx.close().catch(() => {})
     },
+    getMetrics: () => ({
+      uploadedBytes,
+      utteranceCount,
+      lastUtteranceDurationMs,
+      rejectedNoiseCount,
+    }),
   }
 }

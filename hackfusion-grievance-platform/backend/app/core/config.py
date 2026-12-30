@@ -70,6 +70,12 @@ class Settings(BaseSettings):
     phone_otp_resend_cooldown_seconds: int = 60
     phone_otp_max_attempts: int = 5
     phone_otp_hourly_limit: int = 5
+    phone_otp_per_number_hourly_limit: int = 3
+    # Optional persistent global cap on outbound OTP attempts across all accounts/numbers.
+    # Counts reserved, accepted, and uncertain (timeout) sends; never resets at midnight.
+    phone_otp_max_total_attempts: int | None = None
+    # Optional comma-separated exact E.164 test recipient allowlist (fail-closed when non-empty).
+    phone_otp_recipient_allowlist: str = ""
 
     # Shared WhatsApp Integration (fail-closed defaults; NEVER spends credits or sends unless BOTH
     # whatsapp_enabled=True and whatsapp_send_enabled=True with real server-side credentials).

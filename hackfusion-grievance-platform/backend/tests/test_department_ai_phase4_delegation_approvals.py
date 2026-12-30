@@ -933,6 +933,36 @@ class _ScriptedTransport:
         return self._handler(self.call_count, messages, tools)
 
 
+class _AllowAllBudgetManager:
+    """Isolated offline test double for PostgresProviderBudgetManager (no hosted DB needed)."""
+
+    def check_and_reserve(self, provider_name: str, *, estimated_tokens: int = 0) -> Any:
+        from types import SimpleNamespace
+
+        return SimpleNamespace(
+            allowed=True,
+            reason="ok",
+            provider_name=provider_name,
+            retry_after_seconds=0.0,
+        )
+
+    def record_outcome(self, *_args: Any, **_kwargs: Any) -> None:
+        return None
+
+
+def _scripted_work_svc(
+    p4: Any,
+    p3: Any,
+    transport: Any,
+) -> DepartmentWorkExecutionService:
+    return DepartmentWorkExecutionService(
+        repo=p4,
+        transport=transport,
+        tool_executor=Phase2ToolExecutor(_FakeCaseReader(p3)),  # type: ignore[arg-type]
+        budget_manager=_AllowAllBudgetManager(),
+    )
+
+
 def test_submitted_grievance_triggers_work_item_and_pinned_employee_execution() -> None:
     p3 = _StatefulPhase3Repo()
     p3.add_dynamic_parks_catalogue()
@@ -962,11 +992,7 @@ def test_submitted_grievance_triggers_work_item_and_pinned_employee_execution() 
         )
 
     transport = _ScriptedTransport(_model_handler)
-    work_svc = DepartmentWorkExecutionService(
-        repo=p4,
-        transport=transport,
-        tool_executor=Phase2ToolExecutor(_FakeCaseReader(p3)),  # type: ignore[arg-type]
-    )
+    work_svc = _scripted_work_svc(p4, p3, transport)
     classifier = GrievanceClassificationService(
         repo=p3,
         transport=_ScriptedTransport(
@@ -1061,11 +1087,7 @@ def test_supervisor_cross_department_delegation_and_unauthorized_refusal() -> No
         )
 
     transport = _ScriptedTransport(_sup_and_emp_transport)
-    work_svc = DepartmentWorkExecutionService(
-        repo=p4,
-        transport=transport,
-        tool_executor=Phase2ToolExecutor(_FakeCaseReader(p3)),  # type: ignore[arg-type]
-    )
+    work_svc = _scripted_work_svc(p4, p3, transport)
     sup_svc = SupervisorCoordinationService(
         phase4_repo=p4,
         catalogue_repo=p3,
@@ -1188,11 +1210,7 @@ def test_human_approval_pause_single_exec_duplicate_stale_expired_and_policy_blo
             ],
         )
 
-    work_svc = DepartmentWorkExecutionService(
-        repo=p4,
-        transport=_ScriptedTransport(_propose_handler),
-        tool_executor=Phase2ToolExecutor(_FakeCaseReader(p3)),  # type: ignore[arg-type]
-    )
+    work_svc = _scripted_work_svc(p4, p3, _ScriptedTransport(_propose_handler))
     sup = AuthenticatedCitizen(user_id=_SUPERVISOR_ROADS_ID, email="sup@roads.gov.in")
     wi_exec = work_svc.execute_work_item(sup, wi.id)
     assert wi_exec.work_item.status == "WAITING_FOR_REVIEW"
@@ -1387,10 +1405,10 @@ def test_human_approval_pause_single_exec_duplicate_stale_expired_and_policy_blo
             ],
         )
 
-    sens_exec = DepartmentWorkExecutionService(
-        repo=p4,
-        transport=_ScriptedTransport(_forbidden_actions_model),
-        tool_executor=Phase2ToolExecutor(_FakeCaseReader(p3)),  # type: ignore[arg-type]
+    sens_exec = _scripted_work_svc(
+        p4,
+        p3,
+        _ScriptedTransport(_forbidden_actions_model),
     ).execute_work_item(
         AuthenticatedCitizen(user_id=_SUPERVISOR_ADMIN_ID, email="adm@gov.in"), wi_sens.id
     )
@@ -1430,9 +1448,10 @@ def test_worker_crash_during_write_halts_safely_on_recovery() -> None:
     store.record_tool_invocation(run_id, "call-write-crash", "status.propose", False, "started")
     p4.checkpoint_stores[run_id] = store
 
-    work_svc = DepartmentWorkExecutionService(
-        repo=p4,
-        transport=_ScriptedTransport(
+    work_svc = _scripted_work_svc(
+        p4,
+        p3,
+        _ScriptedTransport(
             lambda _n, _m, _t: ModelTurnResponse(
                 text=None,
                 tool_calls=[
@@ -1448,7 +1467,6 @@ def test_worker_crash_during_write_halts_safely_on_recovery() -> None:
                 ],
             )
         ),
-        tool_executor=Phase2ToolExecutor(_FakeCaseReader(p3)),  # type: ignore[arg-type]
     )
     out = work_svc.execute_work_item(
         AuthenticatedCitizen(user_id=_SUPERVISOR_ROADS_ID, email="sup@g.in"),
@@ -1494,11 +1512,7 @@ def test_phase4_api_routes_rbac_and_end_to_end_overview() -> None:
             )
         )
     )
-    work_svc = DepartmentWorkExecutionService(
-        repo=p4,
-        transport=transport,
-        tool_executor=Phase2ToolExecutor(_FakeCaseReader(p3)),  # type: ignore[arg-type]
-    )
+    work_svc = _scripted_work_svc(p4, p3, transport)
     sup_svc = SupervisorCoordinationService(
         phase4_repo=p4,
         catalogue_repo=p3,

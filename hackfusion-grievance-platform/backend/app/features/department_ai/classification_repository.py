@@ -16,6 +16,7 @@ from app.features.department_ai.classification_schemas import (
     CatalogueCategoryEntry,
     CatalogueDepartmentEntry,
     CatalogueJurisdictionEntry,
+    CatalogueLocalRuleEntry,
     CatalogueRoutingOverride,
     ClassificationCatalogue,
     ConfirmOrCorrectRoutingRequest,
@@ -277,12 +278,102 @@ def _load_catalogue_in_conn(
             for orow in ov_rows
         ]
 
+    # Load active V2-V4 policy snapshot version and local taluka rules (240 rules in V4).
+    # In strict HackFusion mode, never silently drop local rules or fall back to V1.
+    policy_version = "V1"
+    local_rules: list[CatalogueLocalRuleEntry] = []
+    try:
+        conn.execute("SAVEPOINT sp_cls_local_rules")
+        snap_row = conn.execute(
+            "SELECT version_tag FROM app.policy_snapshots WHERE is_active = true LIMIT 1"
+        ).fetchone()
+        if snap_row and snap_row[0]:
+            policy_version = str(snap_row[0])
+        ext_rows = conn.execute(
+            """
+            SELECT
+                category_id,
+                required_fields,
+                evidence_mode,
+                escalation_supervisor_hours,
+                escalation_senior_hours
+            FROM app.category_master
+            """
+        ).fetchall()
+        ext_by_cat = {
+            str(er[0]): (
+                [str(x) for x in (er[1] or []) if str(x).strip()],
+                str(er[2]) if er[2] else None,
+                int(er[3]) if er[3] else 24,
+                int(er[4]) if er[4] else 12,
+            )
+            for er in ext_rows
+        }
+        categories = [
+            c.model_copy(
+                update={
+                    "required_fields": ext_by_cat[c.category_id][0],
+                    "evidence_mode": ext_by_cat[c.category_id][1],
+                    "escalation_supervisor_hours": ext_by_cat[c.category_id][2],
+                    "escalation_senior_hours": ext_by_cat[c.category_id][3],
+                    "policy_version": policy_version,
+                }
+            )
+            if c.category_id in ext_by_cat
+            else c
+            for c in categories
+        ]
+        lr_rows = conn.execute(
+            """
+            SELECT
+                plr.category_id,
+                plr.taluka_name,
+                plr.jurisdiction_id,
+                plr.department_id,
+                d.source_department_id,
+                d.department_name,
+                plr.sla_days,
+                plr.require_review,
+                plr.policy_version
+            FROM app.policy_local_rules plr
+            JOIN app.departments d ON d.id = plr.department_id
+            ORDER BY plr.category_id ASC, plr.taluka_name ASC
+            """
+        ).fetchall()
+        local_rules = [
+            CatalogueLocalRuleEntry(
+                category_id=str(lr[0]),
+                taluka_name=str(lr[1]),
+                jurisdiction_id=lr[2],
+                department_id=lr[3],
+                source_department_id=str(lr[4]),
+                department_name=str(lr[5]),
+                sla_days=int(lr[6]),
+                require_review=bool(lr[7]),
+                policy_version=str(lr[8] or policy_version),
+            )
+            for lr in lr_rows
+        ]
+        conn.execute("RELEASE SAVEPOINT sp_cls_local_rules")
+    except Exception as exc:
+        try:
+            conn.execute("ROLLBACK TO SAVEPOINT sp_cls_local_rules")
+        except Exception:
+            pass
+        if strict_hackfusion_profile:
+            raise RuntimeError(
+                f"Active policy local rules could not be loaded ({type(exc).__name__}); "
+                "refusing silent V1 fallback in strict mode."
+            ) from exc
+
     return ClassificationCatalogue(
         catalogue_version=compute_catalogue_version(categories, departments, jurisdictions),
+        policy_version=policy_version,
         categories=categories,
         departments=departments,
         jurisdictions=jurisdictions,
         routing_overrides=routing_overrides,
+        local_rules=local_rules,
     )
 
 

@@ -339,26 +339,24 @@ def _execute_scoped_draft_patch(
         "category_id" in fields_set or "jurisdiction_id" in fields_set
     ):
         with open_rls_transaction(citizen.user_id, settings=cfg) as conn:
-            if "category_id" in fields_set and payload.fields.category_id:
-                cat_row = conn.execute(
-                    """
-                    SELECT cm.category_id, cm.category_name, cm.subcategory, d.department_name,
-                           cm.sensitive, cm.identity_hiding
-                    FROM app.category_master cm
-                    JOIN app.departments d ON d.id = cm.responsible_department_id
-                    WHERE cm.category_id = %s
-                    """,
-                    (payload.fields.category_id.strip(),),
-                ).fetchone()
-                if cat_row is None:
-                    validation_errors.append("Selected category was not found in the approved catalog.")
-                else:
-                    updates["category_id"] = str(cat_row[0])
-                    updates["category_name"] = str(cat_row[1])
-                    updates["subcategory"] = str(cat_row[2])
-                    updates["department_name"] = str(cat_row[3])
-                    updates["sensitive"] = bool(cat_row[4])
-                    updates["identity_hiding"] = bool(cat_row[5])
+            eff_jur_raw = (
+                payload.fields.jurisdiction_id
+                if "jurisdiction_id" in fields_set and payload.fields.jurisdiction_id
+                else target.jurisdiction_id
+            )
+            eff_jur_uuid: uuid.UUID | None = None
+            if eff_jur_raw:
+                try:
+                    eff_jur_uuid = uuid.UUID(str(eff_jur_raw).strip())
+                except ValueError:
+                    eff_jur_uuid = None
+            eff_cat_id = (
+                payload.fields.category_id.strip()
+                if "category_id" in fields_set and payload.fields.category_id
+                else (target.category_id or "").strip()
+            )
+            eff_taluka_name = (target.taluka_name or "").strip()
+
             if "jurisdiction_id" in fields_set and payload.fields.jurisdiction_id:
                 try:
                     jur_uuid = uuid.UUID(payload.fields.jurisdiction_id.strip())
@@ -380,8 +378,10 @@ def _execute_scoped_draft_patch(
                         validation_errors.append("Selected taluka jurisdiction was not found.")
                     else:
                         new_jur_id = str(jur_row[0])
+                        eff_jur_uuid = jur_row[0]
+                        eff_taluka_name = str(jur_row[1])
                         updates["jurisdiction_id"] = new_jur_id
-                        updates["taluka_name"] = str(jur_row[1])
+                        updates["taluka_name"] = eff_taluka_name
                         if jur_row[2]:
                             updates["district_name"] = str(jur_row[2])
                         if new_jur_id != (target.jurisdiction_id or "").strip():
@@ -391,6 +391,58 @@ def _execute_scoped_draft_patch(
                                 updates["latitude"] = None
                                 updates["longitude"] = None
                                 updates["accuracy_metres"] = None
+
+            if eff_cat_id and (
+                ("category_id" in fields_set and payload.fields.category_id)
+                or ("jurisdiction_id" in fields_set and payload.fields.jurisdiction_id)
+            ):
+                # Single effective-policy lookup: apply active policy_local_rules over base master.
+                cat_row = conn.execute(
+                    """
+                    SELECT cm.category_id, cm.category_name, cm.subcategory,
+                           COALESCE(ld.department_name, bd.department_name) AS effective_dept_name,
+                           cm.sensitive, cm.identity_hiding,
+                           COALESCE(lr.sla_days, cm.sla_days) AS effective_sla_days,
+                           (lr.category_id IS NOT NULL) AS local_rule_applied
+                    FROM app.category_master cm
+                    JOIN app.departments bd ON bd.id = cm.responsible_department_id
+                    LEFT JOIN LATERAL (
+                        SELECT plr.category_id, plr.department_id, plr.sla_days, plr.require_review
+                        FROM app.policy_local_rules plr
+                        WHERE plr.category_id = cm.category_id
+                          AND plr.policy_version = cm.policy_version
+                          AND (
+                              (%s::uuid IS NOT NULL AND plr.jurisdiction_id = %s::uuid)
+                              OR (%s <> '' AND lower(btrim(plr.taluka_name)) = lower(btrim(%s)))
+                          )
+                        ORDER BY CASE WHEN %s::uuid IS NOT NULL AND plr.jurisdiction_id = %s::uuid THEN 0 ELSE 1 END
+                        LIMIT 1
+                    ) lr ON true
+                    LEFT JOIN app.departments ld ON ld.id = lr.department_id
+                    WHERE cm.category_id = %s
+                    """,
+                    (
+                        eff_jur_uuid,
+                        eff_jur_uuid,
+                        eff_taluka_name,
+                        eff_taluka_name,
+                        eff_jur_uuid,
+                        eff_jur_uuid,
+                        eff_cat_id,
+                    ),
+                ).fetchone()
+                if cat_row is None:
+                    if "category_id" in fields_set and payload.fields.category_id:
+                        validation_errors.append(
+                            "Selected category was not found in the approved catalog."
+                        )
+                else:
+                    updates["category_id"] = str(cat_row[0])
+                    updates["category_name"] = str(cat_row[1])
+                    updates["subcategory"] = str(cat_row[2])
+                    updates["department_name"] = str(cat_row[3])
+                    updates["sensitive"] = bool(cat_row[4])
+                    updates["identity_hiding"] = bool(cat_row[5])
     else:
         if "category_id" in fields_set and payload.fields.category_id is not None:
             updates["category_id"] = payload.fields.category_id.strip()

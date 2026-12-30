@@ -103,6 +103,7 @@ def _load_v4_policy_extensions(
     category_id: str,
     jurisdiction_id: UUID | None,
     taluka_name: str | None,
+    strict_hackfusion_profile: bool = False,
 ) -> tuple[
     tuple[str, ...],
     str | None,
@@ -178,11 +179,19 @@ def _load_v4_policy_extensions(
                     bool(lr_row[5]),
                 )
         conn.execute("RELEASE SAVEPOINT sp_v4_policy_ext")
-    except Exception:
+    except Exception as exc:
         try:
             conn.execute("ROLLBACK TO SAVEPOINT sp_v4_policy_ext")
         except Exception:
             pass
+        if strict_hackfusion_profile:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=(
+                    f"Active policy extensions/local rules could not be read for {category_id} "
+                    f"({type(exc).__name__}); refusing silent V1 fallback."
+                ),
+            ) from exc
     return req_fields, ev_mode, sup_h, sen_h, p_ver, local_rule
 
 
@@ -307,6 +316,7 @@ def load_authoritative_category_policy(
         category_id=cid,
         jurisdiction_id=jurisdiction_id,
         taluka_name=taluka_name,
+        strict_hackfusion_profile=strict_hackfusion_profile,
     )
     eff_dept_id = row[3]
     eff_dept_code = str(row[4])

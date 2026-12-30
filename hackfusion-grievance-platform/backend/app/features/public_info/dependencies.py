@@ -8,6 +8,7 @@ from fastapi import Depends, HTTPException, status
 
 from app.core.auth import AuthenticatedCitizen, get_current_citizen
 from app.features.ai_support.config import AiSupportSettings, get_ai_support_settings
+from app.features.public_info.durable_repo import DurablePolicyMonitorRepository
 from app.features.public_info.olostep_source import OlostepClient, OlostepPolicyFetcher
 from app.features.public_info.policy_monitor import (
     HttpxPolicyFetcher,
@@ -25,12 +26,16 @@ def get_public_information_service() -> PublicInformationService:
 
 @lru_cache(maxsize=1)
 def get_policy_monitor_repository() -> InMemoryPolicyMonitorRepository:
-    return InMemoryPolicyMonitorRepository()
+    return DurablePolicyMonitorRepository()
 
 
 @lru_cache(maxsize=1)
 def _shared_olostep_client(api_key: str, daily_credit_limit: int) -> OlostepClient:
-    return OlostepClient(api_key=api_key, daily_credit_limit=daily_credit_limit)
+    return OlostepClient(
+        api_key=api_key,
+        daily_credit_limit=daily_credit_limit,
+        credit_store=get_policy_monitor_repository(),
+    )
 
 
 def get_olostep_client(

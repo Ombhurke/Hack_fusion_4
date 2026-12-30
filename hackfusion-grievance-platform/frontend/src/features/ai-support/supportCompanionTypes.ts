@@ -89,6 +89,8 @@ export interface VoiceAudioPlaybackState {
   duration: number
   hasUnspoken: boolean
   completed: boolean
+  fallbackText?: string
+  fallbackLang?: string
 }
 
 export interface SpeechFallbackPlaybackState {

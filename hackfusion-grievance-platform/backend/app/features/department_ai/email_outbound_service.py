@@ -136,13 +136,26 @@ class _EmailOutboundMixin:
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Department mailbox is not connected for outbound delivery.",
             )
-        from app.features.operations_intelligence.controls import channel_paused
+        from app.features.operations_intelligence.controls import is_channel_blocked
+        from app.features.work_orders.policy_incident_adapter import resolve_server_lab_mock_mode
 
-        # The email stays approved, so it can be sent after the pause.
-        if channel_paused(self._settings, "EMAIL"):
+        if resolve_server_lab_mock_mode(self._settings):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Strict lab mode blocks real external email delivery.",
+            )
+
+        # The email stays approved, so it can be sent after the pause (or controls recover).
+        email_blocked, block_code = is_channel_blocked(self._settings, "EMAIL")
+        if email_blocked:
+            detail = (
+                "Safety controls could not be read; email dispatch is paused (fail-closed)."
+                if block_code == "CONTROLS_UNAVAILABLE"
+                else "Email sending is paused. Try again after the pause ends."
+            )
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="Email sending is paused. Try again after the pause ends.",
+                detail=detail,
             )
 
         from app.core.email_delivery_policy import (

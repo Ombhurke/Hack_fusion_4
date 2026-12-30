@@ -387,6 +387,8 @@ def test_outbox_blocks_phone_change_outside_24h_and_marks_timeout_unknown(monkey
                 return _Res([(None,)])
             if "SELECT wd.grievance_id::text" in q:
                 return _Res([("g1", "dept-1", 1, None, "wo-1", "IN_PROGRESS", "dept-1", 1, None, None)])
+            if "FROM app.policy_snapshots" in q:
+                return _Res([("V4", "b" * 64, "HackFusion_Policy_Updates/V4", 10, 50, 0, 0, True, None)])
             if "SET status = 'BLOCKED'" in q:
                 dispatches[str(params[1])]["status"] = "BLOCKED"
                 dispatches[str(params[1])]["err"] = str(params[0])
@@ -418,6 +420,10 @@ def test_outbox_blocks_phone_change_outside_24h_and_marks_timeout_unknown(monkey
 
     monkeypatch.setattr(wa_repo, "open_backend_service_transaction", lambda *_a, **_kw: _DB())
     monkeypatch.setattr(wa_repo, "_is_within_24h_service_window", _fake_window)
+    monkeypatch.setattr(
+        "app.features.operations_intelligence.controls.read_active_controls_checked",
+        lambda _s: ({}, True),
+    )
 
     # First run: d_phone blocked (phone changed), d_24h & d_timeout blocked (outside 24h, NO Meta templates!).
     sent = wa_repo.dispatch_queued_whatsapp_outbox(_settings(), transport=_TimeoutTransport())  # type: ignore[arg-type]

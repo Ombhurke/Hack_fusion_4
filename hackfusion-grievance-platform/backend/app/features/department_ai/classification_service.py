@@ -162,9 +162,27 @@ def build_classifier_messages(
             "default_priority": c.default_priority,
             "sensitive": c.sensitive,
             "identity_hiding": c.identity_hiding,
+            "auto_resolution_allowed": c.auto_resolution_allowed,
+            "required_fields": list(c.required_fields),
+            "evidence_mode": c.evidence_mode,
+            "escalation_supervisor_hours": c.escalation_supervisor_hours,
+            "escalation_senior_hours": c.escalation_senior_hours,
             "policy_note": c.policy_note,
         }
         for c in catalogue.categories
+    ]
+
+    local_rule_blocks = [
+        {
+            "category_id": lr.category_id,
+            "taluka_name": lr.taluka_name,
+            "department_code": lr.source_department_id,
+            "department_name": lr.department_name,
+            "sla_days": lr.sla_days,
+            "require_review": lr.require_review,
+            "policy_version": lr.policy_version,
+        }
+        for lr in catalogue.local_rules[:260]
     ]
 
     all_jurisdictions = [
@@ -189,7 +207,11 @@ def build_classifier_messages(
         "Rules:\n"
         "1. NEVER invent category IDs, department codes, or jurisdiction codes "
         "not present in the catalogue.\n"
-        "2. Check department service scopes and valid_jurisdictions for the chosen department.\n"
+        "2. Check department service scopes, valid_jurisdictions, and local_taluka_overrides. "
+        "When a local taluka override matches (category_id, taluka), use the override's "
+        "department_code and SLA while keeping all master category conditions "
+        "(required_fields, evidence_mode, sensitive, identity_hiding, auto_resolution_allowed, "
+        "and escalation_hours). Local require_review=False never removes master protections.\n"
         "3. Do NOT blindly copy submitted_category_id if complaint belongs elsewhere.\n"
         "4. If the complaint is ambiguous, spans multiple departments, or lacks location clues, "
         "explain why in uncertainty_reasons and give confidence < 0.70.\n"
@@ -234,8 +256,10 @@ def build_classifier_messages(
 
     user_payload = {
         "catalogue_version": catalogue.catalogue_version,
+        "policy_version": catalogue.policy_version,
         "departments": dept_blocks,
         "categories": cat_blocks,
+        "local_taluka_overrides": local_rule_blocks,
         "jurisdictions": all_jurisdictions,
         "advisory_historical_examples": advisory_examples,
         "advisory_retrieval_metadata": retrieval_meta,
@@ -312,16 +336,37 @@ def validate_classifier_output(
         )
         review_reasons.append("INVALID_CATEGORY_MAPPING")
     else:
+        eff_policy = catalogue.resolve_effective_policy(
+            cat_entry.category_id,
+            eff_jur_id,
+            taluka_name=grievance.broad_taluka or (jur_entry.name if jur_entry else None),
+        )
         resolved_dept_id = (
-            catalogue.resolve_department_id(cat_entry.category_id, eff_jur_id)
-            or cat_entry.responsible_department_id
+            eff_policy["department_id"]
+            if eff_policy is not None
+            else cat_entry.responsible_department_id
         )
         dept_entry = dept_by_id.get(resolved_dept_id) or dept_map.get(
-            cat_entry.source_department_id
+            eff_policy["source_department_id"]
+            if eff_policy is not None
+            else cat_entry.source_department_id
         )
         expected_dept_code = (
-            dept_entry.source_department_id if dept_entry else cat_entry.source_department_id
+            dept_entry.source_department_id
+            if dept_entry
+            else (
+                eff_policy["source_department_id"]
+                if eff_policy is not None
+                else cat_entry.source_department_id
+            )
         )
+        if (
+            eff_policy is not None
+            and eff_policy["local_rule_applied"]
+            and eff_policy["requires_human_review"]
+        ):
+            if "LOCAL_POLICY_REVIEW_REQUIRED" not in review_reasons:
+                review_reasons.append("LOCAL_POLICY_REVIEW_REQUIRED")
         if raw_dept_code is None:
             validation_errors.append(
                 f"Model omitted department code for category '{cat_entry.category_id}' "
@@ -503,10 +548,18 @@ def try_deterministic_intake_classification(
     ):
         return None
 
-    resolved_dept_id = (
-        catalogue.resolve_department_id(cat_entry.category_id, jur_entry.id)
-        or cat_entry.responsible_department_id
+    eff_policy = catalogue.resolve_effective_policy(
+        cat_entry.category_id,
+        jur_entry.id,
+        taluka_name=grievance.broad_taluka or jur_entry.name,
     )
+    if (
+        eff_policy is None
+        or eff_policy["requires_human_review"]
+        or not eff_policy["auto_resolution_allowed"]
+    ):
+        return None
+    resolved_dept_id = eff_policy["department_id"]
     dept_entry = catalogue.department_by_id().get(resolved_dept_id)
     if dept_entry is None:
         return None
@@ -856,8 +909,20 @@ class GrievanceClassificationService:
                         return prior
                     idempotency_key = f"{base_key}:attempt:{attempt_number}"
             catalogue = self._repo.load_catalogue(actor.user_id)
-            resolved_dept_id = submitted_department_id or catalogue.resolve_department_id(
-                submitted_category_id, submitted_jurisdiction_id
+            eff_policy = (
+                catalogue.resolve_effective_policy(
+                    submitted_category_id,
+                    submitted_jurisdiction_id,
+                    taluka_name=broad_taluka,
+                )
+                if submitted_category_id
+                else None
+            )
+            # Never let a submitted department bypass an authoritative local-rule override.
+            resolved_dept_id = (
+                eff_policy["department_id"]
+                if eff_policy is not None
+                else submitted_department_id
             )
             g_input = GrievanceClassificationInput(
                 grievance_id=grievance_id,

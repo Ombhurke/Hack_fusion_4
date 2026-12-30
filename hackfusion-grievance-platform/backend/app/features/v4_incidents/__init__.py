@@ -1,5 +1,18 @@
 """LokSuno v4 Shared Incident Coordination package (Ticket A04)."""
 
+from .grouping_a3 import (
+    CATEGORY_MATCH_THRESHOLDS,
+    CROSS_CATEGORY_DEPENDENCIES,
+    A3MatchResult,
+    GpsConfidence,
+    IncidentJoinAction,
+    build_sanitized_incident_snapshot,
+    compute_gps_confidence,
+    decide_incident_join_action,
+    evaluate_a3_incident_match,
+    evaluate_policy_change_on_group,
+    normalize_landmark_and_text,
+)
 from .matching import compute_canonical_incident_key, evaluate_candidate_match
 from .schemas import (
     AggregateMutationBlockedError,
@@ -20,12 +33,17 @@ from .schemas import (
 from .service import SharedIncidentCoordinator
 
 __all__ = [
+    "CATEGORY_MATCH_THRESHOLDS",
+    "CROSS_CATEGORY_DEPENDENCIES",
+    "A3MatchResult",
     "AggregateMutationBlockedError",
     "AudienceScope",
     "CandidateLinkClassification",
     "CandidateMatchExplanation",
     "CrossDepartmentVisibilityError",
     "DepartmentalIncidentTask",
+    "GpsConfidence",
+    "IncidentJoinAction",
     "IncidentLinkStatus",
     "IncidentMapFeature",
     "IncidentProjectionState",
@@ -35,6 +53,12 @@ __all__ = [
     "MapAndListProjection",
     "SharedIncidentCoordinator",
     "TaskExecutionState",
+    "build_sanitized_incident_snapshot",
     "compute_canonical_incident_key",
+    "compute_gps_confidence",
+    "decide_incident_join_action",
+    "evaluate_a3_incident_match",
     "evaluate_candidate_match",
+    "evaluate_policy_change_on_group",
+    "normalize_landmark_and_text",
 ]

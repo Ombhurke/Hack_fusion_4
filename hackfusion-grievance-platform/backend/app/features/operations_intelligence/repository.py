@@ -327,6 +327,58 @@ def load_ledger(
     return fold(rows)
 
 
+def load_voice_bridge_channel_rows(scope: Scope) -> list[Row]:
+    """Read privacy-safe terminal voice outcomes from the local voice_bridge SQLite store.
+
+    Projects ONLY status/timestamp/channel metadata — ZERO transcripts, phone numbers, or
+    secrets. Missing/unknown terminal outcomes are mapped to `UNKNOWN` (never fabricated
+    as successful calls). Officers see only rows matching their authorized departments.
+    """
+    import sqlite3
+
+    from app.features.voice_bridge.store import DEFAULT_VOICE_BRIDGE_DB
+
+    db_path = DEFAULT_VOICE_BRIDGE_DB
+    if not db_path.exists():
+        return []
+    allowed_depts = set(scope.department_ids)
+    out: list[Row] = []
+    try:
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2.0)
+        try:
+            cur = conn.execute(
+                """
+                SELECT department_id, call_outcome, received_at
+                FROM voice_provider_callbacks
+                ORDER BY received_at DESC
+                LIMIT 200
+                """
+            )
+            for dept_id, call_outcome, received_at in cur.fetchall():
+                if not scope.is_platform_admin and str(dept_id or "") not in allowed_depts:
+                    continue
+                low = str(call_outcome or "").strip().lower()
+                if low in {"completed", "answered", "success", "delivered"}:
+                    status = "DELIVERED"
+                elif low in {"failed", "busy", "no-answer", "no_answer", "canceled", "cancelled", "error"}:
+                    status = "FAILED"
+                else:
+                    status = "UNKNOWN"
+                out.append(
+                    {
+                        "channel": "PHONE_CALL",
+                        "status": status,
+                        "activity_at": received_at,
+                        "source_table": "voice_bridge.voice_provider_callbacks",
+                    }
+                )
+        finally:
+            conn.close()
+    except Exception as exc:
+        logger.warning("Voice bridge projection unavailable: %s", type(exc).__name__)
+    return out
+
+
 def lock_ledger(conn: psycopg.Connection[Any]) -> None:
     """Serialise ledger writers so two checks cannot both record the same incident."""
     conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (_LEDGER_LOCK,))
