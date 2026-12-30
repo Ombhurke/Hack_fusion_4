@@ -142,34 +142,50 @@ def build_ai_approval_service(
     email_gateway: object | None = None,
     whatsapp_gateway: object | None = None,
     voice_gateway: object | None = None,
+    email_service_factory: Callable[[Settings], object] | None = None,
+    voice_store_factory: Callable[[Settings], object] | None = None,
     comm_tx_factory: object | None = None,
     comm_state_loader: object | None = None,
     comm_resume_emitter: object | None = None,
 ) -> AiApprovalService:
-    """Production approval service wiring both email and unified PROPOSE_COMMUNICATION gateways."""
+    """Production approval service wiring email, WhatsApp, voice, and canonical V4 wake."""
+    from app.features.department_ai.employee_comm_orchestrator import (
+        default_email_gateway,
+        default_voice_gateway,
+        execute_approved_communication_proposal,
+    )
+
     cfg = settings or get_settings()
 
     def _dispatch_email(actor: AuthenticatedCitizen, approval_id: UUID) -> None:
         from app.features.department_ai.email_service import build_department_email_service
 
-        build_department_email_service(cfg).execute_by_approval_id(actor, approval_id)
+        svc = email_service_factory(cfg) if email_service_factory else build_department_email_service(cfg)
+        svc.execute_by_approval_id(actor, approval_id)  # type: ignore[attr-defined]
+
+    resolved_email_gateway = email_gateway or (
+        lambda **kw: default_email_gateway(
+            **kw, email_service_factory=email_service_factory
+        )
+    )
+    resolved_voice_gateway = voice_gateway or (
+        lambda **kw: default_voice_gateway(
+            **kw, voice_store_factory=voice_store_factory
+        )
+    )
 
     def _dispatch_communication(
         actor: AuthenticatedCitizen, approval: AiActionApprovalRecord
     ) -> None:
-        from app.features.department_ai.employee_comm_orchestrator import (
-            execute_approved_communication_proposal,
-        )
-
         execute_approved_communication_proposal(
             actor,
             approval,
             cfg,
             tx_factory=comm_tx_factory,
             state_loader=comm_state_loader,
-            email_gateway=email_gateway,
+            email_gateway=resolved_email_gateway,
             whatsapp_gateway=whatsapp_gateway,
-            voice_gateway=voice_gateway,
+            voice_gateway=resolved_voice_gateway,
             resume_emitter=comm_resume_emitter,
         )
 

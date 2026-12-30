@@ -126,6 +126,180 @@ DEFAULT_OPERATIONAL_LIMITS = OperationalLimits(
     timeout_seconds=90,
 )
 
+# 7 genuine specialized agent functions mapped strictly to real capabilities,
+# registered TOOL_CATALOG tools, and existing V4 specialist runtime roles.
+SPECIALIZED_AGENT_FUNCTIONS: tuple[dict[str, Any], ...] = (
+    {
+        "function_id": "intake_and_triage",
+        "label": "Intake & Triage Classification",
+        "capability_id": "grievance_triage",
+        "v4_specialist_id": "case_intake_triage",
+        "tools": ("case.get", "case.search", "copilot_summarise_case", "recommend_triage"),
+        "requires_human_approval": False,
+        "mutation_mode": "read_and_propose",
+    },
+    {
+        "function_id": "policy_and_sop_lookup",
+        "label": "Authoritative Policy & SOP Lookup",
+        "capability_id": "policy_lookup",
+        "v4_specialist_id": "policy_evaluator",
+        "tools": ("copilot_retrieve_sop",),
+        "requires_human_approval": False,
+        "mutation_mode": "read_only",
+    },
+    {
+        "function_id": "evidence_and_proof_review",
+        "label": "Evidence & Resolution Proof Review",
+        "capability_id": "evidence_review",
+        "v4_specialist_id": "evidence_verification_agent",
+        "tools": ("analyse_evidence", "verify_resolution"),
+        "requires_human_approval": True,
+        "mutation_mode": "approval_gated_verify",
+    },
+    {
+        "function_id": "bounded_memory_and_precedent",
+        "label": "Bounded Department Memory & Precedent Retrieval",
+        "capability_id": "knowledge_retrieval",
+        "v4_specialist_id": "case_memory_specialist",
+        "tools": ("knowledge.retrieve", "history.search"),
+        "requires_human_approval": False,
+        "mutation_mode": "read_only_advisory",
+    },
+    {
+        "function_id": "incident_and_cluster_detection",
+        "label": "Shared Incident & Cluster Intelligence",
+        "capability_id": "grievance_triage",
+        "v4_specialist_id": "incident_intelligence_specialist",
+        "tools": ("detect_related_incidents", "incident.propose_link"),
+        "requires_human_approval": True,
+        "mutation_mode": "propose_link_only",
+    },
+    {
+        "function_id": "sla_and_escalation_monitoring",
+        "label": "SLA Risk Prediction & Escalation Proposals",
+        "capability_id": "sla_monitoring",
+        "v4_specialist_id": "predictive_intelligence_specialist",
+        "tools": ("evaluate_sla_followup", "status.propose", "assignment.propose"),
+        "requires_human_approval": True,
+        "mutation_mode": "approval_gated_propose",
+    },
+    {
+        "function_id": "communication_and_contact_coordination",
+        "label": "Unified Contact Selection & Outreach Proposals",
+        "capability_id": "communication_drafting",
+        "v4_specialist_id": "action_coordination_agent",
+        "tools": ("communication.select_contact", "communication.propose", "copilot_draft_reply"),
+        "requires_human_approval": True,
+        "mutation_mode": "approval_gated_outreach",
+    },
+)
+
+DEFAULT_MEMORY_RETRIEVAL_POLICY: dict[str, Any] = {
+    "department_isolated": True,
+    "max_items_per_query": 6,
+    "approved_only": True,
+    "include_sensitive_in_recall": False,
+    "historical_advisory_only": True,
+    "overrides_active_policy": False,
+    "retrieval_tools": ["knowledge.retrieve", "history.search"],
+}
+
+DEFAULT_CONTACT_SCOPE_POLICY: dict[str, Any] = {
+    "department_scoped_only": True,
+    "jurisdiction_checked": True,
+    "never_invent_contacts": True,
+    "never_infer_consent": True,
+    "whatsapp_requires_explicit_opt_in": True,
+    "voice_requires_explicit_consent": True,
+    "external_dispatch_requires_officer_approval": True,
+}
+
+
+def resolve_provider_readiness(settings: Settings) -> dict[str, Any]:
+    """Honestly distinguish connected/enabled vs configured/disabled vs missing creds vs unknown."""
+    provider, model_name = resolve_runtime_provider_and_model(settings)
+    llm_has_key = provider == "local_vllm" or bool(_resolve_provider_api_key(settings, provider))
+    llm_status = "configured_enabled" if llm_has_key else "enabled_missing_credentials"
+
+    # Email
+    email_mode = str(getattr(settings, "email_delivery_mode", "unknown") or "unknown").strip().lower()
+    if email_mode in {"disabled", "off", "none"}:
+        email_status = "configured_disabled"
+    elif email_mode in {"mock", "sandbox", "dry_run", "preview"}:
+        email_status = "sandbox_mode"
+    elif email_mode in {"gmail", "gmail_live", "live", "smtp"}:
+        email_status = "enabled_mailbox_required"
+    else:
+        email_status = "unknown"
+
+    # WhatsApp
+    wa_enabled = bool(getattr(settings, "whatsapp_enabled", False))
+    wa_send = bool(getattr(settings, "whatsapp_send_enabled", False))
+    wa_provider = str(getattr(settings, "whatsapp_provider", "unknown") or "unknown").strip().lower()
+    if wa_provider == "meta_cloud":
+        wa_has_creds = bool(
+            (getattr(settings, "meta_whatsapp_access_token", None) or "").strip()
+            and (getattr(settings, "meta_whatsapp_phone_number_id", None) or "").strip()
+        )
+    elif wa_provider == "twilio":
+        wa_has_creds = bool(
+            (getattr(settings, "twilio_account_sid", None) or "").strip()
+            and (getattr(settings, "twilio_auth_token", None) or "").strip()
+        )
+    else:
+        wa_has_creds = False
+    if wa_enabled and wa_send:
+        wa_status = "connected_enabled" if wa_has_creds else "enabled_missing_credentials"
+    elif wa_has_creds:
+        wa_status = "configured_disabled"
+    elif wa_enabled and not wa_send:
+        wa_status = "inbound_only_send_disabled"
+    elif wa_provider in {"meta_cloud", "twilio"}:
+        wa_status = "unconfigured_disabled"
+    else:
+        wa_status = "unknown"
+
+    # Voice
+    v_int = bool(getattr(settings, "voice_integration_enabled", False))
+    v_live = bool(getattr(settings, "voice_live_calls_enabled", False))
+    v_eleven = bool(
+        (getattr(settings, "voice_elevenlabs_api_key", None) or "").strip()
+        and (getattr(settings, "voice_elevenlabs_agent_id", None) or "").strip()
+    )
+    v_twilio = bool(
+        (getattr(settings, "twilio_account_sid", None) or "").strip()
+        and (getattr(settings, "twilio_auth_token", None) or "").strip()
+        and (getattr(settings, "twilio_voice_from", None) or "").strip()
+    )
+    v_has_creds = v_eleven and v_twilio
+    if v_int and v_live:
+        voice_status = "connected_enabled" if v_has_creds else "enabled_missing_credentials"
+    elif v_has_creds:
+        voice_status = "configured_disabled"
+    elif v_int or v_eleven or v_twilio:
+        voice_status = "partially_configured_disabled"
+    else:
+        voice_status = "unconfigured_disabled"
+
+    return {
+        "llm": {"provider": provider, "model": model_name, "configured": llm_has_key, "status": llm_status},
+        "email": {"delivery_mode": email_mode, "status": email_status},
+        "whatsapp": {
+            "provider": wa_provider,
+            "enabled": wa_enabled,
+            "send_enabled": wa_send,
+            "credentials_present": wa_has_creds,
+            "status": wa_status,
+        },
+        "voice": {
+            "integration_enabled": v_int,
+            "live_calls_enabled": v_live,
+            "elevenlabs_configured": v_eleven,
+            "twilio_voice_configured": v_twilio,
+            "status": voice_status,
+        },
+    }
+
 
 class _AiTailoringAddendum(BaseModel):
     """Strict structured output allowed from optional bounded model tailoring."""
@@ -268,28 +442,56 @@ class DepartmentBindingReadiness:
     mailbox_status: str = "unconfigured"
     mailbox_email: str | None = None
     field_contacts_count: int = 0
+    field_contacts_email_valid_count: int = 0
+    field_contacts_whatsapp_opted_in_count: int = 0
+    field_contacts_voice_opted_in_count: int | None = None
+    field_contacts_jurisdiction_scoped_count: int = 0
+    email_delivery_mode: str = "unknown"
+    whatsapp_provider: str = "unknown"
     whatsapp_channel_status: str = "unconfigured_or_disabled"
+    voice_channel_status: str = "unknown"
+    historical_embeddings_count: int | None = None
+    active_employee_missing_comm_tools: bool = False
+    blocked_dead_letter_count: int = 0
+    waiting_threads_count: int = 0
     template_bound: bool = False
 
     def to_knowledge_memory_dict(self) -> dict[str, Any]:
+        if self.historical_embeddings_count is None:
+            emb_status = "unknown"
+        elif self.historical_embeddings_count > 0:
+            emb_status = "indexed"
+        else:
+            emb_status = "empty"
         return {
             "knowledge_status": "configured" if self.knowledge_sources else "unconfigured",
             "knowledge_sources": list(self.knowledge_sources),
             "memory_total": self.memory_total,
             "memory_approved": self.memory_approved,
             "memory_pending": self.memory_pending,
+            "historical_embeddings_status": emb_status,
+            "historical_embeddings_count": self.historical_embeddings_count,
+            "memory_retrieval_policy": dict(DEFAULT_MEMORY_RETRIEVAL_POLICY),
         }
 
     def to_communication_bindings_dict(self) -> dict[str, Any]:
         return {
             "gmail_mailbox_status": self.mailbox_status,
             "gmail_mailbox_email": self.mailbox_email,
+            "email_delivery_mode": self.email_delivery_mode,
             "field_contacts_status": (
                 "configured" if self.field_contacts_count > 0 else "unconfigured"
             ),
             "field_contacts_count": self.field_contacts_count,
+            "field_contacts_email_valid_count": self.field_contacts_email_valid_count,
+            "field_contacts_whatsapp_opted_in_count": self.field_contacts_whatsapp_opted_in_count,
+            "field_contacts_voice_opted_in_count": self.field_contacts_voice_opted_in_count,
+            "field_contacts_jurisdiction_scoped_count": self.field_contacts_jurisdiction_scoped_count,
+            "whatsapp_provider": self.whatsapp_provider,
             "whatsapp_channel_status": self.whatsapp_channel_status,
+            "voice_channel_status": self.voice_channel_status,
             "template_status": "bound" if self.template_bound else "unconfigured",
+            "contact_scope_policy": dict(DEFAULT_CONTACT_SCOPE_POLICY),
         }
 
 
@@ -598,29 +800,97 @@ def load_db_onboarding_bundle(conn: Any, settings: Settings) -> OnboardingRefere
     except Exception:
         pass
 
-    # Real active field contacts per department (never invent!).
-    contacts_count: dict[uuid.UUID, int] = {}
+    # Real active field contacts & safe contact scope breakdown per department (never invent!).
+    contacts_detail: dict[uuid.UUID, tuple[int, int, int, int]] = {}
+    voice_consent_counts: dict[uuid.UUID, int] | None = None
     try:
         with conn.transaction():
             fc_rows = conn.execute(
                 """
-                SELECT department_id, count(*)
+                SELECT department_id,
+                       count(*),
+                       count(*) FILTER (WHERE email_valid = true),
+                       count(*) FILTER (
+                           WHERE whatsapp_phone_valid = true
+                             AND whatsapp_opt_in_status = 'opted_in'
+                       ),
+                       count(*) FILTER (WHERE jurisdiction_id IS NOT NULL)
                 FROM app.field_contacts
                 WHERE is_active = true
                 GROUP BY department_id;
                 """
             ).fetchall()
-            for dept_id, cnt in fc_rows:
-                contacts_count[dept_id] = int(cnt)
+            for dept_id, cnt, em_cnt, wa_cnt, jur_cnt in fc_rows:
+                contacts_detail[dept_id] = (int(cnt), int(em_cnt), int(wa_cnt), int(jur_cnt))
+    except Exception:
+        pass
+    try:
+        with conn.transaction():
+            vc_rows = conn.execute(
+                """
+                SELECT department_id,
+                       count(*) FILTER (WHERE voice_opt_in_status = 'opted_in')
+                FROM app.field_contacts
+                WHERE is_active = true
+                GROUP BY department_id;
+                """
+            ).fetchall()
+            voice_consent_counts = {dept_id: int(vc) for dept_id, vc in vc_rows}
+    except Exception:
+        # Column absent until migration 20261230000500 is approved & applied.
+        voice_consent_counts = None
+
+    hist_emb_count: int | None = None
+    try:
+        with conn.transaction():
+            emb_row = conn.execute("SELECT count(*) FROM app.historical_embeddings;").fetchone()
+            hist_emb_count = int(emb_row[0]) if emb_row else 0
+    except Exception:
+        hist_emb_count = None
+
+    v4_thread_counts: dict[str, tuple[int, int]] = {}
+    try:
+        with conn.transaction():
+            t_rows = conn.execute(
+                """
+                SELECT department_code,
+                       count(*) FILTER (WHERE status = 'DEAD_LETTER'),
+                       count(*) FILTER (WHERE status = 'WAITING')
+                FROM app.v4_workflow_threads
+                GROUP BY department_code;
+                """
+            ).fetchall()
+            for dcode, dlq_c, wait_c in t_rows:
+                v4_thread_counts[str(dcode)] = (int(dlq_c), int(wait_c))
     except Exception:
         pass
 
-    wa_enabled = bool(settings.whatsapp_enabled and settings.whatsapp_send_enabled)
-    wa_label = "enabled" if wa_enabled else "unconfigured_or_disabled"
+    prov = resolve_provider_readiness(settings)
+    wa_status_label = str(prov["whatsapp"]["status"])
+    wa_enabled = wa_status_label == "connected_enabled"
+    email_mode_label = str(prov["email"]["delivery_mode"])
+    wa_provider_label = str(prov["whatsapp"]["provider"])
+    voice_status_label = str(prov["voice"]["status"])
     bindings_by_dept: dict[uuid.UUID, DepartmentBindingReadiness] = {}
     for dept in departments:
         mb_st, mb_em = mailboxes.get(dept.id, ("unconfigured", None))
         mt, ma, mp = mem_counts.get(dept.id, (0, 0, 0))
+        fc_tot, fc_em, fc_wa, fc_jur = contacts_detail.get(dept.id, (0, 0, 0, 0))
+        fc_voice = (
+            voice_consent_counts.get(dept.id, 0)
+            if voice_consent_counts is not None
+            else None
+        )
+        cur_emp = existing_employees.get(dept.id)
+        missing_comm = bool(
+            cur_emp is not None
+            and cur_emp.published_revision_id is not None
+            and not (
+                "communication.select_contact" in cur_emp.tool_names
+                and "communication.propose" in cur_emp.tool_names
+            )
+        )
+        dlq_c, wait_c = v4_thread_counts.get(dept.source_department_id, (0, 0))
         bindings_by_dept[dept.id] = DepartmentBindingReadiness(
             knowledge_sources=tuple(knowledge_by_dept.get(dept.id, [])),
             memory_total=mt,
@@ -628,8 +898,19 @@ def load_db_onboarding_bundle(conn: Any, settings: Settings) -> OnboardingRefere
             memory_pending=mp,
             mailbox_status=mb_st,
             mailbox_email=mb_em,
-            field_contacts_count=contacts_count.get(dept.id, 0),
-            whatsapp_channel_status=wa_label,
+            field_contacts_count=fc_tot,
+            field_contacts_email_valid_count=fc_em,
+            field_contacts_whatsapp_opted_in_count=fc_wa,
+            field_contacts_voice_opted_in_count=fc_voice,
+            field_contacts_jurisdiction_scoped_count=fc_jur,
+            email_delivery_mode=email_mode_label,
+            whatsapp_provider=wa_provider_label,
+            whatsapp_channel_status=wa_status_label,
+            voice_channel_status=voice_status_label,
+            historical_embeddings_count=hist_emb_count,
+            active_employee_missing_comm_tools=missing_comm,
+            blocked_dead_letter_count=dlq_c,
+            waiting_threads_count=wait_c,
             template_bound=default_template_version_id is not None,
         )
 
@@ -920,14 +1201,23 @@ def _build_tailored_instructions(
         else "UNCONFIGURED (do not claim email dispatch capability)."
     )
     contacts_line = (
-        f"{readiness.field_contacts_count} active contact(s)"
+        f"{readiness.field_contacts_count} active contact(s) "
+        f"(email_valid={readiness.field_contacts_email_valid_count}, "
+        f"wa_opted_in={readiness.field_contacts_whatsapp_opted_in_count}, "
+        f"voice_opted_in={readiness.field_contacts_voice_opted_in_count if readiness.field_contacts_voice_opted_in_count is not None else 'schema_pending'}, "
+        f"jurisdiction_scoped={readiness.field_contacts_jurisdiction_scoped_count})"
         if readiness.field_contacts_count > 0
-        else "UNCONFIGURED (0 active field contacts — never invent contractor names or numbers)."
+        else "UNCONFIGURED (0 active field contacts — never invent contractor names, numbers, or consent)."
     )
     wa_line = (
-        "Enabled"
-        if readiness.whatsapp_channel_status == "enabled"
-        else "UNCONFIGURED / DISABLED (no live WhatsApp sends)."
+        f"Connected & enabled ({readiness.whatsapp_provider})"
+        if readiness.whatsapp_channel_status in {"enabled", "connected_enabled"}
+        else f"UNCONFIGURED / DISABLED ({readiness.whatsapp_channel_status}; no live WhatsApp sends)."
+    )
+    voice_line = (
+        "Connected & enabled"
+        if readiness.voice_channel_status == "connected_enabled"
+        else f"UNCONFIGURED / DISABLED ({readiness.voice_channel_status}; no live calls)."
     )
     coverage = "24x7 emergency/exempt coverage rules apply." if dept.is_exempt_24x7 else "Standard civic SLA calendar."
 
@@ -960,15 +1250,21 @@ def _build_tailored_instructions(
         + ("\n".join(evidence_lines) if evidence_lines else "  - Require documented officer evidence matching canonical category policy.")
         + "\n- Contractor claims alone are never verified proof. Use analyse_evidence on permitted attachments only.",
         "CONTRACTOR COORDINATION & CITIZEN CONSULTATION\n"
-        f"- Gmail mailbox: {mailbox_line}\n"
+        f"- Gmail mailbox: {mailbox_line} (delivery_mode={readiness.email_delivery_mode})\n"
         f"- Field/contractor directory: {contacts_line}\n"
         f"- WhatsApp channel: {wa_line}\n"
-        "- Draft citizen replies strictly via copilot_draft_reply (requires officer approval); "
-        "never send unapproved external messages or invent contact addresses.",
+        f"- Voice channel: {voice_line}\n"
+        "- Always call communication.select_contact first within department and jurisdiction scope; "
+        "never invent contractor names, phones, emails, or consent.\n"
+        "- Propose outreach strictly via communication.propose (requires officer approval) and citizen "
+        "replies via copilot_draft_reply (requires officer approval); never send unapproved external messages.\n"
+        "- WhatsApp-only outreach does not require Gmail; voice calls require explicit voice consent "
+        "(never inferred from WhatsApp opt-in or caller ID).",
         "KNOWLEDGE & MEMORY READINESS\n"
         f"- Department knowledge base: {kb_line}\n"
-        f"- Department memory ledger: {mem_line}\n"
-        "- Never treat unapproved pending_review memory entries as authoritative policy.",
+        f"- Department memory ledger: {mem_line} (bounded max {DEFAULT_MEMORY_RETRIEVAL_POLICY['max_items_per_query']} approved items/query, department-isolated).\n"
+        f"- Historical embeddings index: {readiness.historical_embeddings_count if readiness.historical_embeddings_count is not None else 'unknown'} row(s).\n"
+        "- Never treat unapproved pending_review memory entries or historical precedents as authoritative policy.",
         "ESCALATION, SENSITIVE & SAFETY LOCKS\n"
         "- Proactive pre-breach alerts (evaluate_sla_followup / SLA risk monitor) warn BEFORE "
         "the deadline and are separate from V4 escalation_hours.\n"
@@ -982,7 +1278,7 @@ def _build_tailored_instructions(
         + f"\n- Identity-hiding categories (strict PII/identity redaction): {', '.join(identity_hiding_cats) or 'none'}."
         + f"\n- Manual-review-only categories (auto_resolution_allowed=False, even when local require_review=False): {', '.join(sorted(manual_review_only_cats)) or 'none'}."
         + f"\n- Local rules adding require_review=True: {', '.join(review_required_rules) or 'none'}."
-        + "\n- Hard locks: Never auto-close sensitive/identity-hiding/manual-review-only cases, never auto-reject grievances (missing details require follow-up, never auto-rejection), never bypass human approval on status.propose, assignment.propose, copilot_draft_reply, or verify_resolution.",
+        + "\n- Hard locks: Never auto-close sensitive/identity-hiding/manual-review-only cases, never auto-reject grievances (missing details require follow-up, never auto-rejection), never bypass human approval on status.propose, assignment.propose, copilot_draft_reply, verify_resolution, or communication.propose.",
     ]
 
     if ai_addendum is not None:
@@ -1064,6 +1360,261 @@ def _maybe_refine_with_model(
     except (ModelRuntimeError, ValidationError, ValueError, TypeError, Exception) as exc:
         logger.warning("Onboarding model tailoring failed closed: %s", type(exc).__name__)
         return None, "deterministic_fallback", type(exc).__name__
+
+
+def build_department_readiness_and_blockers(
+    *,
+    action: str,
+    validation_valid: bool,
+    readiness: DepartmentBindingReadiness,
+    cur_employee: ExistingEmployeeState | None,
+    taluka_scope_count: int,
+    sensitive_cats: list[str],
+    identity_hiding_cats: list[str],
+    manual_review_only_cats: list[str],
+) -> tuple[str, list[dict[str, str]]]:
+    """Compute honest readiness tier and structured blockers from real DB & provider state."""
+    blockers: list[dict[str, str]] = []
+    if not validation_valid:
+        blockers.append(
+            {
+                "code": "DRAFT_VALIDATION_FAILED",
+                "severity": "blocking",
+                "detail": "Generated draft failed schema or catalog validation.",
+                "remediation": "Resolve validation errors before approval.",
+            }
+        )
+    if readiness.blocked_dead_letter_count > 0 and cur_employee is None:
+        blockers.append(
+            {
+                "code": "DEAD_LETTER_MISSING_EMPLOYEE",
+                "severity": "high",
+                "detail": f"{readiness.blocked_dead_letter_count} V4 thread(s) in DEAD_LETTER waiting on employee publish.",
+                "remediation": "Review and publish this department pilot, then approve blocked-case recovery.",
+            }
+        )
+    if readiness.active_employee_missing_comm_tools:
+        blockers.append(
+            {
+                "code": "LIVE_EMPLOYEE_MISSING_COMM_TOOLS",
+                "severity": "medium",
+                "detail": "Published employee revision lacks communication.select_contact and/or communication.propose.",
+                "remediation": "Review and approve DIFF revision via Manager to enable unified comm proposals.",
+            }
+        )
+    if taluka_scope_count == 0:
+        blockers.append(
+            {
+                "code": "NO_TALUKA_SCOPE_MAPPED",
+                "severity": "medium",
+                "detail": "No authorized taluka jurisdictions mapped for this department.",
+                "remediation": "Confirm Nanded taluka scope mapping in jurisdiction hierarchy.",
+            }
+        )
+    if readiness.field_contacts_count == 0:
+        blockers.append(
+            {
+                "code": "NO_ACTIVE_FIELD_CONTACTS",
+                "severity": "warning",
+                "detail": "0 active approved contacts in app.field_contacts (no contractor outreach possible yet).",
+                "remediation": "Onboard verified department-scoped contacts with explicit consent.",
+            }
+        )
+    elif readiness.field_contacts_whatsapp_opted_in_count == 0:
+        blockers.append(
+            {
+                "code": "NO_VERIFIED_WHATSAPP_CONSENT",
+                "severity": "warning",
+                "detail": "Active contacts exist but 0 have valid opted-in WhatsApp numbers.",
+                "remediation": "Verify phone ownership and record explicit WhatsApp opt-in.",
+            }
+        )
+    if readiness.field_contacts_voice_opted_in_count is None:
+        blockers.append(
+            {
+                "code": "VOICE_CONSENT_SCHEMA_PENDING",
+                "severity": "info",
+                "detail": "Migration 20261230000500 is review-only; voice_opt_in_status column not yet applied.",
+                "remediation": "Review and approve migration 20261230000500 before enabling voice outreach.",
+            }
+        )
+    elif readiness.field_contacts_count > 0 and readiness.field_contacts_voice_opted_in_count == 0:
+        blockers.append(
+            {
+                "code": "NO_VERIFIED_VOICE_CONSENT",
+                "severity": "warning",
+                "detail": "0 active contacts have explicit voice_opt_in_status='opted_in'.",
+                "remediation": "Record explicit voice consent independently of WhatsApp.",
+            }
+        )
+    if readiness.mailbox_status in {"unconfigured", "", "revoked"}:
+        blockers.append(
+            {
+                "code": "MAILBOX_UNCONFIGURED",
+                "severity": "warning",
+                "detail": f"Department Gmail mailbox unconfigured (email_delivery_mode={readiness.email_delivery_mode}).",
+                "remediation": "Connect department mailbox or use approved WhatsApp-only outreach once opted in.",
+            }
+        )
+    if readiness.whatsapp_channel_status not in {"enabled", "connected_enabled"}:
+        blockers.append(
+            {
+                "code": "WHATSAPP_DISABLED_OR_UNCONFIGURED",
+                "severity": "info",
+                "detail": f"WhatsApp channel status is '{readiness.whatsapp_channel_status}'.",
+                "remediation": "Keep disabled during offline review; enable only after consent and allowlist checks.",
+            }
+        )
+    if readiness.voice_channel_status != "connected_enabled":
+        blockers.append(
+            {
+                "code": "VOICE_DISABLED_OR_UNCONFIGURED",
+                "severity": "info",
+                "detail": f"Voice channel status is '{readiness.voice_channel_status}'.",
+                "remediation": "Keep disabled during offline review; require explicit consent before live calls.",
+            }
+        )
+    if not readiness.knowledge_sources:
+        blockers.append(
+            {
+                "code": "NO_KNOWLEDGE_SOURCES",
+                "severity": "info",
+                "detail": "0 active knowledge sources in app.department_knowledge_sources.",
+                "remediation": "Upload department SOPs/circulars when ready; relies on canonical policy meanwhile.",
+            }
+        )
+    if readiness.memory_approved == 0:
+        blockers.append(
+            {
+                "code": "NO_APPROVED_MEMORY",
+                "severity": "info",
+                "detail": "0 approved records in app.agent_memory_records.",
+                "remediation": "Approve vetted departmental memory items; pending items are excluded from recall.",
+            }
+        )
+    if readiness.historical_embeddings_count == 0:
+        blockers.append(
+            {
+                "code": "HISTORICAL_EMBEDDINGS_EMPTY",
+                "severity": "info",
+                "detail": "0 rows in app.historical_embeddings (lexical retrieval only).",
+                "remediation": "Index approved historical cases when budgeted.",
+            }
+        )
+
+    if not validation_valid:
+        tier = "blocked_validation"
+    elif action == "DIFF":
+        tier = "pilot_ready_diff"
+    elif readiness.blocked_dead_letter_count > 0:
+        tier = "pilot_priority_create"
+    elif readiness.field_contacts_count == 0 and readiness.mailbox_status in {"unconfigured", ""}:
+        tier = "config_ready_bindings_pending"
+    elif sensitive_cats or identity_hiding_cats or manual_review_only_cats:
+        tier = "config_ready_high_governance"
+    else:
+        tier = "pilot_ready_create"
+    return tier, blockers
+
+
+def build_rollout_plan(entries: list[dict[str, Any]]) -> dict[str, Any]:
+    """Build a strictly manual-approval single-pilot and staged 28-department rollout plan."""
+    by_code = sorted(entries, key=lambda e: str(e.get("source_department_id") or ""))
+    dlq_creates = [
+        e for e in by_code
+        if e.get("action") == "CREATE"
+        and int((e.get("readiness_summary") or {}).get("blocked_dead_letter_count") or 0) > 0
+        and e.get("validation_valid")
+    ]
+    live_diffs = [
+        e for e in by_code
+        if e.get("action") == "DIFF" and e.get("validation_valid")
+    ]
+    high_gov = [
+        e for e in by_code
+        if e.get("action") == "CREATE"
+        and e not in dlq_creates
+        and (
+            e.get("sensitive_categories")
+            or e.get("identity_hiding_categories")
+            or e.get("manual_review_only_categories")
+        )
+    ]
+    standard = [
+        e for e in by_code
+        if e.get("action") == "CREATE"
+        and e not in dlq_creates
+        and e not in high_gov
+    ]
+    primary_pilot_entry = (
+        dlq_creates[0]
+        if dlq_creates
+        else (live_diffs[0] if live_diffs else (standard[0] if standard else (by_code[0] if by_code else None)))
+    )
+    return {
+        "auto_publish": False,
+        "bulk_enablement_allowed": False,
+        "approval_requirement": (
+            "Every department requires individual Admin review and explicit "
+            "expected_proposal_version + expected_content_sha256 approval."
+        ),
+        "single_department_pilot": (
+            {
+                "source_department_id": primary_pilot_entry["source_department_id"],
+                "department_name": primary_pilot_entry["department_name"],
+                "action": primary_pilot_entry["action"],
+                "readiness_tier": primary_pilot_entry.get("readiness_tier"),
+                "reason": (
+                    "Highest-urgency CREATE pilot: unblocks DEAD_LETTER V4 thread(s) after explicit review."
+                    if dlq_creates
+                    else "First validated department candidate for single-employee pilot."
+                ),
+            }
+            if primary_pilot_entry
+            else None
+        ),
+        "existing_live_diff_candidate": (
+            {
+                "source_department_id": live_diffs[0]["source_department_id"],
+                "department_name": live_diffs[0]["department_name"],
+                "action": "DIFF",
+                "previous_revision": live_diffs[0].get("previous_revision"),
+                "reason": "Published live employee needing reviewed DIFF to add communication.select_contact and communication.propose.",
+            }
+            if live_diffs
+            else None
+        ),
+        "waves": [
+            {
+                "wave": 0,
+                "name": "Single-Department Pilot",
+                "department_codes": [primary_pilot_entry["source_department_id"]] if primary_pilot_entry else [],
+                "gate": "Verify specialist receipts, policy instructions, approval gates, and recovery before Wave 1.",
+            },
+            {
+                "wave": 1,
+                "name": "Existing Live Employee DIFF Upgrades",
+                "department_codes": [
+                    e["source_department_id"]
+                    for e in live_diffs
+                    if not primary_pilot_entry or e["source_department_id"] != primary_pilot_entry["source_department_id"]
+                ],
+                "gate": "Confirm existing active waiting queues and revision diff before approving each revision.",
+            },
+            {
+                "wave": 2,
+                "name": "Standard Departments (Manual Review per Dept)",
+                "department_codes": [e["source_department_id"] for e in standard],
+                "gate": "Individually review Nanded taluka scope, limits, and missing contact/mailbox blockers.",
+            },
+            {
+                "wave": 3,
+                "name": "High-Governance Departments (Sensitive / Identity-Hiding / Manual-Review-Only)",
+                "department_codes": [e["source_department_id"] for e in high_gov],
+                "gate": "Confirm mandatory human review, identity redaction, and auto-close locks before publishing.",
+            },
+        ],
+    }
 
 
 def _resolve_authorized_talukas(
@@ -1289,6 +1840,24 @@ def build_onboarding_preview_from_bundle(
                 "draft": proposed_payload,
             }
         )
+        readiness_tier, blockers = build_department_readiness_and_blockers(
+            action=action,
+            validation_valid=validation.valid,
+            readiness=readiness,
+            cur_employee=cur,
+            taluka_scope_count=len(authorized_jurs),
+            sensitive_cats=sensitive_cats,
+            identity_hiding_cats=identity_hiding_cats,
+            manual_review_only_cats=manual_review_only_cats,
+        )
+        specialized_functions_list = [
+            {
+                **fn,
+                "tools": [t for t in fn["tools"] if t in expected_tools],
+                "enabled": bool(fn["capability_id"] in expected_caps),
+            }
+            for fn in SPECIALIZED_AGENT_FUNCTIONS
+        ]
         entries.append(
             {
                 "action": action,
@@ -1326,6 +1895,21 @@ def build_onboarding_preview_from_bundle(
                 "knowledge_sources": list(readiness.knowledge_sources),
                 "knowledge_memory": readiness.to_knowledge_memory_dict(),
                 "communication_bindings": readiness.to_communication_bindings_dict(),
+                "specialized_functions": specialized_functions_list,
+                "specialized_functions_count": sum(1 for f in specialized_functions_list if f["enabled"]),
+                "memory_retrieval_policy": dict(DEFAULT_MEMORY_RETRIEVAL_POLICY),
+                "contact_scope_policy": dict(DEFAULT_CONTACT_SCOPE_POLICY),
+                "readiness_tier": readiness_tier,
+                "readiness_summary": {
+                    "tier": readiness_tier,
+                    "blocker_count": len(blockers),
+                    "blocking_count": sum(1 for b in blockers if b["severity"] == "blocking"),
+                    "warning_count": sum(1 for b in blockers if b["severity"] in {"high", "medium", "warning"}),
+                    "blocked_dead_letter_count": readiness.blocked_dead_letter_count,
+                    "waiting_threads_count": readiness.waiting_threads_count,
+                    "active_employee_missing_comm_tools": readiness.active_employee_missing_comm_tools,
+                },
+                "blockers": blockers,
                 "proposed_rationale": proposed_rationale,
                 "generation_method": gen_method,
                 "generation_error_code": gen_error,
@@ -1341,6 +1925,19 @@ def build_onboarding_preview_from_bundle(
             }
         )
 
+    provider_status = (
+        resolve_provider_readiness(settings)
+        if settings is not None
+        else {
+            "llm": {"provider": bundle.default_provider, "model": bundle.default_model, "status": "unknown"},
+            "email": {"delivery_mode": "unknown", "status": "unknown"},
+            "whatsapp": {
+                "provider": "unknown",
+                "status": "connected_enabled" if bundle.whatsapp_runtime_enabled else "unknown",
+            },
+            "voice": {"status": "unknown"},
+        }
+    )
     return {
         "dry_run": True,
         "auto_publish": False,
@@ -1348,12 +1945,18 @@ def build_onboarding_preview_from_bundle(
         "policy_version": bundle.policy_version,
         "policy_snapshot_id": bundle.policy_snapshot_id,
         "department_count": len(entries),
+        "provider_readiness": provider_status,
+        "capabilities_summary": {
+            "specialized_functions_count": len(SPECIALIZED_AGENT_FUNCTIONS),
+            "enabled_runtime_tools_count": len(expected_tools),
+        },
         "summary": {
             "create": sum(1 for e in entries if e["action"] == "CREATE"),
             "diff": sum(1 for e in entries if e["action"] == "DIFF"),
             "noop": sum(1 for e in entries if e["action"] == "NOOP"),
             "invalid": sum(1 for e in entries if not e["validation_valid"]),
         },
+        "rollout_plan": build_rollout_plan(entries),
         "departments": entries,
     }
 
@@ -1369,7 +1972,7 @@ def preview_onboarding_from_db(
         )
     with open_backend_service_transaction(settings) as conn:
         bundle = load_db_onboarding_bundle(conn, settings)
-    return build_onboarding_preview_from_bundle(bundle)
+    return build_onboarding_preview_from_bundle(bundle, settings=settings)
 
 
 def _fold_onboarding_proposals(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -1421,6 +2024,13 @@ def _fold_onboarding_proposals(rows: list[dict[str, Any]]) -> dict[str, dict[str
                     "category_details",
                     "knowledge_memory",
                     "communication_bindings",
+                    "specialized_functions",
+                    "specialized_functions_count",
+                    "memory_retrieval_policy",
+                    "contact_scope_policy",
+                    "readiness_tier",
+                    "readiness_summary",
+                    "blockers",
                     "taluka_scope_count",
                     "authorized_talukas",
                     "service_scope",
@@ -1581,6 +2191,19 @@ def _enrich_proposal_detail(
         {"id": str(j.id), "name": j.name, "jurisdiction_code": j.jurisdiction_code}
         for j in authorized_jurs
     ]
+    sensitive_cats = list(item.get("sensitive_categories") or [])
+    identity_hiding_cats = list(item.get("identity_hiding_categories") or [])
+    manual_review_only_cats = list(item.get("manual_review_only_categories") or [])
+    readiness_tier, blockers = build_department_readiness_and_blockers(
+        action=str(item.get("action") or "CREATE"),
+        validation_valid=bool((validation_payload or {}).get("valid", item.get("validation_valid", False))),
+        readiness=readiness,
+        cur_employee=cur_emp,
+        taluka_scope_count=len(authorized_jurs),
+        sensitive_cats=sensitive_cats,
+        identity_hiding_cats=identity_hiding_cats,
+        manual_review_only_cats=manual_review_only_cats,
+    )
     detail_out = {
         **item,
         "service_scope": dept.service_scope if dept else item.get("service_scope", ""),
@@ -1603,6 +2226,13 @@ def _enrich_proposal_detail(
         "authorized_talukas": authorized_taluka_dicts,
         "knowledge_memory": readiness.to_knowledge_memory_dict(),
         "communication_bindings": readiness.to_communication_bindings_dict(),
+        "specialized_functions": item.get("specialized_functions") or [
+            {**fn, "tools": list(fn["tools"]), "enabled": True} for fn in SPECIALIZED_AGENT_FUNCTIONS
+        ],
+        "memory_retrieval_policy": dict(DEFAULT_MEMORY_RETRIEVAL_POLICY),
+        "contact_scope_policy": dict(DEFAULT_CONTACT_SCOPE_POLICY),
+        "readiness_tier": readiness_tier,
+        "blockers": blockers,
         "current_employee_snapshot": cur_emp.to_snapshot() if cur_emp else None,
         "live_diff_fields": live_diff_fields,
         "validation": validation_payload,
@@ -1918,6 +2548,13 @@ def propose_onboarding(
                         "category_details": entry["category_details"],
                         "knowledge_memory": entry["knowledge_memory"],
                         "communication_bindings": entry["communication_bindings"],
+                        "specialized_functions": entry["specialized_functions"],
+                        "specialized_functions_count": entry["specialized_functions_count"],
+                        "memory_retrieval_policy": entry["memory_retrieval_policy"],
+                        "contact_scope_policy": entry["contact_scope_policy"],
+                        "readiness_tier": entry["readiness_tier"],
+                        "readiness_summary": entry["readiness_summary"],
+                        "blockers": entry["blockers"],
                         "taluka_scope_count": entry["taluka_scope_count"],
                         "authorized_talukas": entry["authorized_talukas"],
                         "proposed_rationale": entry["proposed_rationale"],
@@ -1973,6 +2610,13 @@ def propose_onboarding(
                 "authorized_talukas": entry["authorized_talukas"],
                 "knowledge_memory": entry["knowledge_memory"],
                 "communication_bindings": entry["communication_bindings"],
+                "specialized_functions": entry["specialized_functions"],
+                "specialized_functions_count": entry["specialized_functions_count"],
+                "memory_retrieval_policy": entry["memory_retrieval_policy"],
+                "contact_scope_policy": entry["contact_scope_policy"],
+                "readiness_tier": entry["readiness_tier"],
+                "readiness_summary": entry["readiness_summary"],
+                "blockers": entry["blockers"],
                 "proposed_rationale": entry["proposed_rationale"],
                 "generation_method": entry["generation_method"],
                 "generation_error_code": entry["generation_error_code"],

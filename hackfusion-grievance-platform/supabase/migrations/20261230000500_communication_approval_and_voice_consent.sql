@@ -64,7 +64,14 @@ BEGIN
         DROP POLICY IF EXISTS consent_records_worker_select ON app.consent_records;
         CREATE POLICY consent_records_worker_select ON app.consent_records
             FOR SELECT TO loksuno_service_worker
-            USING (true);
+            USING (
+                purpose = ANY (
+                    ARRAY[
+                        'VOICE_OUTBOUND_CALL'::text,
+                        'VOICE_BROWSER_SESSION'::text
+                    ]
+                )
+            );
     END IF;
 END $$;
 

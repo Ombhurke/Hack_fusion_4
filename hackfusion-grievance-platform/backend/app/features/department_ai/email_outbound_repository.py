@@ -220,6 +220,17 @@ class _EmailOutboundRepoMixin:
             ).fetchone()
             return self._row_to_outbound(row) if row else None
 
+    def get_outbound_by_idempotency_key(
+        self, actor_user_id: UUID, idempotency_key: str
+    ) -> OutboundEmailView | None:
+        with self._open_rls(actor_user_id, self._settings) as conn:
+            self._require_department_staff(conn, actor_user_id)
+            row = conn.execute(
+                self._OUTBOUND_SELECT + " WHERE o.idempotency_key = %s LIMIT 1",
+                (idempotency_key,),
+            ).fetchone()
+            return self._row_to_outbound(row) if row else None
+
     def transition_outbound_status(
         self,
         outbound_id: UUID,

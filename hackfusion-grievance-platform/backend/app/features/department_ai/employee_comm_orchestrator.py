@@ -634,7 +634,7 @@ def _default_load_live_fence_state(
 
     t_row = conn.execute(
         """
-        SELECT id::text, epoch, status
+        SELECT id::text, epoch, status, department_code, incident_id
         FROM app.v4_workflow_threads
         WHERE grievance_id = %s::uuid OR case_id = %s
         ORDER BY updated_at DESC
@@ -781,6 +781,8 @@ def _default_load_live_fence_state(
         "title": str(g_row[8] or ""),
         "thread_id": str(t_row[0]) if t_row else None,
         "workflow_epoch": int(t_row[1]) if t_row else 1,
+        "department_code": str(t_row[3]) if (t_row and len(t_row) > 3 and t_row[3]) else "UNASSIGNED",
+        "incident_id": str(t_row[4]) if (t_row and len(t_row) > 4 and t_row[4]) else None,
         "work_order_pk": str(wo_row[0]) if wo_row else None,
         "work_order_task_id": str(wo_row[1]) if wo_row else None,
         "work_order_revision": int(wo_row[2]) if (wo_row and wo_row[2] is not None) else None,
@@ -792,6 +794,374 @@ def _default_load_live_fence_state(
         "active_policy_version": active_policy_ver,
         "policy_error": pol_err,
         "daily_voice_calls_used": 0,
+    }
+
+
+def default_email_gateway(
+    *,
+    actor: Any,
+    settings: Settings,
+    approval: Any,
+    contact: ApprovedDirectoryContact,
+    live: dict[str, Any],
+    subject: str,
+    body_text: str,
+    idempotency_key: str,
+    email_service_factory: Any | None = None,
+) -> dict[str, Any]:
+    """Reuse existing DepartmentEmailService (Gmail coordination) without duplicate sends."""
+    from fastapi import HTTPException
+
+    from app.features.department_ai.email_service import build_department_email_service
+    from app.features.department_ai.gmail_client import generate_rfc822_message_id
+
+    if not contact.email or "@" not in contact.email:
+        return {
+            "status": "BLOCKED",
+            "delivered": False,
+            "error_code": "MISSING_CONTACT_EMAIL",
+        }
+    svc = email_service_factory(settings) if email_service_factory else build_department_email_service(settings)
+    dept_id = uuid.UUID(str(live["department_id"]))
+    g_id = uuid.UUID(str(live["grievance_id"]))
+    mailbox = svc._repo.get_mailbox_for_department(actor.user_id, dept_id)
+    if mailbox is None or getattr(mailbox, "status", None) != "connected":
+        return {
+            "status": "BLOCKED",
+            "delivered": False,
+            "error_code": "EMAIL_MAILBOX_NOT_CONNECTED",
+            "detail": f"Department mailbox status: {getattr(mailbox, 'status', 'unconfigured')}.",
+        }
+
+    existing = None
+    if hasattr(svc._repo, "get_outbound_by_approval"):
+        existing = svc._repo.get_outbound_by_approval(actor.user_id, approval.id)
+    if existing is None and hasattr(svc._repo, "get_outbound_by_idempotency_key"):
+        existing = svc._repo.get_outbound_by_idempotency_key(actor.user_id, idempotency_key)
+
+    if existing is None:
+        draft = svc._repo.create_outbound_email_draft(
+            actor.user_id,
+            mailbox_connection_id=mailbox.id,
+            department_id=dept_id,
+            grievance_id=g_id,
+            intake_item_id=None,
+            recipient_email=contact.email.strip().lower(),
+            subject=subject.strip(),
+            body_text=body_text.strip(),
+            in_reply_to=None,
+            references_header=None,
+            provider_thread_id=None,
+            rfc822_message_id=generate_rfc822_message_id(),
+            idempotency_key=idempotency_key,
+            propose_for_approval=False,
+            rationale=f"Approved PROPOSE_COMMUNICATION {approval.id}",
+        )
+    else:
+        draft = existing
+
+    try:
+        out = svc.execute_approved_email_send(actor, draft.id)
+    except HTTPException as exc:
+        return {
+            "status": "BLOCKED",
+            "delivered": False,
+            "outbound_id": str(draft.id),
+            "error_code": f"EMAIL_BLOCKED_{exc.status_code}",
+            "detail": str(exc.detail)[:240],
+        }
+
+    st = str(getattr(out, "send_status", "") or "").upper()
+    if st in {"SENT", "RECONCILED_ALREADY_SENT"}:
+        return {
+            "status": "SENT",
+            "delivered": True,
+            "delivery_state": "DELIVERED",
+            "outbound_id": str(out.id),
+            "provider_id": getattr(out, "provider_message_id", None),
+        }
+    if st == "UNCERTAIN":
+        return {
+            "status": "UNKNOWN",
+            "delivered": False,
+            "delivery_state": "UNKNOWN",
+            "outbound_id": str(out.id),
+            "error_code": getattr(out, "error_code", None) or "SEND_UNCERTAIN",
+        }
+    return {
+        "status": "FAILED",
+        "delivered": False,
+        "delivery_state": "FAILED",
+        "outbound_id": str(out.id),
+        "error_code": getattr(out, "error_code", None) or "EMAIL_SEND_FAILED",
+    }
+
+
+def default_voice_gateway(
+    *,
+    actor: Any,
+    settings: Settings,
+    approval: Any,
+    contact: ApprovedDirectoryContact,
+    live: dict[str, Any],
+    objective: str,
+    cycle_id: str | None,
+    idempotency_key: str,
+    voice_store_factory: Any | None = None,
+) -> dict[str, Any]:
+    """Reuse existing VoiceBridgeStore authorization/planner/reservation (no direct dial)."""
+    from app.features.voice_bridge.store import create_default_voice_store
+
+    if not settings.voice_integration_enabled:
+        return {
+            "status": "BLOCKED",
+            "delivered": False,
+            "live_call_dispatched": False,
+            "error_code": "VOICE_INTEGRATION_DISABLED",
+        }
+    if not contact.voice_consent_confirmed:
+        return {
+            "status": "BLOCKED",
+            "delivered": False,
+            "live_call_dispatched": False,
+            "error_code": "MISSING_VOICE_CONSENT",
+        }
+    phone = (contact.whatsapp_phone or "").strip()
+    if not phone:
+        return {
+            "status": "BLOCKED",
+            "delivered": False,
+            "live_call_dispatched": False,
+            "error_code": "MISSING_AUTHORIZED_PHONE",
+        }
+
+    store = voice_store_factory(settings) if voice_store_factory else create_default_voice_store(settings)
+    event_kind = (
+        "resolution_verification"
+        if str(objective or "").strip().lower() == "resolution_verification"
+        else "missing_essential_info"
+    )
+    planned = store.enqueue_and_optionally_approve_intent(
+        case_ref=str(live["tracking_ref"]),
+        case_version=int(live["case_version"]),
+        event_kind=event_kind,
+        cycle_id=cycle_id,
+        authorized_phone=phone,
+        consent_active=True,
+        opted_out=False,
+        declined_before=False,
+        already_answered=False,
+        case_status=str(live.get("status") or "active"),
+        deadline_epoch=None,
+        high_risk_or_sensitive=bool(live.get("is_sensitive") or live.get("identity_hiding")),
+        summary=f"Approved voice intent {approval.id} ({objective or event_kind})"[:240],
+        approve=True,
+    )
+    intent_id = str((planned or {}).get("intent_id") or "") or None
+    if not settings.voice_live_calls_enabled:
+        return {
+            "status": "BLOCKED",
+            "delivered": False,
+            "delivery_state": "INTENT_PLANNED_LIVE_DISABLED",
+            "live_call_dispatched": False,
+            "intent_id": intent_id,
+            "error_code": "VOICE_LIVE_CALLS_DISABLED",
+        }
+
+    store.reserve_slot(
+        reservation_id=idempotency_key,
+        actor_key=f"comm:{actor.user_id}",
+        case_ref=str(live["tracking_ref"]),
+        transport="pstn_outbound",
+        daily_cap=int(settings.voice_daily_call_cap),
+        cooldown_seconds=int(settings.voice_cooldown_seconds),
+    )
+    return {
+        "status": "QUEUED",
+        "delivered": False,
+        "delivery_state": "QUEUED_NOT_DELIVERED",
+        "live_call_dispatched": False,
+        "intent_id": intent_id,
+        "provider_id": idempotency_key,
+    }
+
+
+def _default_emit_v4_resume_event(
+    conn: Any,
+    *,
+    actor: Any,
+    approval_id: str,
+    resume_event_id: str,
+    live: dict[str, Any],
+    succeeded_channels: list[str],
+    delivered_channels: list[str],
+    queued_channels: list[str],
+    delivery_state: str,
+    partial_failure: bool,
+    content_digest: str,
+) -> dict[str, Any]:
+    """Emit canonical V4 inbox event and wake at most ONE matching durable wait."""
+    if live.get("work_order_pk"):
+        conn.execute(
+            """
+            INSERT INTO app.v4_work_order_events (
+                work_order_task_pk, event_kind, actor_id, note, event_payload
+            )
+            VALUES (%s::uuid, 'communication.dispatched', %s, %s, %s::jsonb)
+            """,
+            (
+                str(live["work_order_pk"]),
+                str(actor.user_id),
+                (
+                    f"Approved communication {delivery_state} on {','.join(succeeded_channels)} "
+                    f"(delivered={','.join(delivered_channels) or 'none'}, "
+                    f"queued={','.join(queued_channels) or 'none'}, partial={partial_failure})."
+                ),
+                json.dumps(
+                    {
+                        "approval_id": approval_id,
+                        "resume_event_id": resume_event_id,
+                        "delivery_state": delivery_state,
+                        "succeeded_channels": succeeded_channels,
+                        "delivered_channels": delivered_channels,
+                        "queued_channels": queued_channels,
+                        "partial_failure": partial_failure,
+                        "content_digest": content_digest,
+                    }
+                ),
+            ),
+        )
+
+    thread_id = live.get("thread_id")
+    epoch = int(live.get("workflow_epoch") or 1)
+    if not thread_id:
+        return {
+            "resume_emitted": False,
+            "resume_reason": "NO_WORKFLOW_THREAD",
+            "woken_wait_id": None,
+            "resume_job_id": None,
+        }
+
+    event_payload = {
+        "approval_id": approval_id,
+        "resume_event_id": resume_event_id,
+        "delivery_state": delivery_state,
+        "succeeded_channels": succeeded_channels,
+        "delivered_channels": delivered_channels,
+        "queued_channels": queued_channels,
+        "partial_failure": partial_failure,
+        "content_digest": content_digest,
+    }
+    conn.execute(
+        """
+        INSERT INTO app.v4_event_inbox (
+            event_id, idempotency_key, kind, case_id, epoch, revision,
+            incident_id, task_id, cycle_id, correlation_id, policy_version,
+            department_code, payload, occurred_at
+        )
+        VALUES (
+            %s, %s, 'FIELD_PROOF_OR_DISPATCH_RESULT', %s, %s, %s,
+            %s, %s, %s, %s, %s,
+            %s, %s::jsonb, now()
+        )
+        ON CONFLICT (event_id) DO NOTHING
+        """,
+        (
+            resume_event_id,
+            f"comm-resume:{approval_id}:e{epoch}",
+            str(live["grievance_id"]),
+            epoch,
+            int(live.get("case_version") or 1),
+            live.get("incident_id"),
+            live.get("work_order_task_id"),
+            None,
+            approval_id,
+            str(live.get("active_policy_version") or "V4"),
+            str(live.get("department_code") or "UNASSIGNED"),
+            json.dumps(event_payload),
+        ),
+    )
+
+    woken_row = conn.execute(
+        """
+        WITH target AS (
+            SELECT id
+            FROM app.v4_workflow_waits
+            WHERE thread_id = %s::uuid
+              AND status = 'WAITING'
+              AND pinned_epoch = %s
+              AND resume_event_kind = 'FIELD_PROOF_OR_DISPATCH_RESULT'
+              AND (%s::text IS NULL OR task_id IS NULL OR task_id = %s::text)
+            ORDER BY created_at ASC
+            LIMIT 1
+            FOR UPDATE
+        )
+        UPDATE app.v4_workflow_waits w
+        SET status = 'WOKEN_BY_EVENT',
+            woke_by_event_id = %s,
+            woken_at = now()
+        FROM target
+        WHERE w.id = target.id
+        RETURNING w.id::text, w.pinned_graph_revision
+        """,
+        (
+            str(thread_id),
+            epoch,
+            live.get("work_order_task_id"),
+            live.get("work_order_task_id"),
+            resume_event_id,
+        ),
+    ).fetchone()
+    if woken_row is None:
+        return {
+            "resume_emitted": False,
+            "resume_reason": "NO_MATCHING_WAITING_ROW",
+            "woken_wait_id": None,
+            "resume_job_id": None,
+        }
+
+    woken_wait_id, graph_rev = str(woken_row[0]), str(woken_row[1] or "v4-a07-dispatch-prep-v1")
+    j_row = conn.execute(
+        """
+        INSERT INTO app.workflow_jobs (
+            job_type, grievance_id, department_id, workflow_thread_id,
+            workflow_epoch, pinned_graph_revision, checkpoint_cursor,
+            idempotency_key, status, attempt_count
+        )
+        VALUES (
+            'v4_durable_workflow_step', %s::uuid, %s::uuid, %s::uuid,
+            %s, %s, 'a07:COMMUNICATION_DISPATCH_RESULT',
+            %s, 'PENDING', 0
+        )
+        ON CONFLICT (idempotency_key) DO NOTHING
+        RETURNING id::text
+        """,
+        (
+            str(live["grievance_id"]),
+            str(live["department_id"]),
+            str(thread_id),
+            epoch,
+            graph_rev,
+            f"v4:comm-resume:{resume_event_id}",
+        ),
+    ).fetchone()
+    conn.execute(
+        """
+        UPDATE app.v4_workflow_threads
+        SET status = 'READY',
+            revision = revision + 1,
+            active_lease_owner = NULL,
+            lease_until = NULL,
+            updated_at = now()
+        WHERE id = %s::uuid
+        """,
+        (str(thread_id),),
+    )
+    return {
+        "resume_emitted": True,
+        "resume_reason": "WOKEN_BY_EVENT",
+        "woken_wait_id": woken_wait_id,
+        "resume_job_id": str(j_row[0]) if j_row is not None else None,
     }
 
 
@@ -1121,6 +1491,10 @@ def execute_approved_communication_proposal(
                     channel_receipts[ch] = {
                         "channel": ch,
                         "status": "QUEUED" if wa_st in {"reserved", "duplicate"} else "BLOCKED",
+                        "delivered": False,
+                        "delivery_state": (
+                            "QUEUED_NOT_DELIVERED" if wa_st in {"reserved", "duplicate"} else "BLOCKED"
+                        ),
                         "provider_id": str(wa_val) if wa_st in {"reserved", "duplicate"} else None,
                         "error_code": None if wa_st in {"reserved", "duplicate"} else str(wa_val),
                         "idempotency_key": ch_idem,
@@ -1154,7 +1528,13 @@ def execute_approved_communication_proposal(
                 "idempotency_key": ch_idem,
             }
 
-    succeeded = [ch for ch, r in channel_receipts.items() if r.get("status") in {"SENT", "QUEUED"}]
+    delivered_channels = [
+        ch for ch, r in channel_receipts.items() if r.get("status") in {"SENT", "DELIVERED"}
+    ]
+    queued_channels = [
+        ch for ch, r in channel_receipts.items() if r.get("status") == "QUEUED"
+    ]
+    succeeded = [*delivered_channels, *queued_channels]
     failed_or_blocked = [ch for ch in pinned_channels if ch not in succeeded]
     partial_failure = bool(succeeded and (failed_or_blocked or blockers_list))
     resume_event_id = _compute_resume_event_id(approval_id, int(live["workflow_epoch"]))
@@ -1162,18 +1542,30 @@ def execute_approved_communication_proposal(
     if ambiguous_error:
         final_approval_status = "FAILED"
         final_state = "UNKNOWN"
-    elif succeeded and not failed_or_blocked:
+        delivery_state = "UNKNOWN"
+    elif delivered_channels and not queued_channels and not failed_or_blocked:
         final_approval_status = "EXECUTED"
         final_state = "EXECUTED"
+        delivery_state = "DELIVERED"
+    elif queued_channels and not delivered_channels and not failed_or_blocked:
+        final_approval_status = "EXECUTED"
+        final_state = "QUEUED"
+        delivery_state = "QUEUED_NOT_DELIVERED"
     elif succeeded:
         final_approval_status = "EXECUTED"
         final_state = "PARTIAL"
+        delivery_state = (
+            "PARTIAL_DELIVERY" if delivered_channels else "QUEUED_NOT_DELIVERED"
+        )
     else:
         final_approval_status = "FAILED"
         final_state = "BLOCKED"
+        delivery_state = "BLOCKED"
 
     final_result: dict[str, Any] = {
         "status": final_state,
+        "delivery_state": delivery_state,
+        "delivered": bool(delivered_channels and not failed_or_blocked),
         "claim_state": "UNKNOWN" if ambiguous_error else ("EXECUTED" if succeeded else "FAILED"),
         "claim_token": claim_token,
         "idempotency_key": idempotency_key,
@@ -1181,11 +1573,16 @@ def execute_approved_communication_proposal(
         "dispatched": bool(succeeded),
         "partial_failure": partial_failure,
         "succeeded_channels": succeeded,
+        "delivered_channels": delivered_channels,
+        "queued_channels": queued_channels,
         "failed_or_blocked_channels": failed_or_blocked,
         "channel_receipts": list(channel_receipts.values()),
         "blockers": blockers_list,
         "resume_event_id": resume_event_id if succeeded else None,
         "resume_emitted": False,
+        "resume_reason": None,
+        "woken_wait_id": None,
+        "resume_job_id": None,
     }
 
     with open_tx() as conn:
@@ -1199,30 +1596,23 @@ def execute_approved_communication_proposal(
                     succeeded_channels=succeeded,
                     partial_failure=partial_failure,
                 )
-            elif live.get("work_order_pk"):
-                conn.execute(
-                    """
-                    INSERT INTO app.v4_work_order_events (
-                        work_order_task_pk, event_kind, actor_id, note, event_payload
-                    )
-                    VALUES (%s::uuid, 'communication.dispatched', %s, %s, %s::jsonb)
-                    """,
-                    (
-                        str(live["work_order_pk"]),
-                        str(actor.user_id),
-                        f"Approved communication dispatched on {','.join(succeeded)} (partial={partial_failure}).",
-                        json.dumps(
-                            {
-                                "approval_id": approval_id,
-                                "resume_event_id": resume_event_id,
-                                "succeeded_channels": succeeded,
-                                "partial_failure": partial_failure,
-                                "content_digest": pinned_digest,
-                            }
-                        ),
-                    ),
+                final_result["resume_emitted"] = True
+                final_result["resume_reason"] = "CUSTOM_EMITTER"
+            else:
+                wake_info = _default_emit_v4_resume_event(
+                    conn,
+                    actor=actor,
+                    approval_id=approval_id,
+                    resume_event_id=resume_event_id,
+                    live=live,
+                    succeeded_channels=succeeded,
+                    delivered_channels=delivered_channels,
+                    queued_channels=queued_channels,
+                    delivery_state=delivery_state,
+                    partial_failure=partial_failure,
+                    content_digest=pinned_digest,
                 )
-            final_result["resume_emitted"] = True
+                final_result.update(wake_info)
 
         _persist_approval_execution_result(
             conn,
