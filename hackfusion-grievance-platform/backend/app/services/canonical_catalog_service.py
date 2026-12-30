@@ -291,10 +291,18 @@ def load_authoritative_category_policy(
             (jur_str, jur_str, cid),
         ).fetchone()
 
-    if row is None or (subcategory is not None and str(row[2]) != subcategory):
+    if row is None:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Category '{cid}' is not present in authoritative app.category_master.",
+        )
+    if subcategory is not None and str(row[2]) != subcategory:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=(
+                f"Subcategory '{subcategory}' does not match authoritative "
+                f"app.category_master subcategory '{row[2]}' for category '{cid}'."
+            ),
         )
 
     if row[7] is None or int(row[7]) <= 0:

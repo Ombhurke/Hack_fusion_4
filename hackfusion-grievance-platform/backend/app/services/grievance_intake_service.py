@@ -883,6 +883,19 @@ def create_manual_grievance_idempotent(
             payload_sha256=digest,
         )
 
+    from app.features.communications.live_local_dispatch import (
+        schedule_citizen_lifecycle_notification,
+    )
+
+    schedule_citizen_lifecycle_notification(
+        settings,
+        grievance_id=created.grievance_id,
+        status_label="REPORTED",
+        event_type="grievance.submitted",
+        note=f"Registered under {created.department_name} in {created.taluka_name}.",
+        known_citizen_email=citizen.email,
+    )
+
     return (
         GrievanceDetailResponse(
             id=created.grievance_id,

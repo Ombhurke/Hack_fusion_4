@@ -1247,6 +1247,19 @@ def reject_grievance_invalid(
                 detail=str(exc),
             ) from exc
 
+    from app.features.communications.live_local_dispatch import (
+        schedule_citizen_lifecycle_notification,
+    )
+
+    schedule_citizen_lifecycle_notification(
+        settings,
+        grievance_id=g_id,
+        status_label="CLOSED",
+        event_type="grievance.status_changed",
+        note=f"Grievance closed after review: {reason}",
+        dedupe_key=f"cit:rejected:{g_id}:v{new_ver}",
+    )
+
     return OfficerDecisionResult(
         grievance_id=g_id,
         tracking_ref=str(tracking_ref),
@@ -1418,6 +1431,9 @@ def forward_grievance_department(
                 detail=str(exc),
             ) from exc
 
+    from app.features.communications.live_local_dispatch import (
+        schedule_citizen_lifecycle_notification,
+    )
     from app.features.contractor_automation.service import (
         notify_citizen_grievance_forwarded_best_effort,
     )
@@ -1427,6 +1443,14 @@ def forward_grievance_department(
         tracking_ref=str(tracking_ref),
         department_name=str(target_dept_name),
         settings=settings,
+    )
+    schedule_citizen_lifecycle_notification(
+        settings,
+        grievance_id=g_id,
+        status_label=new_status,
+        event_type="grievance.status_changed",
+        note=f"Transferred to {target_dept_name}.",
+        dedupe_key=f"cit:forwarded:{g_id}:v{new_ver}",
     )
 
     return OfficerDecisionResult(
