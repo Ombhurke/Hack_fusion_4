@@ -432,6 +432,17 @@ def test_voice_bridge_readiness_handles_missing_db_and_redacts_pii(
     assert ok["recent_error_codes"]["TWILIO_BUSY"] == 1
     assert "+919999999999" not in str(ok)
 
+    # Reserved URI characters (#, %, spaces) in Windows/POSIX paths MUST still open read-only!
+    special_dir = tmp_path / "voice #1 100% ready"
+    special_dir.mkdir()
+    special_db = special_dir / "calls #1 %20.sqlite3"
+    special_db.write_bytes(db_file.read_bytes())
+    special_ok = workforce.read_voice_bridge_readiness(settings, db_path=special_db)
+    assert special_ok["db_available"] is True
+    assert special_ok["unavailable_reason"] is None
+    assert special_ok["call_counts_by_state"]["failed"] == 1
+    assert special_ok["recent_error_codes"]["TWILIO_BUSY"] == 1
+
 
 def test_recovery_proposal_blocks_unpublished_employee_and_rejects_stale_hash_and_non_admin(
     monkeypatch: pytest.MonkeyPatch,
@@ -527,3 +538,361 @@ def test_recovery_proposal_blocks_unpublished_employee_and_rejects_stale_hash_an
     with pytest.raises(HTTPException) as exc_403:
         workforce.list_recovery_proposals(non_admin, s2)
     assert exc_403.value.status_code == 403
+
+
+def test_recovery_atomic_claim_concurrent_race_dismiss_blocked_crash_unknown_and_batch_fence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+    import time
+
+    admin, settings, _bundle, _d002, d022, _events = _setup_common(monkeypatch, is_platform_admin=True)
+    job_1 = str(uuid.uuid4())
+    job_2 = str(uuid.uuid4())
+    job_new = str(uuid.uuid4())
+    griev_1 = str(uuid.uuid4())
+    griev_2 = str(uuid.uuid4())
+    lock = threading.Lock()
+
+    @contextmanager
+    def _locked_tx(_s: Any, actor_user_id: Any = None):
+        yield object()
+
+    def _threadsafe_lock(_c: Any) -> None:
+        return None
+
+    # Serialize ledger append/load under a real mutex to simulate Postgres advisory lock across threads.
+    orig_append = repo.append_manager_event
+    orig_load = repo.load_manager_events
+
+    def _ts_append(conn: Any, et: str, cid: uuid.UUID, payload: dict[str, Any], **kw: Any):
+        with lock:
+            return orig_append(conn, et, cid, payload, **kw)
+
+    def _ts_load(conn: Any, prefix: str, *, correlation_id: uuid.UUID | None = None):
+        with lock:
+            return orig_load(conn, prefix, correlation_id=correlation_id)
+
+    monkeypatch.setattr(workforce, "open_backend_service_transaction", _locked_tx)
+    monkeypatch.setattr(repo, "lock_ledger", _threadsafe_lock)
+    monkeypatch.setattr(repo, "append_manager_event", _ts_append)
+    monkeypatch.setattr(repo, "load_manager_events", _ts_load)
+
+    # 1. BLOCKED proposal cannot execute (409) BUT can be safely dismissed via reject!
+    blocked_job = {
+        "id": job_1,
+        "status": "DEAD_LETTER",
+        "last_error_code": "V4_EMPLOYEE_NOT_PUBLISHED",
+        "attempt_count": 3,
+        "workflow_epoch": 1,
+        "grievance_id": griev_1,
+        "tracking_ref": "LS-2026-BLOCKED",
+        "case_version": 2,
+        "department_id": str(d022.id),
+        "source_department_id": "D022",
+        "emp_published": False,
+    }
+    monkeypatch.setattr(workforce, "_safe_query", lambda _c, _sql, _p=(): ([blocked_job], None))
+    blk = workforce.create_recovery_proposal(
+        admin, settings, operation="RETRY_JOB", target_id=job_1, reason="Dismiss test"
+    )
+    assert blk["status"] == "BLOCKED"
+    dismissed = workforce.decide_recovery_proposal(
+        admin,
+        settings,
+        uuid.UUID(blk["proposal_id"]),
+        decision="reject",
+        reason="Dismissing blocked proposal until D022 published",
+        expected_content_sha256=blk["content_sha256"],
+    )
+    assert dismissed["status"] == "REJECTED"
+    assert dismissed["executed"] is False
+    assert dismissed["worker_started"] is False
+
+    # 2. Epoch drift blocks stale approval!
+    ok_job = {**blocked_job, "emp_published": True, "last_error_code": "TRANSIENT_TIMEOUT", "workflow_epoch": 1}
+    monkeypatch.setattr(workforce, "_safe_query", lambda _c, _sql, _p=(): ([ok_job], None))
+    ep_prop = workforce.create_recovery_proposal(
+        admin, settings, operation="RETRY_JOB", target_id=job_1, reason="Epoch check"
+    )
+    drifted_epoch = {**ok_job, "workflow_epoch": 2}
+    monkeypatch.setattr(workforce, "_safe_query", lambda _c, _sql, _p=(): ([drifted_epoch], None))
+    with pytest.raises(HTTPException) as exc_ep:
+        workforce.decide_recovery_proposal(
+            admin,
+            settings,
+            uuid.UUID(ep_prop["proposal_id"]),
+            decision="approve",
+            reason="Should fail epoch fence",
+            expected_content_sha256=ep_prop["content_sha256"],
+        )
+    assert exc_ep.value.status_code == 409
+    assert "epoch" in str(exc_ep.value.detail).lower()
+
+    # 3. Concurrent approve/approve + approve/reject: ONLY ONE claims & executes!
+    monkeypatch.setattr(workforce, "_safe_query", lambda _c, _sql, _p=(): ([ok_job], None))
+    race_prop = workforce.create_recovery_proposal(
+        admin, settings, operation="RETRY_JOB", target_id=job_1, reason="Race test"
+    )
+    pid_race = uuid.UUID(race_prop["proposal_id"])
+    exec_calls: list[str] = []
+
+    class _SlowOps:
+        def retry_job(self, _actor: Any, jid: uuid.UUID, _req: Any) -> None:
+            exec_calls.append(str(jid))
+            time.sleep(0.08)
+
+    outcomes: list[tuple[str, Any]] = []
+
+    def _run_approve() -> None:
+        try:
+            r = workforce.decide_recovery_proposal(
+                admin,
+                settings,
+                pid_race,
+                decision="approve",
+                reason="Concurrent approve",
+                expected_content_sha256=race_prop["content_sha256"],
+                operations=_SlowOps(),
+            )
+            outcomes.append(("ok", r))
+        except HTTPException as exc:
+            outcomes.append(("err", exc.status_code))
+
+    def _run_reject() -> None:
+        time.sleep(0.02)
+        try:
+            r = workforce.decide_recovery_proposal(
+                admin,
+                settings,
+                pid_race,
+                decision="reject",
+                reason="Concurrent reject",
+                expected_content_sha256=race_prop["content_sha256"],
+            )
+            outcomes.append(("reject_ok", r))
+        except HTTPException as exc:
+            outcomes.append(("reject_err", exc.status_code))
+
+    t1 = threading.Thread(target=_run_approve)
+    t2 = threading.Thread(target=_run_approve)
+    t3 = threading.Thread(target=_run_reject)
+    t1.start()
+    t2.start()
+    t3.start()
+    t1.join()
+    t2.join()
+    t3.join()
+
+    # Exact single execution, second approve & reject blocked with 409 while CLAIMING!
+    assert exec_calls == [job_1]
+    assert sum(1 for k, _ in outcomes if k == "ok") == 1
+    assert any(k == "err" and v == 409 for k, v in outcomes)
+    assert any(k == "reject_err" and v == 409 for k, v in outcomes)
+
+    # Later replay on already-APPROVED returns replayed=True with ZERO extra executions!
+    replay = workforce.decide_recovery_proposal(
+        admin,
+        settings,
+        pid_race,
+        decision="approve",
+        reason="Idempotent replay",
+        expected_content_sha256=race_prop["content_sha256"],
+        operations=_SlowOps(),
+    )
+    assert replay["replayed"] is True
+    assert replay["executed"] is True
+    assert replay["worker_started"] is False
+    assert exec_calls == [job_1]
+
+    # 4. Crash/unexpected exception marks UNKNOWN and blocks automatic duplicate recovery!
+    crash_prop = workforce.create_recovery_proposal(
+        admin, settings, operation="RETRY_JOB", target_id=job_1, reason="Crash test"
+    )
+    pid_crash = uuid.UUID(crash_prop["proposal_id"])
+    crash_calls = 0
+
+    class _CrashingOps:
+        def retry_job(self, _actor: Any, _jid: uuid.UUID, _req: Any) -> None:
+            nonlocal crash_calls
+            crash_calls += 1
+            raise RuntimeError("simulated connection drop mid-dispatch")
+
+    with pytest.raises(HTTPException) as exc_crash:
+        workforce.decide_recovery_proposal(
+            admin,
+            settings,
+            pid_crash,
+            decision="approve",
+            reason="Trigger crash",
+            expected_content_sha256=crash_prop["content_sha256"],
+            operations=_CrashingOps(),
+        )
+    assert exc_crash.value.status_code == 500
+    assert "RECOVERY_OUTCOME_UNKNOWN" in str(exc_crash.value.detail)
+
+    with pytest.raises(HTTPException) as exc_retry_unknown:
+        workforce.decide_recovery_proposal(
+            admin,
+            settings,
+            pid_crash,
+            decision="approve",
+            reason="Attempt auto-retry after unknown",
+            expected_content_sha256=crash_prop["content_sha256"],
+            operations=_CrashingOps(),
+        )
+    assert exc_retry_unknown.value.status_code == 409
+    assert "RECOVERY_OUTCOME_UNKNOWN" in str(exc_retry_unknown.value.detail)
+    assert crash_calls == 1
+
+    # 5. Batch RECOVER_BLOCKED_CASES binds exact reviewed jobs; newly arrived job is NEVER executed silently!
+    reviewed_snapshot_rows = [
+        {
+            "job_id": job_1,
+            "grievance_id": griev_1,
+            "tracking_ref": "LS-2026-R1",
+            "case_version": 2,
+            "workflow_epoch": 1,
+            "job_status": "DEAD_LETTER",
+            "last_error_code": "V4_EMPLOYEE_NOT_PUBLISHED",
+        },
+        {
+            "job_id": job_2,
+            "grievance_id": griev_2,
+            "tracking_ref": "LS-2026-R2",
+            "case_version": 1,
+            "workflow_epoch": 1,
+            "job_status": "DEAD_LETTER",
+            "last_error_code": "V4_EMPLOYEE_NOT_PUBLISHED",
+        },
+    ]
+
+    def _batch_query(_c: Any, sql: str, _p: tuple[Any, ...] = ()):
+        if "FROM app.departments d" in sql:
+            return ([{"dept_id": str(d022.id), "source_department_id": "D022", "emp_published": True}], None)
+        if "FROM app.department_agents" in sql:
+            return ([{"status": "active", "emp_published": True}], None)
+        if "SELECT j.id::text AS job_id, j.grievance_id::text" in sql:
+            return (reviewed_snapshot_rows, None)
+        if "WHERE j.id = ANY(" in sql:
+            return (reviewed_snapshot_rows, None)
+        if "SELECT j.id::text AS job_id" in sql and "extra" not in sql and "safe_payload" not in sql:
+            return ([{"job_id": job_1}, {"job_id": job_2}, {"job_id": job_new}], None)
+        return ([], None)
+
+    monkeypatch.setattr(workforce, "_safe_query", _batch_query)
+    batch_prop = workforce.create_recovery_proposal(
+        admin, settings, operation="RECOVER_BLOCKED_CASES", target_id="D022", reason="Recover reviewed 2"
+    )
+    assert batch_prop["status"] == "PENDING"
+    assert len(batch_prop["target_snapshot"]["reviewed_jobs"]) == 2
+
+    batch_executed: list[str] = []
+
+    class _BatchOps:
+        def retry_job(self, _actor: Any, jid: uuid.UUID, _req: Any) -> None:
+            batch_executed.append(str(jid))
+
+    batch_res = workforce.decide_recovery_proposal(
+        admin,
+        settings,
+        uuid.UUID(batch_prop["proposal_id"]),
+        decision="approve",
+        reason="Approve exact 2",
+        expected_content_sha256=batch_prop["content_sha256"],
+        operations=_BatchOps(),
+    )
+    assert batch_res["status"] == "APPROVED"
+    assert set(batch_executed) == {job_1, job_2}
+    assert job_new not in batch_executed
+    assert batch_res["unreviewed_new_jobs_skipped"] == 1
+    assert batch_res["worker_started"] is False
+
+
+def test_historical_policy_card_labeled_unverified_without_mutating_history_and_olostep_readiness(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    admin, settings, bundle, d002, _d022, _events = _setup_common(monkeypatch)
+    old_card = {
+        "type": "policy_comparison",
+        "title": "Effective policy: C001 (Mudkhed)",
+        "left_label": "Master policy",
+        "right_label": "Effective (Mudkhed)",
+        "rows": [
+            {"attribute": "Department", "left_value": "D001", "right_value": "D001", "changed": True},
+            {"attribute": "SLA days", "left_value": "2", "right_value": "2", "changed": True},
+            {"attribute": "Requires human review", "left_value": "inherited", "right_value": "Yes", "changed": True},
+        ],
+    }
+    new_card = {
+        "type": "policy_comparison",
+        "title": "Effective policy: C001 (Degloor)",
+        "left_label": "Master policy",
+        "right_label": "Effective (Degloor)",
+        "rows": [
+            {"attribute": "Department", "left_value": "D021", "right_value": "D001", "changed": True},
+            {"attribute": "SLA days", "left_value": "3", "right_value": "2", "changed": True},
+            {"attribute": "Requires human review", "left_value": "No", "right_value": "No", "changed": False},
+        ],
+    }
+    msgs = [{"role": "assistant", "ui_blocks": [old_card, new_card]}]
+    projected = ui_blocks.reconcile_session_config_diff_cards(msgs, {})
+    p_old, p_new = projected[0]["ui_blocks"]
+    # Original history dict untouched!
+    assert old_card["rows"][0]["left_value"] == "D001"
+    # Projected old card clearly labeled historical/unverified with unavailable master values.
+    assert p_old["historical_unverified"] is True
+    assert p_old["rows"][0]["left_value"] == "unavailable (historical)"
+    assert p_old["rows"][1]["left_value"] == "unavailable (historical)"
+    assert p_old["rows"][2]["left_value"] == "unavailable (historical)"
+    # New verified card untouched!
+    assert not p_new.get("historical_unverified")
+    assert p_new["rows"][0]["left_value"] == "D021"
+    assert p_new["rows"][1]["left_value"] == "3"
+
+    # Metrics UI block explicitly exposes D002 scope & global unattributed cost.
+    m_blocks = ui_blocks.build_ui_blocks_for_tool(
+        tool_name="operations.department_metrics",
+        outcome="SUCCEEDED",
+        result_payload={
+            "period_days": 30,
+            "department_filter": "D002",
+            "cost_scope": "global_unattributed",
+            "metrics": [],
+        },
+        duration_ms=5,
+        source_refs=["app.grievances"],
+    )
+    kpi = next(b for b in m_blocks if b["type"] == "kpi_row")
+    assert any(i["value"] == "D002" for i in kpi["items"])
+    assert any(i["value"] == "Global (unattributed)" for i in kpi["items"])
+
+    # Olostep readiness distinguishes tool configured vs enabled vs live access verified.
+    @contextmanager
+    def _fake_tx(_s: Any, actor_user_id: Any = None):
+        yield object()
+
+    monkeypatch.setattr(manager_chat, "open_backend_service_transaction", _fake_tx)
+    ctx = manager_chat._ToolContext(
+        actor=admin,
+        settings=settings,
+        session_id=uuid.uuid4(),
+        turn_id=uuid.uuid4(),
+        selected_department_id=str(d002.id),
+        referenced_proposal_ids=[],
+        pending_recovery_proposals=[],
+        bundle_cache=bundle,
+    )
+    r_tool = manager_chat._TOOLS_BY_NAME["policy.research_source"]
+    r_status, r_res, _ = manager_chat._execute_tool(
+        r_tool, {"policy_source_id": "maha-gov", "explicit_confirm": False}, ctx
+    )
+    assert r_status == "BLOCKED"
+    assert r_res["tool_configured"] is True
+    assert r_res["live_access_verified"] is False
+    assert r_res["readiness_status"] in {
+        "disabled_unconfigured",
+        "configured_disabled",
+        "enabled_unverified",
+        "enabled_missing_credentials",
+    }

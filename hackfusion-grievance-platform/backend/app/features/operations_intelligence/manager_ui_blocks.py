@@ -169,6 +169,7 @@ class PolicyComparisonBlock(BaseModel):
     right_label: str
     rows: list[PolicyComparisonRow] = Field(default_factory=list, max_length=30)
     note: str | None = None
+    historical_unverified: bool = False
 
 
 class ErrorReportBlock(BaseModel):
@@ -274,7 +275,9 @@ class RecoveryProposalCardBlock(BaseModel):
     type: Literal["recovery_proposal_card"] = "recovery_proposal_card"
     proposal_id: str
     operation: str
-    status: Literal["PENDING", "BLOCKED", "APPROVED", "REJECTED", "FAILED"] = "PENDING"
+    status: Literal[
+        "PENDING", "CLAIMING", "BLOCKED", "APPROVED", "REJECTED", "FAILED", "UNKNOWN"
+    ] = "PENDING"
     content_sha256: str
     permissible: bool = True
     blocked_reason: str | None = None
@@ -695,9 +698,37 @@ def build_ui_blocks_for_tool(
                 series.append(BarChartPoint(label=str(m.get("label") or m.get("key") or "metric")[:40], value=float(m["value"])))
         cost_scope = str(result_payload.get("cost_scope") or "global_unattributed")
         dept_lbl = result_payload.get("department_filter") or "All departments"
+        period_days = result_payload.get("period_days", 30)
+        blocks.append(
+            KpiRowBlock(
+                title=f"Metrics scope ({dept_lbl})",
+                items=[
+                    KpiMetric(
+                        label="Department scope",
+                        value=str(dept_lbl),
+                        detail=f"Last {period_days} day(s)",
+                        tone="neutral",
+                    ),
+                    KpiMetric(
+                        label="Cost attribution",
+                        value=(
+                            "Global (unattributed)"
+                            if cost_scope == "global_unattributed"
+                            else "Global totals"
+                        ),
+                        detail=(
+                            "Provider & WhatsApp costs are not attributed per department."
+                            if cost_scope == "global_unattributed"
+                            else "Aggregated across all departments."
+                        ),
+                        tone="warning" if cost_scope == "global_unattributed" else "neutral",
+                    ),
+                ],
+            )
+        )
         blocks.append(
             BarChartBlock(
-                title=f"Operations metrics ({result_payload.get('period_days', 30)}d)",
+                title=f"Operations metrics ({period_days}d)",
                 subtitle=f"Scope: {dept_lbl} · costs: {cost_scope}",
                 series=series,
                 empty_reason="No non-zero metrics returned for this scope/period." if not series else None,
@@ -750,7 +781,12 @@ def build_ui_blocks_for_tool(
                         label="Phone OTP / Olostep",
                         value=(
                             f"OTP {'on' if otp.get('send_enabled') else 'off'} · "
-                            f"Olostep {'on' if olostep.get('enabled') else 'off'}"
+                            f"Olostep {olostep.get('readiness_status') or ('enabled (unverified)' if olostep.get('enabled') else ('configured (off)' if olostep.get('configured') else 'disabled'))}"
+                        ),
+                        detail=(
+                            "Live Olostep access unverified"
+                            if not olostep.get("live_access_verified")
+                            else "Live Olostep access verified"
                         ),
                         tone="neutral",
                     ),
@@ -1022,15 +1058,48 @@ def build_ui_blocks_for_tool(
     return validate_ui_blocks([b.model_dump(mode="json") for b in blocks])
 
 
+def _annotate_historical_policy_card(blk: dict[str, Any]) -> dict[str, Any]:
+    """Non-destructively label pre-fix `policy_comparison` cards missing separate master values."""
+    if blk.get("left_label") != "Master policy":
+        return blk
+    rows = list(blk.get("rows") or [])
+    tainted = False
+    projected_rows: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            projected_rows.append(row)
+            continue
+        lv = str(row.get("left_value") or "")
+        rv = str(row.get("right_value") or "")
+        changed = bool(row.get("changed"))
+        if lv == "inherited" or (changed and lv == rv):
+            tainted = True
+            projected_rows.append({**row, "left_value": "unavailable (historical)"})
+        else:
+            projected_rows.append(row)
+    if not tainted:
+        return blk
+    return {
+        **blk,
+        "historical_unverified": True,
+        "rows": projected_rows,
+        "note": (
+            "Historical / unverified card from before master/effective separation was fixed; "
+            "original history is preserved unchanged, and missing master values are shown as unavailable."
+        ),
+    }
+
+
 def reconcile_session_config_diff_cards(
     messages: list[dict[str, Any]],
     live_proposals: dict[str, dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Deduplicate `config_diff_card` blocks and mark only the latest live pending card actionable.
+    """Deduplicate `config_diff_card` blocks, mark stale/historical cards, and annotate old policy cards.
 
     Older versions, duplicate cards for the same `(proposal_id, version, hash)`, and cards whose
     proposal is no longer PENDING/FAILED or whose hash no longer matches live state are marked
-    `historical_only=True`, `is_latest=False`. Zero stored history is mutated or deleted.
+    `historical_only=True`, `is_latest=False`. Historical pre-fix `policy_comparison` cards are
+    projected with `historical_unverified=True`. Zero stored history is mutated or deleted.
     """
     # Pass 1: find the last occurrence index of each (proposal_id, proposal_version, content_sha256)
     # and the highest proposal_version seen per proposal_id.
@@ -1059,7 +1128,13 @@ def reconcile_session_config_diff_cards(
             continue
         next_blocks: list[dict[str, Any]] = []
         for b_idx, blk in enumerate(raw_blocks):
-            if not isinstance(blk, dict) or blk.get("type") != "config_diff_card":
+            if not isinstance(blk, dict):
+                next_blocks.append(blk)
+                continue
+            if blk.get("type") == "policy_comparison":
+                next_blocks.append(_annotate_historical_policy_card(blk))
+                continue
+            if blk.get("type") != "config_diff_card":
                 next_blocks.append(blk)
                 continue
             pid = str(blk.get("proposal_id") or "")

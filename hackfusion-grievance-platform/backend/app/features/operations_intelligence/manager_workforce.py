@@ -44,9 +44,11 @@ logger = logging.getLogger("loksuno.operations_intelligence.manager_workforce")
 
 RECOVERY_EVENT_FAMILY = "recovery_proposal"
 RECOVERY_CREATED = "manager.recovery_proposal.created"
+RECOVERY_CLAIMING = "manager.recovery_proposal.claiming"
 RECOVERY_APPROVED = "manager.recovery_proposal.approved"
 RECOVERY_REJECTED = "manager.recovery_proposal.rejected"
 RECOVERY_FAILED = "manager.recovery_proposal.failed"
+RECOVERY_UNKNOWN = "manager.recovery_proposal.unknown"
 
 HEARTBEAT_FRESH_WINDOW = timedelta(minutes=5)
 MAX_WORKFORCE_ROWS = 28
@@ -709,7 +711,8 @@ def read_voice_bridge_readiness(
 
     con: sqlite3.Connection | None = None
     try:
-        uri = f"file:{resolved_path.as_posix()}?mode=ro"
+        # Path.resolve().as_uri() properly percent-encodes #, %, spaces, and reserved URI chars on Windows/POSIX.
+        uri = f"{resolved_path.resolve().as_uri()}?mode=ro"
         con = sqlite3.connect(uri, uri=True, timeout=2.0)
         tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
         info["db_available"] = True
@@ -783,7 +786,8 @@ def create_recovery_proposal(
                 rows, err = _safe_query(
                     conn,
                     """
-                    SELECT j.id::text, j.status, j.last_error_code, j.attempt_count, j.grievance_id::text,
+                    SELECT j.id::text, j.status, j.last_error_code, j.attempt_count,
+                           j.workflow_epoch, j.grievance_id::text,
                            g.tracking_ref, g.version AS case_version, g.department_id::text,
                            d.source_department_id, a.active_published_revision_id IS NOT NULL AS emp_published
                     FROM app.workflow_jobs j
@@ -799,7 +803,8 @@ def create_recovery_proposal(
                 rows, _ = _safe_query(
                     conn,
                     """
-                    SELECT j.id::text, j.status, j.last_error_code, j.attempt_count, j.grievance_id::text,
+                    SELECT j.id::text, j.status, j.last_error_code, j.attempt_count,
+                           j.workflow_epoch, j.grievance_id::text,
                            g.tracking_ref, g.version AS case_version, g.department_id::text,
                            d.source_department_id, a.active_published_revision_id IS NOT NULL AS emp_published
                     FROM app.workflow_jobs j
@@ -823,6 +828,7 @@ def create_recovery_proposal(
                     "job_status": row["status"],
                     "last_error_code": row.get("last_error_code"),
                     "attempt_count": int(row.get("attempt_count") or 0),
+                    "workflow_epoch": row.get("workflow_epoch"),
                     "grievance_id": row.get("grievance_id"),
                     "tracking_ref": row.get("tracking_ref"),
                     "case_version": row.get("case_version"),
@@ -859,12 +865,7 @@ def create_recovery_proposal(
                 conn,
                 """
                 SELECT d.id::text AS dept_id, d.source_department_id,
-                       a.active_published_revision_id IS NOT NULL AS emp_published,
-                       (SELECT count(*) FROM app.workflow_jobs j
-                        JOIN app.grievances g ON g.id = j.grievance_id
-                        WHERE g.department_id = d.id
-                          AND j.last_error_code = 'V4_EMPLOYEE_NOT_PUBLISHED'
-                          AND j.status IN ('DEAD_LETTER', 'FAILED')) AS blocked_count
+                       a.active_published_revision_id IS NOT NULL AS emp_published
                 FROM app.departments d
                 LEFT JOIN app.department_agents a ON a.department_id = d.id
                 WHERE UPPER(d.source_department_id) = UPPER(%s) OR d.id::text = %s
@@ -878,25 +879,64 @@ def create_recovery_proposal(
                 impact_summary = "No matching department found."
             else:
                 r0 = rows[0]
+                dept_uuid = uuid.UUID(str(r0["dept_id"]))
+                # Bind the EXACT reviewed case/job set (never a mutable department-wide count).
+                reviewed_rows, _ = _safe_query(
+                    conn,
+                    """
+                    SELECT j.id::text AS job_id, j.grievance_id::text AS grievance_id,
+                           g.tracking_ref, g.version AS case_version, j.workflow_epoch,
+                           j.status AS job_status, j.last_error_code
+                    FROM app.workflow_jobs j
+                    JOIN app.grievances g ON g.id = j.grievance_id
+                    WHERE g.department_id = %s
+                      AND j.last_error_code = 'V4_EMPLOYEE_NOT_PUBLISHED'
+                      AND j.status IN ('DEAD_LETTER', 'FAILED')
+                      AND g.status IN ('SUBMITTED', 'TRIAGE_PENDING', 'NEEDS_CLARIFICATION', 'REOPENED')
+                    ORDER BY j.created_at ASC, j.id ASC
+                    LIMIT 50;
+                    """,
+                    (dept_uuid,),
+                )
+                reviewed_jobs = [
+                    {
+                        "job_id": str(jr["job_id"]),
+                        "grievance_id": str(jr["grievance_id"]),
+                        "tracking_ref": str(jr.get("tracking_ref") or ""),
+                        "case_version": jr.get("case_version"),
+                        "workflow_epoch": jr.get("workflow_epoch"),
+                        "job_status": str(jr["job_status"]),
+                        "last_error_code": jr.get("last_error_code"),
+                    }
+                    for jr in (reviewed_rows or [])
+                ]
                 target_snapshot = {
                     "department_id": r0["dept_id"],
                     "source_department_id": r0["source_department_id"],
                     "employee_published": bool(r0["emp_published"]),
-                    "blocked_count": int(r0["blocked_count"] or 0),
+                    "blocked_count": len(reviewed_jobs),
+                    "reviewed_jobs": reviewed_jobs,
                 }
                 if not r0["emp_published"]:
                     permissible = False
                     blocked_reason = "EMPLOYEE_STILL_UNPUBLISHED"
                     impact_summary = (
                         f"Publish {r0['source_department_id']} AI employee before recovering "
-                        f"{r0['blocked_count']} blocked case(s)."
+                        f"{len(reviewed_jobs)} reviewed blocked case(s)."
                     )
+                elif not reviewed_jobs:
+                    permissible = False
+                    blocked_reason = "NO_BLOCKED_CASES_TO_RECOVER"
+                    impact_summary = f"No eligible blocked cases found for {r0['source_department_id']}."
                 else:
+                    refs_preview = ", ".join(r["tracking_ref"] or r["job_id"][:8] for r in reviewed_jobs[:5])
+                    more = f" (+{len(reviewed_jobs) - 5} more)" if len(reviewed_jobs) > 5 else ""
                     impact_summary = (
-                        f"Will recover {r0['blocked_count']} case(s) blocked by "
-                        f"V4_EMPLOYEE_NOT_PUBLISHED for {r0['source_department_id']}."
+                        f"Will recover exact {len(reviewed_jobs)} reviewed job(s) [{refs_preview}{more}] "
+                        f"for {r0['source_department_id']}. New blocked jobs arriving later are never executed silently. "
+                        "Worker stays stopped until explicitly started."
                     )
-                approval_endpoint = f"/api/v1/officer/operations/manager/employees/{r0['dept_id']}/recover-blocked-cases"
+                approval_endpoint = "/api/v1/officer/operations/manager/recovery-proposals/{proposal_id}/decision"
 
         elif operation == "ESCALATE":
             if case_ref:
@@ -965,11 +1005,21 @@ def _fold_recovery_proposals(rows: list[dict[str, Any]]) -> dict[str, dict[str, 
             state[pid] = {**pl, "proposal_id": pid}
         elif pid in state:
             et = r["event_type"]
-            if et == RECOVERY_APPROVED:
+            if et == RECOVERY_CLAIMING:
+                state[pid]["status"] = "CLAIMING"
+                state[pid]["claim_token"] = pl.get("claim_token")
+                state[pid]["idempotency_key"] = pl.get("idempotency_key")
+            elif et == RECOVERY_APPROVED:
                 state[pid]["status"] = "APPROVED"
                 state[pid]["executed"] = True
+                state[pid]["executed_job_ids"] = list(pl.get("executed_job_ids") or [])
+                state[pid]["unreviewed_new_jobs_skipped"] = int(pl.get("unreviewed_new_jobs_skipped") or 0)
             elif et == RECOVERY_REJECTED:
                 state[pid]["status"] = "REJECTED"
+                state[pid]["executed"] = False
+            elif et == RECOVERY_UNKNOWN:
+                state[pid]["status"] = "UNKNOWN"
+                state[pid]["error"] = pl.get("error")
             elif et == RECOVERY_FAILED:
                 state[pid]["status"] = "FAILED"
                 state[pid]["error"] = pl.get("error")
@@ -986,6 +1036,25 @@ def list_recovery_proposals(actor: AuthenticatedCitizen, settings: Settings) -> 
     return {"items": items[:50], "total": len(items)}
 
 
+def _record_recovery_terminal(
+    settings: Settings,
+    actor: AuthenticatedCitizen,
+    proposal_id: uuid.UUID,
+    event_type: str,
+    payload: dict[str, Any],
+) -> None:
+    with open_backend_service_transaction(settings, actor_user_id=actor.user_id) as conn:
+        repo.lock_ledger(conn)
+        repo.append_manager_event(
+            conn,
+            event_type,
+            proposal_id,
+            payload,
+            actor_kind="admin",
+            actor_id=str(actor.user_id),
+        )
+
+
 def decide_recovery_proposal(
     actor: AuthenticatedCitizen,
     settings: Settings,
@@ -996,52 +1065,105 @@ def decide_recovery_proposal(
     expected_content_sha256: str,
     operations: Any = None,
 ) -> dict[str, Any]:
-    """Hash-fenced approval/rejection of a persisted recovery proposal with live target recheck."""
+    """Atomic-claim, idempotent, hash-fenced approval/rejection of a persisted recovery proposal.
+
+    Guarantees:
+    - Concurrent approve/approve or approve/reject serialize on `repo.lock_ledger(conn)` and a
+      durable `RECOVERY_CLAIMING` event committed BEFORE calling any operations mutation.
+    - Repeating approve on an already-APPROVED proposal with the same SHA returns `replayed=True`
+      without re-executing the target operation.
+    - In-flight `CLAIMING` or ambiguous `UNKNOWN` outcomes fail closed with `409` so automatic
+      duplicate recovery can NEVER run after a crash or timeout.
+    - `BLOCKED` proposals can never execute (`409`), but can be safely dismissed via `reject`.
+    - `RECOVER_BLOCKED_CASES` executes ONLY the exact reviewed job/case set bound in the proposal
+      hash; newly arriving blocked jobs are never executed silently.
+    """
     scope = repo.resolve_scope(actor, settings)
     if not scope.is_platform_admin:
         raise HTTPException(403, "Only a platform administrator can decide recovery proposals.")
     if decision not in {"approve", "reject"}:
         raise HTTPException(422, "Decision must be 'approve' or 'reject'.")
-    if not (expected_content_sha256 or "").strip():
+    expected_sha = (expected_content_sha256 or "").strip()
+    if not expected_sha:
         raise HTTPException(422, "RECOVERY_FENCE_REQUIRED: expected_content_sha256 is required.")
 
     clean_reason = redact_text(reason, max_len=240)
+    idempotency_key = f"manager-recovery:{proposal_id}"
+    claim_token = str(uuid.uuid4())
+    op = ""
+    snap: dict[str, Any] = {}
+    approval_endpoint = ""
+
     with open_backend_service_transaction(settings, actor_user_id=actor.user_id) as conn:
         repo.lock_ledger(conn)
         rows = repo.load_manager_events(conn, RECOVERY_EVENT_FAMILY, correlation_id=proposal_id)
         item = _fold_recovery_proposals(rows).get(str(proposal_id))
         if item is None:
             raise HTTPException(404, "Recovery proposal not found.")
-        if item.get("status") not in {"PENDING", "FAILED"}:
-            raise HTTPException(409, f"Recovery proposal is already {str(item.get('status')).lower()}.")
-        if expected_content_sha256.strip() != str(item.get("content_sha256") or ""):
+        cur_status = str(item.get("status") or "PENDING")
+        if expected_sha != str(item.get("content_sha256") or ""):
             raise HTTPException(409, "RECOVERY_CONTENT_CHANGED: Proposal hash mismatch; review again.")
 
+        # Safe dismissal: BLOCKED, PENDING, and FAILED proposals may be cancelled/rejected.
         if decision == "reject":
+            if cur_status not in {"PENDING", "BLOCKED", "FAILED"}:
+                raise HTTPException(
+                    409,
+                    f"RECOVERY_NOT_DISMISSIBLE: Proposal is already {cur_status.lower()}.",
+                )
             repo.append_manager_event(
                 conn,
                 RECOVERY_REJECTED,
                 proposal_id,
-                {"note": clean_reason, "content_sha256": expected_content_sha256.strip()},
+                {"note": clean_reason, "content_sha256": expected_sha},
                 actor_kind="admin",
                 actor_id=str(actor.user_id),
             )
-            return {"proposal_id": str(proposal_id), "status": "REJECTED", "executed": False}
+            return {
+                "proposal_id": str(proposal_id),
+                "status": "REJECTED",
+                "executed": False,
+                "worker_started": False,
+            }
 
-        if not item.get("permissible"):
+        # Idempotent replay if already successfully executed with the exact same reviewed hash.
+        if cur_status == "APPROVED":
+            return {
+                "proposal_id": str(proposal_id),
+                "operation": str(item.get("operation") or ""),
+                "status": "APPROVED",
+                "executed": True,
+                "replayed": True,
+                "executed_job_ids": list(item.get("executed_job_ids") or []),
+                "worker_started": False,
+            }
+        if cur_status == "CLAIMING":
+            raise HTTPException(
+                409,
+                "RECOVERY_IN_FLIGHT: Proposal execution is already claimed; automatic duplicate execution blocked.",
+            )
+        if cur_status == "UNKNOWN":
+            raise HTTPException(
+                409,
+                "RECOVERY_OUTCOME_UNKNOWN: Prior execution outcome is ambiguous; reconcile target manually before retrying.",
+            )
+        if cur_status == "REJECTED":
+            raise HTTPException(409, "Recovery proposal is already rejected.")
+        if cur_status == "BLOCKED" or not item.get("permissible"):
             raise HTTPException(
                 409,
                 f"RECOVERY_NOT_PERMISSIBLE: {item.get('blocked_reason') or 'Target cannot be recovered now.'}",
             )
 
-        # Recheck live target state before execution (prevent stale retry on changed case/job!).
+        # Recheck exact live target fence BEFORE committing the durable claim.
         snap = dict(item.get("target_snapshot") or {})
         op = str(item.get("operation") or "")
+        approval_endpoint = str(item.get("approval_endpoint") or "")
         if op in {"RETRY_JOB", "STOP_JOB"} and snap.get("job_id"):
             j_rows, _ = _safe_query(
                 conn,
                 """
-                SELECT j.status, j.last_error_code, g.version AS case_version,
+                SELECT j.status, j.last_error_code, j.workflow_epoch, g.version AS case_version,
                        a.active_published_revision_id IS NOT NULL AS emp_published
                 FROM app.workflow_jobs j
                 LEFT JOIN app.grievances g ON g.id = j.grievance_id
@@ -1058,20 +1180,116 @@ def decide_recovery_proposal(
                     409,
                     f"STALE_TARGET: Job status changed ({snap.get('job_status')} -> {jr['status']}).",
                 )
+            if snap.get("workflow_epoch") is not None and jr.get("workflow_epoch") != snap.get("workflow_epoch"):
+                raise HTTPException(
+                    409,
+                    f"STALE_TARGET: Workflow epoch changed ({snap.get('workflow_epoch')} -> {jr.get('workflow_epoch')}).",
+                )
             if snap.get("case_version") is not None and jr.get("case_version") != snap.get("case_version"):
                 raise HTTPException(
                     409,
                     f"STALE_TARGET: Case version changed ({snap.get('case_version')} -> {jr.get('case_version')}).",
+                )
+            if snap.get("last_error_code") is not None and jr.get("last_error_code") != snap.get("last_error_code"):
+                raise HTTPException(
+                    409,
+                    f"STALE_TARGET: Error code changed ({snap.get('last_error_code')} -> {jr.get('last_error_code')}).",
                 )
             if op == "RETRY_JOB" and jr.get("last_error_code") == "V4_EMPLOYEE_NOT_PUBLISHED" and not jr.get("emp_published"):
                 raise HTTPException(
                     409,
                     "EMPLOYEE_STILL_UNPUBLISHED: Publish the department AI employee before retrying.",
                 )
+        elif op == "RECOVER_BLOCKED_CASES":
+            reviewed_jobs = list(snap.get("reviewed_jobs") or [])
+            if not reviewed_jobs or not snap.get("department_id"):
+                raise HTTPException(
+                    409,
+                    "STALE_TARGET: Recovery proposal lacks an exact reviewed job set.",
+                )
+            dept_uuid = uuid.UUID(str(snap["department_id"]))
+            agent_rows, _ = _safe_query(
+                conn,
+                """
+                SELECT status, active_published_revision_id IS NOT NULL AS emp_published
+                FROM app.department_agents
+                WHERE department_id = %s LIMIT 1;
+                """,
+                (dept_uuid,),
+            )
+            if not agent_rows or str(agent_rows[0].get("status") or "") != "active" or not agent_rows[0].get("emp_published"):
+                raise HTTPException(
+                    409,
+                    "EMPLOYEE_STILL_UNPUBLISHED: Publish the department AI employee before recovering reviewed cases.",
+                )
+            reviewed_ids = [uuid.UUID(str(rj["job_id"])) for rj in reviewed_jobs]
+            live_rows, _ = _safe_query(
+                conn,
+                """
+                SELECT j.id::text AS job_id, j.status AS job_status, j.workflow_epoch,
+                       j.last_error_code, g.version AS case_version
+                FROM app.workflow_jobs j
+                JOIN app.grievances g ON g.id = j.grievance_id
+                WHERE j.id = ANY(%s::uuid[]);
+                """,
+                (reviewed_ids,),
+            )
+            live_by_id = {str(lr["job_id"]): lr for lr in (live_rows or [])}
+            for rj in reviewed_jobs:
+                jid = str(rj["job_id"])
+                lr = live_by_id.get(jid)
+                if lr is None:
+                    raise HTTPException(409, f"STALE_TARGET: Reviewed job {jid[:8]} no longer exists.")
+                if lr["job_status"] != rj["job_status"]:
+                    raise HTTPException(
+                        409,
+                        f"STALE_TARGET: Reviewed job {jid[:8]} status changed ({rj['job_status']} -> {lr['job_status']}).",
+                    )
+                if rj.get("workflow_epoch") is not None and lr.get("workflow_epoch") != rj.get("workflow_epoch"):
+                    raise HTTPException(
+                        409,
+                        f"STALE_TARGET: Reviewed job {jid[:8]} epoch changed.",
+                    )
+                if rj.get("case_version") is not None and lr.get("case_version") != rj.get("case_version"):
+                    raise HTTPException(
+                        409,
+                        f"STALE_TARGET: Reviewed job {jid[:8]} case version changed.",
+                    )
+        else:
+            raise HTTPException(
+                409,
+                f"Use the audited approval endpoint '{approval_endpoint}' to execute {op}.",
+            )
 
-    # Execute through existing audited operations services (never starts worker!).
+        # Persist durable atomic execution claim BEFORE calling operations service.
+        target_job_ids = (
+            [str(snap["job_id"])]
+            if op in {"RETRY_JOB", "STOP_JOB"} and snap.get("job_id")
+            else [str(rj["job_id"]) for rj in (snap.get("reviewed_jobs") or [])]
+        )
+        repo.append_manager_event(
+            conn,
+            RECOVERY_CLAIMING,
+            proposal_id,
+            {
+                "claim_token": claim_token,
+                "idempotency_key": idempotency_key,
+                "content_sha256": expected_sha,
+                "operation": op,
+                "target_job_ids": target_job_ids,
+                "claimed_at": datetime.now(UTC).isoformat(),
+            },
+            actor_kind="admin",
+            actor_id=str(actor.user_id),
+        )
+
+    # Exclusive execution phase: NO duplicate caller can pass RECOVERY_CLAIMING.
+    executed_job_ids: list[str] = []
+    unreviewed_new_jobs_skipped = 0
     try:
-        if op == "RETRY_JOB" and snap.get("job_id") and operations is not None:
+        if operations is None:
+            raise HTTPException(503, "OPERATIONS_SERVICE_UNAVAILABLE: Cannot execute recovery without operations service.")
+        if op == "RETRY_JOB" and snap.get("job_id"):
             from app.features.department_ai.operations_schemas import RetryJobRequest
 
             operations.retry_job(
@@ -1079,53 +1297,164 @@ def decide_recovery_proposal(
                 uuid.UUID(str(snap["job_id"])),
                 RetryJobRequest(
                     force=(snap.get("job_status") == "DEAD_LETTER"),
-                    reason=f"Approved Manager recovery proposal {str(proposal_id)[:8]}: {clean_reason}"[:240],
+                    reason=f"[{idempotency_key[:24]}] {clean_reason}"[:240],
                 ),
             )
-        elif op == "STOP_JOB" and snap.get("job_id") and operations is not None:
+            executed_job_ids.append(str(snap["job_id"]))
+        elif op == "STOP_JOB" and snap.get("job_id"):
             operations.dead_letter_job(
                 actor,
                 uuid.UUID(str(snap["job_id"])),
-                f"Approved Manager stop {str(proposal_id)[:8]}: {clean_reason}"[:240],
+                f"[{idempotency_key[:24]}] {clean_reason}"[:240],
             )
-        elif op == "RECOVER_BLOCKED_CASES" and snap.get("department_id") and operations is not None:
-            onboarding.recover_cases_blocked_by_missing_employee(
-                actor,
+            executed_job_ids.append(str(snap["job_id"]))
+        elif op == "RECOVER_BLOCKED_CASES":
+            from app.features.department_ai.operations_schemas import RetryJobRequest
+
+            reviewed_jobs = list(snap.get("reviewed_jobs") or [])
+            reviewed_id_set = {str(rj["job_id"]) for rj in reviewed_jobs}
+            # Count any newer unreviewed blocked jobs purely for transparency — NEVER execute them!
+            with open_backend_service_transaction(settings) as conn:
+                extra_rows, _ = _safe_query(
+                    conn,
+                    """
+                    SELECT j.id::text AS job_id
+                    FROM app.workflow_jobs j
+                    JOIN app.grievances g ON g.id = j.grievance_id
+                    WHERE g.department_id = %s
+                      AND j.last_error_code = 'V4_EMPLOYEE_NOT_PUBLISHED'
+                      AND j.status IN ('DEAD_LETTER', 'FAILED');
+                    """,
+                    (uuid.UUID(str(snap["department_id"])),),
+                )
+                unreviewed_new_jobs_skipped = sum(
+                    1 for er in (extra_rows or []) if str(er["job_id"]) not in reviewed_id_set
+                )
+                already_rows, _ = _safe_query(
+                    conn,
+                    """
+                    SELECT safe_payload->>'job_id' AS job_id
+                    FROM app.execution_events
+                    WHERE event_type = %s;
+                    """,
+                    (onboarding.RECOVERY_RESUMED,),
+                )
+                already_resumed = {str(ar["job_id"]) for ar in (already_rows or []) if ar.get("job_id")}
+            for rj in reviewed_jobs:
+                jid_str = str(rj["job_id"])
+                if jid_str in already_resumed:
+                    continue
+                jid = uuid.UUID(jid_str)
+                operations.retry_job(
+                    actor,
+                    jid,
+                    RetryJobRequest(
+                        force=(rj.get("job_status") == "DEAD_LETTER"),
+                        reason=f"[{idempotency_key[:24]}] {clean_reason}"[:240],
+                    ),
+                )
+                with open_backend_service_transaction(settings, actor_user_id=actor.user_id) as conn:
+                    repo.lock_ledger(conn)
+                    repo.append_manager_event(
+                        conn,
+                        onboarding.RECOVERY_RESUMED,
+                        jid,
+                        {
+                            "job_id": jid_str,
+                            "proposal_id": str(proposal_id),
+                            "idempotency_key": idempotency_key,
+                            "grievance_id": str(rj.get("grievance_id") or ""),
+                            "tracking_ref": str(rj.get("tracking_ref") or ""),
+                            "department_id": str(snap["department_id"]),
+                            "outcome": "REQUEUED",
+                            "note": clean_reason,
+                        },
+                        actor_kind="admin",
+                        actor_id=str(actor.user_id),
+                    )
+                executed_job_ids.append(jid_str)
+    except HTTPException as exc:
+        # If partial batch already mutated at least one job, mark UNKNOWN so manual reconciliation runs.
+        if executed_job_ids:
+            _record_recovery_terminal(
                 settings,
-                operations,
-                uuid.UUID(str(snap["department_id"])),
-                reason=clean_reason,
+                actor,
+                proposal_id,
+                RECOVERY_UNKNOWN,
+                {
+                    "claim_token": claim_token,
+                    "error": redact_text(str(exc.detail), max_len=240),
+                    "executed_job_ids": executed_job_ids,
+                },
             )
-        else:
             raise HTTPException(
                 409,
-                f"Use the audited approval endpoint '{item.get('approval_endpoint')}' to execute {op}.",
-            )
-    except HTTPException as exc:
-        with open_backend_service_transaction(settings, actor_user_id=actor.user_id) as conn:
-            repo.append_manager_event(
-                conn,
-                RECOVERY_FAILED,
-                proposal_id,
-                {"error": redact_text(str(exc.detail), max_len=240)},
-                actor_kind="admin",
-                actor_id=str(actor.user_id),
-            )
-        raise
-
-    with open_backend_service_transaction(settings, actor_user_id=actor.user_id) as conn:
-        repo.append_manager_event(
-            conn,
-            RECOVERY_APPROVED,
+                "RECOVERY_OUTCOME_UNKNOWN: Partial batch execution occurred; reconcile manually before retrying.",
+            ) from exc
+        _record_recovery_terminal(
+            settings,
+            actor,
             proposal_id,
-            {"note": clean_reason, "executed": True, "worker_started": False},
-            actor_kind="admin",
-            actor_id=str(actor.user_id),
+            RECOVERY_FAILED,
+            {
+                "claim_token": claim_token,
+                "error": redact_text(str(exc.detail), max_len=240),
+            },
         )
+        raise
+    except Exception as exc:
+        # Ambiguous crash/timeout outcome: NEVER revert to PENDING or auto-retry!
+        try:
+            _record_recovery_terminal(
+                settings,
+                actor,
+                proposal_id,
+                RECOVERY_UNKNOWN,
+                {
+                    "claim_token": claim_token,
+                    "error": f"Execution outcome unknown: {type(exc).__name__}",
+                    "executed_job_ids": executed_job_ids,
+                },
+            )
+        except Exception:
+            logger.exception("Failed to record RECOVERY_UNKNOWN; committed RECOVERY_CLAIMING still blocks duplicates.")
+        raise HTTPException(
+            500,
+            f"RECOVERY_OUTCOME_UNKNOWN ({type(exc).__name__}): Automatic duplicate recovery is blocked; reconcile target manually.",
+        ) from exc
+
+    try:
+        _record_recovery_terminal(
+            settings,
+            actor,
+            proposal_id,
+            RECOVERY_APPROVED,
+            {
+                "claim_token": claim_token,
+                "idempotency_key": idempotency_key,
+                "note": clean_reason,
+                "executed": True,
+                "executed_job_ids": executed_job_ids,
+                "unreviewed_new_jobs_skipped": unreviewed_new_jobs_skipped,
+                "worker_started": False,
+            },
+        )
+    except Exception as exc:
+        # Execution succeeded but recording APPROVED failed -> leave CLAIMING in ledger so NO duplicate runs!
+        logger.exception("Recovery executed but failed to record RECOVERY_APPROVED for %s", proposal_id)
+        raise HTTPException(
+            500,
+            "RECOVERY_OUTCOME_UNKNOWN: Operation executed but receipt recording failed; do not re-execute automatically.",
+        ) from exc
+
     return {
         "proposal_id": str(proposal_id),
         "operation": op,
         "status": "APPROVED",
         "executed": True,
+        "replayed": False,
+        "idempotency_key": idempotency_key,
+        "executed_job_ids": executed_job_ids,
+        "unreviewed_new_jobs_skipped": unreviewed_new_jobs_skipped,
         "worker_started": False,
     }

@@ -358,4 +358,50 @@ describe('ManagerUiBlocks', () => {
     })
     expect(approveButtons[1]).toBeDisabled()
   })
+
+  it('labels pre-fix policy_comparison cards as Historical / unverified and keeps BLOCKED recovery dismissible', () => {
+    render(
+      <ManagerUiBlocks
+        blocks={[
+          {
+            type: 'policy_comparison',
+            title: 'Effective policy: C001 (Mudkhed)',
+            left_label: 'Master policy',
+            right_label: 'Effective (Mudkhed)',
+            rows: [
+              { attribute: 'Department', left_value: 'D001', right_value: 'D001', changed: true },
+              { attribute: 'SLA days', left_value: '2', right_value: '2', changed: true },
+              { attribute: 'Requires human review', left_value: 'inherited', right_value: 'Yes', changed: true },
+            ],
+          },
+          {
+            type: 'recovery_proposal_card',
+            proposal_id: 'rec-blocked-dismiss',
+            operation: 'RETRY_JOB',
+            status: 'BLOCKED',
+            content_sha256: 'hash-blk-999',
+            permissible: false,
+            blocked_reason: 'EMPLOYEE_STILL_UNPUBLISHED',
+            target_label: 'LS-2026-5683925B',
+            impact_summary: 'Blocked until D022 is published.',
+            reason: 'Blocked retry',
+            approval_endpoint: '/officer/operations/manager/recovery-proposals/rec-blocked-dismiss/decision',
+            executed: false,
+            worker_started: false,
+          },
+        ]}
+        onOpenProposal={vi.fn()}
+        onProposalsChanged={vi.fn()}
+      />,
+    )
+
+    const pCard = screen.getByTestId('policy-comparison-card')
+    expect(pCard).toHaveTextContent('Historical / unverified')
+    expect(pCard).toHaveTextContent('unavailable (historical)')
+    expect(pCard).not.toHaveTextContent('inherited')
+
+    // BLOCKED recovery proposal cannot execute, but Cancel stays enabled for dismissal.
+    expect(screen.getByRole('button', { name: 'Approve & Execute' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Cancel' })).not.toBeDisabled()
+  })
 })

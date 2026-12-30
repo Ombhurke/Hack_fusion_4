@@ -106,6 +106,7 @@ export interface PolicyComparisonData {
     changed: boolean
   }>
   note?: string | null
+  historical_unverified?: boolean
 }
 
 export interface ErrorReportData {
@@ -192,7 +193,7 @@ export interface RecoveryProposalCardData {
   type: 'recovery_proposal_card'
   proposal_id: string
   operation: string
-  status: 'PENDING' | 'BLOCKED' | 'APPROVED' | 'REJECTED' | 'FAILED'
+  status: 'PENDING' | 'CLAIMING' | 'BLOCKED' | 'APPROVED' | 'REJECTED' | 'FAILED' | 'UNKNOWN'
   content_sha256: string
   permissible: boolean
   blocked_reason?: string | null
@@ -737,34 +738,66 @@ const BarChartComponent: React.FC<{ data: BarChartData }> = ({ data }) => {
   )
 }
 
-const PolicyComparisonComponent: React.FC<{ data: PolicyComparisonData }> = ({ data }) => (
-  <div className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-3 text-xs">
-    <div className="mb-2 font-semibold text-[var(--ls-ink)]">{data.title}</div>
-    <div className="overflow-x-auto">
-      <table className="w-full text-left text-[11px]">
-        <thead className="border-b border-[var(--ls-divider)] text-[var(--ls-muted)]">
-          <tr>
-            <th className="py-1.5 pr-3 font-medium">Attribute</th>
-            <th className="py-1.5 pr-3 font-medium">{data.left_label}</th>
-            <th className="py-1.5 font-medium">{data.right_label}</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-[var(--ls-divider)]">
-          {data.rows.map((r) => (
-            <tr key={r.attribute} className={r.changed ? 'bg-[var(--ls-surface-subtle)]' : undefined}>
-              <td className="py-1.5 pr-3 font-medium text-[var(--ls-ink)]">{r.attribute}</td>
-              <td className="py-1.5 pr-3 text-[var(--ls-muted)]">{r.left_value}</td>
-              <td className={`py-1.5 ${r.changed ? 'font-medium text-[var(--ls-ink)]' : 'text-[var(--ls-ink-secondary)]'}`}>
-                {r.right_value}
-              </td>
+const PolicyComparisonComponent: React.FC<{ data: PolicyComparisonData }> = ({ data }) => {
+  const isMasterCard = data.left_label === 'Master policy'
+  const detectedLegacy =
+    Boolean(data.historical_unverified) ||
+    (isMasterCard &&
+      data.rows.some(
+        (r) => r.left_value === 'inherited' || (r.changed && r.left_value === r.right_value),
+      ))
+  const projectedRows = detectedLegacy
+    ? data.rows.map((r) =>
+        isMasterCard &&
+        (r.left_value === 'inherited' || (r.changed && r.left_value === r.right_value))
+          ? { ...r, left_value: 'unavailable (historical)' }
+          : r,
+      )
+    : data.rows
+
+  return (
+    <div
+      data-testid="policy-comparison-card"
+      className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-3 text-xs"
+    >
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <span className="font-semibold text-[var(--ls-ink)]">{data.title}</span>
+        {detectedLegacy && <StatusBadge label="Historical / unverified" tone="warning" />}
+      </div>
+      {detectedLegacy && (
+        <div className="mb-2">
+          <InlineNotice
+            tone="warning"
+            description="Generated before master/effective separation was fixed. Original history is unchanged; missing master values are shown as unavailable."
+          />
+        </div>
+      )}
+      <div className="overflow-x-auto">
+        <table className="w-full text-left text-[11px]">
+          <thead className="border-b border-[var(--ls-divider)] text-[var(--ls-muted)]">
+            <tr>
+              <th className="py-1.5 pr-3 font-medium">Attribute</th>
+              <th className="py-1.5 pr-3 font-medium">{data.left_label}</th>
+              <th className="py-1.5 font-medium">{data.right_label}</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody className="divide-y divide-[var(--ls-divider)]">
+            {projectedRows.map((r) => (
+              <tr key={r.attribute} className={r.changed ? 'bg-[var(--ls-surface-subtle)]' : undefined}>
+                <td className="py-1.5 pr-3 font-medium text-[var(--ls-ink)]">{r.attribute}</td>
+                <td className="py-1.5 pr-3 text-[var(--ls-muted)]">{r.left_value}</td>
+                <td className={`py-1.5 ${r.changed ? 'font-medium text-[var(--ls-ink)]' : 'text-[var(--ls-ink-secondary)]'}`}>
+                  {r.right_value}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {data.note && !detectedLegacy && <p className="mt-2 text-[11px] text-[var(--ls-muted)]">{data.note}</p>}
     </div>
-    {data.note && <p className="mt-2 text-[11px] text-[var(--ls-muted)]">{data.note}</p>}
-  </div>
-)
+  )
+}
 
 const ErrorReportComponent: React.FC<{ data: ErrorReportData }> = ({ data }) => (
   <div
@@ -1116,9 +1149,16 @@ const RecoveryProposalCardComponent: React.FC<{
     }
   }
 
-  const isTerminal = card.status === 'APPROVED' || card.status === 'REJECTED'
+  const isTerminal =
+    card.status === 'APPROVED' ||
+    card.status === 'REJECTED' ||
+    card.status === 'CLAIMING' ||
+    card.status === 'UNKNOWN'
   const canApprove = !isTerminal && !staleLocked && card.permissible && card.status === 'PENDING'
-  const canCancel = !isTerminal && !staleLocked
+  const canCancel =
+    !isTerminal &&
+    !staleLocked &&
+    (card.status === 'PENDING' || card.status === 'BLOCKED' || card.status === 'FAILED')
 
   return (
     <div
@@ -1147,7 +1187,7 @@ const RecoveryProposalCardComponent: React.FC<{
           tone={
             card.status === 'APPROVED'
               ? 'success'
-              : card.status === 'BLOCKED' || card.status === 'FAILED'
+              : card.status === 'BLOCKED' || card.status === 'FAILED' || card.status === 'UNKNOWN'
                 ? 'danger'
                 : card.status === 'REJECTED'
                   ? 'neutral'

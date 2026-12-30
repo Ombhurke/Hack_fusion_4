@@ -1348,6 +1348,20 @@ def _execute_tool(
                 "olostep": {
                     "enabled": bool(ai_cfg.policy_olostep_enabled),
                     "configured": bool((ai_cfg.olostep_api_key or "").strip()),
+                    "live_access_verified": False,
+                    "readiness_status": (
+                        "enabled_unverified"
+                        if bool(ai_cfg.policy_olostep_enabled) and bool((ai_cfg.olostep_api_key or "").strip())
+                        else (
+                            "configured_disabled"
+                            if bool((ai_cfg.olostep_api_key or "").strip())
+                            else (
+                                "enabled_missing_credentials"
+                                if bool(ai_cfg.policy_olostep_enabled)
+                                else "disabled_unconfigured"
+                            )
+                        )
+                    ),
                 },
                 "recent_delivery_errors": comm_errors,
                 "unavailable_sources": unavail,
@@ -1773,6 +1787,17 @@ def _execute_tool(
             ai_cfg = get_ai_support_settings()
             with open_backend_service_transaction(ctx.settings) as conn:
                 bundle = ctx.get_bundle(conn)
+            olostep_enabled = bool(ai_cfg.policy_olostep_enabled)
+            olostep_configured = bool((ai_cfg.olostep_api_key or "").strip())
+            olostep_status = (
+                "enabled_unverified"
+                if olostep_enabled and olostep_configured
+                else (
+                    "configured_disabled"
+                    if olostep_configured
+                    else ("enabled_missing_credentials" if olostep_enabled else "disabled_unconfigured")
+                )
+            )
             return (
                 "BLOCKED",
                 {
@@ -1782,8 +1807,11 @@ def _execute_tool(
                         "DB-first snapshot readiness is included below; active policy is untouched."
                     ),
                     "mode": "db_first_readiness_only",
-                    "olostep_enabled": bool(ai_cfg.policy_olostep_enabled),
-                    "olostep_configured": bool((ai_cfg.olostep_api_key or "").strip()),
+                    "tool_configured": True,
+                    "olostep_enabled": olostep_enabled,
+                    "olostep_configured": olostep_configured,
+                    "live_access_verified": False,
+                    "readiness_status": olostep_status,
                     "active_policy_version": bundle.policy_version,
                     "active_snapshot_counts": {
                         "departments": len(bundle.departments),
