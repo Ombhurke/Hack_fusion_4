@@ -1546,7 +1546,7 @@ def register_default_v4_a04_a05_plan_handler(
                 prior_owner_id=assigned_officer_id or None,
                 department_id=str(dept_uuid),
                 area_id=area_key,
-                candidates=roster_candidates,
+                roster=roster_candidates,
             )
             officer_assignment_decision: dict[str, Any] = {
                 "outcome": (
