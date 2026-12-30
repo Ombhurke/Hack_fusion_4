@@ -2761,6 +2761,89 @@ def correlate_and_process_mailbox_replies(
                     if isinstance(raw_cp, str)
                     else (dict(raw_cp) if raw_cp else {})
                 )
+                # Compute canonical V4 Tier 1/2/3 & post-reply closure decision right inside the tx
+                # (fails closed to OFFICER_REVIEW_REQUIRED if policy metadata is unavailable).
+                tier_payload: dict[str, Any] = {
+                    "automation_tier": "TIER_2_ASSISTED",
+                    "post_reply_action": "OFFICER_REVIEW_REQUIRED",
+                    "post_reply_reason": "POLICY_METADATA_UNAVAILABLE",
+                    "auto_close_allowed": False,
+                }
+                try:
+                    from app.features.v4_investigation.policy_decision import (
+                        classify_automation_tier,
+                        evaluate_post_reply_closure_step,
+                    )
+
+                    conn.execute("SAVEPOINT sp_reply_tier_decision;")
+                    pol_row = conn.execute(
+                        """
+                        SELECT g.priority::text, g.is_sensitive, g.identity_hiding,
+                               COALESCE(c.default_priority::text, g.priority::text),
+                               COALESCE(c.sensitive, false), COALESCE(c.identity_hiding, false),
+                               COALESCE(c.auto_resolution_allowed, false),
+                               COALESCE(c.evidence_mode, 'photo_required'),
+                               COALESCE(lr.require_review, false)
+                        FROM app.grievances g
+                        LEFT JOIN app.category_master c ON c.category_id = g.category_id
+                        LEFT JOIN app.jurisdictions j ON j.id = g.jurisdiction_id
+                        LEFT JOIN LATERAL (
+                            SELECT plr.require_review
+                            FROM app.policy_local_rules plr
+                            WHERE plr.category_id = g.category_id
+                              AND j.name IS NOT NULL
+                              AND lower(plr.taluka_name) = lower(j.name)
+                            ORDER BY plr.updated_at DESC
+                            LIMIT 1
+                        ) lr ON true
+                        WHERE g.id = %s::uuid
+                        LIMIT 1
+                        """,
+                        (m_gid,),
+                    ).fetchone()
+                    conn.execute("RELEASE SAVEPOINT sp_reply_tier_decision;")
+                    if pol_row is not None:
+                        tier_dec = classify_automation_tier(
+                            priority=pol_row[0],
+                            category_priority=pol_row[3],
+                            is_sensitive=bool(pol_row[1]),
+                            category_sensitive=bool(pol_row[4]),
+                            identity_hiding=bool(pol_row[2]),
+                            category_identity_hiding=bool(pol_row[5]),
+                            auto_resolution_allowed=bool(pol_row[6]),
+                            local_require_review=bool(pol_row[8]),
+                        )
+                        is_bad_reply = assessment.category in {
+                            "unrelated",
+                            "suspicious_or_injection",
+                            "authority_impersonation",
+                            "contradictory_evidence",
+                        }
+                        post_dec = evaluate_post_reply_closure_step(
+                            reply_kind=assessment.category,
+                            tier=tier_dec,
+                            evidence_mode=str(pol_row[7] or "photo_required"),
+                            claimed_completion=bool(assessment.claims_completion),
+                            file_valid=bool(assessment.has_completion_proof),
+                            officer_note_verified=False,
+                            evidence_relevant=bool(assessment.evidence_adequacy == "adequate"),
+                            evidence_adequate=bool(assessment.evidence_adequacy == "adequate"),
+                            independently_verified=False,
+                            citizen_recommendation="none",
+                            contradiction_or_injection=is_bad_reply,
+                        )
+                        tier_payload = {
+                            "automation_tier": tier_dec.tier,
+                            "post_reply_action": post_dec.next_action,
+                            "post_reply_reason": post_dec.reason_code,
+                            "auto_close_allowed": post_dec.can_auto_close,
+                        }
+                except Exception:
+                    try:
+                        conn.execute("ROLLBACK TO SAVEPOINT sp_reply_tier_decision;")
+                    except Exception:
+                        pass
+
                 cp.update(
                     {
                         "last_reply_interpretation": assessment.category,
@@ -2777,6 +2860,7 @@ def correlate_and_process_mailbox_replies(
                         "last_reply_dispatch_id": disp_id,
                         "last_reply_epoch": event_epoch,
                         "next_permitted_action": next_action,
+                        **tier_payload,
                     }
                 )
                 # Atomic compare-and-set on (id, epoch, revision) prevents overwriting concurrent transitions.

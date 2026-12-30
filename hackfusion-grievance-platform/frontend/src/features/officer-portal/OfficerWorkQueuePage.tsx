@@ -505,7 +505,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   useAutoRefresh(
     () => loadQueue(true),
     Boolean(authSession?.isAuthenticated && !accessDenied && layoutMode === 'list' && !isLoading),
-    10000,
+    4000,
   )
 
   const uniqueCategories = useMemo(() => {

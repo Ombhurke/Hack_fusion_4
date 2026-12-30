@@ -81,7 +81,7 @@ export const OfficerCorrectionQueueSection: React.FC<OfficerCorrectionQueueSecti
   useAutoRefresh(
     () => loadQueue(true),
     Boolean(authReady && !accessDenied),
-    10000,
+    4000,
   )
 
   const handleDecision = async (requestId: string, approve: boolean) => {
