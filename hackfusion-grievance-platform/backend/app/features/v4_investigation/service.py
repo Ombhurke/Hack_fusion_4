@@ -1452,32 +1452,15 @@ def register_default_v4_a04_a05_plan_handler(
                 ),
             )
 
-            # A05: Verify active unexpired contractor providers + contracts (never invent matches).
-            c_rows = conn.execute(
-                """
-                SELECT cp.contractor_id, cp.contact_version, cp.directory_version,
-                       cc.contract_id, cc.work_code, cc.zone_or_ward
-                FROM app.v4_contractor_providers cp
-                JOIN app.v4_contractor_contracts cc ON cc.provider_pk = cp.id
-                WHERE cp.department_id = %s
-                  AND cp.contact_revoked = false
-                  AND cp.approval_status = 'APPROVED'
-                  AND cc.contract_status = 'ACTIVE'
-                  AND (cc.valid_to IS NULL OR cc.valid_to >= CURRENT_DATE)
-                  AND cc.active_jobs < cc.max_jobs
-                ORDER BY cp.contractor_id
-                LIMIT 10
-                """,
-                (dept_code,),
-            ).fetchall()
-
+            # A05: Resolve verified scoped coordination contacts from canonical app.field_contacts.
+            # Separate empty v4_contractor_providers / v4_contractor_contracts tables were retired.
             from app.features.work_orders.service import eligible_coordination_contacts_in_tx
 
             coordination_contacts = eligible_coordination_contacts_in_tx(
                 conn, department_id=dept_uuid, jurisdiction_id=jur_uuid, category_id=cat_id
             )
             exclusions: list[str] = []
-            eligible_ids = [str(r[0]) for r in c_rows]
+            eligible_ids: list[str] = []
             if not eligible_ids:
                 exclusions.append(
                     "NO_VERIFIED_CONTRACT_AUTHORITY"

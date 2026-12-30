@@ -495,18 +495,9 @@ def execute_policy_authorized_autonomous_flow(
             jurisdiction_id=str(jur_uuid) if jur_uuid else None,
             category_id=str(cat_id),
         )
-        c_auth_row = conn.execute(
-            """
-            SELECT count(*) FROM app.v4_contractor_providers cp
-            JOIN app.v4_contractor_contracts cc ON cc.provider_pk = cp.id
-            WHERE cp.department_id = %s AND cp.contact_revoked = false
-              AND cp.approval_status = 'APPROVED' AND cc.contract_status = 'ACTIVE'
-              AND (cc.valid_to IS NULL OR cc.valid_to >= CURRENT_DATE)
-              AND cc.active_jobs < cc.max_jobs
-            """,
-            (str(dept_code),),
-        ).fetchone()
-        has_contract_auth = bool(c_auth_row and int(c_auth_row[0] or 0) > 0)
+        # Canonical contractor directory is app.field_contacts (INSPECTION_COORDINATION).
+        # Separate empty v4_contractor_providers / v4_contractor_contracts tables were retired.
+        has_contract_auth = False
 
         elig = evaluate_autonomous_execution_eligibility(
             priority=str(g_prio),
