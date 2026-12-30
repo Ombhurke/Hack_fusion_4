@@ -6,7 +6,7 @@ import { getStoredAvatar, subscribeAvatarUpdates } from '../services/avatarStora
 import { StaffScopeContext } from '../services/staffScopeContext'
 import { EmergencyCallButton } from './EmergencyCallButton'
 import { LanguageSelector } from './LanguageSelector'
-import { LokSunoLogo } from './LokSunoLogo'
+import { LokSunoLogo, LokSunoMark, LokSunoWordmark } from './LokSunoLogo'
 import { NavIconActivity } from './NavIcons'
 import { useFocusTrap } from './ui/useFocusTrap'
 
@@ -103,6 +103,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   const [userMenuOpen, setUserMenuOpen] = useState(false)
   const [avatarUrl, setAvatarUrl] = useState<string | null>(() => getStoredAvatar(avatarScopeKey))
   const userMenuRef = useRef<HTMLDivElement | null>(null)
+  const mobileUserMenuRef = useRef<HTMLDivElement | null>(null)
   const mobileDrawerRef = useRef<HTMLElement | null>(null)
   const mobileCloseBtnRef = useRef<HTMLButtonElement | null>(null)
 
@@ -168,7 +169,10 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   useEffect(() => {
     if (!userMenuOpen) return
     const handleOutsideClick = (e: MouseEvent) => {
-      if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node
+      const insideDesktop = userMenuRef.current?.contains(target) ?? false
+      const insideMobile = mobileUserMenuRef.current?.contains(target) ?? false
+      if (!insideDesktop && !insideMobile) {
         setUserMenuOpen(false)
       }
     }
@@ -276,10 +280,131 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
     )
   }
 
+  const renderUtilityControls = (menuRef: React.RefObject<HTMLDivElement | null>) => (
+    <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 sm:gap-2.5">
+      {isOfficerWorkspace && <OfficerModeSwitcher compact />}
+      {showEmergencyCall && (
+        <div className="hidden sm:block">
+          <EmergencyCallButton size="sm" variant="outline" />
+        </div>
+      )}
+      {showLanguageAndA11y && <LanguageSelector compact />}
+      {(userLabel || effectiveUserMenuItems.length > 0 || onSignOut) && (
+        <div ref={menuRef} className="relative">
+          <button
+            type="button"
+            onClick={() => setUserMenuOpen((prev) => !prev)}
+            aria-haspopup="menu"
+            aria-expanded={userMenuOpen}
+            aria-label={t('common.userMenuAria')}
+            title={userLabel || t('common.userLabel')}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--ls-brand)] text-[11px] font-semibold text-[var(--ls-on-brand)] ring-1 ring-[var(--ls-divider)] transition-transform hover:scale-105 hover:bg-[var(--ls-brand-hover)]"
+          >
+            {avatarUrl ? (
+              <img src={avatarUrl} alt="" className="h-full w-full object-cover" />
+            ) : (
+              getInitials(userLabel)
+            )}
+          </button>
+
+          {userMenuOpen && (
+            <div
+              role="menu"
+              aria-label={t('common.userOptionsAria')}
+              style={{ boxShadow: 'var(--ls-shadow-popover)' }}
+              className="absolute right-0 z-50 mt-2 w-56 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] py-1.5 text-[var(--ls-ink)]"
+            >
+              {userLabel && (
+                <div className="border-b border-[var(--ls-divider)] px-3.5 py-2">
+                  <p className="text-[11px] font-medium text-[var(--ls-muted)]">
+                    {tDynamic('officerNav.signedInAs', undefined, 'Signed in as')}
+                  </p>
+                  <p className="truncate text-xs font-semibold text-[var(--ls-ink)]">
+                    {userLabel}
+                  </p>
+                </div>
+              )}
+
+              {effectiveUserMenuItems.map((item) =>
+                item.href ? (
+                  <a
+                    key={item.id}
+                    href={item.href}
+                    role="menuitem"
+                    onClick={(e) => {
+                      setUserMenuOpen(false)
+                      if (
+                        item.href &&
+                        (item.href.startsWith('/officer') ||
+                          item.href.startsWith('/admin') ||
+                          item.href.startsWith('/portal')) &&
+                        !e.metaKey &&
+                        !e.ctrlKey &&
+                        !e.shiftKey &&
+                        !e.altKey &&
+                        e.button === 0
+                      ) {
+                        e.preventDefault()
+                        const currentFull = `${window.location.pathname}${window.location.search}`
+                        if (currentFull !== item.href) {
+                          window.history.pushState({}, '', item.href)
+                          window.dispatchEvent(new PopStateEvent('popstate'))
+                        }
+                      }
+                    }}
+                    className="flex items-center gap-2.5 px-3.5 py-2 text-sm text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+                  >
+                    {item.icon ? <span className="shrink-0">{item.icon}</span> : null}
+                    <span>{item.label}</span>
+                  </a>
+                ) : (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setUserMenuOpen(false)
+                      item.onClick?.()
+                    }}
+                    className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+                  >
+                    {item.icon ? <span className="shrink-0">{item.icon}</span> : null}
+                    <span>{item.label}</span>
+                  </button>
+                ),
+              )}
+
+              {onSignOut && (
+                <div className={effectiveUserMenuItems.length > 0 ? 'mt-1 border-t border-[var(--ls-border)] pt-1' : ''}>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setUserMenuOpen(false)
+                      onSignOut()
+                    }}
+                    className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm font-medium text-[var(--ls-danger)] hover:bg-red-50"
+                  >
+                    <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                      <polyline points="16 17 21 12 16 7" />
+                      <line x1="21" y1="12" x2="9" y2="12" />
+                    </svg>
+                    <span>{resolvedSignOutLabel}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+
   return (
     <div className="flex min-h-screen min-w-0 max-w-full flex-col overflow-x-hidden bg-[var(--ls-canvas)] text-[var(--ls-ink)] lg:h-screen lg:supports-[height:100dvh]:h-dvh lg:overflow-hidden print:h-auto print:overflow-visible">
-      {/* Top Masthead */}
-      <header className="sticky top-0 z-30 shrink-0 border-b border-[var(--ls-divider)] bg-[var(--ls-surface)] lg:static">
+      {/* Mobile / Tablet Masthead only (desktop top navbar removed; brand & options live inside sidebar + title row) */}
+      <header className="sticky top-0 z-30 shrink-0 border-b border-[var(--ls-divider)] bg-[var(--ls-surface)] lg:hidden">
         <div className="flex min-h-14 flex-wrap items-center justify-between gap-2 px-3 py-2 sm:flex-nowrap sm:gap-3 sm:px-6">
           <div className="flex items-center gap-3">
             <button
@@ -287,7 +412,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
               onClick={() => setMobileMenuOpen((prev) => !prev)}
               aria-expanded={mobileMenuOpen}
               aria-label={resolvedMenuToggleLabel}
-              className="inline-flex h-10 w-10 items-center justify-center rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink)] transition-colors duration-[var(--ls-duration-hover)] hover:bg-[var(--ls-hover)] lg:hidden"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink)] transition-colors duration-[var(--ls-duration-hover)] hover:bg-[var(--ls-hover)]"
             >
               <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
@@ -297,133 +422,11 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
               <LokSunoLogo />
             </a>
           </div>
-
-          <div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2 sm:gap-3">
-            {isOfficerWorkspace && <OfficerModeSwitcher compact />}
-            {showEmergencyCall && (
-              <div className="hidden sm:block">
-                <EmergencyCallButton size="sm" variant="outline" />
-              </div>
-            )}
-            {showLanguageAndA11y && (
-              <>
-                <LanguageSelector compact />
-              </>
-            )}
-            {(userLabel || effectiveUserMenuItems.length > 0 || onSignOut) && (
-              <div ref={userMenuRef} className="relative">
-                <button
-                  type="button"
-                  onClick={() => setUserMenuOpen((prev) => !prev)}
-                  aria-haspopup="menu"
-                  aria-expanded={userMenuOpen}
-                  aria-label={t('common.userMenuAria')}
-                  title={userLabel || t('common.userLabel')}
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--ls-brand)] text-[11px] font-semibold text-[var(--ls-on-brand)] ring-1 ring-[var(--ls-divider)] transition-transform hover:scale-105 hover:bg-[var(--ls-brand-hover)]"
-                >
-                  {avatarUrl ? (
-                    <img src={avatarUrl} alt="" className="h-full w-full object-cover" />
-                  ) : (
-                    getInitials(userLabel)
-                  )}
-                </button>
-
-                {userMenuOpen && (
-                  <div
-                    role="menu"
-                    aria-label={t('common.userOptionsAria')}
-                    style={{ boxShadow: 'var(--ls-shadow-popover)' }}
-                    className="absolute right-0 z-50 mt-2 w-56 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] py-1.5 text-[var(--ls-ink)]"
-                  >
-                    {userLabel && (
-                      <div className="border-b border-[var(--ls-divider)] px-3.5 py-2">
-                        <p className="text-[11px] font-medium text-[var(--ls-muted)]">
-                          {tDynamic('officerNav.signedInAs', undefined, 'Signed in as')}
-                        </p>
-                        <p className="truncate text-xs font-semibold text-[var(--ls-ink)]">
-                          {userLabel}
-                        </p>
-                      </div>
-                    )}
-
-                    {effectiveUserMenuItems.map((item) =>
-                      item.href ? (
-                        <a
-                          key={item.id}
-                          href={item.href}
-                          role="menuitem"
-                          onClick={(e) => {
-                            setUserMenuOpen(false)
-                            if (
-                              item.href &&
-                              (item.href.startsWith('/officer') ||
-                                item.href.startsWith('/admin') ||
-                                item.href.startsWith('/portal')) &&
-                              !e.metaKey &&
-                              !e.ctrlKey &&
-                              !e.shiftKey &&
-                              !e.altKey &&
-                              e.button === 0
-                            ) {
-                              e.preventDefault()
-                              const currentFull = `${window.location.pathname}${window.location.search}`
-                              if (currentFull !== item.href) {
-                                window.history.pushState({}, '', item.href)
-                                window.dispatchEvent(new PopStateEvent('popstate'))
-                              }
-                            }
-                          }}
-                          className="flex items-center gap-2.5 px-3.5 py-2 text-sm text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
-                        >
-                          {item.icon ? <span className="shrink-0">{item.icon}</span> : null}
-                          <span>{item.label}</span>
-                        </a>
-                      ) : (
-                        <button
-                          key={item.id}
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setUserMenuOpen(false)
-                            item.onClick?.()
-                          }}
-                          className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
-                        >
-                          {item.icon ? <span className="shrink-0">{item.icon}</span> : null}
-                          <span>{item.label}</span>
-                        </button>
-                      ),
-                    )}
-
-                    {onSignOut && (
-                      <div className={effectiveUserMenuItems.length > 0 ? 'mt-1 border-t border-[var(--ls-border)] pt-1' : ''}>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setUserMenuOpen(false)
-                            onSignOut()
-                          }}
-                          className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm font-medium text-[var(--ls-danger)] hover:bg-red-50"
-                        >
-                          <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-                            <polyline points="16 17 21 12 16 7" />
-                            <line x1="21" y1="12" x2="9" y2="12" />
-                          </svg>
-                          <span>{resolvedSignOutLabel}</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
+          {renderUtilityControls(mobileUserMenuRef)}
         </div>
       </header>
 
-      <div className="flex min-h-[calc(100vh-3.6rem)] min-w-0 max-w-full flex-1 overflow-x-hidden lg:min-h-0">
+      <div className="flex min-h-[calc(100vh-3.6rem)] min-w-0 max-w-full flex-1 overflow-x-hidden lg:min-h-screen lg:supports-[height:100dvh]:min-h-0">
         {/* Desktop Sidebar (Collapsible 240px <-> 60px, Linear Neutral Rail) */}
         <aside
           aria-label={workspaceLabel}
@@ -433,20 +436,21 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
         >
           <div className="flex min-h-0 flex-1 flex-col gap-3">
             <div
-              className={`flex shrink-0 items-start border-b border-[var(--ls-divider)] pb-2.5 ${
-                sidebarCollapsed ? 'justify-center px-1' : 'justify-between gap-2 px-2'
+              className={`flex shrink-0 border-b border-[var(--ls-divider)] pb-3 ${
+                sidebarCollapsed
+                  ? 'flex-col items-center gap-2 px-1'
+                  : 'items-center justify-between gap-2 px-2'
               }`}
             >
-              {!sidebarCollapsed && (
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-semibold text-[var(--ls-ink)]">
-                    {workspaceLabel}
-                  </p>
-                  <p className="mt-0.5 truncate text-sm text-[var(--ls-muted)]">
-                    {tDynamic('officerNav.civicServices', undefined, 'Maharashtra Civic Services')}
-                  </p>
-                </div>
-              )}
+              <a
+                href="/"
+                title={`LokSuno — ${tDynamic('brand.redressalSubtitle', undefined, 'Citizen Grievance Redressal')} (${workspaceLabel})`}
+                aria-label={`LokSuno — ${tDynamic('brand.redressalSubtitle', undefined, 'Citizen Grievance Redressal')}`}
+                className="inline-flex min-w-0 items-center gap-2.5 focus:outline-none"
+              >
+                <LokSunoMark size="sm" />
+                {!sidebarCollapsed && <LokSunoWordmark size="sm" />}
+              </a>
               <button
                 type="button"
                 onClick={toggleDesktopSidebar}
@@ -461,7 +465,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                     ? tDynamic('officerNav.openSidebar', undefined, 'Open sidebar')
                     : tDynamic('officerNav.closeSidebar', undefined, 'Close sidebar')
                 }
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink-secondary)] transition-colors duration-[var(--ls-duration-hover)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)]"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink-secondary)] transition-colors duration-[var(--ls-duration-hover)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)]"
               >
                 <svg
                   viewBox="0 0 24 24"
@@ -597,9 +601,9 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
           >
             {bannerContent}
 
-            {(breadcrumb || title || headerAction) && (
-              <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--ls-divider)] pb-3">
-                <div className="min-w-0">
+            {(breadcrumb || title || headerAction) ? (
+              <div className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-[var(--ls-divider)] pb-3 lg:flex-nowrap">
+                <div className="min-w-0 flex-1">
                   {breadcrumb && (
                     <p className="text-sm font-medium text-[var(--ls-brand)]">
                       {breadcrumb}
@@ -614,7 +618,14 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                     <p className="mt-0.5 line-clamp-1 text-sm text-[var(--ls-muted)]">{subtitle}</p>
                   )}
                 </div>
-                {headerAction && <div className="shrink-0">{headerAction}</div>}
+                <div className="flex shrink-0 flex-wrap items-center justify-end gap-2.5 lg:flex-nowrap lg:pt-1">
+                  {headerAction && <div className="shrink-0">{headerAction}</div>}
+                  <div className="hidden shrink-0 lg:flex lg:items-center">{renderUtilityControls(userMenuRef)}</div>
+                </div>
+              </div>
+            ) : (
+              <div className="hidden shrink-0 items-center justify-end lg:flex">
+                {renderUtilityControls(userMenuRef)}
               </div>
             )}
 

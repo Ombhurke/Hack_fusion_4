@@ -15,9 +15,8 @@ import { getAgenticNavItems, getOfficerUserMenuItems } from './officerNav'
 import { OfficerShellSkeleton } from './OfficerSkeleton'
 import type { Pick } from './operations/cityEngine'
 import { MAPS } from './operations/cityMap'
-import { CityFiltersBar } from './operations/CityFiltersBar'
 import {
-  createAnimationGate, crewOnSite, currentStage, filterCases, isWorking, mapOf, NO_FILTERS, placeCases, type CityFilters,
+  createAnimationGate, crewOnSite, currentStage, isWorking, mapOf, placeCases,
 } from './operations/cityModel'
 import { CivicCity, type CityHandle } from './operations/CivicCity'
 import { NandedTalukaMap } from './operations/NandedTalukaMap'
@@ -50,7 +49,6 @@ export const AgenticCommandCenterContent: React.FC = () => {
   // Live data, replay, selection, filters and camera are separate states on purpose.
   const [paused, setPaused] = useState(false)
   const [motion, setMotion] = useState(() => !prefersReducedMotion())
-  const [filters, setFilters] = useState<CityFilters>(NO_FILTERS)
   const [selection, setSelection] = useState<Pick | null>(null)
   const [chosenMap, setChosenMap] = useState<string | null>(null)
   const [group, setGroup] = useState<string[] | null>(null)
@@ -69,15 +67,14 @@ export const AgenticCommandCenterContent: React.FC = () => {
   const cases = useMemo(() => feed.city?.grievances ?? [], [feed.city])
   const selectedId = selection?.kind === 'grievance' ? selection.id : null
   const selected = cases.find((c) => c.grievance_id === selectedId) ?? null
-  const visible = useMemo(() => {
-    const list = filterCases(cases, filters)
-    return selected && !list.includes(selected) ? [...list, selected] : list
-  }, [cases, filters, selected])
+  const visible = cases
 
   // A selected case opens its own map. Otherwise the user's choice counts, then the busiest map.
   const isTalukaMap = chosenMap === 'full-taluka'
+  const isHotspotMap = chosenMap === 'hotspot'
+  const isDistrictMap = isTalukaMap || isHotspotMap
   const onMap = useMemo(() => MAPS.map((m) => visible.filter((c) => mapOf(c) === m).length), [visible])
-  const map = (selected && !isTalukaMap && mapOf(selected)) || MAPS.find((m) => m.id === chosenMap) || MAPS[onMap.indexOf(Math.max(...onMap))]
+  const map = (selected && !isDistrictMap && mapOf(selected)) || MAPS.find((m) => m.id === chosenMap) || MAPS[onMap.indexOf(Math.max(...onMap))]
 
   // Full history of the selected grievance.
   const reference = selected?.tracking_ref ?? null
@@ -188,6 +185,13 @@ export const AgenticCommandCenterContent: React.FC = () => {
     item.id === 'agentic_city' ? { ...item, onClick: () => clear() } : item,
   )
 
+  const mapTabClass = (active: boolean) =>
+    `min-h-8 rounded-md px-3 text-xs font-semibold ${
+      active
+        ? 'bg-[var(--ls-brand)] text-[var(--ls-on-brand)] shadow-xs'
+        : 'bg-transparent text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]'
+    }`
+
   return (
     <WorkspaceShell
       workspaceLabel="AGENTIC OPERATIONS"
@@ -200,67 +204,6 @@ export const AgenticCommandCenterContent: React.FC = () => {
       showEmergencyCall={false}
     >
       <div className="space-y-3">
-        <section
-          aria-label="Sync and key figures"
-          className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3.5 py-2"
-        >
-          {/* Sync status */}
-          <div className="flex shrink-0 items-center gap-2 text-xs text-[var(--ls-muted)]">
-            {paused ? (
-              <span className="inline-flex items-center rounded-full border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-2.5 py-0.5 font-semibold text-[var(--ls-ink)]">
-                Paused
-              </span>
-            ) : (
-              <SyncBadge status={feed.status} />
-            )}
-            <span className="whitespace-nowrap">
-              {feed.lastSyncedAt ? (
-                <Age at={new Date(feed.lastSyncedAt).toISOString()} />
-              ) : (
-                'Not synced'
-              )}
-            </span>
-          </div>
-
-          {/* Concise divided metrics */}
-          <dl className="flex min-w-0 flex-1 flex-wrap items-center justify-start gap-y-1.5 lg:justify-center">
-            {headline.map((m, idx) => (
-              <div
-                key={m.key}
-                title={`${m.label} — Source: ${m.source} (${m.status})`}
-                className={`flex items-baseline gap-1.5 px-3 ${idx > 0 ? 'border-l border-[var(--ls-divider)]' : ''
-                  }`}
-              >
-                <dt className="whitespace-nowrap text-[11px] text-[var(--ls-muted)]">
-                  {shortMetricLabel(m.label)}
-                </dt>
-                <dd className="text-sm font-semibold tabular-nums text-[var(--ls-ink)]">
-                  {m.value ?? '—'}
-                </dd>
-              </div>
-            ))}
-          </dl>
-
-          {/* Compact aligned controls */}
-          <div className="flex shrink-0 items-center gap-1.5">
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => setPaused((v) => !v)}
-            >
-              {paused ? 'Resume' : 'Pause'}
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              loading={feed.syncing}
-              onClick={() => void feed.refresh()}
-            >
-              Refresh
-            </Button>
-          </div>
-        </section>
-
         {feed.denied ? (
           <InlineNotice tone="warning" description="Your account cannot read operations data." />
         ) : feed.errors.length ? (
@@ -270,8 +213,8 @@ export const AgenticCommandCenterContent: React.FC = () => {
         {feed.city && feed.city.returned < feed.city.total_in_scope ? <InlineNotice tone="info" description={`Showing ${feed.city.returned} of ${feed.city.total_in_scope} cases.`} /> : null}
 
         <div className="space-y-3">
-          {/* Unified map selector & filters card */}
-          <section className="space-y-2.5 rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3.5 py-2.5">
+          {/* Map selector card */}
+          <section className="rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3.5 py-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div role="group" aria-label="Map" className="inline-flex flex-wrap gap-1 rounded-lg bg-[var(--ls-surface-subtle)] p-1">
                 <button
@@ -279,35 +222,35 @@ export const AgenticCommandCenterContent: React.FC = () => {
                   aria-pressed={isTalukaMap}
                   title="Nanded Taluka Street & Satellite Map (Leaflet)"
                   onClick={() => { setChosenMap('full-taluka') }}
-                  className={`min-h-8 rounded-md px-3 text-xs font-semibold transition-colors ${isTalukaMap
-                    ? 'bg-[var(--ls-brand)] text-[var(--ls-on-brand)] shadow-xs'
-                    : 'text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)]'
-                    }`}
+                  className={mapTabClass(isTalukaMap)}
                 >
-                  Nanded Map <span className="ml-1 font-normal opacity-80">({visible.length})</span>
+                  Nanded Map <span className="ml-1 font-normal opacity-90">({visible.length})</span>
                 </button>
                 {MAPS.map((m, i) => (
                   <button
                     key={m.id}
                     type="button"
-                    aria-pressed={!isTalukaMap && m === map}
+                    aria-pressed={!isDistrictMap && m === map}
                     title={m.name}
-                    onClick={() => { if (isTalukaMap || m !== map) clear(); setChosenMap(m.id) }}
-                    className={`min-h-8 rounded-md px-3 text-xs font-semibold transition-colors ${!isTalukaMap && m === map
-                      ? 'bg-[var(--ls-brand)] text-[var(--ls-on-brand)] shadow-xs'
-                      : 'text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)]'
-                      }`}
+                    onClick={() => { if (isDistrictMap || m !== map) clear(); setChosenMap(m.id) }}
+                    className={mapTabClass(!isDistrictMap && m === map)}
                   >
-                    {m.name.split(',')[0]} <span className="ml-1 font-normal opacity-80">({onMap[i]})</span>
+                    {m.id === 'nanded' ? 'Nanded City' : m.name.split(',')[0]} <span className="ml-1 font-normal opacity-90">({onMap[i]})</span>
                   </button>
                 ))}
+                <button
+                  type="button"
+                  aria-pressed={isHotspotMap}
+                  title="Real-time Nanded taluka hotspot & condition map"
+                  onClick={() => { setChosenMap('hotspot') }}
+                  className={mapTabClass(isHotspotMap)}
+                >
+                  Hotspot Map <span className="ml-1 font-normal opacity-90">({visible.length})</span>
+                </button>
               </div>
               <span role="status" className="text-xs font-medium tabular-nums text-[var(--ls-muted)]">
-                {visible.length} / {cases.length} shown
+                {visible.length} shown
               </span>
-            </div>
-            <div className="border-t border-[var(--ls-divider)] pt-2.5">
-              <CityFiltersBar cases={cases} value={filters} shown={visible.length} onChange={setFilters} />
             </div>
           </section>
 
@@ -321,8 +264,10 @@ export const AgenticCommandCenterContent: React.FC = () => {
                     : 'h-[min(74vh,700px)] min-h-[440px]'
                 }
               >
-                {isTalukaMap ? (
+                {isDistrictMap ? (
                   <NandedTalukaMap
+                    key={isHotspotMap ? 'hotspot' : 'pins'}
+                    mode={isHotspotMap ? 'hotspot' : 'pins'}
                     cases={visible}
                     selectedId={selectedId}
                     fullscreen={fullscreen}
@@ -364,7 +309,66 @@ export const AgenticCommandCenterContent: React.FC = () => {
                 ) : <Empty>{feed.lastSyncedAt ? 'No events recorded.' : 'Waiting for sync.'}</Empty>}
               </Panel>
             </div>
-            <aside aria-label="Operational details" className="min-w-0">
+            <aside aria-label="Operational details" className="min-w-0 space-y-3">
+              <section
+                aria-label="Sync and key figures"
+                className="space-y-2.5 rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5 text-xs text-[var(--ls-muted)]">
+                    {paused ? (
+                      <span className="inline-flex items-center rounded-full border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ls-ink)]">
+                        Paused
+                      </span>
+                    ) : (
+                      <SyncBadge status={feed.status} />
+                    )}
+                    <span className="truncate whitespace-nowrap text-[11px]">
+                      {feed.lastSyncedAt ? (
+                        <Age at={new Date(feed.lastSyncedAt).toISOString()} />
+                      ) : (
+                        'Not synced'
+                      )}
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => setPaused((v) => !v)}
+                    >
+                      {paused ? 'Resume' : 'Pause'}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      loading={feed.syncing}
+                      onClick={() => void feed.refresh()}
+                    >
+                      Refresh
+                    </Button>
+                  </div>
+                </div>
+                {headline.length > 0 ? (
+                  <dl className="grid grid-cols-3 gap-1.5 border-t border-[var(--ls-divider)] pt-2.5">
+                    {headline.map((m) => (
+                      <div
+                        key={m.key}
+                        title={`${m.label} — Source: ${m.source} (${m.status})`}
+                        className="rounded-md bg-[var(--ls-canvas)] px-2 py-1.5"
+                      >
+                        <dt className="truncate text-[10px] text-[var(--ls-muted)]">
+                          {shortMetricLabel(m.label)}
+                        </dt>
+                        <dd className="text-sm font-semibold tabular-nums text-[var(--ls-ink)]">
+                          {m.value ?? '—'}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                ) : null}
+              </section>
+
               {group ? (
                 <GroupInspector cases={cases.filter((c) => group.includes(c.grievance_id))} onOpen={showCase} onRemove={(id) => setGroup(group.filter((x) => x !== id))} onClose={clear} />
               ) : selected ? (

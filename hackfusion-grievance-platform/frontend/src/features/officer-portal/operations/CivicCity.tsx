@@ -65,7 +65,7 @@ function hasWebGL() {
 }
 
 export const CivicCity: React.FC<Props> = ({
-  map: area, cases, all = cases, crews, selectedId, motion, onMotionChange, fullscreen, onToggleFullscreen, group = null, onGroup, onPick, onClearSelection, banner, ref,
+  map: area, cases, all = cases, crews, selectedId, motion, fullscreen, onToggleFullscreen, group = null, onGroup, onPick, onClearSelection, banner, ref,
 }) => {
   const [webgl, setWebgl] = useState(hasWebGL)
   const [mode, setMode] = useState<'3d' | '2d'>(() => (webgl ? '3d' : '2d'))
@@ -306,12 +306,8 @@ export const CivicCity: React.FC<Props> = ({
 
       <div className="absolute left-3 top-3 z-[25] flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-1 rounded-lg border border-white/70 bg-white/80 p-1 shadow-xs backdrop-blur-sm">
         <SmallButton pressed={layersOpen} aria-expanded={layersOpen} onClick={() => setLayersOpen((v) => !v)}>Layers</SmallButton>
-        <SmallButton pressed={layers.routes} disabled={mode === '2d'} onClick={() => setLayers((l) => ({ ...l, routes: !l.routes }))}>Routes</SmallButton>
-        <SmallButton pressed={layers.communications} disabled={mode === '2d'} onClick={() => setLayers((l) => ({ ...l, communications: !l.communications }))}>Communications</SmallButton>
-        <SmallButton disabled={!(group?.length || selectedId) || mode === '2d'} onClick={() => engine.current?.focus((group ?? [selectedId ?? '']).flatMap((id) => byId.get(id) ?? []))}>Focus</SmallButton>
         {onGroup ? <SmallButton pressed={Boolean(group)} title="Hold Shift or Ctrl while clicking pins" onClick={() => onGroup(group ? null : selectedId ? [selectedId] : [])}>Select several</SmallButton> : null}
         <SmallButton onClick={reset}>Reset view</SmallButton>
-        <SmallButton pressed={motion} onClick={() => onMotionChange(!motion)}>Motion</SmallButton>
         <SmallButton disabled={!webgl} title={webgl ? undefined : '3D is not available in this browser'} onClick={() => setMode((m) => (m === '3d' ? '2d' : '3d'))}>{mode === '3d' ? '2D view' : '3D view'}</SmallButton>
         <SmallButton onClick={onToggleFullscreen}>{fullscreen ? 'Exit' : 'Fullscreen'}</SmallButton>
       </div>
