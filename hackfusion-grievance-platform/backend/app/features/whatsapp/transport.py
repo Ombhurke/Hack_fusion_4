@@ -591,10 +591,18 @@ class HttpxMetaCloudWhatsAppTransport:
             body = {}
 
         if resp.status_code in {200, 201}:
-            msgs = body.get("messages") if isinstance(body.get("messages"), list) else []
+            msgs = body.get("messages") if isinstance(body, dict) and isinstance(body.get("messages"), list) else []
             first = msgs[0] if (msgs and isinstance(msgs[0], dict)) else {}
             wamid = str(first.get("id") or "").strip() or None
             raw_st = str(first.get("message_status") or "accepted").lower()
+            if not wamid or raw_st in {"failed", "rejected"}:
+                # A malformed success may still represent a send. Stop automatic
+                # retries until a human reconciles the receipt with the provider.
+                return TwilioSendResult(
+                    ok=False, provider="meta_cloud", delivery_status="SUPPRESSED",
+                    error_code="META_RECEIPT_UNCONFIRMED",
+                    error_detail="Verify the provider receipt before retrying this dispatch.",
+                )
             # Meta HTTP 200/201 with a wamid means ACCEPTED/SENT — never map to 'QUEUED'
             # (whatsapp_dispatch_attempts_status_check rejects 'QUEUED' and causes rollback loops!).
             mapped = "SENT"

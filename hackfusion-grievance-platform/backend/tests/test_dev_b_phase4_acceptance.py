@@ -212,6 +212,7 @@ def test_4a_queue_meta_whatsapp_enforces_lab_mock_receipt_without_send() -> None
 def test_4a_live_queue_rejects_destination_phone_mismatch_and_unresolved_policy() -> None:
     live_cfg = Settings(  # type: ignore[call-arg]
         _env_file=None,
+        hackfusion_strict_profile=False,
         whatsapp_enabled=True,
         whatsapp_send_enabled=True,
         whatsapp_provider="meta_cloud",
@@ -298,6 +299,7 @@ def test_4a_waiver_request_requires_explicit_policy_flag_and_reason() -> None:
     assert req.waiver_reason is None
 
 
+@patch("app.features.contractor_automation.safety_helpers.is_within_ist_calling_hours", new=lambda: True)
 def test_4a_voice_worker_loads_outbox_and_db_snapshot_and_is_registered(
     tmp_path: Path,
 ) -> None:

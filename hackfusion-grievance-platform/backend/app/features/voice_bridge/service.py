@@ -441,9 +441,34 @@ class VoiceIntegrationService:
                 detail=f"ElevenLabs returned unexpected status HTTP {resp.status_code}; reconcile before retrying.",
             )
 
-        body = resp.json() if resp.content else {}
+        try:
+            payload = resp.json()
+            body = payload if isinstance(payload, dict) else {}
+        except ValueError:
+            body = {}
+        if body.get("success") is False:
+            self.store.finish_reservation(reservation_id, "released")
+            self.store.end_session(session_id)
+            self._record_event(
+                case_ref=cleaned_ref, department_id=None, kind="predefined_call_rejected",
+                outcome="provider_rejected", detail=f"session={session_id}",
+            )
+            raise HTTPException(
+                status_code=502,
+                detail="Call rejected. Check the linked Twilio line and destination verification.",
+            )
         conv_id = str(body.get("conversation_id") or "").strip() or None
         call_sid = str(body.get("callSid") or body.get("call_sid") or "").strip() or None
+        if not (conv_id or call_sid):
+            self.store.finish_reservation(reservation_id, "unknown")
+            self._record_event(
+                case_ref=cleaned_ref, department_id=None, kind="predefined_call_uncertain",
+                outcome="missing_receipt", detail=f"session={session_id}",
+            )
+            raise HTTPException(
+                status_code=502,
+                detail="No call receipt returned. Check provider activity before retrying.",
+            )
         if conv_id:
             self.store.bind_session_conversation(session_id, conv_id)
         self._record_event(

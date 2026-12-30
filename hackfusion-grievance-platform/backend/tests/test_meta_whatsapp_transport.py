@@ -30,6 +30,7 @@ from app.features.whatsapp.transport import HttpxMetaCloudWhatsAppTransport
 def _meta_settings(**overrides: object) -> Settings:
     defaults: dict[str, object] = {
         "whatsapp_provider": "meta",
+        "hackfusion_strict_profile": False,
         "whatsapp_enabled": True,
         "whatsapp_send_enabled": True,
         "meta_whatsapp_access_token": "EAA_TEST_TOKEN_DO_NOT_USE",

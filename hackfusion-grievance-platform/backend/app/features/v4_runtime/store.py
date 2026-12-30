@@ -1959,14 +1959,44 @@ class PostgresV4RuntimeStore:
         """Persist wait row, update thread checkpoint, release lease, and mark event consumed."""
         with open_backend_service_transaction(self._settings) as conn:
             self._acquire_pg_locks(conn, case_id=case_id, incident_id=incident_id)
+            task_id = dispatch_id = None
+            if checkpoint_payload and checkpoint_payload.get("autonomous_policy_version") and (
+                checkpoint_cursor in ("a07:DISPATCH_PENDING_ACCEPTANCE", "a07:AWAITING_FIELD_RESPONSE")
+            ):
+                dispatch_id = checkpoint_payload["dispatch_id"]
+                pinned_graph_revision = "v4-a07-dispatch-prep-v1"
+                receipt = conn.execute(
+                    """
+                    SELECT task_id, send_status, ack_due_at FROM app.v4_dispatch_records
+                    WHERE id = %s::uuid AND case_id = %s AND pinned_epoch = %s
+                    FOR UPDATE
+                    """, (dispatch_id, case_id, epoch),
+                ).fetchone()
+                if not receipt:
+                    raise ValueError("Missing current dispatch receipt")
+                task_id, delivery, wake_at = receipt
+                if delivery in ("SENT", "DELIVERED", "READ", "RECONCILED_ALREADY_SENT"):
+                    checkpoint_cursor = "a07:AWAITING_FIELD_RESPONSE"
+                    checkpoint_payload.update(
+                        dispatch_state="AWAITING_FIELD_RESPONSE", work_order_status="DISPATCHED",
+                        next_permitted_action="AWAIT_FIELD_REPLY_AND_EVIDENCE",
+                    )
+                elif delivery in ("FAILED", "UNDELIVERED", "UNKNOWN", "UNCERTAIN"):
+                    checkpoint_cursor = "a07:DISPATCH_FAILED"
+                    checkpoint_payload.update(
+                        dispatch_state="DISPATCH_FAILED", next_permitted_action="OFFICER_REVIEW_ACTION",
+                    )
+                    resume_event_kind = "OFFICER_REVIEW_ACTION"
+                    wait_kind = "EVENT"
+                    wake_at = None
             conn.execute(
                 """
                 INSERT INTO app.v4_workflow_waits (
                     thread_id, case_id, incident_id, cycle_id, wait_kind,
                     resume_event_kind, pinned_epoch, pinned_graph_revision,
-                    wake_at, status
+                    wake_at, status, task_id, dispatch_id
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'WAITING')
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'WAITING', %s, %s::uuid)
                 ON CONFLICT DO NOTHING
                 """,
                 (
@@ -1978,13 +2008,13 @@ class PostgresV4RuntimeStore:
                     resume_event_kind,
                     epoch,
                     pinned_graph_revision,
-                    wake_at,
+                    wake_at, task_id, dispatch_id,
                 ),
             )
             conn.execute(
                 """
                 UPDATE app.v4_workflow_threads
-                SET status = 'WAITING',
+                SET status = 'WAITING', pinned_graph_revision = %s,
                     checkpoint_cursor = %s,
                     checkpoint_payload = COALESCE(%s::jsonb, checkpoint_payload),
                     revision = revision + 1,
@@ -1994,7 +2024,7 @@ class PostgresV4RuntimeStore:
                 WHERE id = %s AND status <> 'CANCELLED'
                 """,
                 (
-                    checkpoint_cursor,
+                    pinned_graph_revision, checkpoint_cursor,
                     json.dumps(checkpoint_payload) if checkpoint_payload is not None else None,
                     str(thread_id),
                 ),

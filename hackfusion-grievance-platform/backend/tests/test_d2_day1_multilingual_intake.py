@@ -327,8 +327,14 @@ def test_d2_day1_sanitized_confirmed_payload_and_ticket_creation() -> None:
     class _Conn:
         def execute(self, sql: str, params=None):
             if "FROM app.user_profiles" in sql:
+                if "p.phone_verified" in sql:
+                    return _Res(("Test Citizen", True, True, "+919876543210", "+919876543210",
+                                    "IN", "Maharashtra", "Nanded", uuid.uuid4(), uuid.uuid4(),
+                                    "Test locality", "431601", True, None))
                 return _Res(("Rohan Kulkarni", "mr"))
             if "FROM app.category_master" in sql:
+                if "escalation_supervisor_hours" in sql:
+                    return _Res(([], "officer_note", 24, 12, "V4"))
                 return _Res(
                     (
                         "CAT-ELEC-10",

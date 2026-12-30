@@ -447,6 +447,7 @@ def evaluate_final_resolution_gate(
     adequate_inbound_evidence_count: int,
     proof_package_id: str | None = None,
     proof_package_version: int | None = None,
+    requires_citizen_feedback: bool = False,
     override_dispute: bool = False,
     top_role: str = "officer",
 ) -> CoordinationResolutionGateView:
@@ -458,8 +459,8 @@ def evaluate_final_resolution_gate(
     - Effective feedback and evidence are scoped to the current epoch / active cycle / version.
     - Physical-repair (`photo_required=True`) and sensitive (`is_sensitive=True`) cases always
       require current verified relevant evidence (citizen `confirm` alone cannot bypass).
-    - Non-photo categories allow closure only on current verified relevant evidence OR timely
-      effective citizen `confirm` for the current epoch & cycle with zero conflict.
+    - Once consultation starts, only timely, undisputed confirmation can proceed.
+      A dispute override does not change the citizen's reported outcome.
     - Missing, uncertain (`unsure`), expired, late, or conflicting replies fail closed and
       direct the officer to rework or independent review.
     """
@@ -471,31 +472,24 @@ def evaluate_final_resolution_gate(
     if official_status in {"RESOLVED", "CLOSED"}:
         reasons.append(f"Grievance is already {official_status}.")
 
-    if outcome_l in {"partial", "unresolved"} and not (
-        override_dispute and top_role in {"officer", "admin"}
-    ):
-        reasons.append(
-            f"Citizen reported '{outcome_l}' in the current verification cycle. "
-            "Request rework, escalate for review, or apply authorized dispute override."
-        )
-
-    if outcome_l == "unsure" and verified_total == 0:
-        reasons.append(
-            "Citizen response is 'unsure' with no current verified relevant evidence. "
-            "Collect verified inspection proof, request rework, or escalate for review."
-        )
-
-    if has_late_or_conflicting_reply and verified_total == 0:
-        reasons.append(
-            "A late or conflicting citizen reply exists for the current cycle without verified "
-            "evidence. Review manually before resolution."
-        )
-
-    if (current_cycle_status or "").upper() == "EXPIRED" and outcome_l is None and verified_total == 0:
-        reasons.append(
-            "Citizen verification expired without reply or verified evidence. "
-            "Escalate for independent review; silence never permits closure."
-        )
+    if requires_citizen_feedback and not current_cycle_id:
+        reasons.append("Start citizen verification for this automated assignment before resolution.")
+    if current_cycle_id:
+        if outcome_l in {"partial", "unresolved"}:
+            reasons.append(
+                f"Citizen reported '{outcome_l}'. Request rework and a fresh verification cycle."
+            )
+        elif outcome_l == "unsure":
+            reasons.append("Citizen is unsure. Follow up before marking the issue resolved.")
+        elif outcome_l != "confirm":
+            reasons.append(
+                "Citizen confirmation is pending. Silence cannot confirm a repair. "
+                "Follow up or escalate for independent review."
+            )
+        if has_late_or_conflicting_reply:
+            reasons.append("A late or conflicting reply requires review and fresh confirmation.")
+        if (current_cycle_status or "").upper() == "REPLACED":
+            reasons.append("This feedback belongs to a replaced verification cycle.")
 
     if requires_verified_ev:
         if verified_total == 0:
@@ -1164,7 +1158,7 @@ class PostgresV4LifecycleCoordinator:
         with open_backend_service_transaction(self._settings) as conn:
             t_row = conn.execute(
                 """
-                SELECT status, epoch, checkpoint_cursor, created_at
+                SELECT status, epoch, checkpoint_cursor, created_at, checkpoint_payload ? 'autonomous_policy_version'
                 FROM app.v4_workflow_threads
                 WHERE grievance_id = %s::uuid OR case_id = %s
                 ORDER BY updated_at DESC
@@ -1803,6 +1797,7 @@ class PostgresV4LifecycleCoordinator:
             has_late_or_conflicting_reply=has_late_or_conflict,
             finalized_evidence_count=verified_proof_count,
             adequate_inbound_evidence_count=adequate_inbound_count,
+            requires_citizen_feedback=bool(t_row and len(t_row) > 4 and t_row[4]),
             proof_package_id=proof_summary.packageId if proof_summary else None,
             proof_package_version=proof_summary.version if proof_summary else None,
             top_role=g.get("top_role", "officer"),
@@ -4181,7 +4176,7 @@ class PostgresV4LifecycleCoordinator:
             ).fetchone()
             t_row = conn.execute(
                 """
-                SELECT epoch, created_at
+                SELECT epoch, created_at, checkpoint_payload ? 'autonomous_policy_version'
                 FROM app.v4_workflow_threads
                 WHERE grievance_id = %s::uuid OR case_id = %s
                 ORDER BY updated_at DESC
@@ -4295,6 +4290,7 @@ class PostgresV4LifecycleCoordinator:
                     has_late_or_conflicting_reply=has_late_or_conflict,
                     finalized_evidence_count=verified_proof_count,
                     adequate_inbound_evidence_count=adequate_inbound_count,
+                    requires_citizen_feedback=bool(t_row and len(t_row) > 2 and t_row[2]),
                     proof_package_id=str(p_row[0]) if p_row else None,
                     proof_package_version=int(p_row[1]) if p_row else None,
                     override_dispute=bool(req.overrideDispute),

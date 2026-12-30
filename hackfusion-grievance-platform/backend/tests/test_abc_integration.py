@@ -50,6 +50,7 @@ def test_controls_fail_closed_when_db_unreadable() -> None:
         assert controls.channel_paused(cfg, "WHATSAPP") is True
 
 
+@patch("app.features.contractor_automation.safety_helpers.is_within_ist_calling_hours", new=lambda: True)
 def test_strict_lab_mode_blocks_real_delivery_even_with_contradictory_send_flags() -> None:
     contradictory = Settings(  # type: ignore[call-arg]
         _env_file=None,
@@ -131,6 +132,7 @@ def test_strict_lab_mode_blocks_real_delivery_even_with_contradictory_send_flags
     assert voice_out["outcome"] in {"LAB_MOCK_ONLY_BLOCKED", "CONSENT_REQUIRED", "RECIPIENT_NOT_VERIFIED"}
 
 
+@patch("app.features.contractor_automation.safety_helpers.is_within_ist_calling_hours", new=lambda: True)
 def test_queued_voice_intent_defers_safely_when_controls_unavailable_or_paused() -> None:
     cfg = Settings(  # type: ignore[call-arg]
         _env_file=None,

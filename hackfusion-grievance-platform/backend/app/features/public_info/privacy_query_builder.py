@@ -9,7 +9,6 @@ from datetime import datetime
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
-from app.features.ai_support.guardrails import scrub_personal_data_for_cloud
 from app.features.public_info.schemas import (
     CitizenJourneyType,
     PublicInformationSearchInput,
@@ -231,6 +230,8 @@ def resolve_ist_date(now: datetime | None = None) -> str:
 
 def scrub_text_for_public_query(text: str) -> tuple[str, int]:
     """Strip personal identifiers, private URLs, IDs, coordinates, and secrets."""
+    from app.features.ai_support.guardrails import scrub_personal_data_for_cloud
+
     cleaned = scrub_personal_data_for_cloud(text)
     scrub_count = 1 if cleaned != text else 0
     for pattern, token in _EXTRA_PII_PATTERNS:

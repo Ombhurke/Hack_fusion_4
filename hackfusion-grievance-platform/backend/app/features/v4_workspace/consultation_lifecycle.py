@@ -287,6 +287,31 @@ def reconcile_citizen_reply_effect(
             (cursor, json.dumps(cp), tid),
         )
 
+        if (
+            cp.get("autonomous_policy_version") and cp.get("cycle_id") == cycle_id
+            and not is_late and outcome in {"partial", "unresolved"}
+        ):
+            conn.execute(
+                """
+                WITH reopened AS (
+                    UPDATE app.grievances g SET status = 'IN_PROGRESS',
+                        version = version + 1, updated_at = now()
+                    WHERE g.id = %s::uuid AND g.status = 'RESOLUTION_PENDING_REVIEW'
+                      AND EXISTS (
+                        SELECT 1 FROM app.v4_consultation_replies r
+                        WHERE r.grievance_id = g.id AND r.cycle_id = %s AND r.reply_id = %s
+                          AND r.epoch = %s AND r.is_effective AND NOT r.is_late
+                          AND r.outcome IN ('partial', 'unresolved')
+                      )
+                    RETURNING g.id
+                )
+                INSERT INTO app.grievance_status_history
+                    (grievance_id, from_status, to_status, actor_kind, reason_code, safe_note)
+                SELECT id, 'RESOLUTION_PENDING_REVIEW', 'IN_PROGRESS', 'system',
+                    'CITIZEN_REWORK_REQUIRED', 'Citizen feedback indicates further work is required.'
+                FROM reopened
+                """, (case_id, cycle_id, reply_id, epoch),
+            )
         # Record audit event on latest work order
         wo_row = conn.execute(
             """

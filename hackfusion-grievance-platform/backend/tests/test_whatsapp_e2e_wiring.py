@@ -76,6 +76,8 @@ class _CanonicalTwilioDB:
             self.fail_next = False
             raise RuntimeError("Simulated DB outage")
         q = " ".join(sql.strip().split())
+        if "FROM app.policy_snapshots" in q:
+            return _Res([("V4", "a" * 64, "V4", 28, 60, 8, 240, True, None)])
         p = params or ()
         for forbidden in ("app.whatsapp_messages", "app.whatsapp_webhook_events", "app.whatsapp_media_attachments"):
             assert forbidden not in q, f"Stale table referenced: {forbidden}"
@@ -221,7 +223,11 @@ def test_twilio_canonical_status_monotonic_and_failure_release() -> None:
 
 def test_twilio_canonical_otp_sync_and_outbox_drain(monkeypatch: Any) -> None:
     db = _CanonicalTwilioDB()
-    cfg = _twilio_settings(whatsapp_send_enabled=True)
+    cfg = _twilio_settings(whatsapp_send_enabled=True, hackfusion_strict_profile=False)
+    monkeypatch.setattr(
+        "app.features.operations_intelligence.controls.read_active_controls_checked",
+        lambda _settings: ({}, True),
+    )
     uid, gid, dept_id = str(uuid4()), str(uuid4()), str(uuid4())
     wa_repo.sync_verified_phone_from_otp(db, user_id=uid, verified_phone_e164="+919800007777")
     assert db.prefs[uid]["whatsapp_verified"] is True

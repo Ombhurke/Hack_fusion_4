@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react'
 import { EmergencyCallButton } from '../../components/EmergencyCallButton'
 import { InlineNotice } from '../../components/ui'
+import { RoutingExamples } from './RoutingExamples'
 import { PublicLayout } from '../../layouts/PublicLayout'
 import { buildLoginUrlWithReturn } from '../../routes/routeRegistry'
 import {
@@ -203,11 +204,7 @@ export const ServicesDirectoryPage: React.FC<{ slug?: string }> = ({ slug }) => 
           </p>
         </div>
 
-        <InlineNotice
-          tone="neutral"
-          title="Public reference guide"
-          description="Public catalog browsing uses approved illustrative categories without exposing live citizen data. Selecting any category carries your intent to the authenticated reporting form."
-        />
+        <RoutingExamples />
 
         <div className="w-full max-w-xl">
           <label htmlFor="service-search" className="sr-only">

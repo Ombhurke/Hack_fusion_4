@@ -414,6 +414,7 @@ def enqueue_contractor_whatsapp_if_enabled_in_tx(
     summary: str,
     proof_required_label: str,
     work_order_content: WorkOrderMessageContent | None = None,
+    site_coordinates: str | None = None,
     approved_body_override: str | None = None,
     media_filename: str | None = None,
     media_mime_type: str | None = None,
@@ -479,6 +480,13 @@ def enqueue_contractor_whatsapp_if_enabled_in_tx(
             summary=summary,
             proof_required_label=proof_required_label,
         )
+    # Keep the approved three-variable template. Meta limits each value to
+    # 180 characters in our adapter and strips newlines outside the service window.
+    proof_slot = proof_required_label[:80]
+    if work_order_content and not (work_order_content.is_sensitive or work_order_content.identity_hiding):
+        area = work_order_content.allowed_location.splitlines()[0][:55]
+        site = site_coordinates or "Confirm site before travel"
+        proof_slot = f"{proof_slot} | {area} | {site}"[:180]
     return reserve_outbound_whatsapp_in_tx(
         conn,
         settings,
@@ -497,7 +505,7 @@ def enqueue_contractor_whatsapp_if_enabled_in_tx(
         template_variables={
             "1": tracking_ref,
             "2": work_order_task_id,
-            "3": proof_required_label[:80],
+            "3": proof_slot,
         },
         tracking_ref=tracking_ref,
         workflow_epoch=workflow_epoch,
@@ -2286,6 +2294,23 @@ def process_inbound_whatsapp_job(
                             (ev_inbox_id, match.case_id, match.epoch, match.work_order_task_id),
                         ).fetchall()
 
+                        if (
+                            w_rows and comm_interp == "claimed_completion"
+                            and not failed_media and not should_block_wake
+                            and match.work_order_task_id
+                            and assessment_obj is not None and assessment_obj.claims_completion
+                            and assessment_obj.effect_mode == "claim_needs_verification"
+                        ):
+                            from app.features.v4_workspace.automatic_feedback import (
+                                request_completion_feedback,
+                            )
+
+                            request_completion_feedback(
+                                conn, settings, case_id=match.case_id, epoch=match.epoch,
+                                task_id=match.work_order_task_id, channel="whatsapp",
+                                has_attachment=bool(valid_media),
+                            )
+
                 final_proc_status = (
                     "FAILED"
                     if assessment_category == "guardrail_blocked_pending_review"
@@ -2592,6 +2617,25 @@ def dispatch_queued_whatsapp_outbox(
                     """,
                     (str(disp_id),),
                 )
+                conn.execute(
+                    """
+                    WITH blocked AS (
+                        UPDATE app.v4_dispatch_records SET send_status = 'FAILED',
+                            error_code = %s, updated_at = now()
+                        WHERE whatsapp_dispatch_id = %s::uuid AND NOT is_superseded
+                        RETURNING id, pinned_epoch
+                    )
+                    UPDATE app.v4_workflow_threads t
+                    SET checkpoint_cursor = 'a07:DISPATCH_BLOCKED',
+                        checkpoint_payload = t.checkpoint_payload || jsonb_build_object(
+                            'dispatch_state', 'DISPATCH_BLOCKED', 'blocker_summary', %s::text,
+                            'next_permitted_action', 'OFFICER_REVIEW_ACTION'),
+                        updated_at = now(), revision = revision + 1
+                    FROM blocked b WHERE t.checkpoint_payload->>'dispatch_id' = b.id::text
+                      AND t.epoch = b.pinned_epoch
+                      AND t.checkpoint_cursor = 'a07:DISPATCH_PENDING_ACCEPTANCE'
+                    """, (block_reason, str(disp_id), block_reason),
+                )
                 continue
 
             next_attempt = int(attempts or 0) + 1
@@ -2745,26 +2789,61 @@ def dispatch_queued_whatsapp_outbox(
                     """
                     UPDATE app.v4_dispatch_records
                     SET send_status = 'SENT',
+                        ack_due_at = COALESCE(ack_due_at, now() + interval '4 hours'),
+                        commitment_due_at = COALESCE(commitment_due_at, now() + interval '24 hours'),
                         provider_message_id = COALESCE(%s, provider_message_id),
                         error_code = NULL,
                         error_detail = NULL,
                         updated_at = now()
-                    WHERE whatsapp_dispatch_id = %s::uuid
-                    RETURNING case_id
+                    WHERE whatsapp_dispatch_id = %s::uuid AND NOT is_superseded
+                    RETURNING case_id, id, dispatch_dedup_key, ack_due_at, pinned_epoch
                     """,
                     (res.provider_message_sid, disp_id),
                 ).fetchone()
                 if d_v4 and d_v4[0]:
+                    if len(d_v4) == 5:
+                        conn.execute(
+                            """
+                            UPDATE app.v4_work_order_tasks
+                            SET status = 'DISPATCHED', updated_at = now()
+                            WHERE dispatch_dedup_key = %s AND status = 'APPROVED_FOR_DISPATCH'
+                            """, (d_v4[2],),
+                        )
+                        conn.execute(
+                            """
+                            UPDATE app.field_work_tasks f
+                            SET workflow_state = 'WAITING_FIELD_RESPONSE', updated_at = now(),
+                                reminder_next_at = COALESCE(f.reminder_next_at, %s)
+                            FROM app.whatsapp_dispatches w WHERE w.id = %s::uuid
+                              AND f.id = w.field_work_task_id AND f.workflow_state = 'WAITING_HUMAN_ACTION'
+                            """, (d_v4[3], disp_id),
+                        )
+                        conn.execute(
+                            """UPDATE app.v4_workflow_waits SET wake_at = COALESCE(wake_at, %s)
+                               WHERE dispatch_id = %s AND status = 'WAITING' AND pinned_epoch = %s""",
+                            (d_v4[3], d_v4[1], d_v4[4]),
+                        )
                     conn.execute(
                         """
                         UPDATE app.v4_workflow_threads
                         SET checkpoint_cursor = 'a07:AWAITING_FIELD_RESPONSE',
+                            checkpoint_payload = checkpoint_payload || jsonb_build_object(
+                                'dispatch_state', 'AWAITING_FIELD_RESPONSE',
+                                'work_order_status', 'DISPATCHED',
+                                'next_permitted_action', 'AWAIT_FIELD_REPLY_AND_EVIDENCE'
+                            ),
                             revision = revision + 1,
                             updated_at = now()
                         WHERE (case_id = %s OR grievance_id::text = %s)
+                          AND EXISTS (
+                              SELECT 1 FROM app.v4_dispatch_records d
+                              WHERE d.whatsapp_dispatch_id = %s::uuid
+                                AND d.pinned_epoch = app.v4_workflow_threads.epoch
+                                AND d.id::text = COALESCE(checkpoint_payload->>'dispatch_id', d.id::text)
+                          )
                           AND checkpoint_cursor IN ('a07:DISPATCH_PENDING_ACCEPTANCE', 'a07:DISPATCH_BLOCKED', 'a07:DISPATCH_FAILED')
                         """,
-                        (str(d_v4[0]), str(d_v4[0])),
+                        (str(d_v4[0]), str(d_v4[0]), disp_id),
                     )
                 sent_count += 1
             else:

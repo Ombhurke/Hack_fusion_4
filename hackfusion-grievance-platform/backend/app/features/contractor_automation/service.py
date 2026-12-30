@@ -2956,7 +2956,7 @@ def get_citizen_completion_receipt(
                     settings=settings,
                     bucket=str(ev[1]),
                     object_key=str(ev[2]),
-                    expires_in=int(settings.evidence_signed_url_ttl_seconds),
+                    expires_in_seconds=int(settings.evidence_signed_url_ttl_seconds),
                 )
             except Exception:
                 after_image_url = None

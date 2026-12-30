@@ -147,6 +147,7 @@ def test_ab_queue_verifies_fresh_db_policy_pointer_and_server_lab_mock_webhook()
     # 2. Live queue MUST reject stale policy_version when DB active pointer is V4 (no self-compare!).
     live_cfg = Settings(  # type: ignore[call-arg]
         _env_file=None,
+        hackfusion_strict_profile=False,
         whatsapp_enabled=True,
         whatsapp_send_enabled=True,
         whatsapp_provider="meta_cloud",

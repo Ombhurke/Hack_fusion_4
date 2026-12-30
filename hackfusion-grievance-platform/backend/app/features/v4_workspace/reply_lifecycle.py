@@ -2944,6 +2944,19 @@ def correlate_and_process_mailbox_replies(
                     """,
                     (ev_id, tid, event_epoch, disp_id, disp_id, wo_id, wo_id),
                 )
+                if (
+                    cp.get("autonomous_policy_version")
+                    and assessment.category == "claimed_completion"
+                    and assessment.claims_completion
+                    and eff_mode == "claim_needs_verification"
+                    and wo_id and not failed_atts
+                ):
+                    from .automatic_feedback import request_completion_feedback
+
+                    request_completion_feedback(
+                        conn, cfg, case_id=m_gid, epoch=event_epoch, task_id=wo_id,
+                        channel="email", has_attachment=bool(valid_names),
+                    )
                 if eff_mode == "acknowledge_and_wait" and wo_id:
                     _ensure_ack_followup_wait(
                         conn,

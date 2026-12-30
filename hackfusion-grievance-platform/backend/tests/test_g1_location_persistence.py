@@ -165,14 +165,21 @@ def test_create_grievance_persists_postgis_lon_lat_order_and_server_timestamps()
     def _fake_execute(sql: str, params: tuple[object, ...] | None = None) -> _FakeCursor:
         executed.append((" ".join(sql.split()), params))
         if "FROM app.user_profiles" in sql:
+            if "p.phone_verified" in sql:
+                return _FakeCursor(("Test Citizen", True, True, "+919876543210", "+919876543210",
+                                "IN", "Maharashtra", "Nanded", uuid.uuid4(), uuid.uuid4(),
+                                "Test locality", "431601", True, None))
             return _FakeCursor(("Aarav Deshmukh", "en"))
         if "FROM app.category_master" in sql:
+            if "escalation_supervisor_hours" in sql:
+                return _FakeCursor(([], "officer_note", 24, 12, "V4"))
             return _FakeCursor(
                 (
                     "C003",
                     "Water Supply",
                     "Pipeline leakage",
                     dept_id,
+                    "D002",
                     "Water Department",
                     False,
                     3,
@@ -180,6 +187,7 @@ def test_create_grievance_persists_postgis_lon_lat_order_and_server_timestamps()
                     False,
                     "HIGH",
                     True,
+                    "Policy", False,
                 )
             )
         if "FROM app.jurisdictions" in sql:
@@ -274,14 +282,21 @@ def test_create_grievance_persists_non_gps_confirmed_provenance_without_gps_cons
     def _fake_execute(sql: str, params: tuple[object, ...] | None = None) -> _FakeCursor:
         executed.append((sql, params))
         if "FROM app.user_profiles" in sql:
+            if "p.phone_verified" in sql:
+                return _FakeCursor(("Test Citizen", True, True, "+919876543210", "+919876543210",
+                                "IN", "Maharashtra", "Nanded", uuid.uuid4(), uuid.uuid4(),
+                                "Test locality", "431601", True, None))
             return _FakeCursor(("Citizen One", "en"))
         if "FROM app.category_master" in sql:
+            if "escalation_supervisor_hours" in sql:
+                return _FakeCursor(([], "officer_note", 24, 12, "V4"))
             return _FakeCursor(
                 (
                     "C003",
                     "Water Supply",
                     "Pipeline leakage",
                     dept_id,
+                    "D002",
                     "Water Supply Dept",
                     False,
                     5,
@@ -289,6 +304,7 @@ def test_create_grievance_persists_non_gps_confirmed_provenance_without_gps_cons
                     False,
                     "NORMAL",
                     True,
+                    "Policy", False,
                 )
             )
         if "FROM app.jurisdictions" in sql:
@@ -359,14 +375,21 @@ def test_create_grievance_without_location_uses_locality_fallback() -> None:
     def _fake_execute(sql: str, params: tuple[object, ...] | None = None) -> _FakeCursor:
         executed.append((" ".join(sql.split()), params))
         if "FROM app.user_profiles" in sql:
+            if "p.phone_verified" in sql:
+                return _FakeCursor(("Test Citizen", True, True, "+919876543210", "+919876543210",
+                                "IN", "Maharashtra", "Nanded", uuid.uuid4(), uuid.uuid4(),
+                                "Test locality", "431601", True, None))
             return _FakeCursor(("Aarav Deshmukh", "en"))
         if "FROM app.category_master" in sql:
+            if "escalation_supervisor_hours" in sql:
+                return _FakeCursor(([], "officer_note", 24, 12, "V4"))
             return _FakeCursor(
                 (
                     "C017",
                     "Women Safety",
                     "Safety support",
                     dept_id,
+                    "D017",
                     "Women Cell",
                     True,
                     1,
@@ -374,6 +397,7 @@ def test_create_grievance_without_location_uses_locality_fallback() -> None:
                     True,
                     "CRITICAL",
                     False,
+                    "Policy", False,
                 )
             )
         if "FROM app.jurisdictions" in sql:

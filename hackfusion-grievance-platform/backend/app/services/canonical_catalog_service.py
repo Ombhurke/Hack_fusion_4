@@ -153,7 +153,7 @@ def _load_v4_policy_extensions(
                     plr.require_review
                 FROM app.policy_local_rules plr
                 JOIN app.departments d ON d.id = plr.department_id
-                WHERE plr.category_id = %s
+                WHERE plr.category_id = %s AND plr.policy_version = %s
                   AND (
                       (%s::uuid IS NOT NULL AND plr.jurisdiction_id = %s::uuid)
                       OR (%s::text IS NOT NULL AND LOWER(plr.taluka_name) = LOWER(%s::text))
@@ -162,7 +162,7 @@ def _load_v4_policy_extensions(
                 LIMIT 1;
                 """,
                 (
-                    category_id,
+                    category_id, p_ver,
                     str(jurisdiction_id) if jurisdiction_id else None,
                     str(jurisdiction_id) if jurisdiction_id else None,
                     taluka_name.strip() if taluka_name else None,

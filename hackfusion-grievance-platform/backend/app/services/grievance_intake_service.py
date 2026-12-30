@@ -257,13 +257,16 @@ def create_grievance_record_in_tx(
                     incident_date,
                     incident_duration,
                     reference_number,
-                    desired_outcome
+                    desired_outcome,
+                    policy_answers, policy_version, requires_human_review,
+                    evidence_mode, escalation_supervisor_hours, escalation_senior_hours
                 )
                 VALUES (
                     %s, %s, %s, %s, %s, NULL,
                     'SUBMITTED', %s, %s, %s, %s,
                     %s, %s, %s, %s, %s, %s, %s, %s,
-                    %s, %s, %s, %s
+                    %s, %s, %s, %s,
+                    %s::jsonb, %s, %s, %s, %s, %s
                 )
                 RETURNING id, tracking_ref, created_at, updated_at;
                 """,
@@ -289,11 +292,17 @@ def create_grievance_record_in_tx(
                     incident_duration,
                     reference_number[:100] if reference_number else None,
                     desired_outcome[:500] if desired_outcome else None,
+                    json.dumps(policy_answers or {}),
+                    category.policy_version,
+                    bool(category.require_review or not category.auto_resolution_allowed),
+                    category.evidence_mode,
+                    category.escalation_supervisor_hours,
+                    category.escalation_senior_hours,
                 ),
             ).fetchone()
             break
         except psycopg.errors.UndefinedColumn as exc:
-            if has_extended_fields:
+            if has_extended_fields or category.policy_version != "V1" or policy_answers:
                 raise HTTPException(
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                     detail=(
@@ -362,42 +371,6 @@ def create_grievance_record_in_tx(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to allocate a unique grievance reference. Please try again.",
         )
-
-    if (
-        policy_answers
-        or category.policy_version != "V1"
-        or category.require_review
-        or category.evidence_mode
-    ):
-        try:
-            conn.execute("SAVEPOINT sp_grievance_v4_meta")
-            conn.execute(
-                """
-                UPDATE app.grievances
-                SET policy_answers = %s::jsonb,
-                    policy_version = %s,
-                    requires_human_review = %s,
-                    evidence_mode = %s,
-                    escalation_supervisor_hours = %s,
-                    escalation_senior_hours = %s
-                WHERE id = %s;
-                """,
-                (
-                    json.dumps(policy_answers or {}),
-                    category.policy_version,
-                    bool(category.require_review or not category.auto_resolution_allowed),
-                    category.evidence_mode,
-                    category.escalation_supervisor_hours,
-                    category.escalation_senior_hours,
-                    g_row[0],
-                ),
-            )
-            conn.execute("RELEASE SAVEPOINT sp_grievance_v4_meta")
-        except Exception:
-            try:
-                conn.execute("ROLLBACK TO SAVEPOINT sp_grievance_v4_meta")
-            except Exception:
-                pass
 
     grievance_id: uuid.UUID = g_row[0]
     tracking_ref = str(g_row[1]) if len(g_row) > 1 and g_row[1] else candidate_ref
@@ -548,7 +521,7 @@ def create_grievance_record_in_tx(
             action=audit_action,
             target_table="app.grievances",
             target_id=str(grievance_id),
-            policy_version="CATEGORY_MASTER_V1",
+            policy_version=category.policy_version,
             outcome="SUCCEEDED",
             safe_metadata=safe_meta,
         ),

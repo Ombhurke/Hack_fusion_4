@@ -436,13 +436,17 @@ def register_default_v4_a03_postgres_handler(
                 )
             active_rev_id = str(row[17]) if row[17] is not None else None
             if not active_rev_id:
-                raise V4RuntimeError(
-                    "V4_EMPLOYEE_NOT_PUBLISHED",
-                    (
-                        f"Department {row[6]} has no active published AI employee revision "
-                        f"for case {row[1]}."
-                    ),
-                    retryable=False,
+                return StepOutcome(
+                    outcome_kind="WAIT",
+                    wait_kind="EVENT",
+                    resume_event_kind="OFFICER_REVIEW_ACTION",
+                    next_cursor="a03:IMMEDIATE_HUMAN_QUEUE",
+                    checkpoint_payload={
+                        **(ctx.thread.checkpoint_payload or {}),
+                        "blocker_summary": "V4_EMPLOYEE_NOT_PUBLISHED",
+                        "next_permitted_action": "OFFICER_REVIEW_ACTION",
+                        "external_dispatch_allowed": False,
+                    },
                 )
             lang_raw = str(row[13] or "en")
             lang = lang_raw if lang_raw in {"en", "hi", "mr"} else "en"
@@ -1858,16 +1862,26 @@ def register_default_v4_a04_a05_plan_handler(
                     grievance_id=gid,
                     expected_case_version=case_version,
                     expected_epoch=int(ctx.thread.epoch),
+                    expected_task_id=task_id,
                 )
             except Exception as _auto_exc:
                 auto_res = None
                 prev_payload["autonomous_error"] = type(_auto_exc).__name__
+                prev_payload["blocker_summary"] = "Automatic dispatch failed. Check delivery before retrying."
+            if auto_res is not None and not auto_res.executed:
+                prev_payload["blocker_summary"] = auto_res.send_status
+                prev_payload["autonomous_blockers"] = (
+                    auto_res.blockers if not auto_res.send_status.startswith("BLOCKED_HTTP") else []
+                )
             if auto_res is not None and auto_res.executed:
+                queued = auto_res.send_status == "QUEUED"
                 prev_payload.update(
                     {
                         "assigned_officer_id": auto_res.assigned_officer_id,
-                        "work_order_status": "DISPATCHED",
-                        "dispatch_state": "AWAITING_FIELD_RESPONSE",
+                        "work_order_status": "APPROVED_FOR_DISPATCH" if queued else "DISPATCHED",
+                        "dispatch_state": "DISPATCH_PENDING_ACCEPTANCE" if queued else "AWAITING_FIELD_RESPONSE",
+                        "autonomous_policy_version": auto_res.policy_version,
+                        "acknowledgement_due_at": auto_res.wake_at.isoformat() if auto_res.wake_at else None,
                         "dispatch_id": auto_res.dispatch_id,
                         "dispatch_channel": auto_res.channel,
                         "outbound_email_id": auto_res.outbound_email_id,
@@ -1877,14 +1891,17 @@ def register_default_v4_a04_a05_plan_handler(
                         "contract_authority_verified": auto_res.contract_authority_verified,
                         "external_dispatch_allowed": True,
                         "blocker_summary": "",
-                        "next_permitted_action": "AWAIT_FIELD_REPLY_AND_EVIDENCE",
+                        "next_permitted_action": (
+                            "AWAIT_PROVIDER_ACCEPTANCE" if queued else "AWAIT_FIELD_REPLY_AND_EVIDENCE"
+                        ),
                     }
                 )
                 return StepOutcome(
                     outcome_kind="WAIT",
                     wait_kind="EVENT_OR_TIMER",
                     resume_event_kind="contractor.reply_correlated",
-                    next_cursor="a07:AWAITING_FIELD_RESPONSE",
+                    next_cursor=auto_res.thread_cursor,
+                    wake_at=auto_res.wake_at,
                     checkpoint_payload=prev_payload,
                 )
 

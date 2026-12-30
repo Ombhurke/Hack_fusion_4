@@ -416,13 +416,13 @@ class PostgresWorkspaceDataProvider(WorkspaceCaseDataProvider):
         c_row = self._conn.execute(
             """
             SELECT cycle_id, evidence_version, official_sla_due_at,
-                   acknowledgement_due_at, committed_completion_at, citizen_due_at
+                   acknowledgement_due_at, committed_completion_at, citizen_due_at, status
             FROM app.v4_consultation_cycles
-            WHERE grievance_id::text = %s
+            WHERE grievance_id::text = %s AND epoch = %s AND status <> 'REPLACED'
             ORDER BY created_at DESC
             LIMIT 1
             """,
-            (case_id,),
+            (case_id, epoch),
         ).fetchone()
         consultation_view = (
             WorkspaceConsultationView(
@@ -772,7 +772,10 @@ class PostgresWorkspaceDataProvider(WorkspaceCaseDataProvider):
             workOrder=work_order_view,
             capabilities=WorkspaceCapabilities(
                 canUploadProof=(role in {"citizen", "officer", "admin"}),
-                canSubmitConsultation=(role == "citizen" and consultation_view is not None),
+                canSubmitConsultation=(
+                    role == "citizen" and c_row is not None and c_row[6] == "ACTIVE"
+                    and g_row[2] not in ("RESOLVED", "CLOSED")
+                ),
                 canViewNotices=True,
                 canViewCoverage=is_staff and consultation_view is not None,
                 canSubmitReview=is_reviewer,

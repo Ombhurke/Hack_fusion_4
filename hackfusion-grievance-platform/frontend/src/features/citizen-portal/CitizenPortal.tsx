@@ -1173,6 +1173,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
       case 'grievance_detail':
         return (
           <GrievanceDetailScreen
+            accountId={authSession?.userId}
             detail={detail}
             isLoading={detailLoading}
             errorMessage={detailError}

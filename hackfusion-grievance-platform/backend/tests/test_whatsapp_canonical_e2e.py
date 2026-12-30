@@ -114,6 +114,8 @@ class _StrictCanonicalDB:
     def execute(self, sql: str, params: tuple[Any, ...] | None = None) -> _Res:
         q = " ".join(sql.strip().split())
         p = params or ()
+        if "wa_outreach_meta_sp" in q or q.startswith("SELECT tracking_ref, version FROM app.grievances"):
+            return _Res([])
         # Reject any regression to unapplied stale table names!
         for forbidden in ("app.whatsapp_messages", "app.whatsapp_webhook_events", "app.whatsapp_media_attachments"):
             assert forbidden not in q, f"FORBIDDEN unapplied table referenced: {forbidden}"
@@ -690,7 +692,7 @@ class _FakeMetaTransport:
 
 def test_canonical_three_flows_and_guards(monkeypatch: Any) -> None:
     db = _StrictCanonicalDB()
-    cfg = _settings()
+    cfg = _settings(hackfusion_strict_profile=False)
     dept_id = str(uuid4())
     gid = str(uuid4())
     jur_id = str(uuid4())

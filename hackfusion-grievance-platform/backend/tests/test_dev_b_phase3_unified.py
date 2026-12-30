@@ -252,6 +252,9 @@ def test_sweep_confirmation_never_calls_twilio_under_db_lock_and_uses_planner(
     fake_conn = MagicMock()
     results = [
         MagicMock(fetchall=MagicMock(return_value=[(aid, gid, "LS-2026-SWEEP1", off_id, "+919665486040", 0, 2, None)])),
+        MagicMock(),  # policy snapshot savepoint
+        MagicMock(fetchone=MagicMock(return_value=("V4",))),
+        MagicMock(),  # release savepoint
         MagicMock(
             fetchone=MagicMock(
                 return_value=(

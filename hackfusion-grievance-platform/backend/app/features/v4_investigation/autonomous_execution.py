@@ -79,6 +79,8 @@ class AutonomousExecutionResult:
     thread_cursor: str = "a06:AWAITING_OFFICER_APPROVAL"
     wait_event_kind: str = "OFFICER_WORK_ORDER_APPROVAL"
     sla_preserved: bool = True
+    wake_at: datetime | None = None
+    policy_version: str | None = None
 
 
 def evaluate_autonomous_execution_eligibility(
@@ -109,6 +111,8 @@ def evaluate_autonomous_execution_eligibility(
         blockers.append("SENSITIVE_CASE_REQUIRES_HUMAN_REVIEW")
     if identity_hiding or category_identity_hiding:
         blockers.append("IDENTITY_HIDING_REQUIRES_HUMAN_REVIEW")
+    if not auto_resolution_allowed:
+        blockers.append("AUTO_RESOLUTION_DISABLED_BY_POLICY")
     if local_require_review:
         blockers.append("LOCAL_TALUKA_RULE_REQUIRES_REVIEW")
     if not (active_policy_version or "").strip():
@@ -199,7 +203,7 @@ def select_autonomous_dispatch_channel(
                 for x in str(getattr(settings, "email_sandbox_allowlist", "") or "").split(",")
                 if x.strip()
             }
-            if allow and email.strip().lower() not in allow:
+            if email.strip().lower() not in allow:
                 skipped["email"] = "EMAIL_NOT_IN_SANDBOX_ALLOWLIST"
             else:
                 return AutonomousChannelChoice(
@@ -236,35 +240,43 @@ def build_autonomous_inspection_email(
     evidence_guidance: str,
     policy_version: str,
     contract_authority_verified: bool,
+    site_pin: str | None = None,
+    worker: str = "Field team",
+    work_order_id: str | None = None,
+    priority: str | None = None,
 ) -> tuple[str, str]:
     """Build honest, case-grounded inspection coordination email (never claims contract award)."""
-    subject = f"[{tracking_ref}] Field Inspection Request - {title[:90]}"
-    sla_txt = sla_due_at.strftime("%Y-%m-%d %H:%M UTC") if sla_due_at else "Per department SLA"
-    auth_note = (
-        "Authorized under verified contractor registry."
-        if contract_authority_verified
-        else (
-            "IMPORTANT: This is a field inspection and coordination request sent to a "
-            "verified directory contact — it is NOT a legal contract award or payment authorization."
-        )
-    )
-    body = (
-        f"LOKSUNO | AUTOMATED FIELD INSPECTION & COORDINATION REQUEST\n"
-        f"Case Reference: {tracking_ref}\n"
-        f"Department: {department_name} ({department_code})\n"
-        f"Category: {category_id}\n"
-        f"Reported Area: {locality or 'See department portal'}\n"
-        f"SLA Deadline: {sla_txt}\n"
-        f"Authorization: Policy-authorized AI_SYSTEM ({policy_version})\n\n"
-        f"Reported Issue:\n{title}\n\n"
-        f"{auth_note}\n\n"
-        "Requested Action:\n"
-        "1. Reply to this email confirming receipt and your estimated inspection time (ETA).\n"
-        "2. Inspect the site and report actual findings, root cause, and proposed corrective action.\n"
-        f"3. Evidence expected before closure: {evidence_guidance}\n\n"
-        "Please keep this thread subject intact so your reply links automatically to the case. "
-        "Do not treat this email alone as closure confirmation."
-    )
+    from app.features.ai_case.guardrails import redact_secrets
+    from app.features.whatsapp.templates import format_sla_deadline_ist
+
+    title = " ".join(redact_secrets(title).split())[:240]
+    worker = " ".join(worker.split())[:80] or "Field team"
+    area = " ".join(redact_secrets(locality).split())[:160] or "Check with the department"
+    subject = f"[{tracking_ref}] Site inspection | {title[:90]}"
+    lines = [
+        f"Hello {worker},", "",
+        f"Please inspect the reported issue for {department_name} ({department_code}).",
+        "", "FIELD INSPECTION", title,
+        f"Case  {tracking_ref}   |   Category  {category_id}",
+    ]
+    if work_order_id:
+        lines.append(f"Work order  {work_order_id}")
+    if priority:
+        lines.append(f"Priority  {priority}")
+    lines.extend([
+        f"Service deadline  {format_sla_deadline_ist(sla_due_at)}",
+        "", "SERVICE LOCATION", area,
+        site_pin or "No confirmed pin available. Confirm the site with the department before travel.",
+        "", "PLEASE REPLY IN THIS THREAD",
+        "1. Confirm receipt and give your expected arrival time.",
+        "2. Inspect the site and report your findings and any work completed.",
+        f"3. Include the required evidence. {evidence_guidance}",
+        "", "If you cannot attend, reply with the reason so we can reassign the visit.",
+        "", f"LokSuno • {department_name} • AI_SYSTEM ({policy_version})",
+    ])
+    if not contract_authority_verified:
+        lines.append("This inspection request is NOT a legal contract award or payment authorization.")
+    body = "\n".join(lines)
     return subject[:220], body[:6000]
 
 
@@ -315,29 +327,27 @@ def evaluate_autonomous_closure_decision(
     return res.can_auto_close_routine_digital, res.reason_code
 
 
-def _load_local_require_review(conn: Any, *, category_id: str, taluka_name: str | None) -> bool:
-    if not taluka_name:
-        return False
-    try:
-        conn.execute("SAVEPOINT v4_auto_lr_sp;")
-        row = conn.execute(
-            """
-            SELECT require_review
-            FROM app.policy_local_rules
-            WHERE category_id = %s AND lower(taluka_name) = lower(%s)
-            ORDER BY updated_at DESC
-            LIMIT 1
-            """,
-            (category_id, taluka_name.strip()),
-        ).fetchone()
-        conn.execute("RELEASE SAVEPOINT v4_auto_lr_sp;")
-        return bool(row[0]) if row is not None else False
-    except Exception:
-        try:
-            conn.execute("ROLLBACK TO SAVEPOINT v4_auto_lr_sp;")
-        except Exception:
-            pass
-        return False
+def _policy_requires_review(conn: Any, gid: str, version: str | None) -> bool:
+    """Re-read the effective master and taluka policy inside the case lock."""
+    row = conn.execute(
+        """
+        SELECT g.requires_human_review OR NOT g.auto_resolution_allowed
+            OR COALESCE(lr.require_review, false)
+            OR g.department_id IS DISTINCT FROM COALESCE(lr.department_id, cm.responsible_department_id)
+        FROM app.grievances g
+        JOIN app.category_master cm ON cm.category_id = g.category_id
+        LEFT JOIN app.jurisdictions j ON j.id = g.jurisdiction_id
+        LEFT JOIN app.policy_local_rules lr ON lr.category_id = cm.category_id
+            AND lr.policy_version = cm.policy_version
+            AND (lr.jurisdiction_id = g.jurisdiction_id
+                 OR lower(lr.taluka_name) = lower(j.name))
+        WHERE g.id = %s::uuid AND cm.policy_version = %s
+        ORDER BY 1 DESC NULLS FIRST
+        LIMIT 1
+        """,
+        (gid, version),
+    ).fetchone()
+    return row is None or row[0] is not False
 
 
 def execute_policy_authorized_autonomous_flow(
@@ -346,6 +356,7 @@ def execute_policy_authorized_autonomous_flow(
     grievance_id: str,
     expected_case_version: int | None = None,
     expected_epoch: int | None = None,
+    expected_task_id: str | None = None,
     preferred_contact_id: str | None = None,
     email_service: Any | None = None,
     tx_factory: Any | None = None,
@@ -361,10 +372,7 @@ def execute_policy_authorized_autonomous_flow(
     """
     from app.features.department_ai.email_service import build_department_email_service
     from app.features.v4_workspace.reply_lifecycle import resolve_case_evidence_policy
-    from app.features.work_orders.service import (
-        eligible_coordination_contacts_in_tx,
-        verified_contract_providers_in_tx,
-    )
+    from app.features.work_orders.service import eligible_coordination_contacts_in_tx
 
     open_tx = tx_factory or (lambda: open_backend_service_transaction(settings))
     now = datetime.now(UTC)
@@ -432,10 +440,10 @@ def execute_policy_authorized_autonomous_flow(
         cm_policy_note = str(cm_row[5] or "") if cm_row else ""
         subcat = str(cm_row[6] or "") if (cm_row and len(cm_row) > 6) else ""
 
-        local_rev = _load_local_require_review(conn, category_id=str(cat_id), taluka_name=jur_name)
         ptr, _ = load_active_policy_pointer_safely(conn)
         policy_ver = str(ptr.version_tag) if ptr is not None else None
 
+        local_rev = _policy_requires_review(conn, gid, policy_ver)
         # Thread lock + epoch fence
         t_row = conn.execute(
             """
@@ -450,11 +458,6 @@ def execute_policy_authorized_autonomous_flow(
         ).fetchone()
         thread_id = str(t_row[0]) if t_row else None
         epoch = int(t_row[1]) if t_row else 1
-        cp = (
-            json.loads(t_row[4])
-            if (t_row and isinstance(t_row[4], str))
-            else (dict(t_row[4]) if (t_row and isinstance(t_row[4], dict)) else {})
-        )
         if expected_epoch is not None and epoch != int(expected_epoch):
             return AutonomousExecutionResult(
                 executed=False, officer_assigned=False, assigned_officer_id=assigned_officer_id,
@@ -466,7 +469,7 @@ def execute_policy_authorized_autonomous_flow(
 
         # Eligible active/unexpired/available officer (strict jurisdiction scope!)
         selected_officer = str(assigned_officer_id) if assigned_officer_id else None
-        if not selected_officer:
+        if thread_id and g_status in {"TRIAGE_PENDING", "ASSIGNED", "IN_PROGRESS", "SUBMITTED"} and t_row[2] not in {"CANCELLED", "COMPLETED", "DEAD_LETTER"}:
             off_row = conn.execute(
                 """
                 SELECT sa.user_id::text,
@@ -477,7 +480,8 @@ def execute_policy_authorized_autonomous_flow(
                 FROM app.staff_assignments sa
                 WHERE sa.department_id = %s::uuid
                   AND sa.is_active = true
-                  AND sa.role IN ('officer', 'admin')
+                  AND sa.role = 'officer'
+                  AND (%s::uuid IS NULL OR sa.user_id = %s::uuid)
                   AND (sa.expires_at IS NULL OR sa.expires_at > now())
                   AND COALESCE(sa.availability_status, 'AVAILABLE') = 'AVAILABLE'
                   AND (
@@ -487,9 +491,11 @@ def execute_policy_authorized_autonomous_flow(
                 ORDER BY wl ASC, sa.user_id ASC
                 LIMIT 1
                 """,
-                (dept_uuid, dept_uuid, jur_uuid, jur_uuid, jur_uuid),
+                (dept_uuid, dept_uuid, selected_officer, selected_officer, jur_uuid, jur_uuid, jur_uuid),
             ).fetchone()
             selected_officer = str(off_row[0]) if off_row else None
+        else:
+            selected_officer = None
 
         # Check Group 4 verified coordination contacts & separate contract authority!
         coord_contacts = eligible_coordination_contacts_in_tx(
@@ -498,10 +504,7 @@ def execute_policy_authorized_autonomous_flow(
             jurisdiction_id=str(jur_uuid) if jur_uuid else None,
             category_id=str(cat_id),
         )
-        has_contract_auth = bool(
-            verified_contract_providers_in_tx(conn, department_code=str(dept_code))
-        )
-
+        # A registry entry for another provider cannot authorize this contact.
         elig = evaluate_autonomous_execution_eligibility(
             priority=str(g_prio),
             category_priority=cm_prio,
@@ -514,7 +517,7 @@ def execute_policy_authorized_autonomous_flow(
             jurisdiction_id=str(jur_uuid) if jur_uuid else None,
             eligible_officer_id=selected_officer,
             has_verified_coordination_contact=bool(coord_contacts),
-            has_verified_contract_authority=has_contract_auth,
+            has_verified_contract_authority=False,
             auto_resolution_allowed=cm_auto_res,
             evidence_mode=cm_ev_mode,
         )
@@ -527,96 +530,98 @@ def execute_policy_authorized_autonomous_flow(
                 blockers=elig.blockers, new_case_version=case_ver,
             )
 
-        # Pick verified coordination contact (honor preferred_contact_id strictly within verified pool!)
-        chosen_contact = None
-        if preferred_contact_id:
-            chosen_contact = next((c for c in coord_contacts if str(c.id) == str(preferred_contact_id)), None)
-            if chosen_contact is None:
-                return AutonomousExecutionResult(
-                    executed=False, officer_assigned=False, assigned_officer_id=assigned_officer_id,
-                    selected_contact_id=None, contact_version=None, authority_kind=elig.authority_kind,
-                    contract_authority_verified=elig.contract_authority_verified,
-                    channel="none", send_status="CONTACT_NOT_ELIGIBLE",
-                    blockers=["PREFERRED_CONTACT_NOT_VERIFIED_IN_SCOPE"], new_case_version=case_ver,
-                )
-        else:
-            chosen_contact = coord_contacts[0]
-
-        fc_row = conn.execute(
-            """
-            SELECT id::text, document_version_id::text, sheet_name, row_number,
-                   full_name, email, email_valid, whatsapp_phone, whatsapp_phone_valid,
-                   whatsapp_opt_in_status, allowed_channels, preferred_channel
-            FROM app.field_contacts
-            WHERE id = %s::uuid AND is_active = true
-              AND department_id = %s::uuid
-              AND jurisdiction_id = %s::uuid
-              AND verification_status = 'VERIFIED'
-              AND availability_status = 'AVAILABLE'
-            FOR UPDATE
-            """,
-            (str(chosen_contact.id), str(dept_uuid), str(jur_uuid)),
-        ).fetchone()
-        if fc_row is None:
-            return AutonomousExecutionResult(
-                executed=False, officer_assigned=False, assigned_officer_id=assigned_officer_id,
-                selected_contact_id=str(chosen_contact.id), contact_version=None,
-                authority_kind="NONE", contract_authority_verified=False,
-                channel="none", send_status="CONTACT_CHANGED_AT_DISPATCH",
-                blockers=["CONTACT_FAILED_DISPATCH_RECHECK"], new_case_version=case_ver,
-            )
-
-        (
-            fc_id, fc_doc_ver, fc_sheet, fc_row_num,
-            fc_name, fc_email, fc_email_valid, fc_wa_phone, fc_wa_valid,
-            fc_wa_opt_in, fc_allowed_raw, _fc_pref,
-        ) = fc_row
-        allowed_ch = (
-            list(fc_allowed_raw)
-            if isinstance(fc_allowed_raw, list)
-            else (json.loads(fc_allowed_raw) if isinstance(fc_allowed_raw, str) else ["email"])
-        )
+        from app.features.whatsapp.repository import _active_from_address
+        from app.features.whatsapp.schemas import normalize_e164
 
         mb_row = conn.execute(
             """
-            SELECT id::text, status, email_address
-            FROM app.department_mailbox_connections
-            WHERE department_id = %s::uuid
-            ORDER BY updated_at DESC
-            LIMIT 1
+            SELECT id::text FROM app.department_mailbox_connections
+            WHERE department_id = %s::uuid AND status = 'connected' AND email_address IS NOT NULL
+            ORDER BY updated_at DESC LIMIT 1
             """,
-            (str(dept_uuid),),
+            (dept_uuid,),
         ).fetchone()
         mb_id = str(mb_row[0]) if mb_row else None
-        mb_connected = bool(mb_row and str(mb_row[1]) == "connected")
+        template = (settings.meta_whatsapp_template_contractor_name
+                    if settings.whatsapp_provider == "meta_cloud"
+                    else settings.twilio_whatsapp_template_contractor_sid)
+        from .field_dispatch import active_inspections, at_capacity, rank_workers, service_pin
 
-        wa_template_ready = bool(
-            (getattr(settings, "meta_whatsapp_template_contractor_name", "") or "").strip()
-            if str(getattr(settings, "whatsapp_provider", "") or "").strip().lower() == "meta_cloud"
-            else (getattr(settings, "twilio_whatsapp_template_contractor_sid", "") or "").strip()
-        )
-        ch_choice = select_autonomous_dispatch_channel(
-            settings,
-            allowed_channels=allowed_ch,
-            email=fc_email,
-            email_valid=bool(fc_email_valid),
-            mailbox_connected=mb_connected,
-            whatsapp_phone=fc_wa_phone,
-            whatsapp_phone_valid=bool(fc_wa_valid),
-            whatsapp_opt_in_status=fc_wa_opt_in,
-            whatsapp_window_open=False,
-            whatsapp_template_ready=wa_template_ready,
-        )
-        if ch_choice.channel == "none":
+        pin = service_pin(conn, gid)
+        inspections = active_inspections(conn, [c.id for c in coord_contacts], gid)
+        candidates = rank_workers(coord_contacts, pin, inspections)
+        blocked = set()
+        for candidate in candidates:
+            if preferred_contact_id and str(candidate.id) != preferred_contact_id:
+                continue
+            fc_row = conn.execute(
+                """
+                SELECT id::text, document_version_id::text, sheet_name, row_number,
+                       full_name, email, email_valid, whatsapp_phone, whatsapp_phone_valid,
+                       whatsapp_opt_in_status, allowed_channels, preferred_channel
+                FROM app.field_contacts
+                WHERE id = %s::uuid AND is_active AND department_id = %s::uuid
+                  AND jurisdiction_id = %s::uuid AND verification_status = 'VERIFIED'
+                  AND availability_status = 'AVAILABLE' AND %s = ANY(service_categories)
+                FOR UPDATE
+                """,
+                (str(candidate.id), dept_uuid, jur_uuid, cat_id),
+            ).fetchone()
+            if not fc_row:
+                continue
+            # Recheck reservations after locking this contact. A competing case
+            # may have filled the last slot while we were selecting a worker.
+            latest_load = active_inspections(conn, [candidate.id], gid).get(candidate.id, 0)
+            if at_capacity(candidate, latest_load):
+                blocked.add("CONTACT_AT_CAPACITY")
+                continue
+            (fc_id, fc_doc_ver, fc_sheet, fc_row_num, fc_name, fc_email, fc_email_valid,
+             fc_wa_phone, fc_wa_valid, fc_wa_opt_in, allowed, preferred) = fc_row
+            phone = normalize_e164(fc_wa_phone or "")
+            window = None
+            if phone and preferred in ("whatsapp", "both"):
+                window = conn.execute(
+                    """
+                    SELECT expires_at > now(), opt_out_status FROM app.whatsapp_service_windows
+                    WHERE from_address = %s AND recipient_address = %s
+                    """,
+                    (_active_from_address(settings), phone),
+                ).fetchone()
+            ch_choice = select_autonomous_dispatch_channel(
+                settings, allowed_channels=allowed or [],
+                email=fc_email, email_valid=fc_email_valid, mailbox_connected=bool(mb_id),
+                whatsapp_phone=phone, whatsapp_phone_valid=fc_wa_valid and preferred in ("whatsapp", "both"),
+                whatsapp_opt_in_status="opted_out" if window and window[1]=="opted_out" else fc_wa_opt_in,
+                whatsapp_window_open=bool(window and window[0]),
+                whatsapp_template_ready=bool((template or "").strip()),
+            )
+            if ch_choice.channel != "none":
+                break
+            blocked.update(ch_choice.fallback_skipped.values())
+        else:
             return AutonomousExecutionResult(
                 executed=False, officer_assigned=False, assigned_officer_id=assigned_officer_id,
-                selected_contact_id=fc_id, contact_version=str(fc_doc_ver or "DirectDirectory"),
-                authority_kind=elig.authority_kind,
-                contract_authority_verified=elig.contract_authority_verified,
-                channel="none", send_status="NO_LIVE_CHANNEL",
-                blockers=list(ch_choice.fallback_skipped.values()),
-                new_case_version=case_ver,
+                selected_contact_id=None, contact_version=None, authority_kind=elig.authority_kind,
+                contract_authority_verified=False, channel="none", send_status="NO_LIVE_CHANNEL",
+                blockers=sorted(blocked) or ["CONTACT_NOT_ELIGIBLE"], new_case_version=case_ver,
             )
+
+        wo_row = conn.execute(
+            """
+            SELECT id::text, task_id, incident_id, status, task_revision
+            FROM app.v4_work_order_tasks WHERE case_id = %s
+              AND (%s::text IS NULL OR task_id = %s)
+            ORDER BY updated_at DESC LIMIT 1 FOR UPDATE
+            """, (gid, expected_task_id, expected_task_id),
+        ).fetchone()
+        if not wo_row or wo_row[3] not in ("PLANNED", "READY"):
+            return AutonomousExecutionResult(
+                executed=False, officer_assigned=False, assigned_officer_id=assigned_officer_id,
+                selected_contact_id=None, contact_version=None, authority_kind=elig.authority_kind,
+                contract_authority_verified=False, channel="none", send_status="TASK_NOT_READY",
+                blockers=["TASK_NOT_READY"], new_case_version=case_ver,
+            )
+        wo_pk, wo_task_id, inc_id, wo_status, wo_rev = wo_row
 
         # Step A: Policy-authorized autonomous officer assignment (AI_SYSTEM audit, zero fake approval!)
         officer_assigned_now = False
@@ -626,6 +631,7 @@ def execute_policy_authorized_autonomous_flow(
                 """
                 UPDATE app.grievances
                 SET assigned_officer_id = %s::uuid,
+                    status = CASE WHEN status IN ('SUBMITTED','TRIAGE_PENDING') THEN 'ASSIGNED' ELSE status END,
                     version = version + 1,
                     updated_at = now()
                 WHERE id = %s::uuid
@@ -638,6 +644,15 @@ def execute_policy_authorized_autonomous_flow(
             if upd_g is not None:
                 officer_assigned_now = True
                 new_case_ver = int(upd_g[0])
+                if g_status in ("SUBMITTED", "TRIAGE_PENDING"):
+                    conn.execute(
+                        """
+                        INSERT INTO app.grievance_status_history
+                            (grievance_id, from_status, to_status, actor_kind, reason_code, safe_note)
+                        VALUES (%s::uuid, %s, 'ASSIGNED', 'system', 'AUTONOMOUS_OFFICER_ASSIGNMENT',
+                                'Department agent assigned a responsible officer under current policy.')
+                        """, (gid, g_status),
+                    )
                 conn.execute(
                     """
                     UPDATE app.ai_action_approvals
@@ -671,24 +686,6 @@ def execute_policy_authorized_autonomous_flow(
                     ),
                 )
 
-        # Step B: Reuse canonical v4_work_order_tasks + field_work_tasks (NO parallel work order!)
-        wo_row = conn.execute(
-            """
-            SELECT id::text, task_id, incident_id, status, task_revision
-            FROM app.v4_work_order_tasks
-            WHERE case_id = %s
-            ORDER BY updated_at DESC
-            LIMIT 1
-            FOR UPDATE
-            """,
-            (gid,),
-        ).fetchone()
-        wo_pk = str(wo_row[0]) if wo_row else None
-        wo_task_id = str(wo_row[1]) if wo_row else f"wo-internal-{tracking_ref}-e{epoch}"
-        inc_id = str(wo_row[2]) if (wo_row and wo_row[2]) else None
-        wo_status = str(wo_row[3]) if wo_row else "PLANNED"
-        wo_rev = int(wo_row[4]) if (wo_row and wo_row[4] is not None) else 1
-
         if wo_pk and wo_status in {"PLANNED", "READY"}:
             conn.execute(
                 """
@@ -712,13 +709,15 @@ def execute_policy_authorized_autonomous_flow(
             case_title=str(title),
             policy_note=cm_policy_note,
         )
+        area = ", ".join(dict.fromkeys(str(v).strip() for v in (locality, jur_name) if v))
         subject, body_text = build_autonomous_inspection_email(
             tracking_ref=str(tracking_ref),
             department_code=str(dept_code),
             department_name=str(dept_name),
             category_id=str(cat_id),
             title=str(title),
-            locality=str(locality or jur_name or ""),
+            locality=area, site_pin=pin.label if pin else None,
+            worker=str(fc_name or "Field team"), work_order_id=wo_task_id, priority=str(g_prio),
             sla_due_at=sla_due_at,
             evidence_guidance=wo_pol.missing_proof_guidance,
             policy_version=str(policy_ver),
@@ -727,6 +726,9 @@ def execute_policy_authorized_autonomous_flow(
 
         fwt_idem = f"v4-wo:{wo_task_id}"
         prov = {
+            "selection": "DIRECTORY_SCOPE_CAPACITY_AND_DISTANCE",
+            "active_inspections": latest_load,
+            "has_confirmed_site_pin": pin is not None,
             "document_version_id": str(fc_doc_ver) if fc_doc_ver else None,
             "sheet_name": str(fc_sheet or "DirectDirectory"),
             "row_number": int(fc_row_num or 0),
@@ -768,6 +770,30 @@ def execute_policy_authorized_autonomous_flow(
             ),
         ).fetchone()
         fwt_id = str(fwt_row[0])
+
+        if ch_choice.channel == "whatsapp":
+            from .autonomous_whatsapp import queue_inspection
+
+            from app.features.whatsapp.templates import build_work_order_content
+
+            content = build_work_order_content(
+                tracking_ref=tracking_ref, work_order_id=wo_task_id, department_code=dept_code,
+                department_name=dept_name, priority=g_prio, title=" ".join(title.split()),
+                broad_locality=" ".join(area.split()), sla_due_at=sla_due_at,
+                work_order_title="Inspect the site and report findings and any work completed.",
+                evidence_required=wo_pol.missing_proof_guidance,
+            )
+            location = pin.label if pin else "No confirmed pin. Confirm the site before travel."
+            content = content.model_copy(update={"allowed_location": content.allowed_location + "\n" + location})
+            return queue_inspection(
+                conn, settings, gid=gid, tracking_ref=tracking_ref, dept_uuid=dept_uuid,
+                fc_id=fc_id, contact_version=str(fc_doc_ver or "DirectDirectory"),
+                task_id=wo_task_id, task_pk=wo_pk, task_revision=wo_rev,
+                incident_id=inc_id, field_task_id=fwt_id, epoch=epoch, version=new_case_ver,
+                content=content, site_coordinates=pin.coordinates if pin else None,
+                officer=selected_officer, assigned_now=officer_assigned_now,
+                policy_version=policy_ver, phone=phone,
+            )
 
         # Idempotent outbound email record (never duplicate!)
         out_idem = f"v4-auto-disp:{gid}:e{epoch}:{wo_task_id}"
@@ -841,7 +867,7 @@ def execute_policy_authorized_autonomous_flow(
 
         prepared = {
             "gid": gid, "tracking_ref": str(tracking_ref), "dept_uuid": str(dept_uuid),
-            "inc_id": inc_id, "thread_id": thread_id, "epoch": epoch, "cp": cp,
+            "inc_id": inc_id, "thread_id": thread_id, "epoch": epoch,
             "wo_pk": wo_pk, "wo_task_id": wo_task_id, "wo_rev": wo_rev,
             "fwt_id": fwt_id, "outbound_id": outbound_id, "comm_id": comm_id,
             "rfc822_id": rfc822_id, "fc_id": fc_id,
@@ -960,13 +986,14 @@ def execute_policy_authorized_autonomous_flow(
                         THEN workflow_state
                         ELSE 'WAITING_FIELD_RESPONSE'
                     END,
+                    outbound_email_id = %s::uuid,
                     provider_thread_id = COALESCE(%s, provider_thread_id),
                     due_at = COALESCE(due_at, %s),
                     reminder_next_at = COALESCE(reminder_next_at, %s),
                     updated_at = now()
                 WHERE id = %s::uuid
                 """,
-                (sent_view.provider_thread_id, commitment_due_at, ack_due_at, prepared["fwt_id"]),
+                (prepared["outbound_id"], sent_view.provider_thread_id, commitment_due_at, ack_due_at, prepared["fwt_id"]),
             )
         if send_ok and prepared["wo_pk"]:
             conn.execute(
@@ -1026,78 +1053,8 @@ def execute_policy_authorized_autonomous_flow(
             ),
         )
 
-        # Transition ONE canonical durable wait (cancel old OFFICER_WORK_ORDER_APPROVAL wait!)
+        # The workflow worker persists the checkpoint and the single correlated wait.
         next_cursor = "a07:AWAITING_FIELD_RESPONSE" if send_ok else "a07:DISPATCH_FAILED"
-        if prepared["thread_id"] and send_ok:
-            conn.execute(
-                """
-                UPDATE app.v4_workflow_waits
-                SET status = 'CANCELLED'
-                WHERE thread_id = %s::uuid
-                  AND status = 'WAITING'
-                  AND resume_event_kind = 'OFFICER_WORK_ORDER_APPROVAL'
-                """,
-                (prepared["thread_id"],),
-            )
-            existing_wait = conn.execute(
-                """
-                SELECT id::text
-                FROM app.v4_workflow_waits
-                WHERE thread_id = %s::uuid
-                  AND status = 'WAITING'
-                  AND resume_event_kind = 'contractor.reply_correlated'
-                LIMIT 1
-                """,
-                (prepared["thread_id"],),
-            ).fetchone()
-            if existing_wait is None:
-                conn.execute(
-                    """
-                    INSERT INTO app.v4_workflow_waits (
-                        thread_id, case_id, incident_id, wait_kind,
-                        resume_event_kind, pinned_epoch, pinned_graph_revision,
-                        wake_at, status, task_id, dispatch_id
-                    ) VALUES (
-                        %s::uuid, %s, %s, 'EVENT_OR_TIMER',
-                        'contractor.reply_correlated', %s, 'v4-a07-dispatch-prep-v1',
-                        %s, 'WAITING', %s, %s
-                    )
-                    """,
-                    (
-                        prepared["thread_id"], prepared["gid"], prepared["inc_id"],
-                        prepared["epoch"], ack_due_at, prepared["wo_task_id"], dispatch_id,
-                    ),
-                )
-            new_cp = dict(prepared["cp"])
-            new_cp.update({
-                "dispatch_state": "AWAITING_FIELD_RESPONSE",
-                "work_order_status": "DISPATCHED",
-                "assigned_officer_id": prepared["selected_officer"],
-                "autonomous_policy_version": prepared["policy_ver"],
-                "autonomous_authority_kind": prepared["elig"].authority_kind,
-                "contract_authority_verified": prepared["elig"].contract_authority_verified,
-                "dispatch_channel": "email",
-                "dispatch_id": dispatch_id,
-                "outbound_email_id": prepared["outbound_id"],
-                "provider_message_id": sent_view.provider_message_id,
-                "provider_thread_id": sent_view.provider_thread_id,
-                "external_dispatch_allowed": True,
-                "blocker_summary": "",
-                "next_permitted_action": "AWAIT_FIELD_REPLY_AND_EVIDENCE",
-            })
-            conn.execute(
-                """
-                UPDATE app.v4_workflow_threads
-                SET pinned_graph_revision = 'v4-a07-dispatch-prep-v1',
-                    checkpoint_cursor = %s,
-                    checkpoint_payload = %s::jsonb,
-                    status = 'WAITING',
-                    revision = revision + 1,
-                    updated_at = now()
-                WHERE id = %s::uuid
-                """,
-                (next_cursor, json.dumps(new_cp), prepared["thread_id"]),
-            )
 
     return AutonomousExecutionResult(
         executed=send_ok,
@@ -1117,6 +1074,8 @@ def execute_policy_authorized_autonomous_flow(
         work_order_task_id=prepared["wo_task_id"],
         new_case_version=prepared["new_case_ver"],
         thread_cursor=next_cursor,
+        wake_at=ack_due_at if send_ok else None,
+        policy_version=prepared["policy_ver"],
         wait_event_kind="contractor.reply_correlated" if send_ok else "OFFICER_WORK_ORDER_APPROVAL",
         sla_preserved=True,
     )

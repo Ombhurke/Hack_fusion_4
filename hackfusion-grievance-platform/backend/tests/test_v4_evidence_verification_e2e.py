@@ -368,6 +368,15 @@ def test_full_positive_path_upload_review_then_resolve_physical_repair() -> None
         assert rev_data["countsTowardClosure"] is True
         assert rev_data["reviewRevision"] == 1
 
+        # Verified evidence is necessary but cannot settle an open consultation.
+        assert client.post(
+            f"/api/v1/v4/workspace/officer/cases/{_CASE_A}/decision/final",
+            json={"decision": "RESOLVE", "rationale": "Proof available; feedback pending."},
+        ).status_code == 409
+        store.citizen_replies.append({
+            "cycle_id": store.cycle_id, "epoch": 1, "outcome": "confirm",
+            "is_effective": True, "is_late": False,
+        })
         # 5. NOW final officer RESOLVE succeeds!
         r_ok = client.post(
             f"/api/v1/v4/workspace/officer/cases/{_CASE_A}/decision/final",
@@ -550,6 +559,15 @@ def test_inbound_gmail_attachment_verified_passes_non_photo_water_pressure_but_f
         assert r_ver.status_code == 200
         assert r_ver.json()["countsTowardClosure"] is True
 
+        # Verified evidence is necessary but cannot settle an open consultation.
+        assert c_np.post(
+            f"/api/v1/v4/workspace/officer/cases/{_CASE_A}/decision/final",
+            json={"decision": "RESOLVE", "rationale": "Proof available; feedback pending."},
+        ).status_code == 409
+        store.citizen_replies.append({
+            "cycle_id": store.cycle_id, "epoch": 1, "outcome": "confirm",
+            "is_effective": True, "is_late": False,
+        })
         r_ok = c_np.post(
             f"/api/v1/v4/workspace/officer/cases/{_CASE_A}/decision/final",
             json={"decision": "RESOLVE", "rationale": "Verified pressure log confirms fix."},

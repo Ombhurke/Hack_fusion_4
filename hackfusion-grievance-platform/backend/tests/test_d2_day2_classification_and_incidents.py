@@ -105,14 +105,21 @@ def test_d2_day2_manual_intake_enqueues_one_classification_job_and_replay_create
                 state["idempotency"][key] = (str(params[2]), params[3], params[4])
                 return _FakeRes(None)
             if "FROM app.user_profiles" in sql:
+                if "p.phone_verified" in sql:
+                    return _FakeRes(("Test Citizen", True, True, "+919876543210", "+919876543210",
+                                    "IN", "Maharashtra", "Nanded", jur_id, uuid.uuid4(),
+                                    "Test locality", "431601", True, None))
                 return _FakeRes(("Sagar Deshpande", "mr"))
             if "FROM app.category_master" in sql:
+                if "escalation_supervisor_hours" in sql:
+                    return _FakeRes(([], "officer_note", 24, 12, "V4"))
                 return _FakeRes(
                     (
                         "C003",
                         "Water Supply",
                         "Pipeline leakage",
                         dept_id,
+                        "D002",
                         "Water Supply Department",
                         False,
                         3,
@@ -120,6 +127,8 @@ def test_d2_day2_manual_intake_enqueues_one_classification_job_and_replay_create
                         False,
                         "HIGH",
                         True,
+                        "Policy",
+                        False,
                     )
                 )
             if "FROM app.jurisdictions" in sql:

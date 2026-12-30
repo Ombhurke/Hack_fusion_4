@@ -103,6 +103,11 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3">
+            {!isAuthVariant && (
+              <div className="hidden sm:block">
+                <EmergencyCallButton size="sm" />
+              </div>
+            )}
             <LanguageSelector compact />
             {isAuthVariant ? (
               <a

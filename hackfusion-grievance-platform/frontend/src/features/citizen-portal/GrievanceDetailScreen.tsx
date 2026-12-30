@@ -27,6 +27,7 @@ import {
 } from '../ai-case'
 import { CitizenCorrectionSection } from './CitizenCorrectionSection'
 import { LiveWardQueueCard } from './LiveWardQueueCard'
+import { CompletionFeedback } from './CompletionFeedback'
 import { CitizenVoiceActionCard } from '../voice/VoicePortalWidgets'
 import { CivicRightsPanel } from '../ai-support/CivicRightsPanel'
 
@@ -37,6 +38,7 @@ interface GrievanceDetailScreenProps {
   justSubmitted: boolean
   showCommunication?: boolean
   initialCommunicationPage?: ConversationPageResponse | null
+  accountId?: string | null
   showResolutionFeedback?: boolean
   initialResolutionOverview?: ResolutionFeedbackOverviewResponse | null
   onBack: () => void
@@ -52,6 +54,7 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
   justSubmitted,
   showCommunication = false,
   initialCommunicationPage = null,
+  accountId,
   showResolutionFeedback = false,
   initialResolutionOverview = null,
   onBack,
@@ -546,6 +549,11 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
           </div>
         ) : null}
       </header>
+
+      {accountId && detail.canonical_status !== 'RESOLVED' && detail.canonical_status !== 'CLOSED' && (
+        <CompletionFeedback key={accountId + detail.id} accountId={accountId} caseId={detail.id}
+          locale={nativeLanguage === 'hi' || nativeLanguage === 'mr' ? nativeLanguage : 'en'} />
+      )}
 
       <section className="space-y-4 rounded-2xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-5 shadow-xs sm:p-6">
         <div>

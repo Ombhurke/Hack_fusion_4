@@ -393,6 +393,9 @@ def test_outbox_blocks_phone_change_outside_24h_and_marks_timeout_unknown(monkey
                 dispatches[str(params[1])]["status"] = "BLOCKED"
                 dispatches[str(params[1])]["err"] = str(params[0])
                 return _Res([])
+            if q.startswith("WITH blocked AS") and "UPDATE app.v4_dispatch_records" in q:
+                assert dispatches[str(params[1])]["status"] == "BLOCKED"
+                return _Res([])
             if "SET status = 'released'" in q:
                 ledger_released.append(str(params[0]))
                 return _Res([])
