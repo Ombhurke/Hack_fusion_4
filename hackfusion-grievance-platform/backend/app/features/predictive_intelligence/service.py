@@ -49,7 +49,8 @@ from app.features.sla.risk import (
 logger = logging.getLogger("loksuno.predictive_intelligence")
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
-DEFAULT_ARTIFACT_DIR = _REPO_ROOT / "data" / "processed" / "ml_artifacts" / "sla_breach_demo_v1"
+DEFAULT_ARTIFACT_DIR = _REPO_ROOT / "data" / "processed" / "ml_artifacts" / "sla_breach_demo_v2"
+DEFAULT_ARTIFACTS_ROOT = _REPO_ROOT / "data" / "processed" / "ml_artifacts"
 DEFAULT_HISTORY_CSV = _REPO_ROOT / "data" / "source" / "mock_grievance_history.csv"
 
 MIN_DEMAND_WEEKS = 12
@@ -884,6 +885,78 @@ class PredictiveIntelligenceService:
             ],
         )
 
+    def _inspect_extra_model(
+        self,
+        subdir: str,
+        *,
+        fallback_name: str,
+        fallback_type: str,
+    ) -> ModelHealthItem:
+        model_dir = DEFAULT_ARTIFACTS_ROOT / subdir
+        manifest_path = model_dir / "manifest.json"
+        if not manifest_path.exists():
+            return ModelHealthItem(
+                model_name=fallback_name,
+                model_version="unavailable",
+                model_type=fallback_type,
+                source_kind="SYNTHETIC_DEMO",
+                status="DISABLED_NOT_TRAINED",
+                checksum_verified=False,
+                is_ml_model=True,
+                enabled_in_demo=False,
+                enabled_for_production=False,
+                limitations=[f"Artifact directory {subdir} not found."],
+            )
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            art_file = model_dir / str(manifest.get("artifact_file") or "model.joblib")
+            expected = str(manifest.get("artifact_sha256") or "").strip().lower()
+            verified = (
+                art_file.exists() and bool(expected) and _sha256_file(art_file).lower() == expected
+            )
+        except (OSError, json.JSONDecodeError):
+            return ModelHealthItem(
+                model_name=fallback_name,
+                model_version="unavailable",
+                model_type=fallback_type,
+                source_kind="SYNTHETIC_DEMO",
+                status="DISABLED_INVALID_ARTIFACT",
+                checksum_verified=False,
+                is_ml_model=True,
+                enabled_in_demo=False,
+                enabled_for_production=False,
+                limitations=[f"Manifest/checksum invalid for {subdir}."],
+            )
+        return ModelHealthItem(
+            model_name=str(manifest.get("model_name") or fallback_name),
+            model_version=str(manifest.get("model_version") or "unknown"),
+            model_type=fallback_type,
+            source_kind="SYNTHETIC_DEMO",
+            status="ENABLED_DEMO_ONLY" if verified else "DISABLED_INVALID_ARTIFACT",
+            checksum_verified=verified,
+            is_ml_model=True,
+            is_calibrated=bool(manifest.get("is_calibrated", False)),
+            enabled_in_demo=verified and bool(manifest.get("enabled_in_demo", False)),
+            enabled_for_production=False,
+            trained_at=str(manifest.get("trained_at") or ""),
+            label_version=str(manifest.get("label_version") or ""),
+            sample_size_train=int(manifest.get("sample_size_train", 0)),
+            sample_size_validation=int(manifest.get("sample_size_validation", 0)),
+            sample_size_test=int(manifest.get("sample_size_test", 0)),
+            sample_size_completed_total=int(
+                manifest.get("total_rows_used")
+                or manifest.get("sample_size_completed_total")
+                or (
+                    int(manifest.get("sample_size_train", 0))
+                    + int(manifest.get("sample_size_validation", 0))
+                    + int(manifest.get("sample_size_test", 0))
+                )
+            ),
+            metrics_summary=dict(manifest.get("metrics_summary") or {}),
+            baselines_summary=dict(manifest.get("baselines_summary") or {}),
+            limitations=list(manifest.get("limitations") or []),
+        )
+
     def get_model_health(self, *, model_name: str | None = None) -> ModelsHealthResponse:
         """Return exact provenance, checksum verification, metrics, and release-gate status."""
         artifact = self._load_artifact_if_valid()
@@ -891,7 +964,10 @@ class PredictiveIntelligenceService:
             ModelHealthItem(
                 model_name="sla_breach_classifier",
                 model_version=artifact.model_version,
-                model_type="scikit-learn ColumnTransformer(OneHotEncoder + StandardScaler) + LogisticRegression",
+                model_type=(
+                    "scikit-learn suite winner "
+                    f"({artifact.manifest.get('selected_candidate', 'logreg')})"
+                ),
                 source_kind="SYNTHETIC_DEMO",
                 status="ENABLED_DEMO_ONLY",
                 checksum_verified=artifact.checksum_verified,
@@ -933,6 +1009,19 @@ class PredictiveIntelligenceService:
             )
         )
 
+        cat_item = self._inspect_extra_model(
+            "category_dept_demo_v1",
+            fallback_name="category_department_classifier",
+            fallback_type=(
+                "scikit-learn TfidfVectorizer + LogisticRegression (24,800 V1-V4 rows, 60 categories)"
+            ),
+        )
+        dur_item = self._inspect_extra_model(
+            "resolution_days_demo_v1",
+            fallback_name="resolution_duration_regressor",
+            fallback_type="scikit-learn GradientBoostingRegressor (496 completed V1 rows)",
+        )
+
         det_item = ModelHealthItem(
             model_name="deterministic_sla_risk",
             model_version="sla-risk-statistical-v1",
@@ -965,7 +1054,7 @@ class PredictiveIntelligenceService:
             ],
         )
 
-        models = [ml_item, det_item, demand_item]
+        models = [ml_item, cat_item, dur_item, det_item, demand_item]
         if model_name:
             target = model_name.strip().lower()
             models = [m for m in models if target in m.model_name.lower()]
@@ -975,7 +1064,9 @@ class PredictiveIntelligenceService:
             active_release_gate="DEMO_ONLY_PRODUCTION_DISABLED",
             models=models,
             supported_predictions=[
-                "Case-level SLA breach probability (experimental SYNTHETIC_DEMO ML classifier + authoritative deterministic SLA clock)",
+                "Case-level SLA breach probability (sla-breach-suite-demo-v2 SYNTHETIC_DEMO + authoritative deterministic SLA clock)",
+                "Category & department suggestion across 60 categories (category-dept-tfidf-demo-v1 trained on all 24,800 V1-V4 rows; policy master overrides routing)",
+                "Expected resolution duration estimate (resolution-days-demo-v1 on 496 completed rows; advisory only)",
                 "Hotspot / recurring locality-category aggregations (k-suppressed, sensitive-excluded rules)",
                 "Preventive inspection candidate recommendations (read-only, human-reviewed)",
                 "Department backlog & load pressure (live deterministic counts)",
@@ -983,9 +1074,8 @@ class PredictiveIntelligenceService:
             ],
             deferred_predictions=[
                 "Time-series weekly demand forecast (INSUFFICIENT_DATA on current 35-row Nanded synthetic sample)",
-                "Photo fraud / anti-spoofing ML classifier (no image evidence in 800-row CSV)",
+                "Photo fraud / anti-spoofing ML classifier (no image evidence in source CSVs)",
                 "Contractor performance ML model (synthetic contractor workbook has 18 sample rows/sheet only)",
-                "Supervised category suggestion ML (30 imbalanced classes / 800 rows; existing LLM intake + retrieval covers this)",
             ],
         )
 

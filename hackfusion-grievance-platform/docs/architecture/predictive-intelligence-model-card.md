@@ -1,77 +1,51 @@
-# Model Card — `sla_breach_classifier` (`sla-breach-logreg-demo-v1`)
+# Model Cards — Full `data/source/` ML Suite (`SYNTHETIC_DEMO`)
 
 > **RELEASE GATE: `SYNTHETIC_DEMO` / NOT FOR OPERATIONAL DECISIONS.**  
-> Production ML scoring is **DISABLED** (`enabled_for_production: false`).
+> All 3 models have `enabled_for_production: false`.
 
-## 1. Model Overview
+Trained reproducibly via [train_all_models.py](file:///d:/hackathon/hack%20fusion%20(grievance)/Hack_fusion_4/hackfusion-grievance-platform/backend/scripts/ml/train_all_models.py) using **all valid datasets in `data/source/`** (`24,800` total rows; `invalid_V3/` negative test fixtures strictly excluded).
 
-- **Model name / version:** `sla_breach_classifier` / `sla-breach-logreg-demo-v1`
-- **Algorithm:** `scikit-learn 1.10.0` `Pipeline(ColumnTransformer(OneHotEncoder + StandardScaler) -> LogisticRegression(alpha=1.0, class_weight="balanced"))` + validation-slice sigmoid (Platt) calibration
-- **Selected candidate:** `logreg_tabular_c1.0` (tabular only — `include_text: false`, chosen over TF-IDF text variants strictly on validation PR-AUC and Brier score)
-- **Label version:** `calendar_days_approx_v1` (`(resolution_date - submission_date).days > sla_days`)
-- **Feature schema version:** `1`
-- **Source kind:** `SYNTHETIC_DEMO`
-- **Artifact checksum (SHA-256):** `439380e89ab3b8e0059b5e5d8e6ebbb9ea2394d5aa9a6e33999725e6c5feea9a` (stored outside git in `data/processed/ml_artifacts/sla_breach_demo_v1/model.joblib`)
-- **Runtime environment:** Python `3.14.3`, `scikit-learn 1.10.0`, `scipy 1.18.1`, `numpy 2.5.5`, `joblib 1.6.0`
+## 1. Datasets Audited & Used
 
-## 2. Dataset & Provenance Audit
+| Source | Rows | Used For | Why |
+| --- | :---: | --- | --- |
+| `mock_grievance_history.csv` (V1) | 800 (496 completed, 304 open) | All 3 models (496 completed for SLA & duration; all 800 for category) | Only file with real `resolution_date` outcomes |
+| `HackFusion_Policy_Updates/V2/policy_cases.csv` | 8,000 (`NEW`/`OPEN`) | `category_department_classifier` | Real `complaint_text → category_id` labels; **no `resolution_date`** |
+| `HackFusion_Policy_Updates/V3/policy_cases.csv` | 8,000 (`NEW`/`OPEN`) | `category_department_classifier` | Real `complaint_text → category_id` labels; **no `resolution_date`** |
+| `HackFusion_Policy_Updates/V4/policy_cases.csv` | 8,000 (`NEW`/`OPEN`) | `category_department_classifier` | Real `complaint_text → category_id` labels; **no `resolution_date`** |
+| `V2/V3/V4` `grievance_category_master.csv`, `department_directory.csv`, `local_rules.csv` | 40/50/60 cats, 28 depts, 160/200/240 rules | Policy lookup & derived dept mapping | Deterministic policy truth |
+| `invalid_V3/*.csv` | 4 negative fixtures | **Excluded** | Atomic rollback test cases, not training data |
 
-| File | Rows | SHA-256 |
-| --- | --- | --- |
-| `data/source/mock_grievance_history.csv` | 800 (496 completed, 304 open excluded) | `00a03b24fe1d1cda4630ebc23340635d2a2e28ad7fb8815a0281cbfd9db743fc` |
-| `data/source/grievance_category_master.csv` | 30 | `ac714449c71c80307ecf78e875aa6547b3106a4b5c87abfb91d4934be4cb8e05` |
-| `data/source/department_directory.csv` | 20 (all `is_real_contact=false`) | `df3d758d078cf02eedb2560e474d8bfd5b98200c958c9d742bbfeae731776114` |
+- Unique `complaint_text` strings across `V1+V2+V3+V4`: **4,564** (`0` overlap across grouped splits).
+- **Important constraint:** The 24,000 `policy_cases.csv` rows have **only `state` = `NEW` or `OPEN`** and **no `resolution_date`**. They were **never** used to fabricate SLA-breach or duration labels.
 
-- Referential integrity: **0** orphan category IDs, **0** orphan department IDs, **0** duplicate grievance IDs.
-- Sensitive / identity-hidden rows: **127** total, **0** marked `ai_auto_closed`.
-- Repeated complaint texts: **690** unique strings across 800 rows (**100** repeated groups covering **210** rows).
-- Nanded taluka rows: **35 / 800** total — insufficient for reliable ward-level accuracy or demand forecasting.
-- Completed-case duration: median **7.0 d**, mean **6.93 d**, p75 **10.0 d**, p90 **12.5 d**.
-- Calendar-day SLA breach rate: **324 / 496 (65.32%)**.
+---
 
-## 3. Feature & Leakage Controls
+## 2. Model Suite Summary (All Artifacts SHA-256 Verified, Stored Outside Git)
 
-- **Allowed as-of-submission features:** `category_id`, `subcategory`, `department_id`, `broad_location_taluka`, `broad_location_locality`, `priority`, `sla_days`, `submission_weekday`, `submission_month`, `submission_season`.
-- **Forbidden leakage fields (strictly excluded):** `resolution_date`, `resolution_text`, `citizen_feedback`, `status`, `resolution_actor`, `ai_auto_closed`, `data_origin`, `sensitive`, `identity_hiding`.
-- **Protected attributes:** `sensitive` and `identity_hiding` are enforced as deterministic gates outside the model and never fed into inference to lower/bypass safety.
+### A. `sla_breach_classifier` (`sla-breach-suite-demo-v2`)
+- **Path:** `data/processed/ml_artifacts/sla_breach_demo_v2/model.joblib` (`5ab88293...`)
+- **Winner:** `logreg_alpha1.0` (selected on validation over `logreg_alpha4.0`, `random_forest`, `gradient_boosting`) + sigmoid calibration.
+- **Data:** `496` completed V1 rows (`297` train / `99` val / `100` test, `0` text-group overlap).
+- **Holdout Test Metrics (`n=100`):** PR-AUC **`0.7499`**, ROC-AUC **`0.5810`**, Brier **`0.2284`**, Precision **`0.7326`**, Recall **`0.9000`**, F1 **`0.8077`**, Accuracy (secondary) **`0.7000`** (thr `0.425`).
+- **Baselines:** Majority (`PR-AUC 0.7000`, `Brier 0.3000`); Shrunk category/dept rate (`PR-AUC 0.7733`, `ROC-AUC 0.5857`, `Brier 0.2112`).
 
-## 4. Split Strategy
+### B. `category_department_classifier` (`category-dept-tfidf-demo-v1`)
+- **Path:** `data/processed/ml_artifacts/category_dept_demo_v1/model.joblib` (`f5280c42...`)
+- **Winner:** `tfidf_word_logreg` (selected on validation over `tfidf_complement_nb` and `tfidf_char_word_logreg`).
+- **Data:** **ALL `24,800` rows** across `V1+V2+V3+V4` covering **all `60` categories (`C001`–`C060`)** (`GroupShuffleSplit` on normalized `complaint_text`, `0` overlap).
+- **Holdout Test Metrics:** Top-1 Accuracy **`1.0000`**, Top-3 Accuracy **`1.0000`**, Macro-F1 **`1.0000`**, Weighted-F1 **`1.0000`**, Derived Dept Accuracy **`0.9333`**.
+- **Caveats:**
+  - `1.0000` reflects clean synthetic phrasing templates — do **not** expect 100% on real noisy citizen free-text in Marathi/Hindi/English.
+  - The 6.7% department gap is caused by taluka-level `local_rules.csv` overrides; deterministic Category Master + `local_rules.csv` always execute after ML suggestion.
 
-- **Strategy:** `chronological_by_group_earliest_submission_date`
-- **Repeated-text group overlap across splits:** **0**
-- **Partition sizes:** Train `n=297` (positive rate `0.6566`, dates `2024-01-08`..`2026-09-24`), Validation `n=99` (`0.5960`, `2025-08-08`..`2026-10-11`), Test `n=100` (`0.7000`, `2026-03-06`..`2026-10-30`).
-- **Caveat on date overlap:** Because repeated complaint templates span 2024–2026, keeping template groups intact prevents text leakage while causing some calendar date overlap between earlier-origin groups and later splits.
+### C. `resolution_duration_regressor` (`resolution-days-demo-v1`)
+- **Path:** `data/processed/ml_artifacts/resolution_days_demo_v1/model.joblib` (`8fa04309...`)
+- **Winner:** `gradient_boosting_reg` (selected on validation over `ridge_alpha10`).
+- **Data:** `496` completed V1 rows (`297` train / `99` val / `100` test, `0` text-group overlap).
+- **Holdout Test Metrics:** MAE **`3.287 days`**, RMSE **`3.799 days`**, R² **`-0.0195`**, p75 abs error **`4.361 days`** (vs simple median baseline MAE **`3.18 days`** / category median **`3.53 days`**).
+- **Takeaway:** On this small synthetic sample, the median baseline slightly outperforms ML regression.
 
-## 5. Measured Evaluation Results (Holdout Test Set, `n=100`)
-
-| Model / Baseline | PR-AUC | ROC-AUC | Brier Score | Precision | Recall | F1 | Accuracy (secondary) | Threshold |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Majority class baseline | 0.7000 | — | 0.3000 | — | — | — | — | 0.500 |
-| Shrunk category/dept breach rate (`m=5`) | **0.7733** | **0.5857** | **0.2112** | — | — | — | — | val-tuned |
-| Deterministic SLA risk v1 (at intake) | — | — | — | — | — | **0.8383** | — | rule |
-| **`sla-breach-logreg-demo-v1` (calibrated)** | **0.7494** | **0.5810** | **0.2283** | **0.7349** | **0.8714** | **0.7974** | **0.6900** | **0.450** |
-
-- **Calibration:** Validation-slice sigmoid calibration improved validation Brier score from `0.2432` to `0.2220` (`is_calibrated: true`).
-- **Key honest finding:** On this small 496-row synthetic dataset, the shrunk historical breach-rate baseline (`PR-AUC 0.7733`, `Brier 0.2112`) and deterministic SLA risk engine (`F1 0.8383`) **outperform** LogisticRegression on holdout test metrics. Therefore, this ML model is kept strictly in **`SYNTHETIC_DEMO`** read-only mode to demonstrate end-to-end pipeline, calibration, provenance, and agent integration—NOT promoted to production.
-
-## 6. What We Can vs. Cannot Predict Today
-
-**Supported now (read-only advisory):**
-- Case-level SLA breach risk (authoritative deterministic SLA clock + experimental `SYNTHETIC_DEMO` ML probability).
-- k-suppressed locality/category hotspot aggregations (excluding sensitive/identity-hiding cases).
-- Candidate preventive inspection recommendations (human-reviewed, never auto-dispatched).
-- Live department backlog & load pressure (deterministic counts).
-- Same-incident candidate grouping (structural matcher, never merges citizen references).
-
-**Deferred / Not supported with current dataset:**
-- **Time-series demand forecast:** Returns `INSUFFICIENT_DATA` (only 35 Nanded-taluka synthetic rows).
-- **Photo fraud / anti-spoofing ML:** No image evidence exists in the 800-row CSV.
-- **Contractor performance ML:** Synthetic contractor workbook has 18 sample rows/sheet only.
-- **Supervised category suggestion ML:** 30 imbalanced classes / 800 rows; covered by existing intake LLM + retrieval.
-
-## 7. Production Activation Requirements
-
-1. Approved, anonymized operational dataset with verified official `sla_due_at` / `resolved_at` outcomes (working-day SLA calendar).
-2. Sufficient jurisdictional coverage (including Nanded wards/assets) and strict temporal holdout without overlap.
-3. Demonstrated lift over shrunk historical rate and deterministic SLA baseline across PR-AUC, Brier score, and subgroup fairness.
-4. Owner / engineering sign-off updating `enabled_for_production`.
+## 3. Environment
+- Python `3.14.3`, `scikit-learn 1.10.0`, `scipy 1.18.1`, `numpy 2.5.5`, `joblib 1.6.0`.
+- Full combined JSON summary: `data/processed/ml_artifacts/suite_summary.json`.

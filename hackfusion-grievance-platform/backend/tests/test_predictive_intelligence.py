@@ -30,7 +30,7 @@ PREDICTIVE_TOOL_NAMES = (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-ARTIFACT_DIR = REPO_ROOT / "data" / "processed" / "ml_artifacts" / "sla_breach_demo_v1"
+ARTIFACT_DIR = REPO_ROOT / "data" / "processed" / "ml_artifacts" / "sla_breach_demo_v2"
 
 
 class _StubReader:
@@ -102,6 +102,15 @@ def test_model_health_loads_verified_demo_artifact() -> None:
     assert sla_ml.enabled_for_production is False
     assert sla_ml.sample_size_completed_total == 496
     assert sla_ml.sample_size_open_excluded == 304
+    cat_ml = next(m for m in health.models if m.model_name == "category_department_classifier")
+    assert cat_ml.checksum_verified is True
+    assert cat_ml.enabled_in_demo is True
+    assert cat_ml.enabled_for_production is False
+    assert cat_ml.sample_size_completed_total == 24800
+    dur_ml = next(m for m in health.models if m.model_name == "resolution_duration_regressor")
+    assert dur_ml.checksum_verified is True
+    assert dur_ml.enabled_in_demo is True
+    assert dur_ml.enabled_for_production is False
     det = next(m for m in health.models if m.model_name == "deterministic_sla_risk")
     assert det.is_ml_model is False
     assert det.enabled_for_production is True
@@ -228,7 +237,17 @@ def test_ml_splits_have_zero_text_overlap_and_no_leakage_fields() -> None:
     splits = json.loads(splits_path.read_text(encoding="utf-8"))
     assert splits["split_summary"]["group_overlap_count"] == 0
     manifest = json.loads((ARTIFACT_DIR / "manifest.json").read_text(encoding="utf-8"))
-    forbidden = set(manifest["forbidden_leakage_fields"])
+    forbidden = {
+        "resolution_date",
+        "resolution_text",
+        "citizen_feedback",
+        "status",
+        "resolution_actor",
+        "ai_auto_closed",
+        "data_origin",
+        "sensitive",
+        "identity_hiding",
+    }
     used = set(manifest["allowed_features"])
     assert not (forbidden & used)
     assert manifest["enabled_for_production"] is False
