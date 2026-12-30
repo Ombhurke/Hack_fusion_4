@@ -387,12 +387,13 @@ def get_department_performance_comparison(
                 g.department_id,
                 cm.category_id,
                 cm.category_name,
+                cm.subcategory,
                 COUNT(*) AS cnt
             FROM app.grievances g
             JOIN app.category_master cm ON cm.category_id = g.category_id
             WHERE {where_sql}
-            GROUP BY g.department_id, cm.category_id, cm.category_name
-            ORDER BY cnt DESC, cm.category_name ASC;
+            GROUP BY g.department_id, cm.category_id, cm.category_name, cm.subcategory
+            ORDER BY cnt DESC, cm.category_name ASC, cm.subcategory ASC;
             """,
             tuple(where_params),
         ).fetchall()
@@ -508,12 +509,24 @@ def get_department_performance_comparison(
     cat_by_dept: dict[uuid.UUID, list[SuppressedCountBucket]] = {}
     any_suppressed = False
     for row in cat_rows:
-        dept_id, cat_id, cat_name, raw_cnt = row[0], str(row[1]), str(row[2]), int(row[3] or 0)
+        dept_id, cat_id, cat_name = row[0], str(row[1]), str(row[2])
+        subcat = str(row[3]).strip() if row[3] is not None else ""
+        raw_cnt = int(row[4] or 0)
+        cat_label = (
+            f"{cat_name} — {subcat}"
+            if subcat and subcat.lower() != cat_name.lower()
+            else cat_name
+        )
         val, suppressed = _suppress_small_count(raw_cnt)
         if suppressed:
             any_suppressed = True
         cat_by_dept.setdefault(dept_id, []).append(
-            SuppressedCountBucket(key=cat_id, label=cat_name, count=val, suppressed=suppressed)
+            SuppressedCountBucket(
+                key=cat_id,
+                label=cat_label,
+                count=val,
+                suppressed=suppressed,
+            )
         )
 
     juris_by_dept: dict[uuid.UUID, list[SuppressedCountBucket]] = {}

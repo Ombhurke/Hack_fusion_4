@@ -242,15 +242,14 @@ describe('DepartmentPerformanceDashboard (O15)', () => {
 
     const { container } = render(<DepartmentPerformanceDashboard />)
 
-    expect(await screen.findByText('Department Performance Comparison')).toBeTruthy()
+    expect(await screen.findByText('Department breakdown')).toBeTruthy()
     expect((await screen.findAllByText('Water Supply Department')).length).toBeGreaterThan(0)
     expect(screen.getAllByText('Roads & Transport Department').length).toBeGreaterThan(0)
 
-    // Unavailable SLA notice (O5 dependency)
-    expect(screen.getByText(/Working-day SLA compliance \(O5 pending\)/i)).toBeTruthy()
-    expect(screen.getByText('Unavailable')).toBeTruthy()
-
-    // Synthetic historical demo section is intentionally not rendered in live UI
+    // Redundant header, stale O5 SLA banner, stretched charts, and demo data are removed
+    expect(screen.queryByText('Department Performance Comparison')).toBeNull()
+    expect(screen.queryByText(/Working-day SLA compliance \(O5 pending\)/i)).toBeNull()
+    expect(screen.queryByText('Department comparison charts')).toBeNull()
     expect(screen.queryByText('SYNTHETIC_DEMO')).toBeNull()
 
     // Small-count suppression badge rendered
