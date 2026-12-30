@@ -3,6 +3,10 @@ import type { DepartmentAiRunRecord } from '../department-ai/types'
 import { deriveOfficerAiStatusMeta } from '../department-ai/aiStatus'
 import type { V4CoordinationSnapshotDto } from '../v4-portals/v4ApiClient'
 
+export const awaitsWorkOrderDecision = (
+  snapshot: Pick<V4CoordinationSnapshotDto, 'workOrderTaskId' | 'workOrderStatus'> | null,
+) => Boolean(snapshot?.workOrderTaskId && ['PLANNED', 'REWORK_REQUIRED'].includes(snapshot.workOrderStatus ?? ''))
+
 export type OfficerStageKey =
   | 'ai_working'
   | 'waiting_external'
@@ -71,6 +75,24 @@ export function deriveOfficerWorkflowStage(params: {
       }
     }
 
+    if (cursor === 'a07:DISPATCH_BLOCKED') {
+      return {
+        key: 'action_required', label: 'Dispatch paused', tone: 'warning', actor: 'Officer',
+        blocker: null, nextAction: snap.nextRequiredAction || 'Review delivery settings and field contacts.',
+        source: 'v4',
+      }
+    }
+
+    if (cursor === 'a06:WORK_ORDER_APPROVED' || cursor === 'a07:DISPATCH_PENDING_ACCEPTANCE') {
+      return {
+        key: 'ai_working', label: 'Inspection approved', tone: 'info', actor: 'Department AI employee',
+        blocker: null, nextAction: cursor === 'a06:WORK_ORDER_APPROVED'
+          ? 'The inspection is queued. The agent will select a worker and send the request when eligible.'
+          : 'Waiting for the provider to accept the message.',
+        source: 'v4',
+      }
+    }
+
     if (tStatus === 'RUNNING' || latestRun?.status === 'running') {
       return {
         key: 'ai_working',
@@ -92,7 +114,7 @@ export function deriveOfficerWorkflowStage(params: {
         blocker: !snap.workOrderOwningOfficerId
           ? 'No officer assigned.'
           : 'Work order awaiting approval.',
-        nextAction: snap.workOrderOwningOfficerId ? 'Approve the work order in Final Review.' : 'Assign an officer, then approve the work order in Final Review.',
+        nextAction: 'Approve the inspection or request changes.',
         source: 'v4',
       }
     }
@@ -196,7 +218,7 @@ export function deriveOfficerWorkflowStage(params: {
         tone: 'warning',
         actor: 'Field team / Gmail',
         blocker: snap.timers.ackOverdue ? 'Acknowledgement overdue.' : null,
-        nextAction: 'Wait for reply or click Sync replies in Conversation.',
+        nextAction: 'The inspection request was sent. Waiting for the field team to reply.',
         source: 'v4',
       }
     }

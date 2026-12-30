@@ -357,6 +357,7 @@ def execute_policy_authorized_autonomous_flow(
     expected_case_version: int | None = None,
     expected_epoch: int | None = None,
     expected_task_id: str | None = None,
+    approved_revision: int | None = None,
     preferred_contact_id: str | None = None,
     email_service: Any | None = None,
     tx_factory: Any | None = None,
@@ -608,20 +609,34 @@ def execute_policy_authorized_autonomous_flow(
 
         wo_row = conn.execute(
             """
-            SELECT id::text, task_id, incident_id, status, task_revision
+            SELECT id::text, task_id, incident_id, status, task_revision,
+                   officer_reviewed, owning_officer_id, dispatch_dedup_key
             FROM app.v4_work_order_tasks WHERE case_id = %s
               AND (%s::text IS NULL OR task_id = %s)
             ORDER BY updated_at DESC LIMIT 1 FOR UPDATE
             """, (gid, expected_task_id, expected_task_id),
         ).fetchone()
-        if not wo_row or wo_row[3] not in ("PLANNED", "READY"):
+        ready = bool(wo_row and wo_row[3] in ("PLANNED", "READY"))
+        if approved_revision is not None:
+            checkpoint = t_row[4] if t_row else {}
+            ready = bool(
+                wo_row and wo_row[3] == "APPROVED_FOR_DISPATCH"
+                and wo_row[4] == approved_revision and wo_row[5] and not wo_row[7]
+                and assigned_officer_id and wo_row[6] == assigned_officer_id
+                and t_row and t_row[3] == "a06:WORK_ORDER_APPROVED"
+                and checkpoint.get("work_order_task_id") == expected_task_id
+                and checkpoint.get("work_order_revision") == approved_revision
+                and checkpoint.get("approved_case_version") == case_ver
+                and checkpoint.get("officer_reviewed") is True
+            )
+        if not ready or not wo_row:
             return AutonomousExecutionResult(
                 executed=False, officer_assigned=False, assigned_officer_id=assigned_officer_id,
                 selected_contact_id=None, contact_version=None, authority_kind=elig.authority_kind,
                 contract_authority_verified=False, channel="none", send_status="TASK_NOT_READY",
                 blockers=["TASK_NOT_READY"], new_case_version=case_ver,
             )
-        wo_pk, wo_task_id, inc_id, wo_status, wo_rev = wo_row
+        wo_pk, wo_task_id, inc_id, wo_status, wo_rev = wo_row[:5]
 
         # Step A: Policy-authorized autonomous officer assignment (AI_SYSTEM audit, zero fake approval!)
         officer_assigned_now = False
@@ -686,7 +701,12 @@ def execute_policy_authorized_autonomous_flow(
                     ),
                 )
 
-        if wo_pk and wo_status in {"PLANNED", "READY"}:
+        if approved_revision is not None:
+            conn.execute(
+                """UPDATE app.v4_work_order_tasks SET responsible_party_id = %s, updated_at = now()
+                   WHERE id = %s::uuid""", (fc_id, wo_pk),
+            )
+        elif wo_pk and wo_status in {"PLANNED", "READY"}:
             conn.execute(
                 """
                 UPDATE app.v4_work_order_tasks
@@ -797,6 +817,8 @@ def execute_policy_authorized_autonomous_flow(
 
         # Idempotent outbound email record (never duplicate!)
         out_idem = f"v4-auto-disp:{gid}:e{epoch}:{wo_task_id}"
+        if approved_revision is not None:
+            out_idem += f":approved:{approved_revision}"
         existing_out = conn.execute(
             """
             SELECT id::text, rfc822_message_id, send_status, provider_message_id, provider_thread_id

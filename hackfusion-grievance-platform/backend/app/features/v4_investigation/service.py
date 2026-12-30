@@ -30,6 +30,7 @@ from .schemas import (
 )
 
 if TYPE_CHECKING:
+    from .autonomous_execution import AutonomousExecutionResult
     from app.features.v4_runtime import DurableExecutionContext, StepOutcome
 
 _RISK_ORDER: dict[RiskLevel, int] = {
@@ -1874,36 +1875,7 @@ def register_default_v4_a04_a05_plan_handler(
                     auto_res.blockers if not auto_res.send_status.startswith("BLOCKED_HTTP") else []
                 )
             if auto_res is not None and auto_res.executed:
-                queued = auto_res.send_status == "QUEUED"
-                prev_payload.update(
-                    {
-                        "assigned_officer_id": auto_res.assigned_officer_id,
-                        "work_order_status": "APPROVED_FOR_DISPATCH" if queued else "DISPATCHED",
-                        "dispatch_state": "DISPATCH_PENDING_ACCEPTANCE" if queued else "AWAITING_FIELD_RESPONSE",
-                        "autonomous_policy_version": auto_res.policy_version,
-                        "acknowledgement_due_at": auto_res.wake_at.isoformat() if auto_res.wake_at else None,
-                        "dispatch_id": auto_res.dispatch_id,
-                        "dispatch_channel": auto_res.channel,
-                        "outbound_email_id": auto_res.outbound_email_id,
-                        "provider_message_id": auto_res.provider_message_id,
-                        "provider_thread_id": auto_res.provider_thread_id,
-                        "autonomous_authority_kind": auto_res.authority_kind,
-                        "contract_authority_verified": auto_res.contract_authority_verified,
-                        "external_dispatch_allowed": True,
-                        "blocker_summary": "",
-                        "next_permitted_action": (
-                            "AWAIT_PROVIDER_ACCEPTANCE" if queued else "AWAIT_FIELD_REPLY_AND_EVIDENCE"
-                        ),
-                    }
-                )
-                return StepOutcome(
-                    outcome_kind="WAIT",
-                    wait_kind="EVENT_OR_TIMER",
-                    resume_event_kind="contractor.reply_correlated",
-                    next_cursor=auto_res.thread_cursor,
-                    wake_at=auto_res.wake_at,
-                    checkpoint_payload=prev_payload,
-                )
+                return _field_dispatch_wait(auto_res, prev_payload)
 
         # Durable WAIT releases worker lease cleanly until authenticated officer acts.
         return StepOutcome(
@@ -1917,6 +1889,42 @@ def register_default_v4_a04_a05_plan_handler(
     register_v4_worker_handler(graph_revision, _plan_handler)
 
 
+def _field_dispatch_wait(auto_res: AutonomousExecutionResult, prev_payload: dict) -> StepOutcome:
+    """Both authorized paths use the same correlated field response wait."""
+    from app.features.v4_runtime import StepOutcome
+
+    queued = auto_res.send_status == "QUEUED"
+    prev_payload.update(
+        {
+            "assigned_officer_id": auto_res.assigned_officer_id,
+            "work_order_status": "APPROVED_FOR_DISPATCH" if queued else "DISPATCHED",
+            "dispatch_state": "DISPATCH_PENDING_ACCEPTANCE" if queued else "AWAITING_FIELD_RESPONSE",
+            "autonomous_policy_version": auto_res.policy_version,
+            "acknowledgement_due_at": auto_res.wake_at.isoformat() if auto_res.wake_at else None,
+            "dispatch_id": auto_res.dispatch_id,
+            "dispatch_channel": auto_res.channel,
+            "outbound_email_id": auto_res.outbound_email_id,
+            "provider_message_id": auto_res.provider_message_id,
+            "provider_thread_id": auto_res.provider_thread_id,
+            "autonomous_authority_kind": auto_res.authority_kind,
+            "contract_authority_verified": auto_res.contract_authority_verified,
+            "external_dispatch_allowed": True,
+            "blocker_summary": "",
+            "next_permitted_action": (
+                "AWAIT_PROVIDER_ACCEPTANCE" if queued else "AWAIT_FIELD_REPLY_AND_EVIDENCE"
+            ),
+        }
+    )
+    return StepOutcome(
+        outcome_kind="WAIT",
+        wait_kind="EVENT_OR_TIMER",
+        resume_event_kind="contractor.reply_correlated",
+        next_cursor=auto_res.thread_cursor,
+        wake_at=auto_res.wake_at,
+        checkpoint_payload=prev_payload,
+    )
+
+
 def register_default_v4_a07_dispatch_prep_handler(
     settings: object,
     *,
@@ -1927,18 +1935,7 @@ def register_default_v4_a07_dispatch_prep_handler(
     model_transport: object | None = None,
     tx_factory: object | None = None,
 ) -> None:
-    """Register post-approval dispatch preparation step (NEVER auto-sends external messages).
-
-    Integrates unified employee communication orchestration directly inside the sole V4
-    durable worker step (`v4_durable_workflow_step`):
-    - Selects approved contacts strictly in department/jurisdiction scope.
-    - Builds a pinned `EmployeeCommunicationProposal` (version/epoch/policy/work-order).
-    - Persists ONE idempotent `PROPOSE_COMMUNICATION` row in `app.ai_action_approvals` when
-      eligible (fails closed via savepoint if migration 20261230000500 is unapplied).
-    - Records `communication.proposed_awaiting_approval` or `communication.blocked` on
-      `app.v4_work_order_events` and parks at a durable `EVENT` wait.
-    - NEVER launches a duplicate legacy `execute_department_ai_work_item` job or auto-sends.
-    """
+    """Dispatch a newly approved inspection, preserving legacy proposal and resume paths."""
     import json as _json
     from datetime import UTC as _UTC, datetime as _datetime, timedelta as _timedelta
     from uuid import UUID as _UUID
@@ -2056,6 +2053,38 @@ def register_default_v4_a07_dispatch_prep_handler(
             )
 
         case_key = ctx.thread.grievance_id or ctx.thread.case_id
+        if resume_cursor == "a06:WORK_ORDER_APPROVED" and prev_resume_cp.get("approved_case_version"):
+            from app.features.v4_investigation.autonomous_execution import (
+                execute_policy_authorized_autonomous_flow,
+            )
+
+            result = execute_policy_authorized_autonomous_flow(
+                settings,
+                grievance_id=str(case_key),
+                expected_epoch=int(ctx.thread.epoch),
+                expected_task_id=prev_resume_cp["work_order_task_id"],
+                expected_case_version=int(prev_resume_cp["approved_case_version"]),
+                approved_revision=int(prev_resume_cp["work_order_revision"]),
+                tx_factory=open_tx,
+            )
+            if result.executed:
+                return _field_dispatch_wait(result, prev_resume_cp)
+
+            # Preserve the approval without creating another approval or a second send.
+            prev_resume_cp.update({
+                "blocker_summary": result.send_status,
+                "dispatch_state": "DISPATCH_BLOCKED",
+                "external_dispatch_allowed": False,
+                "next_permitted_action": "REVIEW_DISPATCH_BLOCKER",
+            })
+            return StepOutcome(
+                outcome_kind="WAIT",
+                wait_kind="EVENT",
+                resume_event_kind="FIELD_PROOF_OR_DISPATCH_RESULT",
+                next_cursor="a07:DISPATCH_BLOCKED",
+                checkpoint_payload=prev_resume_cp,
+            )
+
         with open_tx() as conn:  # type: ignore[operator]
             if callable(comm_context_loader):
                 loaded = dict(comm_context_loader(conn, ctx))

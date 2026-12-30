@@ -19,6 +19,14 @@ Open `/services` for four examples. For a routine case choose **Irregular water 
 | Unsure or no reply | Keep pending and follow up |
 | Late or conflicting | Review the conflict and obtain fresh confirmation |
 
+## Officer approval
+
+Open the grievance and review the inspection title and complaint. **Approve** accepts the displayed work order revision. When an eligible officer takes an unassigned case, assignment is part of the same transaction. Administrators must first designate an officer. Use **Request changes** to send back a plan with a reason. Cancellation is under **Order details and cancellation**.
+
+Once approved, the running worker rechecks the case version, workflow epoch, work order revision, policy, capacity and contact permissions. For an eligible inspection, the worker sends or queues the request directly and waits for the response. A queued job does not establish delivery. A paused dispatch shows the next action in the case. Manually composed drafts and legacy proposals remain separate, and final resolution still requires an officer.
+
+The PostgreSQL test also submits a decision on an unassigned case, verifies a duplicate click is rejected, and runs the dispatch handler against a simulated mailbox. It checks that sensitive cases and changed revisions block dispatch, and replay creates no second email. The browser approval test uses the officer decision component on a phone-sized viewport with a simulated API.
+
 ## Reproduction and limits
 
 Use the branch's `run_project.py` with `--env-file` pointing at your private project configuration. Apply `supabase/migrations/20261231000100_effective_taluka_intake.sql` in a test deployment before checking local overrides. The checked-in migration has only been exercised against temporary tables. Check the active snapshot, worker, employee publication, field directory, mailbox and inbound webhooks before attempting a live round trip.
@@ -32,7 +40,7 @@ The reference for routing and protected-case behavior is the HackFusion 4 Catego
 
 ## Branch validation
 
-The targeted backend run passed 266 tests. The optional PostgreSQL exercise passed separately, and all four Chromium tests passed. Frontend TypeScript checks, targeted ESLint and Python import and name checks passed. The initial full backend run recorded 1,381 passes, 75 failures and 62 skips. The full suite has not been rerun since the fixes, so the remaining failure count is unknown.
+The targeted backend run passed 266 tests. The optional PostgreSQL exercise passed separately, and all four original Chromium tests passed. Frontend TypeScript checks, targeted ESLint and Python import and name checks passed. The initial full backend run recorded 1,381 passes, 75 failures and 62 skips. The full suite has not been rerun since the fixes, so the remaining failure count is unknown.
 
 Reproduce the targeted backend run from `backend` with the project virtual environment active.
 

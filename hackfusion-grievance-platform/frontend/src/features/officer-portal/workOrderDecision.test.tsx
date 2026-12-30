@@ -14,7 +14,7 @@ const show = (extra: Partial<V4CoordinationSnapshotDto> = {}, hasOfficer = true)
   return onDecided
 }
 const answer = (status: number, body: unknown) => vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify(body), { status }))
-const approve = () => fireEvent.click(screen.getByRole('button', { name: 'Approve work order' }))
+const approve = () => fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
 
 describe('work order approval', () => {
   afterEach(() => { cleanup(); vi.restoreAllMocks() })
@@ -22,35 +22,37 @@ describe('work order approval', () => {
   it('sends the decision for the exact revision that the officer saw', async () => {
     const fetchSpy = answer(200, { status: 'APPROVED_FOR_DISPATCH' })
     const onDecided = show()
-    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'Site visit needed' } })
     approve()
     await waitFor(() => expect(onDecided).toHaveBeenCalledTimes(1))
     expect(String(fetchSpy.mock.calls[0][0])).toContain('/v4/workspace/officer/cases/case-1/work-order/decision')
     expect(JSON.parse(String(fetchSpy.mock.calls[0][1]?.body))).toEqual({
-      taskId: 'wo-1', expectedTaskRevision: 2, expectedEpoch: 3, decision: 'APPROVE', rationale: 'Site visit needed',
+      taskId: 'wo-1', expectedTaskRevision: 2, expectedEpoch: 3, decision: 'APPROVE', rationale: 'Approved field inspection and policy-permitted contact with a verified worker.',
     })
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('button', {name: 'Approve'})).toBeNull()
     expect(screen.getByRole('status')).toHaveTextContent('Work order approved')
   })
-  it('asks for a reason before it sends anything', () => {
+  it('requires a reason for changes', () => {
     const fetchSpy = answer(200, {})
     show()
-    approve()
+    fireEvent.click(screen.getByRole('button', {name: 'Request changes'}))
+    fireEvent.click(screen.getByRole('button', {name: 'Send changes'}))
     expect(screen.getByRole('alert')).toHaveTextContent('Write a short reason')
     expect(fetchSpy).not.toHaveBeenCalled()
   })
   it('never reports success when the server refuses', async () => {
     answer(409, { detail: 'Stale work order revision. Refresh and try again.' })
     const onDecided = show()
-    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'Site visit needed' } })
     approve()
     expect(await screen.findByRole('alert')).toHaveTextContent('Stale work order revision')
     expect(onDecided).not.toHaveBeenCalled()
   })
-  it('needs an assigned officer, and disappears once decided', () => {
+  it('explains self-assignment and disappears once decided', () => {
     show({}, false)
-    expect(screen.getByRole('button', { name: 'Approve work order' })).toBeDisabled()
+    expect(screen.getByText(/assigns this case to you/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled()
     cleanup()
     show({ workOrderStatus: 'APPROVED_FOR_DISPATCH' })
-    expect(screen.queryByText('Work order approval')).toBeNull()
+    expect(screen.queryByRole('button', {name: 'Approve'})).toBeNull()
   })
 })

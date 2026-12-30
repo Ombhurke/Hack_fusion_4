@@ -228,7 +228,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
     setDirectCaseLoading(false)
     setDirectLoadedForRef(null)
     setDirectCaseError(null)
-  }, [abortQueueRequests])
+  }, [abortQueueRequests, setSelectedCase])
 
   useEffect(() => {
     let active = true
@@ -1403,11 +1403,9 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                         />
                       </th>
                       <th scope="col" className="px-3 py-3">Grievance</th>
-                      <th scope="col" className="px-3 py-3">Locality</th>
                       <th scope="col" className="px-3 py-3">Workflow</th>
                       <th scope="col" className="px-3 py-3">Next step</th>
                       <th scope="col" className="px-3 py-3">Priority</th>
-                      <th scope="col" className="px-3 py-3">Owner</th>
                       <th scope="col" className="px-3 py-3">SLA due</th>
                       <th scope="col" className="w-10 pr-3 py-3"><span className="sr-only">Open</span></th>
                     </tr>
@@ -1459,24 +1457,8 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                               className="notranslate mt-0.5 font-mono text-xs text-[var(--ls-muted)]"
                             >
                               {row.tracking_ref}
+                              <span className="ml-2 font-sans">{formatCompactLocation(row.locality, row.taluka_name).inline}</span>
                             </div>
-                          </td>
-                          <td className={`px-3 ${padY} max-w-[190px]`}>
-                            {(() => {
-                              const loc = formatCompactLocation(row.locality, row.taluka_name)
-                              return (
-                                <>
-                                  <div title={loc.primary} className="truncate text-sm font-medium text-[var(--ls-ink)]">
-                                    {loc.primary}
-                                  </div>
-                                  {loc.secondary ? (
-                                    <div className="mt-0.5 truncate text-xs text-[var(--ls-muted)]">
-                                      {loc.secondary}
-                                    </div>
-                                  ) : null}
-                                </>
-                              )
-                            })()}
                           </td>
                           <td className={`px-3 ${padY} whitespace-nowrap text-sm text-[var(--ls-ink-secondary)]`}>
                             {getWorkflowLabel(
@@ -1486,6 +1468,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                           </td>
                           <td className={`px-3 ${padY} whitespace-nowrap`}>
                             <NextStepBadge stepKey={nextStepKey} />
+                            <div className="mt-1 text-xs text-[var(--ls-muted)]">{ownerText}</div>
                           </td>
                           <td className={`px-3 ${padY} whitespace-nowrap`}>
                             <span className="inline-flex items-center gap-2 text-sm text-[var(--ls-ink)]">
@@ -1499,9 +1482,6 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                                   : t('officerQueue.priorityMissing')}
                               </span>
                             </span>
-                          </td>
-                          <td className={`px-3 ${padY} whitespace-nowrap text-sm text-[var(--ls-ink-secondary)]`}>
-                            {ownerText}
                           </td>
                           <td className={`px-3 ${padY} whitespace-nowrap tabular-nums`}>
                             {dueParts ? (
@@ -1525,8 +1505,9 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                                 e.stopPropagation()
                                 handleOpenCase(row)
                               }}
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--ls-muted)] transition-colors hover:bg-[var(--ls-selected)] hover:text-[var(--ls-brand)]"
+                              className="inline-flex min-h-9 items-center gap-1 rounded-md bg-[var(--ls-selected)] px-3 text-sm font-semibold text-[var(--ls-brand)] hover:underline"
                             >
+                              Open
                               <IconChevronRight className="h-4 w-4" />
                             </button>
                           </td>

@@ -27,7 +27,6 @@ import {
   MAX_PROOF_UPLOAD_BYTES,
   type RecurrenceWatchApiDto,
   type ReviewQueueEntryApiDto,
-  type WorkOrderDecisionKind,
   fetchCaseNoticeReceipts,
   fetchCaseRecurrenceWatches,
   fetchCaseReviewEntries,
@@ -37,10 +36,10 @@ import {
   refreshSignedProofLink,
   submitConsultationReply,
   submitIndependentReviewDecision,
-  submitWorkOrderDecision,
   uploadProofEvidenceFile,
 } from './v4ApiClient'
 import { type ServerVerifiedV4Role, useV4CaseWorkspace } from './useV4CaseWorkspace'
+import { WorkOrderDecisionCard } from '../officer-portal/WorkOrderDecisionCard'
 import { V4CoordinationPanel } from './V4CoordinationPanel'
 
 export interface V4CaseWorkspaceHostProps {
@@ -207,7 +206,6 @@ export function V4CaseWorkspaceHost({
   const [subRefresh, setSubRefresh] = useState(0)
   const [subData, setSubData] = useState<SubPanelData>(EMPTY_SUB_DATA)
   const [actionBusy, setActionBusy] = useState(false)
-  const [woRationale, setWoRationale] = useState('')
   const [actionStatus, setActionStatus] = useState<{
     scopeKey: string
     kind: 'success' | 'error'
@@ -555,46 +553,6 @@ export function V4CaseWorkspaceHost({
     handleRefreshAll()
   }
 
-  const handleWorkOrderDecision = async (decision: WorkOrderDecisionKind) => {
-    if (!data.workOrder || !authToken || (data.role !== 'officer' && data.role !== 'admin')) {
-      return
-    }
-    const trimmed = woRationale.trim()
-    if (trimmed.length < 3) {
-      setActionStatus({
-        scopeKey,
-        kind: 'error',
-        text: 'Enter a brief rationale (at least 3 characters) before recording this decision.',
-      })
-      return
-    }
-    setActionBusy(true)
-    setActionStatus(null)
-    const res = await submitWorkOrderDecision({
-      role: data.role,
-      caseId: data.caseId,
-      taskId: data.workOrder.taskId,
-      expectedTaskRevision: data.workOrder.taskRevision,
-      expectedEpoch: data.epoch,
-      decision,
-      rationale: trimmed,
-      authToken,
-      apiBaseUrl,
-    })
-    setActionBusy(false)
-    if (!res.ok) {
-      setActionStatus({ scopeKey, kind: 'error', text: res.message })
-      return
-    }
-    setWoRationale('')
-    setActionStatus({
-      scopeKey,
-      kind: 'success',
-      text: `Work order updated to ${res.data.status} (r${res.data.taskRevision}). Thread: ${res.data.threadStatus} · ${res.data.checkpointCursor}.`,
-    })
-    handleRefreshAll()
-  }
-
   const firstFinalizedEvidence = activeSub.proofItems.find(
     (item) => item.uploadState === 'FINALIZED',
   )
@@ -700,51 +658,24 @@ export function V4CaseWorkspaceHost({
           {data.workOrder.deliveryOverrideNotice ? (
             <p className="text-slate-600">{data.workOrder.deliveryOverrideNotice}</p>
           ) : null}
-          {data.capabilities?.canManageWorkOrder ? (
-            <div className="space-y-2 border-t border-slate-200 pt-2">
-              <label className="block">
-                <span className="text-slate-600">Decision rationale</span>
-                <input
-                  type="text"
-                  value={woRationale}
-                  onChange={(e) => setWoRationale(e.target.value)}
-                  disabled={actionBusy}
-                  placeholder="Enter approval, revision, or cancellation rationale"
-                  className="mt-1 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#24586D] focus:outline-none focus:ring-1 focus:ring-[#24586D]"
-                />
-              </label>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  disabled={actionBusy || !data.workOrder.owningOfficerId}
-                  onClick={() => void handleWorkOrderDecision('APPROVE')}
-                  className="rounded bg-[#24586D] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E4B5D] focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
-                >
-                  Approve work order
-                </button>
-                <button
-                  type="button"
-                  disabled={actionBusy}
-                  onClick={() => void handleWorkOrderDecision('REQUEST_CHANGES')}
-                  className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
-                >
-                  Request changes
-                </button>
-                <button
-                  type="button"
-                  disabled={actionBusy}
-                  onClick={() => void handleWorkOrderDecision('CANCEL')}
-                  className="rounded border border-red-200 bg-white px-3 py-1.5 text-xs font-medium text-red-800 hover:bg-red-50 focus:outline-none focus:ring-2 focus:ring-red-400 disabled:opacity-50"
-                >
-                  Cancel task
-                </button>
-              </div>
-              {!data.workOrder.owningOfficerId ? (
-                <p className="text-[11px] text-amber-900">
-                  Assign a responsible officer before approving this work order.
-                </p>
-              ) : null}
-            </div>
+          {data.capabilities?.canManageWorkOrder && authToken && (data.role === 'officer' || data.role === 'admin') ? (
+            <WorkOrderDecisionCard
+              key={`${data.caseId}-${data.epoch}-${data.workOrder.taskId}-${data.workOrder.taskRevision}`}
+              caseId={data.caseId}
+              role={data.role}
+              authToken={authToken}
+              apiBaseUrl={apiBaseUrl}
+              hasOfficer={Boolean(data.workOrder.owningOfficerId)}
+              snapshot={{
+                workOrderTaskId: data.workOrder.taskId,
+                workOrderTitle: data.workOrder.title,
+                workOrderRevision: data.workOrder.taskRevision,
+                workOrderStatus: data.workOrder.status,
+                workOrderBlockerReasons: data.workOrder.blockerReasons,
+                epoch: data.epoch,
+              }}
+              onDecided={handleRefreshAll}
+            />
           ) : null}
         </div>
       ) : null}

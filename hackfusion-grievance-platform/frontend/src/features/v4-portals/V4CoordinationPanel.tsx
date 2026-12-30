@@ -636,9 +636,11 @@ export function V4CoordinationPanel({
       </dl>
       ) : null}
 
-      {/* Directory contact selection */}
-      {showConversation ? (
-      <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-3">
+      {/* Manual communication remains available for exceptions. */}
+      {showConversation && !['a06:WORK_ORDER_APPROVED', 'a07:DISPATCH_PENDING_ACCEPTANCE'].includes(snap.checkpointCursor ?? '') ? (
+      <details className="space-y-2 rounded-lg border border-slate-200 bg-white p-3">
+        <summary className="cursor-pointer font-semibold text-[var(--ls-brand)]">Manual contact and message options</summary>
+        <p className="text-xs text-[var(--ls-muted)]">{snap.contractStatusLabel}</p>
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-xs font-semibold text-slate-900">
             Contacts ({snap.departmentCode})
@@ -864,7 +866,7 @@ export function V4CoordinationPanel({
             )}
           </div>
         ) : null}
-      </div>
+      </details>
       ) : null}
 
       {/* Editable Formal Draft + Approve & Send (hidden when email is already SENT) */}

@@ -802,10 +802,11 @@ class PostgresWorkspaceDataProvider(WorkspaceCaseDataProvider):
             )
         g_row = self._conn.execute(
             """
-            SELECT id::text, department_id::text, assigned_officer_id::text, tracking_ref
+            SELECT id::text, department_id::text, assigned_officer_id::text, tracking_ref,
+                   status, version
             FROM app.grievances
             WHERE id::text = %s OR tracking_ref = %s
-            LIMIT 1
+            LIMIT 1 FOR UPDATE
             """,
             (case_id, case_id),
         ).fetchone()
@@ -818,11 +819,9 @@ class PostgresWorkspaceDataProvider(WorkspaceCaseDataProvider):
             str(g_row[3]),
         )
 
-        if request.decision == "APPROVE" and not assigned_officer_id:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Assign a responsible officer before approving this work order.",
-            )
+        case_status, case_version = str(g_row[4]), int(g_row[5])
+        if case_status in {"RESOLVED", "CLOSED", "REJECTED", "WITHDRAWN"}:
+            raise HTTPException(status_code=409, detail="This grievance is no longer open.")
 
         wo_row = self._conn.execute(
             """
@@ -883,6 +882,49 @@ class PostgresWorkspaceDataProvider(WorkspaceCaseDataProvider):
                     "Refresh before acting."
                 ),
             )
+
+        if request.decision == "APPROVE" and not assigned_officer_id:
+            # An eligible officer can take responsibility in the approval transaction.
+            # A scoped admin cannot silently act as a department officer.
+            assigned = self._conn.execute(
+                """
+                UPDATE app.grievances g
+                SET assigned_officer_id = %s::uuid,
+                    status = CASE WHEN status IN ('SUBMITTED','TRIAGE_PENDING')
+                                  THEN 'ASSIGNED' ELSE status END,
+                    version = version + 1, updated_at = now()
+                WHERE g.id = %s::uuid AND g.assigned_officer_id IS NULL
+                  AND EXISTS (
+                    SELECT 1 FROM app.staff_assignments sa
+                    WHERE sa.user_id = %s::uuid AND sa.role = 'officer'
+                      AND sa.department_id = g.department_id AND sa.is_active
+                      AND (sa.jurisdiction_id IS NULL OR sa.jurisdiction_id = g.jurisdiction_id)
+                      AND COALESCE(sa.availability_status, 'AVAILABLE') = 'AVAILABLE'
+                      AND (sa.expires_at IS NULL OR sa.expires_at > now())
+                  )
+                RETURNING status, version
+                """, (actor_id, gid, actor_id),
+            ).fetchone() if role == "officer" else None
+            if not assigned:
+                raise HTTPException(status_code=409, detail="Assign an available department officer first.")
+            assigned_officer_id = actor_id
+            self._conn.execute(
+                """UPDATE app.ai_action_approvals
+                   SET status = 'EXPIRED', updated_at = now(),
+                       decision_note = 'Superseded by officer assignment during work order approval.'
+                   WHERE grievance_id = %s::uuid AND action_type = 'PROPOSE_ASSIGNMENT'
+                     AND status = 'PENDING'""",
+                (gid,),
+            )
+            case_version = int(assigned[1])
+            if assigned[0] != case_status:
+                self._conn.execute(
+                    """INSERT INTO app.grievance_status_history
+                       (grievance_id, from_status, to_status, changed_by_user_id, actor_kind, reason_code, safe_note)
+                       VALUES (%s::uuid, %s, %s, %s::uuid, 'officer', 'OFFICER_ACCEPTED_FOR_PROCESSING',
+                               'Officer took responsibility when approving the field inspection.')""",
+                    (gid, case_status, assigned[0], actor_id),
+                )
 
         parsed_blockers = (
             json.loads(raw_blockers)
@@ -1036,7 +1078,7 @@ class PostgresWorkspaceDataProvider(WorkspaceCaseDataProvider):
                     thread_id,
                     epoch,
                     next_cursor,
-                    f"v4:v4-a07-dispatch-prep-v1:{gid}:e{epoch}:r{new_rev}",
+                    f"v4:v4-a07-dispatch-prep-v1:{gid}:e{epoch}:{wo_pk}:r{new_rev}",
                 ),
             ).fetchone()
             resume_job_id = str(j_row[0]) if j_row is not None else None
@@ -1054,12 +1096,15 @@ class PostgresWorkspaceDataProvider(WorkspaceCaseDataProvider):
         cp = json.loads(raw_cp) if isinstance(raw_cp, str) else (dict(raw_cp) if raw_cp else {})
         cp.update(
             {
+                "work_order_task_id": task_id,
+                "approved_case_version": case_version if request.decision == "APPROVE" else None,
+                "assigned_officer_id": assigned_officer_id,
                 "work_order_status": new_status,
                 "work_order_revision": new_rev,
                 "officer_reviewed": True,
                 "last_decision_event_id": event_id,
                 "next_permitted_action": (
-                    "PREPARE_DISPATCH_OR_SUBMIT_FIELD_PROOF"
+                    "DISPATCH_APPROVED_INSPECTION"
                     if request.decision == "APPROVE"
                     else (
                         "REVISE_AND_APPROVE_WORK_ORDER"

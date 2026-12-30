@@ -38,7 +38,7 @@ def test_routine_water_grievance():
     if not dsn:
         pytest.skip("Requires a dedicated V4 test database")
     db = psycopg.connect(dsn, prepare_threshold=None, connect_timeout=10)
-    tables = "grievance_locations work_orders contractor_assignments field_visit_schedules grievance_private_details grievances v4_workflow_threads staff_assignments v4_work_order_tasks field_work_tasks department_email_outbound field_work_communications v4_dispatch_records v4_work_order_events v4_workflow_waits v4_consultation_cycles v4_consultation_replies v4_proof_packages notifications v4_event_inbox grievance_status_history whatsapp_dispatches whatsapp_budget_ledger whatsapp_dispatch_attempts whatsapp_service_windows".split()
+    tables = "workflow_jobs grievance_locations work_orders contractor_assignments field_visit_schedules grievance_private_details grievances v4_workflow_threads staff_assignments v4_work_order_tasks field_work_tasks department_email_outbound field_work_communications v4_dispatch_records v4_work_order_events v4_workflow_waits v4_consultation_cycles v4_consultation_replies v4_proof_packages notifications v4_event_inbox grievance_status_history whatsapp_dispatches whatsapp_budget_ledger whatsapp_dispatch_attempts whatsapp_service_windows".split()
 
     class Temp:
         def cursor(self):
@@ -227,6 +227,92 @@ def test_routine_water_grievance():
                            'email',true,%s,%s,'VERIFIED','AVAILABLE',array['C004'],now())""",
                 (fc, dept, jur),
             )
+            # An officer taking an unassigned case should need one decision.
+            # Run the actual approval path and its durable dispatch handler.
+            with db.transaction(force_rollback=True):
+                from app.features.v4_investigation.service import (
+                    register_default_v4_a07_dispatch_prep_handler,
+                )
+                from app.features.v4_runtime import get_v4_worker_handler
+                from app.features.v4_workspace.live_integration import PostgresWorkspaceDataProvider
+                from app.features.v4_workspace.router import WorkOrderDecisionRequest
+
+                c.execute("""UPDATE app.v4_workflow_threads SET department_code='D002',
+                        status='WAITING', checkpoint_cursor='a06:AWAITING_OFFICER_APPROVAL'""")
+                provider = PostgresWorkspaceDataProvider(c, settings=s)
+                request = WorkOrderDecisionRequest(
+                    taskId="task1",
+                    expectedTaskRevision=1,
+                    expectedEpoch=1,
+                    decision="APPROVE",
+                    rationale="Approve field inspection and coordination.",
+                )
+                c.execute(
+                    """INSERT INTO app.ai_action_approvals (status, grievance_id, action_type)
+                        VALUES ('PENDING', %s::uuid, 'PROPOSE_ASSIGNMENT')""",
+                    (gid,),
+                )
+                decision = provider.decide_work_order(
+                    case_id=gid, role="officer", actor_id=off, request=request
+                )
+                assert decision.resumeJobId and decision.owningOfficerId == off
+                with pytest.raises(HTTPException) as stale:
+                    provider.decide_work_order(
+                        case_id=gid, role="officer", actor_id=off, request=request
+                    )
+                assert stale.value.status_code == 409
+                assert c.execute("select count(*) from app.workflow_jobs").fetchone() == (1,)
+                cursor, payload = c.execute(
+                    "select checkpoint_cursor,checkpoint_payload from app.v4_workflow_threads"
+                ).fetchone()
+                ctx = SimpleNamespace(
+                    job=SimpleNamespace(checkpoint_cursor=cursor, payload={}),
+                    thread=SimpleNamespace(grievance_id=gid, epoch=1, checkpoint_payload=payload),
+                )
+                revision = "test-approval-dispatch"
+                register_default_v4_a07_dispatch_prep_handler(
+                    s,
+                    graph_revision=revision,
+                    force_replace=True,
+                    tx_factory=lambda: nullcontext(c),
+                )
+                run = get_v4_worker_handler(revision)
+                with patch(
+                    "app.features.department_ai.email_service.build_department_email_service",
+                    return_value=Email(),
+                ) as factory:
+                    with db.transaction(force_rollback=True):
+                        c.execute(
+                            "UPDATE app.grievances SET is_sensitive=true, auto_resolution_allowed=false, requires_human_review=true"
+                        )
+                        protected = run(ctx)
+                        assert protected.next_cursor == "a07:DISPATCH_BLOCKED"
+                        factory.assert_not_called()
+                    with db.transaction(force_rollback=True):
+                        c.execute(
+                            "UPDATE app.v4_work_order_tasks SET task_revision=task_revision+1"
+                        )
+                        changed = run(ctx)
+                        assert changed.next_cursor == "a07:DISPATCH_BLOCKED"
+                        factory.assert_not_called()
+                    step = run(ctx)
+                    assert step.next_cursor == "a07:AWAITING_FIELD_RESPONSE", (
+                        step.checkpoint_payload
+                    )
+                    assert step.resume_event_kind == "contractor.reply_correlated"
+                    assert step.checkpoint_payload["officer_reviewed"]
+                    assert step.checkpoint_payload["autonomous_policy_version"] == "V4"
+                    assert c.execute(
+                        "select status,officer_reviewed,task_revision from app.v4_work_order_tasks"
+                    ).fetchone() == ("DISPATCHED", True, 2)
+                    assert c.execute(
+                        "select action_type,status from app.ai_action_approvals"
+                    ).fetchall() == [("PROPOSE_ASSIGNMENT", "EXPIRED")]
+                    assert c.execute(
+                        "select count(*) from app.department_email_outbound"
+                    ).fetchone() == (1,)
+                    run(ctx)
+                    factory.assert_called_once()
             # Exercise the alternate channel independently, rolling it back
             # before continuing with the simulated Gmail acceptance.
             with db.transaction(force_rollback=True):

@@ -65,12 +65,12 @@ import {
 } from './officerQueueVisuals'
 import { OfficerReviewDecisionBar } from './OfficerReviewDecisionBar'
 import { OperationalPolicySummaryCard } from './OperationalPolicySummaryCard'
-import { deriveOfficerWorkflowStage } from './officerWorkflowStage'
+import { awaitsWorkOrderDecision, deriveOfficerWorkflowStage } from './officerWorkflowStage'
 import { PriorityIntelligenceCard } from './PriorityIntelligenceCard'
 import { SupportGroupSummaryCard } from './SupportGroupSummaryCard'
 import { fetchGrievanceEscalationHistory, type EscalationHistoryItem } from './group2Api'
 import { useCaseAiActivity } from './useCaseAiActivity'
-import { awaitsWorkOrderDecision, WorkOrderDecisionCard } from './WorkOrderDecisionCard'
+import { WorkOrderDecisionCard } from './WorkOrderDecisionCard'
 
 export interface OfficerCaseWorkspaceProps {
   item: OfficerQueueCaseCardItem
@@ -233,6 +233,15 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
       controller.abort()
     }
   }, [item.id, v4Auth?.token, v4RefreshTick, v4Role])
+
+  // Poll only while a worker is preparing the inspection or awaiting a provider receipt.
+  useEffect(() => {
+    if (!['a06:WORK_ORDER_APPROVED', 'a07:DISPATCH_PENDING_ACCEPTANCE'].includes(v4Snapshot?.checkpointCursor ?? '')) return
+    const timer = window.setInterval(() => {
+      if (!document.hidden) setV4RefreshTick(tick => tick + 1)
+    }, 5000)
+    return () => window.clearInterval(timer)
+  }, [v4Snapshot?.checkpointCursor])
 
   const handleSnapshotLoaded = useCallback((snap: V4CoordinationSnapshotDto) => {
     setV4Snapshot(snap)
@@ -645,8 +654,18 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
         </div>
       </header>
 
-      {/* Action Callout Banner matching img2 */}
       <div className="px-5 pb-4 sm:px-6">
+        {v4Auth && v4Snapshot && awaitsWorkOrderDecision(v4Snapshot) && !['RESOLVED', 'CLOSED', 'REJECTED', 'WITHDRAWN'].includes(status) ? (
+          <WorkOrderDecisionCard
+            key={`${item.id}-${v4Snapshot.epoch}-${v4Snapshot.workOrderTaskId}-${v4Snapshot.workOrderRevision}`}
+            caseId={item.id}
+            role={v4Role}
+            authToken={v4Auth.token}
+            snapshot={v4Snapshot}
+            hasOfficer={Boolean(item.assigned_officer_id)}
+            onDecided={handleMutated}
+          />
+        ) : (
         <div
           title={stage.source === 'v4' && v4Snapshot ? `Workflow epoch ${v4Snapshot.epoch}` : undefined}
           className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--ls-state-info-border)] bg-[var(--ls-canvas)] px-4 py-3.5"
@@ -665,8 +684,13 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
               </p>
             </div>
           </div>
-          <NextStepBadge stepKey={nextStepKey} />
+          {v4Snapshot?.checkpointCursor === 'a07:DISPATCH_BLOCKED' ? (
+            <button type="button" className="text-sm font-semibold text-[var(--ls-brand)] underline" onClick={() => { setCommChannel('email'); setActiveTab('conversation') }}>Check communication</button>
+          ) : status === 'RESOLUTION_PENDING_REVIEW' && activeTab !== 'final_review' ? (
+            <button type="button" className="text-sm font-semibold text-[var(--ls-brand)] underline" onClick={() => setActiveTab('final_review')}>Review result</button>
+          ) : <NextStepBadge stepKey={nextStepKey} />}
         </div>
+        )}
       </div>
 
       {/* Underline Tab Bar matching img2 */}
@@ -706,11 +730,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
       <div className="flex-1 px-5 py-6 sm:px-6">
         {activeTab === 'overview' && (
           <div className="space-y-6">
-            {/* Editorial 2-Column Ruled Layout matching img2 */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 lg:divide-x lg:divide-[var(--ls-divider)]">
-              {/* Left Column */}
-              <div className="divide-y divide-[var(--ls-divider)] lg:pr-8">
-                <section className="pb-5">
+            <section>
                   <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
                     Reported issue{aiSummaryTrimmed ? ' (AI summary)' : ''}
                   </h2>
@@ -753,7 +773,11 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                   ) : null}
                 </section>
 
-                <section className="py-5">
+            <details className="border-t border-[var(--ls-divider)] pt-4">
+              <summary className="cursor-pointer text-sm font-semibold text-[var(--ls-brand)]">Case details, assignment and notes</summary>
+              <div className="mt-4 grid grid-cols-1 lg:grid-cols-2 lg:divide-x lg:divide-[var(--ls-divider)]">
+                <div className="divide-y divide-[var(--ls-divider)] lg:pr-8">
+                <section className="pb-5">
                   <h2 className="text-sm font-semibold text-[var(--ls-ink)]">Category &amp; routing</h2>
                   <p className="mt-1.5 text-sm text-[var(--ls-ink-secondary)]">
                     {[item.category_name, item.department_name].filter(Boolean).join(' · ')}
@@ -859,7 +883,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
               </div>
             </div>
 
-            {/* Expandable real backend panels triggered cleanly from Overview links */}
+
             {showRoutingPanel ? (
               <div className="space-y-4 border-t border-[var(--ls-divider)] pt-5">
                 <div className="grid items-start gap-4 xl:grid-cols-2">
@@ -977,6 +1001,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                 )}
               </div>
             ) : null}
+            </details>
           </div>
         )}
 
@@ -1004,12 +1029,6 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                   }
                 />
               </div>
-            ) : null}
-
-            {awaitsWorkOrderDecision(v4Snapshot) ? (
-              <button type="button" onClick={() => setActiveTab('final_review')} className="text-sm font-semibold text-[var(--ls-brand)] underline">
-                Pending work order decision — Open Final Review
-              </button>
             ) : null}
 
             {combinedWorkTimeline.length === 0 ? (
@@ -1402,17 +1421,6 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
 
         {activeTab === 'final_review' && (
           <div className="space-y-4">
-            {v4Auth && v4Snapshot ? (
-              <WorkOrderDecisionCard
-                key={item.id}
-                caseId={item.id}
-                role={v4Role}
-                authToken={v4Auth.token}
-                snapshot={v4Snapshot}
-                hasOfficer={Boolean(item.assigned_officer_id)}
-                onDecided={handleMutated}
-              />
-            ) : null}
             <AiProposalsCard key={`proposals-${item.id}`} grievanceId={item.id} refreshToken={v4RefreshTick} onDecided={handleMutated} />
             {v4Auth ? (
               <V4CoordinationPanel
@@ -1449,6 +1457,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
         departmentId={item.department_id}
         caseVersion={caseDetailMeta?.version}
         variant="footer"
+        hideAccept={Boolean(v4Snapshot?.workOrderTaskId)}
         onDecisionCommitted={handleMutated}
       />
     </section>

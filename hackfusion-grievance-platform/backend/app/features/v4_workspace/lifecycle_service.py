@@ -1158,7 +1158,8 @@ class PostgresV4LifecycleCoordinator:
         with open_backend_service_transaction(self._settings) as conn:
             t_row = conn.execute(
                 """
-                SELECT status, epoch, checkpoint_cursor, created_at, checkpoint_payload ? 'autonomous_policy_version'
+                SELECT status, epoch, checkpoint_cursor, created_at,
+                       checkpoint_payload ? 'autonomous_policy_version', checkpoint_payload->>'blocker_summary'
                 FROM app.v4_workflow_threads
                 WHERE grievance_id = %s::uuid OR case_id = %s
                 ORDER BY updated_at DESC
@@ -1744,6 +1745,16 @@ class PostgresV4LifecycleCoordinator:
         # Compute honest next required action
         if g["status"] in {"RESOLVED", "CLOSED"}:
             next_req = f"Grievance is {g['status']}."
+        elif t_row and t_row[2] == "a06:WORK_ORDER_APPROVED":
+            next_req = "Inspection approved. The department agent will select a verified worker and coordinate delivery."
+        elif t_row and t_row[2] == "a07:DISPATCH_BLOCKED":
+            blocker = t_row[5] if len(t_row) > 5 else None
+            next_req = {
+                "NO_LIVE_CHANNEL": "No available delivery channel. Check the mailbox and worker contact preferences.",
+                "HUMAN_REVIEW_REQUIRED": "Policy or staffing requires a manual review before contacting a worker.",
+                "STALE_VERSION": "The grievance changed after approval. Review the updated case.",
+                "TASK_NOT_READY": "Check the current work order and existing deliveries before retrying.",
+            }.get(blocker, "Delivery could not be confirmed. Check communications before retrying.")
         elif drafts and drafts[0].sendStatus in {"DRAFT", "PENDING_APPROVAL"}:
             next_req = (
                 "Review the formal email draft and click Approve & Send to dispatch via Gmail."
@@ -1760,7 +1771,7 @@ class PostgresV4LifecycleCoordinator:
         elif consult_summary and consult_summary.replyCount == 0:
             next_req = "Awaiting citizen verification response (silence does not close the case)."
         elif wo_row and str(wo_row[1]) in {"PLANNED", "REWORK_REQUIRED"}:
-            next_req = "Assign officer (if needed) and approve the work order above."
+            next_req = "Approve the inspection or request changes."
         elif wo_row and str(wo_row[1]) == "APPROVED_FOR_DISPATCH" and not drafts:
             next_req = "Select a matched directory contact and generate a coordination email draft."
         else:

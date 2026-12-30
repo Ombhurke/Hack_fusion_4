@@ -14,6 +14,7 @@ export interface OfficerReviewDecisionBarProps {
   canonicalStatus: string
   departmentId: string | null
   caseVersion?: number
+  hideAccept?: boolean
   variant?: 'card' | 'footer'
   onDecisionCommitted?: () => void
 }
@@ -31,6 +32,7 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
   canonicalStatus,
   departmentId,
   caseVersion,
+  hideAccept = false,
   variant = 'card',
   onDecisionCommitted,
 }) => {
@@ -66,11 +68,12 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
   }, [moreOpen])
 
   const isTerminal = canonicalStatus === 'RESOLVED' || canonicalStatus === 'CLOSED'
-  const canAccept =
+  const canAccept = !hideAccept && (
     canonicalStatus === 'SUBMITTED' ||
     canonicalStatus === 'TRIAGE_PENDING' ||
     canonicalStatus === 'NEEDS_CLARIFICATION' ||
     canonicalStatus === 'ASSIGNED'
+  )
 
   useEffect(() => {
     if (drawer !== 'forward' || categories.length > 0) return
