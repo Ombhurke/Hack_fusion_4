@@ -28,6 +28,51 @@ ALLOWED_FIELD_TYPES = frozenset({"text", "integer", "boolean", "enum"})
 ALLOWED_EVIDENCE_MODES = frozenset({"before_after", "officer_note"})
 _INT_RANGE_RE = re.compile(r"^(\d+)\.\.(\d+)$")
 
+# Owner-approved operational policy overrides applied during policy sync so
+# official HackFusion_Policy_Updates/V2..V4 CSV manifests stay untouched while
+# urgent field hazards route directly to department officers (never stuck behind
+# admin-only sensitive RLS). Truly confidential / safety / retaliation categories
+# (C017, C018, C026, C030, C037, C060) MUST remain sensitive=True, identity_hiding=True.
+OPERATIONAL_CATEGORY_POLICY_OVERRIDES: dict[str, dict[str, Any]] = {
+    # Bucket A: Urgent operational hazards -> officer-first, short SLA, no auto-close
+    "C005": {"sensitive": False, "identity_hiding": False, "default_priority": "HIGH", "sla_days": 2},
+    "C010": {"sensitive": False, "identity_hiding": False, "default_priority": "CRITICAL", "sla_days": 1},
+    "C012": {"sensitive": False, "identity_hiding": False, "default_priority": "HIGH", "sla_days": 2},
+    "C043": {"sensitive": False, "identity_hiding": False, "default_priority": "HIGH", "sla_days": 1},
+    "C036": {"sensitive": False, "identity_hiding": False, "default_priority": "HIGH", "sla_days": 2},
+    "C046": {"sensitive": False, "identity_hiding": False, "default_priority": "HIGH", "sla_days": 2},
+    "C020": {"sensitive": False, "identity_hiding": False, "default_priority": "HIGH", "sla_days": 3},
+    "C040": {"sensitive": False, "identity_hiding": False, "default_priority": "HIGH", "sla_days": 2},
+    # Bucket B: Personal record / ration privacy -> officer fixes fast, citizen identity hidden
+    "C025": {"sensitive": False, "identity_hiding": True},
+    "C049": {"sensitive": False, "identity_hiding": True},
+}
+
+
+def apply_operational_category_override(entry: CategoryPolicyEntry) -> CategoryPolicyEntry:
+    """Apply owner-approved operational routing overrides without enabling auto-closure."""
+    override = OPERATIONAL_CATEGORY_POLICY_OVERRIDES.get(entry.category_id)
+    if not override:
+        return entry
+    return CategoryPolicyEntry(
+        category_id=entry.category_id,
+        category=entry.category,
+        subcategory=entry.subcategory,
+        responsible_department_id=entry.responsible_department_id,
+        responsible_department=entry.responsible_department,
+        default_assignee=entry.default_assignee,
+        sla_days=int(override.get("sla_days", entry.sla_days)),
+        sensitive=bool(override.get("sensitive", entry.sensitive)),
+        identity_hiding=bool(override.get("identity_hiding", entry.identity_hiding)),
+        default_priority=str(override.get("default_priority", entry.default_priority)),
+        auto_resolution_allowed=False if override.get("sensitive") is False else entry.auto_resolution_allowed,
+        policy_note=entry.policy_note,
+        required_fields=entry.required_fields,
+        evidence_mode=entry.evidence_mode,
+        escalation_supervisor_hours=entry.escalation_supervisor_hours,
+        escalation_senior_hours=entry.escalation_senior_hours,
+    )
+
 EXPECTED_FILENAMES = (
     "department_directory.csv",
     "fields.csv",
@@ -626,7 +671,10 @@ def apply_policy_snapshot(
             dj_pairs,
         )
 
-        # 2. Upsert categories (C001..C040/C050/C060)
+        # 2. Upsert categories (C001..C040/C050/C060) with approved operational overrides
+        effective_categories = tuple(
+            apply_operational_category_override(c) for c in snapshot.categories
+        )
         cur.executemany(
             """
             INSERT INTO app.category_master (
@@ -690,7 +738,7 @@ def apply_policy_snapshot(
                     ver,
                     cat_sha,
                 )
-                for c in snapshot.categories
+                for c in effective_categories
             ],
         )
 
@@ -741,7 +789,7 @@ def apply_policy_snapshot(
         # 4. Re-evaluate open non-terminal grievances if present
         re_eval = {"checked": 0, "updated": 0}
         if reevaluate_open_grievances:
-            cat_by_id = {c.category_id: c for c in snapshot.categories}
+            cat_by_id = {c.category_id: c for c in effective_categories}
             rule_by_pair = {(r.category_id, r.taluka.lower()): r for r in snapshot.local_rules}
             cur.execute(
                 """
@@ -782,8 +830,15 @@ def apply_policy_snapshot(
                 eff_dept_code = lr.department_id if lr else c.responsible_department_id
                 eff_dept_id = dept_uuid_map[eff_dept_code]
                 eff_sla_days = lr.sla_days if lr else c.sla_days
-                eff_sensitive = bool(g_sens) or c.sensitive
-                eff_id_hide = bool(g_id_hide) or c.identity_hiding
+                override = OPERATIONAL_CATEGORY_POLICY_OVERRIDES.get(str(cid))
+                eff_sensitive = (
+                    c.sensitive if override and "sensitive" in override else (bool(g_sens) or c.sensitive)
+                )
+                eff_id_hide = (
+                    c.identity_hiding
+                    if override and "identity_hiding" in override
+                    else (bool(g_id_hide) or c.identity_hiding)
+                )
                 eff_auto = (
                     c.auto_resolution_allowed
                     and not eff_sensitive

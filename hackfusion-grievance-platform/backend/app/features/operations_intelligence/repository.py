@@ -835,7 +835,17 @@ def load_city(conn: psycopg.Connection[Any], scope: Scope, limit: int) -> tuple[
     # A source of its own, so a database without map support still shows every case.
     from app.features.versioned_policy.evaluator import get_authoritative_protected_category_ids
 
-    _protected_cats = sorted(get_authoritative_protected_category_ids("V4"))
+    from app.services.policy_update_service import OPERATIONAL_CATEGORY_POLICY_OVERRIDES
+
+    _operational_unlocked = {
+        cid.upper()
+        for cid, ov in OPERATIONAL_CATEGORY_POLICY_OVERRIDES.items()
+        if ov.get("sensitive") is False and ov.get("identity_hiding") is False
+    }
+    _protected_cats = sorted(
+        cid for cid in get_authoritative_protected_category_ids("V4")
+        if cid not in _operational_unlocked
+    )
     _query(
         conn,
         loaded,

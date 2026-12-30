@@ -728,19 +728,20 @@ def test_active_v4_policy_protects_c005_even_on_both_db_flags_drift_and_pgvector
     assert "C005" in select_params[1]
     assert "D002" in select_params
 
-    # Confirm 3D CityGrievance masks C005 even when BOTH row flags are False/False
+    # Confirm 3D CityGrievance masks confidential Bucket C (e.g. C017) even when BOTH row flags drift to False/False,
+    # while owner-approved operational hazard C005 stays visible to authorized Water Supply officers.
     from app.features.operations_intelligence.service import _city_case as _build_city_case
 
     now = datetime.now(UTC)
     drifted_row = {
         "id": uuid.uuid4(),
-        "tracking_ref": "LS-2026-C005DRIFT",
-        "title": "Water contamination complaint",
-        "category_id": "C005",
-        "category_name": "Water quality concern",
+        "tracking_ref": "LS-2026-C017DRIFT",
+        "title": "Confidential safety complaint",
+        "category_id": "C017",
+        "category_name": "Women safety / harassment concern",
         "department_id": uuid.uuid4(),
-        "department_name": "Water Supply",
-        "priority": "HIGH",
+        "department_name": "District Women Support Cell",
+        "priority": "CRITICAL",
         "status": "IN_PROGRESS",
         "is_sensitive": False,
         "identity_hiding": False,
@@ -748,7 +749,7 @@ def test_active_v4_policy_protects_c005_even_on_both_db_flags_drift_and_pgvector
         "broad_taluka": "Nanded",
         "policy_version": "V4",
         "shared_incident_id": "inc-secret",
-        "sla_due_at": now + timedelta(days=2),
+        "sla_due_at": now + timedelta(days=1),
         "created_at": now,
         "updated_at": now,
         "work_order_id": None,
@@ -769,6 +770,13 @@ def test_active_v4_policy_protects_c005_even_on_both_db_flags_drift_and_pgvector
     }
     city_case = _build_city_case(drifted_row, [], [], None)
     assert city_case.is_sensitive is True
+    operational_c005 = _build_city_case(
+        {**drifted_row, "tracking_ref": "LS-2026-C005OPS", "category_id": "C005", "category_name": "Water quality concern"},
+        [],
+        [],
+        None,
+    )
+    assert operational_c005.is_sensitive is False
     assert city_case.title == "Sensitive grievance"
     assert city_case.area_label is None
     assert city_case.taluka is None
