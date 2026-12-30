@@ -254,3 +254,17 @@ def test_reply_classification_and_v4_category_mapping() -> None:
         body_text="self loop",
         department_mailbox_email="dept@example.org",
     )
+
+
+def test_direct_directory_contact_keeps_null_document_provenance() -> None:
+    contact = dict(_D002_CONTACTS[1], document_version_id=None, sheet_name="DirectDirectory")
+    _, _, ranked = rank_directory_contacts(
+        [contact],
+        title="Low water pressure",
+        summary="Weak morning pressure",
+        taluka="Nanded",
+        locality="Waghala",
+        priority="MEDIUM",
+    )
+    assert ranked[0].documentVersionId is None
+    assert ranked[0].model_dump()["documentVersionId"] is None

@@ -301,10 +301,10 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
         if (active) setEscalationHistory(res.items ?? [])
       })
       .catch(() => undefined)
-    void featureAuthFetch(`/officer/grievances/${encodeURIComponent(item.tracking_ref)}/notes`)
-      .then(async (r) => (r.ok ? ((await r.json()) as { notes?: unknown[] }) : null))
+    void featureAuthFetch(`/officer/grievances/${encodeURIComponent(item.tracking_ref)}/internal-notes`)
+      .then(async (r) => (r.ok ? ((await r.json()) as { items?: unknown[] }) : null))
       .then((res) => {
-        if (active && res && Array.isArray(res.notes)) setNotesCount(res.notes.length)
+        if (active && res && Array.isArray(res.items)) setNotesCount(res.items.length)
       })
       .catch(() => undefined)
     return () => {

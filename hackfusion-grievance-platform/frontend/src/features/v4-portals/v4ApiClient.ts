@@ -669,7 +669,7 @@ export interface MatchedDirectoryContactDto {
   responsibilities: string
   limitations?: string | null
   availability?: string | null
-  documentVersionId: string
+  documentVersionId: string | null
   rowNumber: number
   score: number
   matchReasons: string[]

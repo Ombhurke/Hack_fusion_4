@@ -186,7 +186,7 @@ class MatchedDirectoryContactView(BaseModel):
     responsibilities: str
     limitations: str | None = None
     availability: str | None = None
-    documentVersionId: str
+    documentVersionId: str | None = None
     rowNumber: int
     score: int
     matchReasons: list[str] = Field(default_factory=list)
@@ -853,7 +853,9 @@ def rank_directory_contacts(
                 responsibilities=responsibilities,
                 limitations=str(extra.get("limitations")) if extra.get("limitations") else None,
                 availability=str(extra.get("availability")) if extra.get("availability") else None,
-                documentVersionId=str(row["document_version_id"]),
+                documentVersionId=(
+                    str(row["document_version_id"]) if row["document_version_id"] is not None else None
+                ),
                 rowNumber=int(row["row_number"]),
                 score=score,
                 matchReasons=reasons,
