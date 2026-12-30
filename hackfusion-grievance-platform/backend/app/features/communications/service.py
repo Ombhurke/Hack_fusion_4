@@ -262,6 +262,8 @@ class CommunicationOrchestrationService:
         portal_url: str | None = None
         env_name = (self._settings.app_env or "").strip().lower()
         is_local_app = any(h in app_base.lower() for h in ("127.0.0.1", "localhost", "0.0.0.0"))
+        status_upper = str(decision.status or "").upper()
+        is_terminal_resolved = status_upper in {"RESOLVED", "CLOSED"}
         if (
             decision.allowed
             and decision.audience == "citizen"
@@ -269,18 +271,19 @@ class CommunicationOrchestrationService:
             and not (env_name in {"production", "staging"} and is_local_app)
         ):
             track_url = f"{app_base}/track?{urlencode({'ref': decision.tracking_ref})}"
-            try:
-                from app.features.contractor_automation.service import issue_citizen_receipt_link
+            # Rule: citizen receives the signed feedback/receipt link ONLY after
+            # official resolution/closure, never during ordinary progress updates.
+            if is_terminal_resolved:
+                try:
+                    from app.features.contractor_automation.service import (
+                        issue_citizen_receipt_link,
+                    )
 
-                receipt_url = issue_citizen_receipt_link(
-                    self._settings, tracking_ref=decision.tracking_ref
-                )
-            except Exception:
-                receipt_url = (
-                    None
-                    if env_name in {"production", "staging"} and is_local_app
-                    else f"{app_base}/receipt?ref={decision.tracking_ref}"
-                )
+                    receipt_url = issue_citizen_receipt_link(
+                        self._settings, tracking_ref=decision.tracking_ref
+                    )
+                except Exception:
+                    receipt_url = None
         if decision.allowed and decision.audience == "contractor" and decision.assignment_id:
             try:
                 from app.features.contractor_automation.service import issue_contractor_portal_link
@@ -360,6 +363,7 @@ class CommunicationOrchestrationService:
             )
             else "gmail_oauth2"
         )
+        is_citizen = decision.audience == "citizen"
         return ResolveDispatchResponse(
             allowed=decision.allowed,
             audience=decision.audience,
@@ -375,21 +379,21 @@ class CommunicationOrchestrationService:
             tracking_ref=decision.tracking_ref,
             status=decision.status,
             updated_at=decision.updated_at,
-            assignment_id=decision.assignment_id,
-            work_order_number=decision.work_order_number,
+            assignment_id=None if is_citizen else decision.assignment_id,
+            work_order_number=None if is_citizen else decision.work_order_number,
             is_sensitive=decision.is_sensitive,
             identity_hiding=decision.identity_hiding,
             safe_subject=decision.safe_subject,
             safe_summary=decision.safe_summary,
             department_name=decision.department_name,
-            location_text=decision.location_text,
-            map_url=decision.map_url,
-            portal_url=portal_url,
-            required_action=decision.required_action,
-            visit_window=decision.visit_window,
+            location_text=None if is_citizen else decision.location_text,
+            map_url=None if is_citizen else decision.map_url,
+            portal_url=None if is_citizen else portal_url,
+            required_action=None if is_citizen else decision.required_action,
+            visit_window=None if is_citizen else decision.visit_window,
             deadline_at=decision.deadline_at,
             track_url=track_url,
-            receipt_url=receipt_url,
+            receipt_url=receipt_url if is_citizen else None,
             template_name=tpl_name,
             template_language=tpl_lang,
             template_approved=tpl_approved,
@@ -399,20 +403,32 @@ class CommunicationOrchestrationService:
                 getattr(self._settings, "meta_whatsapp_phone_number_id", None) or None
             ),
             agent_id=(
-                self._settings.elevenlabs_agent_id
-                or getattr(self._settings, "voice_elevenlabs_agent_id", None)
-                or None
+                None
+                if is_citizen
+                else (
+                    self._settings.elevenlabs_agent_id
+                    or getattr(self._settings, "voice_elevenlabs_agent_id", None)
+                    or None
+                )
             ),
             agent_phone_number_id=(
-                self._settings.elevenlabs_agent_phone_number_id
-                or getattr(self._settings, "voice_elevenlabs_phone_number_id", None)
-                or None
+                None
+                if is_citizen
+                else (
+                    self._settings.elevenlabs_agent_phone_number_id
+                    or getattr(self._settings, "voice_elevenlabs_phone_number_id", None)
+                    or None
+                )
             ),
             voice_case_ref=(
-                decision.work_order_number or decision.tracking_ref or decision.assignment_id
+                None
+                if is_citizen
+                else (decision.work_order_number or decision.tracking_ref or decision.assignment_id)
             ),
-            voice_case_version="1",
-            voice_cycle_id=decision.assignment_id or decision.grievance_id,
+            voice_case_version=None if is_citizen else "1",
+            voice_cycle_id=(
+                None if is_citizen else (decision.assignment_id or decision.grievance_id)
+            ),
             email_provider=email_provider,
             action_links=action_links,
         )

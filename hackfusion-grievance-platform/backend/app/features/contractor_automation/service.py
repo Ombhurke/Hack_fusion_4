@@ -714,6 +714,94 @@ def get_contractor_workspace(
     )
 
 
+def resolve_department_workers(
+    conn: Connection[Any],
+    *,
+    department_id: uuid.UUID,
+    jurisdiction_id: uuid.UUID | None = None,
+) -> list[dict[str, Any]]:
+    """Dynamically resolve active, available field workers assigned to a department.
+
+    Strictly scoped to `department_id` (zero cross-department fallback, zero hardcoded names,
+    never assumes an officer is a field worker).
+    """
+    rows = conn.execute(
+        """
+        SELECT id, full_name, email, email_valid, whatsapp_phone,
+               whatsapp_phone_valid, whatsapp_opt_in_status,
+               jurisdiction_id, zone_or_ward, availability_status
+        FROM app.field_contacts
+        WHERE department_id = %s
+          AND is_active = true
+          AND COALESCE(availability_status, 'AVAILABLE') = 'AVAILABLE'
+        ORDER BY
+            CASE WHEN %s::uuid IS NOT NULL AND jurisdiction_id = %s::uuid THEN 0 ELSE 1 END,
+            full_name ASC;
+        """,
+        (department_id, jurisdiction_id, jurisdiction_id),
+    ).fetchall()
+    return [
+        {
+            "id": r[0],
+            "full_name": str(r[1] or ""),
+            "email": str(r[2]) if r[2] else None,
+            "email_valid": bool(r[3]),
+            "whatsapp_phone": str(r[4]) if r[4] else None,
+            "whatsapp_phone_valid": bool(r[5]),
+            "whatsapp_opt_in_status": str(r[6] or "unknown"),
+            "jurisdiction_id": r[7],
+            "zone_or_ward": str(r[8] or "") if r[8] else None,
+            "availability_status": str(r[9] or "AVAILABLE"),
+        }
+        for r in rows
+    ]
+
+
+def notify_officer_no_worker_in_tx(
+    conn: Connection[Any],
+    *,
+    officer_user_id: uuid.UUID,
+    grievance_id: uuid.UUID,
+    tracking_ref: str,
+    department_id: uuid.UUID,
+    department_name: str,
+) -> None:
+    """Alert the department officer when no valid worker is configured for their department."""
+    emit_operational_notification_in_tx(
+        conn,
+        recipient_user_id=officer_user_id,
+        grievance_id=grievance_id,
+        notification_type="FIELD_TASK_DELEGATED",
+        template_key="no_department_worker_configured",
+        safe_message=(
+            f"No active available field worker is configured for {department_name} "
+            f"(grievance {tracking_ref}). Please ask an administrator to assign a worker."
+        ),
+        idempotency_key=f"notif:no_worker:{department_id}:{grievance_id}",
+    )
+    from app.features.communications.outbox_publisher import try_emit_domain_event_in_tx
+
+    try_emit_domain_event_in_tx(
+        conn,
+        aggregate_type="grievance",
+        aggregate_id=grievance_id,
+        event_type="staff.assignment_changed",
+        correlation_id=uuid.uuid5(
+            uuid.NAMESPACE_URL, f"loksuno-no-worker:{department_id}:{grievance_id}"
+        ),
+        actor_kind="system",
+        actor_id="backend",
+        idempotency_key=f"no_worker_alert:{department_id}:{grievance_id}",
+        safe_payload={
+            "grievance_id": str(grievance_id),
+            "tracking_ref": str(tracking_ref),
+            "department_id": str(department_id),
+            "reason": "NO_ACTIVE_DEPARTMENT_WORKER",
+            "audience": "officer",
+        },
+    )
+
+
 def create_contractor_assignment(
     actor: AuthenticatedCitizen,
     payload: CreateContractorAssignmentRequest,
@@ -784,6 +872,14 @@ def create_contractor_assignment(
             raise HTTPException(
                 status_code=409,
                 detail=f"Cannot assign contractor to terminal grievance ({cur_status}).",
+            )
+        if str(cur_status) in {"DRAFT", "NEEDS_CLARIFICATION"}:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Grievance {tracking_ref} must be reviewed/approved by the officer "
+                    f"before field-worker assignment (current status: {cur_status})."
+                ),
             )
 
         # Idempotent retry guard or active duplicate guard
@@ -2401,13 +2497,26 @@ def verify_completion_evidence(
                 f"LokSuno Evidence Rejected [{tracking_ref}]: Officer requested rework ({reason}). "
                 "Please remediate and upload revised completion photographs."
             )
-            if con_email:
-                e_out = dispatcher.send_email(
-                    to_email=str(con_email),
-                    subject=f"[{tracking_ref}] Rework Required — Completion Evidence Rejected",
-                    body_text=rework_msg,
-                    idempotency_key=f"ev_reject:{ev_id}:email",
-                )
+            from app.features.communications.outbox_publisher import try_emit_domain_event_in_tx
+
+            try_emit_domain_event_in_tx(
+                conn,
+                aggregate_type="contractor_assignment",
+                aggregate_id=aid,
+                event_type="work_order.status_changed",
+                correlation_id=uuid.uuid5(uuid.NAMESPACE_URL, f"loksuno-rework:{ev_id}"),
+                actor_kind=staff_actor_kind(actor_role),
+                actor_id=str(actor.user_id),
+                idempotency_key=f"work_order.rework:{ev_id}",
+                safe_payload={
+                    "grievance_id": str(g_id),
+                    "assignment_id": str(aid),
+                    "tracking_ref": str(tracking_ref),
+                    "reason": "EVIDENCE_REJECTED_REWORK",
+                    "audience": "contractor",
+                },
+            )
+            if _is_n8n_owner(settings):
                 _record_comm_log(
                     conn,
                     assignment_id=aid,
@@ -2415,38 +2524,61 @@ def verify_completion_evidence(
                     audience="CONTRACTOR",
                     channel="EMAIL",
                     event_stage="EVIDENCE_REVIEW",
-                    recipient_masked=mask_email_for_display(str(con_email)),
+                    recipient_masked=mask_email_for_display(str(con_email)) if con_email else "none",
                     subject=f"[{tracking_ref}] Rework Required",
                     body_preview=rework_msg,
-                    outcome=e_out,
+                    outcome=DeliveryOutcome(
+                        delivery_status="QUEUED", provider_name="n8n_orchestrator"
+                    ),
                     idempotency_key=f"ev_reject:{ev_id}:email",
                 )
-            w_out = _send_whatsapp(
-                conn,
-                settings,
-                dispatcher,
-                to_phone=con_phone,
-                body_text=rework_msg,
-                audience="CONTRACTOR",
-                assignment_id=aid,
-                grievance_id=g_id,
-                tracking_ref=str(tracking_ref),
-                idempotency_key=f"ev_reject:{ev_id}:wa",
-                approved_by_user_id=actor.user_id,
-            )
-            _record_comm_log(
-                conn,
-                assignment_id=aid,
-                grievance_id=g_id,
-                audience="CONTRACTOR",
-                channel="WHATSAPP",
-                event_stage="EVIDENCE_REVIEW",
-                recipient_masked=mask_phone_for_display(con_phone),
-                subject=None,
-                body_preview=rework_msg,
-                outcome=w_out,
-                idempotency_key=f"ev_reject:{ev_id}:wa",
-            )
+            else:
+                if con_email:
+                    e_out = dispatcher.send_email(
+                        to_email=str(con_email),
+                        subject=f"[{tracking_ref}] Rework Required — Completion Evidence Rejected",
+                        body_text=rework_msg,
+                        idempotency_key=f"ev_reject:{ev_id}:email",
+                    )
+                    _record_comm_log(
+                        conn,
+                        assignment_id=aid,
+                        grievance_id=g_id,
+                        audience="CONTRACTOR",
+                        channel="EMAIL",
+                        event_stage="EVIDENCE_REVIEW",
+                        recipient_masked=mask_email_for_display(str(con_email)),
+                        subject=f"[{tracking_ref}] Rework Required",
+                        body_preview=rework_msg,
+                        outcome=e_out,
+                        idempotency_key=f"ev_reject:{ev_id}:email",
+                    )
+                w_out = _send_whatsapp(
+                    conn,
+                    settings,
+                    dispatcher,
+                    to_phone=con_phone,
+                    body_text=rework_msg,
+                    audience="CONTRACTOR",
+                    assignment_id=aid,
+                    grievance_id=g_id,
+                    tracking_ref=str(tracking_ref),
+                    idempotency_key=f"ev_reject:{ev_id}:wa",
+                    approved_by_user_id=actor.user_id,
+                )
+                _record_comm_log(
+                    conn,
+                    assignment_id=aid,
+                    grievance_id=g_id,
+                    audience="CONTRACTOR",
+                    channel="WHATSAPP",
+                    event_stage="EVIDENCE_REVIEW",
+                    recipient_masked=mask_phone_for_display(con_phone),
+                    subject=None,
+                    body_preview=rework_msg,
+                    outcome=w_out,
+                    idempotency_key=f"ev_reject:{ev_id}:wa",
+                )
             if hasattr(conn, "pgconn"):
                 from app.features.work_orders.service import sync_work_order_from_contractor_event
 
@@ -2472,6 +2604,29 @@ def verify_completion_evidence(
                 target_id=str(ev_id),
                 safe_metadata={"decision": payload.decision, "reason": reason[:200]},
             ),
+        )
+
+    from app.features.communications.live_local_dispatch import (
+        schedule_citizen_lifecycle_notification,
+    )
+
+    if payload.decision == "APPROVE":
+        schedule_citizen_lifecycle_notification(
+            settings,
+            grievance_id=g_id,
+            status_label=payload.target_terminal_status,
+            event_type="grievance.resolved",
+            note=reason or "Work verified and resolved by the reviewing officer.",
+            dedupe_key=f"cit:resolved:{ev_id}",
+        )
+    else:
+        schedule_citizen_lifecycle_notification(
+            settings,
+            grievance_id=g_id,
+            status_label="IN_PROGRESS",
+            event_type="grievance.status_changed",
+            note="Additional corrective work requested after officer inspection.",
+            dedupe_key=f"cit:rework:{ev_id}",
         )
 
     return ContractorCompletionEvidenceItem(

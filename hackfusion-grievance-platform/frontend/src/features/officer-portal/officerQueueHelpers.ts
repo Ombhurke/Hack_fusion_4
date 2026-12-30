@@ -15,11 +15,11 @@ export function getWorkflowLabel(canonicalStatus: string, fallback?: string): st
     s === 'SUBMITTED' ||
     s === 'TRIAGE_PENDING' ||
     s === 'PENDING_REVIEW' ||
-    s === 'NEEDS_CLARIFICATION' ||
-    s === 'ASSIGNED'
+    s === 'NEEDS_CLARIFICATION'
   ) {
     return 'Under review'
   }
+  if (s === 'ASSIGNED') return 'Assigned'
   if (s === 'IN_PROGRESS') return 'In progress'
   if (s === 'RESOLUTION_PENDING_REVIEW') return 'Verification'
   if (s === 'RESOLVED') return 'Resolved'
@@ -110,6 +110,7 @@ export function getQueueNextStepKey(item: {
   if (s === 'RESOLVED' || s === 'CLOSED') return 'resolved'
   if (s === 'RESOLUTION_PENDING_REVIEW' || s === 'NEEDS_CLARIFICATION') return 'citizen_feedback'
   if (s === 'ESCALATED' || s === 'DISPUTED' || s === 'REOPENED') return 'needs_attention'
+  if (s === 'ASSIGNED') return 'external_reply'
   if (s === 'IN_PROGRESS') {
     return (item.ai_risk_level || '').toUpperCase() === 'RUNNING' ? 'ai_working' : 'external_reply'
   }

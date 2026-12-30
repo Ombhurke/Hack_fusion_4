@@ -58,7 +58,7 @@ export const DraftReviewSubmitCard: React.FC<DraftReviewSubmitCardProps> = ({
     flow.departmentHint || matchedCategory?.responsible_department_name || 'Assigned Department'
   const categoryDisplay =
     flow.categoryName || matchedCategory?.category_name || 'General civic issue'
-  const subcategoryDisplay = flow.categoryHint || matchedCategory?.subcategory || categoryDisplay
+  const subcategoryDisplay = matchedCategory?.subcategory || flow.categoryHint || categoryDisplay
 
   const missingTaluka = !flow.jurisdictionId && flow.jurisdictions.length > 0
   const missingCategory = !matchedCategory && flow.categories.length > 0
@@ -92,7 +92,8 @@ export const DraftReviewSubmitCard: React.FC<DraftReviewSubmitCardProps> = ({
         {
           title: flow.title.trim(),
           category_id: resolvedCat.category_id,
-          subcategory: flow.categoryHint?.trim() || resolvedCat.subcategory,
+          // Always send the authoritative category_master subcategory (never an AI free-text hint).
+          subcategory: resolvedCat.subcategory,
           description: flow.description.trim(),
           jurisdiction_id: flow.jurisdictionId,
           locality: flow.locality.trim(),

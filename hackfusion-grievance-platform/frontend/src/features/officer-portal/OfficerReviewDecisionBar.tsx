@@ -66,11 +66,11 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
   }, [moreOpen])
 
   const isTerminal = canonicalStatus === 'RESOLVED' || canonicalStatus === 'CLOSED'
+  const isAlreadyAccepted = canonicalStatus === 'ASSIGNED' || canonicalStatus === 'IN_PROGRESS'
   const canAccept =
     canonicalStatus === 'SUBMITTED' ||
     canonicalStatus === 'TRIAGE_PENDING' ||
-    canonicalStatus === 'NEEDS_CLARIFICATION' ||
-    canonicalStatus === 'ASSIGNED'
+    canonicalStatus === 'NEEDS_CLARIFICATION'
 
   useEffect(() => {
     if (drawer !== 'forward' || categories.length > 0) return
@@ -240,7 +240,7 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-semibold text-[var(--ls-ink)]">
           {drawer === 'accept'
-            ? 'Accept for processing'
+            ? (canonicalStatus === 'ASSIGNED' ? 'Start processing' : 'Accept for processing')
             : drawer === 'request_info'
               ? 'Request information from citizen'
               : drawer === 'forward'
@@ -481,8 +481,12 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
                   }}
                   className="inline-flex min-h-10 items-center rounded-lg bg-[var(--ls-brand)] px-4 py-2 text-sm font-semibold text-[var(--ls-on-brand)] transition-colors hover:bg-[var(--ls-brand-hover)]"
                 >
-                  Accept for Processing
+                  {canonicalStatus === 'ASSIGNED' ? 'Start Processing' : 'Accept for Processing'}
                 </button>
+              ) : isAlreadyAccepted ? (
+                <span className="inline-flex min-h-10 items-center rounded-lg border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] px-3.5 py-2 text-sm font-medium text-[var(--ls-state-success-fg)]">
+                  Accepted
+                </span>
               ) : null}
             </div>
           ) : (
@@ -517,6 +521,10 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
               >
                 Accept and start
               </button>
+            ) : isAlreadyAccepted ? (
+              <span className="inline-flex min-h-11 items-center rounded-md border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] px-3.5 text-sm font-medium text-[var(--ls-state-success-fg)]">
+                Accepted
+              </span>
             ) : null}
             <button
               type="button"
