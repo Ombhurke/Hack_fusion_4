@@ -54,6 +54,13 @@ class Settings(BaseSettings):
     # Authoritative deployment geographic metadata (strictly Nanded district & its 16 talukas)
     deployment_district_name: str = "Nanded"
     deployment_state_name: str = "Maharashtra"
+    # LokSuno Nyaya — Module 1 Protected Grievance Foundation (fail-closed by default).
+    # Do NOT enable real sensitive-case intake until authorized human handling and
+    # confidentiality safeguards are verified.
+    nyaya_module1_enabled: bool = False
+    nyaya_module2_enabled: bool = False
+    nyaya_live_referrals_enabled: bool = False
+
     # When True, enforces strict HackFusion 4.0 compliance profile:
     # - disables admin department_routing_overrides (category_master is strictly canonical)
     # - restricts active intake/routing geography to the 16 supplied Nanded talukas
