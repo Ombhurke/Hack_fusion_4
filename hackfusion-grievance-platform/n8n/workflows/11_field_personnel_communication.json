@@ -2,13 +2,86 @@
   "id": "D65s9hcN3Fzzcvlg",
   "name": "LokSuno - Field Personnel Communication",
   "active": false,
+  "publicationStatus": {
+    "status": "not_published",
+    "versionId": null,
+    "liveVersionId": null,
+    "pendingVersionId": null,
+    "triggers": [],
+    "errorMessage": null
+  },
+  "isArchived": false,
+  "versionId": "4756fabc-d695-4f15-a5ce-3447102a0625",
+  "activeVersionId": null,
+  "triggerCount": 0,
+  "nodeCount": 6,
+  "createdAt": "2026-12-29T14:08:55.620Z",
+  "updatedAt": "2026-12-30T18:16:16.563Z",
   "settings": {
     "executionOrder": "v1",
     "timezone": "Asia/Kolkata",
     "saveDataSuccessExecution": "none",
     "saveDataErrorExecution": "none",
     "saveManualExecutions": false,
-    "availableInMCP": true
+    "availableInMCP": true,
+    "errorWorkflow": "PC6tRjVuwOOkIwH8"
+  },
+  "tags": [],
+  "parentFolderId": null,
+  "description": "Active field delegation and visit schedule notices via backend resolution (audience: field_delegate) and Resend.",
+  "canExecute": true,
+  "connections": {
+    "Execute Workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Resolve Field Delegate From Backend",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve Field Delegate From Backend": {
+      "main": [
+        [
+          {
+            "node": "Is Delegation Active?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Delegation Active?": {
+      "main": [
+        [
+          {
+            "node": "Compose Field Visit Notice",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Skipped Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose Field Visit Notice": {
+      "main": [
+        [
+          {
+            "node": "Execute Resend Email Delivery",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
   },
   "nodes": [
     {
@@ -108,7 +181,7 @@
         "source": "database",
         "workflowId": {
           "__rl": true,
-          "value": "Xue8jSqXcMZhxleY",
+          "value": "WsnEGsqvdS8xW9T4",
           "mode": "id"
         },
         "options": {
@@ -130,59 +203,11 @@
       }
     }
   ],
-  "connections": {
-    "Execute Workflow Trigger": {
-      "main": [
-        [
-          {
-            "node": "Resolve Field Delegate From Backend",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Resolve Field Delegate From Backend": {
-      "main": [
-        [
-          {
-            "node": "Is Delegation Active?",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Is Delegation Active?": {
-      "main": [
-        [
-          {
-            "node": "Compose Field Visit Notice",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Return Skipped Status",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Compose Field Visit Notice": {
-      "main": [
-        [
-          {
-            "node": "Execute Resend Email Delivery",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    }
+  "nodeGroups": [],
+  "activeVersion": null,
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
   },
-  "tags": [],
   "pinData": {}
 }

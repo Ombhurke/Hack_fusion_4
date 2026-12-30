@@ -99,16 +99,44 @@ def mask_email_for_display(raw: str | None) -> str:
     return f"{prefix}***@{domain}"
 
 
-def extract_gps_from_image_bytes(raw_bytes: bytes) -> tuple[float | None, float | None, str]:
-    """Extract GPS latitude/longitude from image EXIF metadata before stripping EXIF."""
+def extract_exif_metadata_from_image_bytes(
+    raw_bytes: bytes,
+) -> tuple[float | None, float | None, str, str | None, str]:
+    """Extract EXIF GPS, capture timestamp, and integrity state before stripping metadata."""
     try:
+        with Image.open(io.BytesIO(raw_bytes)) as img:
+            img.verify()
         with Image.open(io.BytesIO(raw_bytes)) as img:
             exif = img.getexif()
             if not exif:
-                return None, None, "unavailable"
+                return None, None, "unavailable", None, "MISSING_EXIF"
+
+            # Extract capture timestamp (DateTimeOriginal -> DateTimeDigitized -> DateTime)
+            raw_ts: str | None = None
+            try:
+                exif_ifd = exif.get_ifd(ExifTags.IFD.Exif)
+                for tag_id in (36867, 36868):
+                    if exif_ifd and exif_ifd.get(tag_id):
+                        raw_ts = str(exif_ifd.get(tag_id)).strip()
+                        break
+            except Exception:
+                pass
+            if not raw_ts and exif.get(306):
+                raw_ts = str(exif.get(306)).strip()
+            ts_iso: str | None = None
+            if raw_ts:
+                from datetime import datetime as _dt
+
+                for fmt in ("%Y:%m:%d %H:%M:%S", "%Y-%m-%d %H:%M:%S"):
+                    try:
+                        ts_iso = _dt.strptime(raw_ts[:19], fmt).isoformat()
+                        break
+                    except ValueError:
+                        continue
+
             gps_ifd = exif.get_ifd(ExifTags.IFD.GPSInfo)
             if not gps_ifd:
-                return None, None, "unavailable"
+                return None, None, "unavailable", ts_iso, "GPS_MISSING"
 
             def _to_deg(val: Any) -> float | None:
                 try:
@@ -124,14 +152,23 @@ def extract_gps_from_image_bytes(raw_bytes: bytes) -> tuple[float | None, float 
             lat = _to_deg(lat_vals)
             lon = _to_deg(lon_vals)
             if lat is None or lon is None:
-                return None, None, "unavailable"
+                return None, None, "unavailable", ts_iso, "GPS_INVALID"
             if lat_ref == "S":
                 lat = -abs(lat)
             if lon_ref == "W":
                 lon = -abs(lon)
-            return round(lat, 6), round(lon, 6), "exif"
+            if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+                return None, None, "unavailable", ts_iso, "GPS_OUT_OF_RANGE"
+            integrity = "VALID" if ts_iso else "TIMESTAMP_MISSING"
+            return round(lat, 6), round(lon, 6), "exif", ts_iso, integrity
     except Exception:
-        return None, None, "unavailable"
+        return None, None, "unavailable", None, "CORRUPTED_OR_UNREADABLE"
+
+
+def extract_gps_from_image_bytes(raw_bytes: bytes) -> tuple[float | None, float | None, str]:
+    """Extract GPS latitude/longitude from image EXIF metadata before stripping EXIF."""
+    lat, lon, source, _ts, _status = extract_exif_metadata_from_image_bytes(raw_bytes)
+    return lat, lon, source
 
 
 def uses_meta_whatsapp(settings: Settings) -> bool:

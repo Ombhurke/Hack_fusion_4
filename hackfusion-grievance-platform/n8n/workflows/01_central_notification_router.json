@@ -2,6 +2,21 @@
   "id": "2U55qHY1Tj05dw8Q",
   "name": "LokSuno - Central Notification Router",
   "active": false,
+  "publicationStatus": {
+    "status": "not_published",
+    "versionId": null,
+    "liveVersionId": null,
+    "pendingVersionId": null,
+    "triggers": [],
+    "errorMessage": null
+  },
+  "isArchived": false,
+  "versionId": "4289110a-0e3a-44bc-97a7-cf6f74c48f31",
+  "activeVersionId": null,
+  "triggerCount": 0,
+  "nodeCount": 11,
+  "createdAt": "2026-12-29T12:44:04.134Z",
+  "updatedAt": "2026-12-30T18:16:15.732Z",
   "settings": {
     "executionOrder": "v1",
     "binaryMode": "separate",
@@ -9,7 +24,149 @@
     "timezone": "Asia/Kolkata",
     "saveManualExecutions": false,
     "saveDataErrorExecution": "none",
-    "saveDataSuccessExecution": "none"
+    "saveDataSuccessExecution": "none",
+    "errorWorkflow": "PC6tRjVuwOOkIwH8"
+  },
+  "tags": [
+    {
+      "id": "BDPCVxoqxGDZ4Cfx",
+      "name": "loksuno"
+    },
+    {
+      "id": "AyQtJZUB6cL8t0JF",
+      "name": "communications"
+    },
+    {
+      "id": "dXvdSc3TQesQlGMQ",
+      "name": "router"
+    }
+  ],
+  "parentFolderId": null,
+  "canExecute": true,
+  "connections": {
+    "Validate, Normalize & Dedupe": {
+      "main": [
+        [
+          {
+            "node": "Is Valid Non-Duplicate?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Valid Non-Duplicate?": {
+      "main": [
+        [
+          {
+            "node": "Route By Audience & Event",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Duplicate Or Invalid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route By Audience & Event": {
+      "main": [
+        [
+          {
+            "node": "Execute Citizen Email Notifications",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Execute Contractor Orchestrator",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Execute Officer Communication",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Execute Field Personnel Communication",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Unsupported Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Called by Dispatcher": {
+      "main": [
+        [
+          {
+            "node": "Validate, Normalize & Dedupe",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute Citizen Email Notifications": {
+      "main": [
+        [
+          {
+            "node": "Return Accepted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute Contractor Orchestrator": {
+      "main": [
+        [
+          {
+            "node": "Return Accepted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute Officer Communication": {
+      "main": [
+        [
+          {
+            "node": "Return Accepted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute Field Personnel Communication": {
+      "main": [
+        [
+          {
+            "node": "Return Accepted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
   },
   "nodes": [
     {
@@ -307,141 +464,11 @@
       }
     }
   ],
-  "connections": {
-    "Validate, Normalize & Dedupe": {
-      "main": [
-        [
-          {
-            "node": "Is Valid Non-Duplicate?",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Is Valid Non-Duplicate?": {
-      "main": [
-        [
-          {
-            "node": "Route By Audience & Event",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Return Duplicate Or Invalid",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Route By Audience & Event": {
-      "main": [
-        [
-          {
-            "node": "Execute Citizen Email Notifications",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Execute Contractor Orchestrator",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Execute Officer Communication",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Execute Field Personnel Communication",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Return Unsupported Route",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "When Called by Dispatcher": {
-      "main": [
-        [
-          {
-            "node": "Validate, Normalize & Dedupe",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Execute Citizen Email Notifications": {
-      "main": [
-        [
-          {
-            "node": "Return Accepted",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Execute Contractor Orchestrator": {
-      "main": [
-        [
-          {
-            "node": "Return Accepted",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Execute Officer Communication": {
-      "main": [
-        [
-          {
-            "node": "Return Accepted",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Execute Field Personnel Communication": {
-      "main": [
-        [
-          {
-            "node": "Return Accepted",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    }
+  "nodeGroups": [],
+  "activeVersion": null,
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
   },
-  "tags": [
-    {
-      "name": "loksuno"
-    },
-    {
-      "name": "communications"
-    },
-    {
-      "name": "router"
-    }
-  ],
   "pinData": {}
 }

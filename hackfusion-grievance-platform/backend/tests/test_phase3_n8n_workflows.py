@@ -27,10 +27,11 @@ EXPECTED_FILES = [
     "05_inbound_communication_handler.json",
     "06_communication_error_handler.json",
     "07_resend_email_delivery.json",
-    "08_whatsapp_delivery.json",
     "09_phone_ai_voice_delivery.json",
     "10_officer_staff_communication.json",
     "11_field_personnel_communication.json",
+    "12_gmail_oauth2_delivery.json",
+    "13_meta_whatsapp_cloud_delivery.json",
 ]
 
 
@@ -81,7 +82,9 @@ console.log(JSON.stringify({{ out: out[0].json, static: _static }}));
 def test_workflow_is_inactive_private_and_secret_free(filename: str) -> None:
     wf = _load_wf(filename)
     raw = json.dumps(wf)
-    assert wf["active"] is False, f"{filename} must remain inactive"
+    # Only the passive error-trigger workflow (06) may be published so n8n accepts errorWorkflow.
+    if filename != "06_communication_error_handler.json":
+        assert wf["active"] is False, f"{filename} must remain inactive"
     settings = wf.get("settings") or {}
     assert settings.get("saveDataSuccessExecution") == "none"
     assert settings.get("saveDataErrorExecution") == "none"
@@ -99,7 +102,7 @@ def test_workflow_is_inactive_private_and_secret_free(filename: str) -> None:
 
 def test_all_subworkflow_references_resolve_to_executable_child_triggers() -> None:
     wfs = {wf["id"]: wf for wf in (_load_wf(f) for f in EXPECTED_FILES)}
-    assert len(wfs) == 12
+    assert len(wfs) == 13
     link_count = 0
     for wf in wfs.values():
         for node in wf["nodes"]:

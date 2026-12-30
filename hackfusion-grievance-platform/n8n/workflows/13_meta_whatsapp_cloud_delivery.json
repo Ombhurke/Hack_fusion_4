@@ -1,0 +1,421 @@
+{
+  "id": "VAXIJj8vHouny688",
+  "name": "LokSuno - Meta WhatsApp Cloud Delivery",
+  "active": false,
+  "publicationStatus": {
+    "status": "not_published",
+    "versionId": null,
+    "liveVersionId": null,
+    "pendingVersionId": null,
+    "triggers": [],
+    "errorMessage": null
+  },
+  "isArchived": false,
+  "versionId": "d2e3c83a-77f4-4c51-9840-39d4fd485f2f",
+  "activeVersionId": null,
+  "triggerCount": 0,
+  "nodeCount": 10,
+  "createdAt": "2026-12-29T18:42:13.975Z",
+  "updatedAt": "2026-12-30T19:55:44.354Z",
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false,
+    "availableInMCP": true,
+    "errorWorkflow": "PC6tRjVuwOOkIwH8"
+  },
+  "tags": [],
+  "parentFolderId": null,
+  "description": "Sends LokSuno WhatsApp notifications via Meta WhatsApp Business Cloud API with consent/opt-out gate, approved template dispatch, and redacted wamid receipts. Replaces archived Twilio WhatsApp workflow.",
+  "canExecute": true,
+  "connections": {
+    "When Called by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Validate Consent & Meta Gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Consent & Meta Gate": {
+      "main": [
+        [
+          {
+            "node": "Is Live & Approved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Live & Approved?": {
+      "main": [
+        [
+          {
+            "node": "Is Text Mode?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Suppressed Receipt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Meta WhatsApp Template": {
+      "main": [
+        [
+          {
+            "node": "Redact WhatsApp Receipt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Text Mode?": {
+      "main": [
+        [
+          {
+            "node": "Send Meta WhatsApp Text",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Has Template Body Params?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Meta WhatsApp Text": {
+      "main": [
+        [
+          {
+            "node": "Redact WhatsApp Receipt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Template Body Params?": {
+      "main": [
+        [
+          {
+            "node": "Send Meta WhatsApp Template (3 Vars)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Meta WhatsApp Template",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Meta WhatsApp Template (3 Vars)": {
+      "main": [
+        [
+          {
+            "node": "Redact WhatsApp Receipt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "nodes": [
+    {
+      "id": "1e45cd8c-7f38-413c-97f7-1874c87a1833",
+      "name": "When Called by Another Workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        96
+      ],
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "delivery_mode",
+              "type": "string"
+            },
+            {
+              "name": "allowed",
+              "type": "boolean"
+            },
+            {
+              "name": "channel",
+              "type": "string"
+            },
+            {
+              "name": "whatsapp_opt_in",
+              "type": "boolean"
+            },
+            {
+              "name": "recipient_phone_e164",
+              "type": "string"
+            },
+            {
+              "name": "phone_number_id",
+              "type": "string"
+            },
+            {
+              "name": "template",
+              "type": "string"
+            },
+            {
+              "name": "template_approved",
+              "type": "boolean"
+            },
+            {
+              "name": "template_body_params",
+              "type": "array"
+            },
+            {
+              "name": "within_24h_window",
+              "type": "boolean"
+            },
+            {
+              "name": "text_body",
+              "type": "string"
+            },
+            {
+              "name": "event_id",
+              "type": "string"
+            },
+            {
+              "name": "correlation_id",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "3c391df4-718b-454b-adfd-595f2b96703e",
+      "name": "Validate Consent & Meta Gate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        96
+      ],
+      "parameters": {
+        "jsCode": "const input = $input.first().json || {};\nconst mode = String(input.delivery_mode || 'sandbox').trim().toLowerCase();\nconst allowed = Boolean(input.allowed);\nconst channel = String(input.channel || 'whatsapp').trim().toLowerCase();\nconst explicitOptOut = input.whatsapp_opt_in === false;\nconst rawPhone = String(input.recipient_phone_e164 || '').replace(/^whatsapp:/i, '').replace(/[\\s-]/g, '').trim();\nconst phoneDigits = rawPhone.replace(/^\\+/, '');\nconst validPhone = /^[1-9]\\d{7,14}$/.test(phoneDigits);\nconst phoneNumberId = String(input.phone_number_id || '').trim();\nconst template = String(input.template || '').trim();\nconst templateApproved = input.template_approved === true;\nconst within24hWindow = input.within_24h_window === true;\nconst textBody = String(input.text_body || input.safe_summary || '').trim().slice(0, 1500);\nconst rawParams = Array.isArray(input.template_body_params) ? input.template_body_params : [];\nconst bodyParams = rawParams.map((v) => String(v == null ? 'N/A' : v).replace(/\\s+/g, ' ').trim().slice(0, 900) || 'N/A');\nconst eventId = input.event_id ? String(input.event_id) : null;\nconst correlationId = input.correlation_id ? String(input.correlation_id) : null;\n\nif (!allowed || channel !== 'whatsapp' || explicitOptOut) {\n  return [{ json: { status: 'blocked_policy', provider: 'meta_whatsapp_cloud', reason: explicitOptOut ? 'whatsapp_opt_out' : (!allowed ? 'backend_denied' : 'invalid_channel'), event_id: eventId, correlation_id: correlationId } }];\n}\nif (!validPhone) {\n  return [{ json: { status: 'skipped', provider: 'meta_whatsapp_cloud', reason: 'invalid_e164_phone', event_id: eventId, correlation_id: correlationId } }];\n}\nif (mode !== 'live') {\n  return [{ json: { status: 'sandbox_suppressed', provider: 'meta_whatsapp_cloud', reason: 'sandbox_mode_active', event_id: eventId, correlation_id: correlationId } }];\n}\nif (!phoneNumberId) {\n  return [{ json: { status: 'blocked_config', provider: 'meta_whatsapp_cloud', reason: 'missing_phone_number_id', event_id: eventId, correlation_id: correlationId } }];\n}\nif (template && template.includes('|') && templateApproved) {\n  return [{ json: { status: 'ready', message_mode: 'template', to: phoneDigits, phone_number_id: phoneNumberId, template, template_body_params: bodyParams, has_body_params: bodyParams.length >= 3, event_id: eventId, correlation_id: correlationId } }];\n}\nif (within24hWindow && textBody) {\n  return [{ json: { status: 'ready', message_mode: 'text', to: phoneDigits, phone_number_id: phoneNumberId, text_body: textBody, template_body_params: bodyParams, event_id: eventId, correlation_id: correlationId } }];\n}\nreturn [{ json: { status: 'queued_awaiting_template_approval', provider: 'meta_whatsapp_cloud', reason: template ? 'template_pending_outside_24h_window' : 'no_approved_template_or_24h_window', event_id: eventId, correlation_id: correlationId } }];"
+      }
+    },
+    {
+      "id": "815c91a8-0bf4-4c6c-8201-9fee5ceeb876",
+      "name": "Is Live & Approved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        448,
+        96
+      ],
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.status }}",
+              "operation": "equal",
+              "value2": "ready"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "02a9a29a-bd4e-4c63-836f-3e644926b6ef",
+      "name": "Send Meta WhatsApp Template",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1.2,
+      "position": [
+        672,
+        0
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "sendTemplate",
+        "phoneNumberId": "={{ $json.phone_number_id }}",
+        "recipientPhoneNumber": "={{ $json.to }}",
+        "template": "={{ $json.template }}"
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "webhookId": "927820c2-80c3-411c-9a13-2f9c726f7b01",
+      "credentials": {
+        "whatsAppApi": {
+          "id": "589ggrY4aakcWdPu",
+          "name": "LokSuno Meta WhatsApp"
+        }
+      }
+    },
+    {
+      "id": "b53da321-e512-4f09-8593-dd2a05a3b48c",
+      "name": "Redact WhatsApp Receipt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const res = $input.first().json || {};\nconst g = $('Validate Consent & Meta Gate').first().json || {};\nconst msg = Array.isArray(res.messages) && res.messages.length > 0 ? res.messages[0] : {};\nreturn [{\n  json: {\n    status: msg.id ? 'sent' : 'failed',\n    provider: 'meta_whatsapp_cloud',\n    provider_message_id: msg.id || null,\n    message_status: msg.message_status || null,\n    event_id: g.event_id || null,\n    correlation_id: g.correlation_id || null\n  }\n}];"
+      }
+    },
+    {
+      "id": "32059ff7-c56a-4751-ad73-668cadaf86e0",
+      "name": "Return Suppressed Receipt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        192
+      ],
+      "parameters": {
+        "jsCode": "const p = $input.first().json || {};\nreturn [{\n  json: {\n    status: p.status || 'skipped',\n    provider: 'meta_whatsapp_cloud',\n    reason: p.reason || 'suppressed',\n    event_id: p.event_id || null,\n    correlation_id: p.correlation_id || null\n  }\n}];"
+      }
+    },
+    {
+      "id": "e92b13c3-fa68-458b-b980-3ef042b2a653",
+      "name": "Is Text Mode?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        620,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.message_mode }}",
+              "operation": "equal",
+              "value2": "text"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "f383d636-c256-4ceb-9052-29b6012bc335",
+      "name": "Send Meta WhatsApp Text",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1.2,
+      "position": [
+        860,
+        -100
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "phoneNumberId": "={{ $json.phone_number_id }}",
+        "recipientPhoneNumber": "={{ $json.to }}",
+        "messageType": "text",
+        "textBody": "={{ $json.text_body }}"
+      },
+      "webhookId": "d79ace5f-a544-4f45-b6f0-c9af039bca89",
+      "credentials": {
+        "whatsAppApi": {
+          "id": "589ggrY4aakcWdPu",
+          "name": "LokSuno Meta WhatsApp"
+        }
+      }
+    },
+    {
+      "id": "d1f664f0-728f-46da-9c07-538c7ff27fb5",
+      "name": "Has Template Body Params?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        840,
+        80
+      ],
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ $json.has_body_params === true }}",
+              "value2": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "3546d479-005a-4b2c-98ec-47b4f4bbd572",
+      "name": "Send Meta WhatsApp Template (3 Vars)",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1.2,
+      "position": [
+        1080,
+        120
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "sendTemplate",
+        "phoneNumberId": "={{ $json.phone_number_id }}",
+        "recipientPhoneNumber": "={{ $json.to }}",
+        "template": "={{ $json.template }}",
+        "components": {
+          "component": [
+            {
+              "type": "body",
+              "bodyParameters": {
+                "parameter": [
+                  {
+                    "type": "text",
+                    "text": "={{ $json.template_body_params[0] }}"
+                  },
+                  {
+                    "type": "text",
+                    "text": "={{ $json.template_body_params[1] }}"
+                  },
+                  {
+                    "type": "text",
+                    "text": "={{ $json.template_body_params[2] }}"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "webhookId": "9c253363-fc71-4a36-a804-48a5c822777f",
+      "credentials": {
+        "whatsAppApi": {
+          "id": "589ggrY4aakcWdPu",
+          "name": "LokSuno Meta WhatsApp"
+        }
+      }
+    }
+  ],
+  "nodeGroups": [],
+  "activeVersion": null,
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "pinData": {}
+}

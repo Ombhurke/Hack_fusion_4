@@ -78,6 +78,37 @@ _ELEVENLABS_RESULT_MAP: dict[str, WorkerAckState] = {
 _PHONE_RE = re.compile(r"(?<!\d)(?:\+91[\s-]?)?[6-9]\d{9}(?!\d)")
 
 
+def _check_meta_template_approved(
+    settings: Settings, template_name: str, template_language: str
+) -> bool:
+    """Verify exact Meta template approval status read-only; fail closed on pending/error."""
+    import httpx
+
+    tok = (getattr(settings, "meta_whatsapp_access_token", None) or "").strip()
+    waba_id = (getattr(settings, "meta_whatsapp_business_account_id", None) or "").strip()
+    graph_ver = (getattr(settings, "meta_whatsapp_graph_api_version", None) or "v27.0").strip()
+    if not tok or not waba_id or not template_name:
+        return False
+    try:
+        url = (
+            f"https://graph.facebook.com/{graph_ver}/{waba_id}/message_templates"
+            f"?name={template_name}&fields=name,status,language"
+        )
+        resp = httpx.get(url, headers={"Authorization": f"Bearer {tok}"}, timeout=6.0)
+        if resp.status_code != 200:
+            return False
+        for row in resp.json().get("data", []):
+            if (
+                str(row.get("name") or "") == template_name
+                and str(row.get("language") or "") == template_language
+                and str(row.get("status") or "").upper() == "APPROVED"
+            ):
+                return True
+        return False
+    except Exception:
+        return False
+
+
 def _redact_note(raw: str | None, *, max_len: int = 400) -> str | None:
     if not raw:
         return None
@@ -216,6 +247,119 @@ class CommunicationOrchestrationService:
                 worker_id=decision.recipient_id,
             )
 
+        app_base = (
+            (
+                getattr(self._settings, "frontend_base_url", None)
+                or self._settings.public_app_base_url
+                or self._settings.contractor_portal_base_url
+                or "http://127.0.0.1:5173"
+            )
+            .strip()
+            .rstrip("/")
+        )
+        receipt_url: str | None = None
+        track_url: str | None = None
+        portal_url: str | None = None
+        env_name = (self._settings.app_env or "").strip().lower()
+        is_local_app = any(h in app_base.lower() for h in ("127.0.0.1", "localhost", "0.0.0.0"))
+        if (
+            decision.allowed
+            and decision.audience == "citizen"
+            and decision.tracking_ref
+            and not (env_name in {"production", "staging"} and is_local_app)
+        ):
+            track_url = f"{app_base}/track?{urlencode({'ref': decision.tracking_ref})}"
+            try:
+                from app.features.contractor_automation.service import issue_citizen_receipt_link
+
+                receipt_url = issue_citizen_receipt_link(
+                    self._settings, tracking_ref=decision.tracking_ref
+                )
+            except Exception:
+                receipt_url = (
+                    None
+                    if env_name in {"production", "staging"} and is_local_app
+                    else f"{app_base}/receipt?ref={decision.tracking_ref}"
+                )
+        if decision.allowed and decision.audience == "contractor" and decision.assignment_id:
+            try:
+                from app.features.contractor_automation.service import issue_contractor_portal_link
+
+                portal_url = issue_contractor_portal_link(
+                    self._settings, assignment_id=decision.assignment_id
+                )
+            except Exception:
+                portal_url = None
+
+        def _clean_wa_var(val: str | None, *, max_len: int = 500) -> str:
+            return " ".join(str(val or "").split()).strip()[:max_len] or "N/A"
+
+        template_body_params: list[str] = []
+        if decision.allowed and request.channel == "whatsapp":
+            status_val = str(decision.status or "UPDATED").upper()
+            if request.audience == "contractor":
+                req_act = (
+                    decision.required_action
+                    or "Confirm assignment and upload completion proof."
+                )
+                parts = [req_act]
+                if decision.safe_summary:
+                    parts.append(f"Work: {decision.safe_summary}")
+                if decision.location_text:
+                    parts.append(f"Location: {decision.location_text}")
+                if decision.map_url:
+                    parts.append(f"Map: {decision.map_url}")
+                if decision.visit_window:
+                    parts.append(f"Visit: {decision.visit_window}")
+                if decision.deadline_at:
+                    parts.append(f"Deadline: {decision.deadline_at.strftime('%Y-%m-%d %H:%M UTC')}")
+                if portal_url:
+                    parts.append(f"Portal: {portal_url}")
+                template_body_params = [
+                    _clean_wa_var(decision.tracking_ref or decision.grievance_id, max_len=64),
+                    _clean_wa_var(decision.assignment_id, max_len=80),
+                    _clean_wa_var(" | ".join(parts), max_len=900),
+                ]
+            else:
+                ctx_parts = [
+                    decision.safe_summary
+                    or f"Update on grievance {decision.tracking_ref or ''}."
+                ]
+                if status_val in {"RESOLVED", "CLOSED"} and receipt_url:
+                    ctx_parts.append(f"Confirm resolution and rate the work: {receipt_url}")
+                elif track_url:
+                    ctx_parts.append(f"Track progress: {track_url}")
+                template_body_params = [
+                    _clean_wa_var(decision.tracking_ref or decision.grievance_id, max_len=64),
+                    _clean_wa_var(status_val, max_len=40),
+                    _clean_wa_var(" ".join(ctx_parts), max_len=900),
+                ]
+
+        tpl_name: str | None = None
+        tpl_approved = False
+        tpl_lang = getattr(self._settings, "meta_whatsapp_template_language", "en") or "en"
+        if request.channel == "whatsapp":
+            if request.audience == "contractor":
+                tpl_name = (
+                    getattr(self._settings, "meta_whatsapp_template_contractor_name", None) or ""
+                ).strip() or None
+            else:
+                tpl_name = (
+                    getattr(self._settings, "meta_whatsapp_template_status_name", None) or ""
+                ).strip() or None
+            if tpl_name:
+                tpl_approved = _check_meta_template_approved(self._settings, tpl_name, tpl_lang)
+
+        resend_from = (self._settings.resend_from_email or "").strip().lower()
+        email_provider = (
+            "resend"
+            if (
+                (self._settings.resend_api_key or "").strip()
+                and resend_from
+                and not resend_from.endswith("@gmail.com")
+            )
+            else "gmail_oauth2"
+        )
         return ResolveDispatchResponse(
             allowed=decision.allowed,
             audience=decision.audience,
@@ -229,6 +373,8 @@ class CommunicationOrchestrationService:
             language=decision.language,
             grievance_id=decision.grievance_id,
             tracking_ref=decision.tracking_ref,
+            status=decision.status,
+            updated_at=decision.updated_at,
             assignment_id=decision.assignment_id,
             work_order_number=decision.work_order_number,
             is_sensitive=decision.is_sensitive,
@@ -236,8 +382,38 @@ class CommunicationOrchestrationService:
             safe_subject=decision.safe_subject,
             safe_summary=decision.safe_summary,
             department_name=decision.department_name,
+            location_text=decision.location_text,
+            map_url=decision.map_url,
+            portal_url=portal_url,
+            required_action=decision.required_action,
             visit_window=decision.visit_window,
             deadline_at=decision.deadline_at,
+            track_url=track_url,
+            receipt_url=receipt_url,
+            template_name=tpl_name,
+            template_language=tpl_lang,
+            template_approved=tpl_approved,
+            template_body_params=template_body_params,
+            within_24h_window=False,
+            phone_number_id=(
+                getattr(self._settings, "meta_whatsapp_phone_number_id", None) or None
+            ),
+            agent_id=(
+                self._settings.elevenlabs_agent_id
+                or getattr(self._settings, "voice_elevenlabs_agent_id", None)
+                or None
+            ),
+            agent_phone_number_id=(
+                self._settings.elevenlabs_agent_phone_number_id
+                or getattr(self._settings, "voice_elevenlabs_phone_number_id", None)
+                or None
+            ),
+            voice_case_ref=(
+                decision.work_order_number or decision.tracking_ref or decision.assignment_id
+            ),
+            voice_case_version="1",
+            voice_cycle_id=decision.assignment_id or decision.grievance_id,
+            email_provider=email_provider,
             action_links=action_links,
         )
 
@@ -251,7 +427,15 @@ class CommunicationOrchestrationService:
         secret = (self._settings.communications_action_token_secret or "").strip()
         if not secret or len(secret) < 16:
             return {}
-        base = (self._settings.public_api_base_url or "http://127.0.0.1:8000").rstrip("/")
+        base = (self._settings.public_api_base_url or "").strip().rstrip("/")
+        env_name = (self._settings.app_env or "").strip().lower()
+        is_local_api = not base or any(
+            h in base.lower() for h in ("127.0.0.1", "localhost", "0.0.0.0")
+        )
+        if env_name in {"production", "staging"} and is_local_api:
+            return {}
+        if not base:
+            base = "http://127.0.0.1:8000"
         ttl = int(self._settings.communications_action_token_ttl_hours or 24)
         links: dict[str, str] = {}
         for action in ("ACCEPT", "DECLINE", "CLARIFY"):
@@ -403,8 +587,10 @@ class CommunicationOrchestrationService:
         can_wa = (
             not stop and bool(st.whatsapp_opt_in) and bool(st.worker_phone_e164) and within_hours
         )
+        auto_calling = bool(getattr(self._settings, "automated_contractor_calling_enabled", False))
         can_call = (
-            not stop
+            auto_calling
+            and not stop
             and bool(st.worker_phone_e164)
             and within_hours
             and st.acknowledgement_status != "CALL_INITIATED"

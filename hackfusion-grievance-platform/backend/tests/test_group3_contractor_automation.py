@@ -503,7 +503,7 @@ def test_group3_timeout_sweep_calls_once_and_expires_after_limit() -> None:
     aid = uuid.uuid4()
     gid = uuid.uuid4()
     off_id = uuid.uuid4()
-    cfg = _test_settings()
+    cfg = _test_settings(automated_contractor_calling_enabled=True)
 
     @contextmanager
     def _sweep_conn(_settings: Settings | None = None, **_kw: object) -> Iterator[_FakeConnection]:
@@ -752,7 +752,11 @@ def test_group3_regression_tx_open_hydration_system_audit_and_migration() -> Non
     sched2_id = uuid.uuid4()
     citizen_id = uuid.uuid4()
     now = datetime.now(UTC)
-    cfg = _test_settings(twilio_provider_enabled=False, email_delivery_mode="disabled")
+    cfg = _test_settings(
+        twilio_provider_enabled=False,
+        email_delivery_mode="disabled",
+        automated_contractor_calling_enabled=True,
+    )
     actor = AuthenticatedCitizen(user_id=actor_id, email="officer@nanded.gov.in")
 
     def _comm_row(a_uid: uuid.UUID, channel: str) -> tuple[object, ...]:

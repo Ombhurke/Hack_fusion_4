@@ -317,6 +317,8 @@ class ResolveDispatchResponse(BaseModel):
     language: Literal["en", "hi", "mr"] = "en"
     grievance_id: str | None = None
     tracking_ref: str | None = None
+    status: str | None = None
+    updated_at: datetime | None = None
     assignment_id: str | None = None
     work_order_number: str | None = None
     is_sensitive: bool = False
@@ -324,8 +326,26 @@ class ResolveDispatchResponse(BaseModel):
     safe_subject: str | None = None
     safe_summary: str | None = None
     department_name: str | None = None
+    location_text: str | None = None
+    required_action: str | None = None
     visit_window: str | None = None
     deadline_at: datetime | None = None
+    map_url: str | None = None
+    portal_url: str | None = None
+    track_url: str | None = None
+    receipt_url: str | None = None
+    template_name: str | None = None
+    template_language: str = "en"
+    template_approved: bool = False
+    template_body_params: list[str] = Field(default_factory=list)
+    within_24h_window: bool = False
+    phone_number_id: str | None = None
+    agent_id: str | None = None
+    agent_phone_number_id: str | None = None
+    voice_case_ref: str | None = None
+    voice_case_version: str | None = None
+    voice_cycle_id: str | None = None
+    email_provider: Literal["gmail_oauth2", "resend"] = "gmail_oauth2"
     action_links: dict[str, str] = Field(default_factory=dict)
 
 

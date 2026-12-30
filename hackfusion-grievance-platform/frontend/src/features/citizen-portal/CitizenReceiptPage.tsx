@@ -141,6 +141,30 @@ export const CitizenReceiptPage: React.FC = () => {
               <p className="text-sm text-[var(--ls-muted)]">
                 {data.department_name} · {data.area}
               </p>
+              <dl className="grid grid-cols-1 gap-2 border-t border-[var(--ls-divider)] pt-2 text-xs sm:grid-cols-2">
+                {data.resolved_at ? (
+                  <div>
+                    <dt className="text-[var(--ls-muted)]">Resolved at</dt>
+                    <dd className="font-mono tabular-nums text-[var(--ls-ink)]">
+                      {new Date(data.resolved_at).toLocaleString()}
+                    </dd>
+                  </div>
+                ) : null}
+                {data.updated_at ? (
+                  <div>
+                    <dt className="text-[var(--ls-muted)]">Last updated</dt>
+                    <dd className="font-mono tabular-nums text-[var(--ls-ink)]">
+                      {new Date(data.updated_at).toLocaleString()}
+                    </dd>
+                  </div>
+                ) : null}
+              </dl>
+              <a
+                href="/portal/grievances"
+                className="inline-block text-xs font-medium text-[var(--ls-brand)] underline"
+              >
+                Open grievance tracking portal
+              </a>
             </section>
 
             {data.evidence ? (

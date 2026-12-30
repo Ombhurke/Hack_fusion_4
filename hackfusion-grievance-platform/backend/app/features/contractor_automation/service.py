@@ -38,7 +38,6 @@ from app.features.contractor_automation.schemas import (
 from app.features.contractor_automation.transports import (
     DeliveryOutcome,
     MultiChannelDispatcher,
-    extract_gps_from_image_bytes,
     inspect_channel_readiness,
     mask_email_for_display,
     mask_phone_for_display,
@@ -66,6 +65,103 @@ logger = logging.getLogger("loksuno.group3.service")
 
 def _hash_token(raw_token: str) -> str:
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+def _is_n8n_owner(settings: Settings) -> bool:
+    """True when n8n owns outbound channel delivery (prevents duplicate Python sends)."""
+    return (getattr(settings, "communication_orchestrator_mode", "python") or "python").strip().lower() == "n8n"
+
+
+def _normalize_evidence_role(raw_role: str | None) -> str:
+    return "BEFORE" if str(raw_role or "").strip().upper() == "BEFORE" else "AFTER"
+
+
+def _format_evidence_notes(role: str, notes: str) -> str:
+    clean = (notes or "").strip()[:480]
+    prefix = f"[{_normalize_evidence_role(role)}]"
+    if clean.upper().startswith(("[BEFORE]", "[AFTER]")):
+        return clean
+    return f"{prefix} {clean}".strip()
+
+
+def _parse_evidence_role_and_notes(notes: str | None) -> tuple[str, str]:
+    raw = (notes or "").strip()
+    if raw.upper().startswith("[BEFORE]"):
+        return "BEFORE", raw[len("[BEFORE]") :].strip()
+    if raw.upper().startswith("[AFTER]"):
+        return "AFTER", raw[len("[AFTER]") :].strip()
+    return "AFTER", raw
+
+
+def _lookup_grievance_coords(
+    conn: Connection[Any], grievance_id: uuid.UUID
+) -> tuple[float | None, float | None, bool]:
+    """Read grievance coordinates safely across PostGIS (`exact_point`) and legacy lat/lon schemas.
+
+    Returns `(lat, lon, is_sensitive)`. Sensitive/identity-hiding cases return `(None, None, True)`.
+    """
+    if not hasattr(conn, "pgconn"):
+        return None, None, False
+    is_sensitive = False
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SAVEPOINT sp_g3_sens_chk")
+            s_row = cur.execute(
+                """
+                SELECT COALESCE(g.is_sensitive, false) OR COALESCE(c.sensitive, false)
+                       OR COALESCE(g.identity_hiding, false) OR COALESCE(c.identity_hiding, false)
+                FROM app.grievances g
+                LEFT JOIN app.category_master c ON c.category_id = g.category_id
+                WHERE g.id = %s;
+                """,
+                (grievance_id,),
+            ).fetchone()
+            cur.execute("RELEASE SAVEPOINT sp_g3_sens_chk")
+            is_sensitive = bool(s_row[0]) if s_row else False
+    except Exception:
+        try:
+            conn.execute("ROLLBACK TO SAVEPOINT sp_g3_sens_chk")
+        except Exception:
+            pass
+    if is_sensitive:
+        return None, None, True
+
+    # Try PostGIS exact_point first (canonical Supabase schema), then latitude/longitude fallback.
+    for sp_name, sql in (
+        (
+            "sp_g3_loc_postgis",
+            """
+            SELECT ST_Y(exact_point::geometry), ST_X(exact_point::geometry)
+            FROM app.grievance_locations
+            WHERE grievance_id = %s AND exact_point IS NOT NULL
+            ORDER BY updated_at DESC
+            LIMIT 1;
+            """,
+        ),
+        (
+            "sp_g3_loc_latlon",
+            """
+            SELECT latitude, longitude
+            FROM app.grievance_locations
+            WHERE grievance_id = %s AND latitude IS NOT NULL AND longitude IS NOT NULL
+            ORDER BY updated_at DESC
+            LIMIT 1;
+            """,
+        ),
+    ):
+        try:
+            with conn.cursor() as cur:
+                cur.execute(f"SAVEPOINT {sp_name}")
+                loc_row = cur.execute(sql, (grievance_id,)).fetchone()
+                cur.execute(f"RELEASE SAVEPOINT {sp_name}")
+            if loc_row and loc_row[0] is not None and loc_row[1] is not None:
+                return float(loc_row[0]), float(loc_row[1]), False
+        except Exception:
+            try:
+                conn.execute(f"ROLLBACK TO SAVEPOINT {sp_name}")
+            except Exception:
+                pass
+    return None, None, False
 
 
 def _authorize_dept_jurisdiction(
@@ -255,7 +351,29 @@ def _dispatch_citizen_stage_notifications(
     subject: str,
     body_text: str,
 ) -> None:
-    """Send idempotent Email & WhatsApp milestone notifications to citizen when configured."""
+    """Send idempotent Email & WhatsApp milestone notifications to citizen when configured.
+
+    When `COMMUNICATION_ORCHESTRATOR_MODE=n8n`, skips direct Python sends so n8n owns delivery.
+    """
+    if _is_n8n_owner(settings):
+        idem_n8n = f"citizen:{event_stage}:n8n:{assignment_id or grievance_id}"
+        _record_comm_log(
+            conn,
+            assignment_id=assignment_id,
+            grievance_id=grievance_id,
+            audience="CITIZEN",
+            channel="IN_APP",
+            event_stage=event_stage,
+            recipient_masked="n8n-orchestrator",
+            subject=subject,
+            body_preview=body_text,
+            outcome=DeliveryOutcome(
+                delivery_status="QUEUED",
+                provider_name="n8n_orchestrator",
+            ),
+            idempotency_key=idem_n8n,
+        )
+        return
     c_email, c_wa = _lookup_citizen_contacts(settings, citizen_user_id)
 
     if c_email:
@@ -829,10 +947,20 @@ def create_contractor_assignment(
                 ),
             )
 
-        base_portal = (settings.contractor_portal_base_url or "http://127.0.0.1:5173").rstrip("/")
+        base_portal = (
+            getattr(settings, "frontend_base_url", None)
+            or settings.contractor_portal_base_url
+            or settings.public_app_base_url
+            or "http://127.0.0.1:5173"
+        ).rstrip("/")
         confirm_url = (
             f"{base_portal}/contractor/respond?assignment={assignment_id}&token={raw_token}"
         )
+        from app.features.contractor_automation.safety_helpers import build_google_maps_url
+
+        case_lat, case_lon, _is_sens = _lookup_grievance_coords(conn, g_id)
+        maps_url = build_google_maps_url(case_lat, case_lon)
+        maps_line = f"Maps: {maps_url}\n" if maps_url else ""
         win_start = payload.visit_window_start.strftime("%H:%M")
         win_end = payload.visit_window_end.strftime("%H:%M")
         win_str = f"{win_start} - {win_end}"
@@ -840,24 +968,38 @@ def create_contractor_assignment(
             f"LokSuno Task [{tracking_ref}]\n"
             f"Issue: {g_title}\n"
             f"Location: {loc_label}\n"
+            f"{maps_line}"
             f"Instructions: {payload.work_instructions.strip()}\n"
             f"Visit: {payload.visit_date.isoformat()} ({win_str})\n"
             f"Confirm by: {conf_dl.strftime('%Y-%m-%d %H:%M UTC')}\n"
             f"Deadline: {res_dl.strftime('%Y-%m-%d %H:%M UTC')}\n\n"
             f"Reply ACCEPT or REJECT on WhatsApp.\n"
-            f"Upload proof photo & GPS form: {confirm_url}"
+            f"Upload BEFORE/AFTER proof photos & GPS form: {confirm_url}"
         )
 
-        if con_email:
-            email_out = dispatcher.send_email(
-                to_email=str(con_email),
-                subject=(
-                    f"[{tracking_ref}] LokSuno Field Assignment — "
-                    f"Confirm by {conf_dl.strftime('%d %b %H:%M UTC')}"
-                ),
-                body_text=contractor_msg,
-                idempotency_key=f"assign:{assignment_id}:contractor:email",
-            )
+        from app.features.communications.outbox_publisher import try_emit_domain_event_in_tx
+
+        try_emit_domain_event_in_tx(
+            conn,
+            aggregate_type="contractor_assignment",
+            aggregate_id=assignment_id,
+            event_type="contractor.assigned",
+            correlation_id=uuid.uuid5(uuid.NAMESPACE_URL, f"loksuno-assign:{assignment_id}"),
+            actor_kind=staff_actor_kind(actor_role),
+            actor_id=str(actor.user_id),
+            idempotency_key=f"contractor.assigned:{assignment_id}",
+            safe_payload={
+                "assignment_id": str(assignment_id),
+                "grievance_id": str(g_id),
+                "tracking_ref": str(tracking_ref),
+                "department_id": str(dept_id),
+                "confirmation_deadline": conf_dl.isoformat(),
+                "resolution_deadline": res_dl.isoformat(),
+                "audience": "contractor",
+            },
+        )
+
+        if _is_n8n_owner(settings):
             _record_comm_log(
                 conn,
                 assignment_id=assignment_id,
@@ -865,27 +1007,54 @@ def create_contractor_assignment(
                 audience="CONTRACTOR",
                 channel="EMAIL",
                 event_stage="ASSIGNMENT_DISPATCH",
-                recipient_masked=mask_email_for_display(str(con_email)),
+                recipient_masked=mask_email_for_display(str(con_email)) if con_email else "none",
                 subject=f"[{tracking_ref}] LokSuno Field Assignment",
                 body_preview=contractor_msg,
-                outcome=email_out,
+                outcome=DeliveryOutcome(
+                    delivery_status="QUEUED", provider_name="n8n_orchestrator"
+                ),
                 idempotency_key=f"assign:{assignment_id}:contractor:email",
             )
+            wa_out = DeliveryOutcome(delivery_status="QUEUED", provider_name="n8n_orchestrator")
+        else:
+            if con_email:
+                email_out = dispatcher.send_email(
+                    to_email=str(con_email),
+                    subject=(
+                        f"[{tracking_ref}] LokSuno Field Assignment — "
+                        f"Confirm by {conf_dl.strftime('%d %b %H:%M UTC')}"
+                    ),
+                    body_text=contractor_msg,
+                    idempotency_key=f"assign:{assignment_id}:contractor:email",
+                )
+                _record_comm_log(
+                    conn,
+                    assignment_id=assignment_id,
+                    grievance_id=g_id,
+                    audience="CONTRACTOR",
+                    channel="EMAIL",
+                    event_stage="ASSIGNMENT_DISPATCH",
+                    recipient_masked=mask_email_for_display(str(con_email)),
+                    subject=f"[{tracking_ref}] LokSuno Field Assignment",
+                    body_preview=contractor_msg,
+                    outcome=email_out,
+                    idempotency_key=f"assign:{assignment_id}:contractor:email",
+                )
 
-        wa_out = _send_whatsapp(
-            conn,
-            settings,
-            dispatcher,
-            to_phone=con_phone,
-            body_text=contractor_msg,
-            audience="CONTRACTOR",
-            assignment_id=assignment_id,
-            grievance_id=g_id,
-            tracking_ref=str(tracking_ref),
-            idempotency_key=f"assign:{assignment_id}:contractor:whatsapp",
-            template_variables=_assignment_template_variables(tracking_ref, assignment_id),
-            approved_by_user_id=actor.user_id,
-        )
+            wa_out = _send_whatsapp(
+                conn,
+                settings,
+                dispatcher,
+                to_phone=con_phone,
+                body_text=contractor_msg,
+                audience="CONTRACTOR",
+                assignment_id=assignment_id,
+                grievance_id=g_id,
+                tracking_ref=str(tracking_ref),
+                idempotency_key=f"assign:{assignment_id}:contractor:whatsapp",
+                template_variables=_assignment_template_variables(tracking_ref, assignment_id),
+                approved_by_user_id=actor.user_id,
+            )
         _record_comm_log(
             conn,
             assignment_id=assignment_id,
@@ -1212,7 +1381,6 @@ def respond_with_token_or_staff(
                 status_code=401,
                 detail="Valid contractor confirmation token or staff authentication required.",
             )
-        tok_hash = _hash_token(payload.token.strip())
         with open_backend_service_transaction(settings) as conn:
             chk = conn.execute(
                 "SELECT confirmation_token_hash FROM app.contractor_assignments WHERE id = %s;",
@@ -1220,7 +1388,12 @@ def respond_with_token_or_staff(
             ).fetchone()
             if chk is None:
                 raise HTTPException(status_code=404, detail="Assignment not found.")
-            if not secrets.compare_digest(str(chk[0]), tok_hash):
+            if not _verify_contractor_assignment_token(
+                settings,
+                stored_hash=str(chk[0]),
+                assignment_id=assignment_id,
+                candidate_token=payload.token,
+            ):
                 raise HTTPException(status_code=403, detail="Invalid confirmation token.")
             return _apply_contractor_decision_in_tx(
                 conn,
@@ -1266,7 +1439,6 @@ def get_contractor_portal_assignment(
     """Return sanitized assignment view to a contractor holding the valid token."""
     if not token or not token.strip():
         raise HTTPException(status_code=401, detail="Confirmation token is required.")
-    tok_hash = _hash_token(token.strip())
     with open_backend_service_transaction(settings) as conn:
         row = conn.execute(
             """
@@ -1278,7 +1450,7 @@ def get_contractor_portal_assignment(
                    d.department_name, fc.full_name, a.assignment_status, a.work_instructions,
                    a.visit_date, a.visit_window_start, a.visit_window_end,
                    a.resolution_deadline, a.confirmation_deadline, a.confirmation_decision_note,
-                   a.confirmed_at
+                   a.confirmed_at, a.grievance_id
             FROM app.contractor_assignments a
             JOIN app.grievances g ON g.id = a.grievance_id
             JOIN app.departments d ON d.id = a.department_id
@@ -1289,8 +1461,14 @@ def get_contractor_portal_assignment(
         ).fetchone()
         if row is None:
             raise HTTPException(status_code=404, detail="Assignment not found.")
-        if not secrets.compare_digest(str(row[1]), tok_hash):
+        if not _verify_contractor_assignment_token(
+            settings,
+            stored_hash=str(row[1]),
+            assignment_id=assignment_id,
+            candidate_token=token,
+        ):
             raise HTTPException(status_code=403, detail="Invalid confirmation token.")
+        case_lat, case_lon, _is_sens = _lookup_grievance_coords(conn, row[17])
         ev_rows = conn.execute(
             """
             SELECT id, assignment_id, grievance_id, original_filename, verified_mime_type,
@@ -1302,24 +1480,23 @@ def get_contractor_portal_assignment(
             """,
             (assignment_id,),
         ).fetchall()
-    return ContractorPortalAssignmentView(
-        assignment_id=row[0],
-        tracking_ref=str(row[2]),
-        grievance_title=str(row[3]),
-        grievance_summary=str(row[4] or ""),
-        location_label=str(row[5]),
-        department_name=str(row[6]),
-        contractor_name=str(row[7]) if row[7] else None,
-        assignment_status=row[8],
-        work_instructions=row[9],
-        visit_date=row[10],
-        visit_window_start=row[11],
-        visit_window_end=row[12],
-        resolution_deadline=row[13],
-        confirmation_deadline=row[14],
-        confirmation_decision_note=row[15],
-        confirmed_at=row[16],
-        evidence=[
+    from app.features.contractor_automation.safety_helpers import (
+        build_google_maps_url,
+        evaluate_gps_proximity,
+    )
+
+    max_dist = float(getattr(settings, "evidence_max_gps_distance_meters", 150.0))
+    ev_items: list[ContractorCompletionEvidenceItem] = []
+    for e in ev_rows:
+        role, clean_notes = _parse_evidence_role_and_notes(e[10])
+        prox = evaluate_gps_proximity(
+            photo_lat=e[7],
+            photo_lon=e[8],
+            case_lat=case_lat,
+            case_lon=case_lon,
+            max_radius_meters=max_dist,
+        )
+        ev_items.append(
             ContractorCompletionEvidenceItem(
                 id=e[0],
                 assignment_id=e[1],
@@ -1331,14 +1508,38 @@ def get_contractor_portal_assignment(
                 gps_latitude=e[7],
                 gps_longitude=e[8],
                 gps_source=e[9],
-                completion_notes=e[10] or "",
+                gps_distance_meters=prox.distance_meters,
+                gps_verification_status=prox.status,
+                evidence_role=role,  # type: ignore[arg-type]
+                completion_notes=clean_notes,
                 verification_status=e[11],
                 review_reason=e[12],
                 reviewed_at=e[13],
                 submitted_at=e[14],
             )
-            for e in ev_rows
-        ],
+        )
+    return ContractorPortalAssignmentView(
+        assignment_id=row[0],
+        tracking_ref=str(row[2]),
+        grievance_title=str(row[3]),
+        grievance_summary=str(row[4] or ""),
+        location_label=str(row[5]),
+        case_latitude=case_lat,
+        case_longitude=case_lon,
+        google_maps_url=build_google_maps_url(case_lat, case_lon),
+        max_gps_distance_meters=max_dist,
+        department_name=str(row[6]),
+        contractor_name=str(row[7]) if row[7] else None,
+        assignment_status=row[8],
+        work_instructions=row[9],
+        visit_date=row[10],
+        visit_window_start=row[11],
+        visit_window_end=row[12],
+        resolution_deadline=row[13],
+        confirmation_deadline=row[14],
+        confirmation_decision_note=row[15],
+        confirmed_at=row[16],
+        evidence=ev_items,
     )
 
 
@@ -1433,7 +1634,9 @@ def reassign_contractor(
                 detail="visit_window_end must be strictly after visit_window_start.",
             )
         res_dl = payload.resolution_deadline or old_res_dl
-        conf_dl = payload.confirmation_deadline or (now + timedelta(hours=24))
+        conf_dl = payload.confirmation_deadline or (
+            now + timedelta(hours=max(1, int(getattr(settings, "contractor_confirmation_timeout_hours", 2))))
+        )
         work_inst = (payload.work_instructions or old_inst).strip()
 
         conn.execute(
@@ -1529,26 +1732,51 @@ def reassign_contractor(
         assert new_a_row is not None
         new_aid = new_a_row[0]
 
-        base_portal = (settings.contractor_portal_base_url or "http://127.0.0.1:5173").rstrip("/")
+        base_portal = (
+            getattr(settings, "frontend_base_url", None)
+            or settings.contractor_portal_base_url
+            or settings.public_app_base_url
+            or "http://127.0.0.1:5173"
+        ).rstrip("/")
         confirm_url = f"{base_portal}/contractor/respond?assignment={new_aid}&token={raw_token}"
+        from app.features.contractor_automation.safety_helpers import build_google_maps_url
+
+        case_lat, case_lon, _ = _lookup_grievance_coords(conn, g_id)
+        maps_url = build_google_maps_url(case_lat, case_lon)
+        maps_line = f"Maps: {maps_url}\n" if maps_url else ""
         win_str = f"{ws.strftime('%H:%M')} - {we.strftime('%H:%M')}"
         contractor_msg = (
             f"LokSuno Reassigned Task [{tracking_ref}]\n"
             f"Issue: {g_title}\n"
             f"Location: {loc_label}\n"
+            f"{maps_line}"
             f"Instructions: {work_inst}\n"
             f"Visit: {v_date.isoformat()} ({win_str})\n"
             f"Confirm by: {conf_dl.strftime('%Y-%m-%d %H:%M UTC')}\n\n"
             f"Reply ACCEPT or REJECT on WhatsApp.\n"
-            f"Upload proof photo & GPS form: {confirm_url}"
+            f"Upload BEFORE/AFTER proof photos & GPS form: {confirm_url}"
         )
-        if new_email:
-            e_out = dispatcher.send_email(
-                to_email=str(new_email),
-                subject=f"[{tracking_ref}] Reassigned LokSuno Work Order",
-                body_text=contractor_msg,
-                idempotency_key=f"assign:{new_aid}:contractor:email",
-            )
+        from app.features.communications.outbox_publisher import try_emit_domain_event_in_tx
+
+        try_emit_domain_event_in_tx(
+            conn,
+            aggregate_type="contractor_assignment",
+            aggregate_id=new_aid,
+            event_type="grievance.reassigned",
+            correlation_id=uuid.uuid5(uuid.NAMESPACE_URL, f"loksuno-reassign:{new_aid}"),
+            actor_kind=staff_actor_kind(actor_role),
+            actor_id=str(actor.user_id),
+            idempotency_key=f"grievance.reassigned:{new_aid}",
+            safe_payload={
+                "assignment_id": str(new_aid),
+                "grievance_id": str(g_id),
+                "tracking_ref": str(tracking_ref),
+                "department_id": str(dept_id),
+                "confirmation_deadline": conf_dl.isoformat(),
+                "audience": "contractor",
+            },
+        )
+        if _is_n8n_owner(settings):
             _record_comm_log(
                 conn,
                 assignment_id=new_aid,
@@ -1556,26 +1784,48 @@ def reassign_contractor(
                 audience="CONTRACTOR",
                 channel="EMAIL",
                 event_stage="ASSIGNMENT_DISPATCH",
-                recipient_masked=mask_email_for_display(str(new_email)),
+                recipient_masked=mask_email_for_display(str(new_email)) if new_email else "none",
                 subject=f"[{tracking_ref}] Reassigned Work Order",
                 body_preview=contractor_msg,
-                outcome=e_out,
+                outcome=DeliveryOutcome(delivery_status="QUEUED", provider_name="n8n_orchestrator"),
                 idempotency_key=f"assign:{new_aid}:contractor:email",
             )
-        w_out = _send_whatsapp(
-            conn,
-            settings,
-            dispatcher,
-            to_phone=new_phone,
-            body_text=contractor_msg,
-            audience="CONTRACTOR",
-            assignment_id=new_aid,
-            grievance_id=g_id,
-            tracking_ref=str(tracking_ref),
-            idempotency_key=f"assign:{new_aid}:contractor:whatsapp",
-            template_variables=_assignment_template_variables(tracking_ref, new_aid),
-            approved_by_user_id=actor.user_id,
-        )
+            w_out = DeliveryOutcome(delivery_status="QUEUED", provider_name="n8n_orchestrator")
+        else:
+            if new_email:
+                e_out = dispatcher.send_email(
+                    to_email=str(new_email),
+                    subject=f"[{tracking_ref}] Reassigned LokSuno Work Order",
+                    body_text=contractor_msg,
+                    idempotency_key=f"assign:{new_aid}:contractor:email",
+                )
+                _record_comm_log(
+                    conn,
+                    assignment_id=new_aid,
+                    grievance_id=g_id,
+                    audience="CONTRACTOR",
+                    channel="EMAIL",
+                    event_stage="ASSIGNMENT_DISPATCH",
+                    recipient_masked=mask_email_for_display(str(new_email)),
+                    subject=f"[{tracking_ref}] Reassigned Work Order",
+                    body_preview=contractor_msg,
+                    outcome=e_out,
+                    idempotency_key=f"assign:{new_aid}:contractor:email",
+                )
+            w_out = _send_whatsapp(
+                conn,
+                settings,
+                dispatcher,
+                to_phone=new_phone,
+                body_text=contractor_msg,
+                audience="CONTRACTOR",
+                assignment_id=new_aid,
+                grievance_id=g_id,
+                tracking_ref=str(tracking_ref),
+                idempotency_key=f"assign:{new_aid}:contractor:whatsapp",
+                template_variables=_assignment_template_variables(tracking_ref, new_aid),
+                approved_by_user_id=actor.user_id,
+            )
         _record_comm_log(
             conn,
             assignment_id=new_aid,
@@ -1647,12 +1897,14 @@ def upload_completion_evidence(
     device_latitude: float | None,
     device_longitude: float | None,
     settings: Settings,
+    evidence_role: str = "AFTER",
     token: str | None = None,
     actor: AuthenticatedCitizen | None = None,
 ) -> ContractorCompletionEvidenceItem:
-    """Validate photo, extract EXIF GPS before strip, upload, and queue officer verification."""
+    """Validate BEFORE/AFTER photo, extract EXIF GPS & timestamp before strip, check 150m radius."""
     if not raw_bytes:
         raise HTTPException(status_code=422, detail="Uploaded photo cannot be empty.")
+    norm_role = _normalize_evidence_role(evidence_role)
 
     # Verify auth (token OR scoped officer)
     if actor is None:
@@ -1660,7 +1912,6 @@ def upload_completion_evidence(
             raise HTTPException(
                 status_code=401, detail="Confirmation token or officer authentication required."
             )
-        tok_hash = _hash_token(token.strip())
         with open_backend_service_transaction(settings) as conn:
             a_row = conn.execute(
                 """
@@ -1674,7 +1925,12 @@ def upload_completion_evidence(
             ).fetchone()
             if a_row is None:
                 raise HTTPException(status_code=404, detail="Assignment not found.")
-            if not secrets.compare_digest(str(a_row[4]), tok_hash):
+            if not _verify_contractor_assignment_token(
+                settings,
+                stored_hash=str(a_row[4]),
+                assignment_id=assignment_id,
+                candidate_token=token,
+            ):
                 raise HTTPException(status_code=403, detail="Invalid confirmation token.")
             actor_uid = a_row[7]
             actor_kind = "system"
@@ -1706,8 +1962,12 @@ def upload_completion_evidence(
             detail=f"Cannot upload completion photos while assignment is {a_status}.",
         )
 
-    # The photo is read only after the sender is known. GPS is taken before the metadata is removed.
-    exif_lat, exif_lon, gps_source = extract_gps_from_image_bytes(raw_bytes)
+    # Extract EXIF GPS + capture timestamp + integrity BEFORE any metadata stripping!
+    from app.features.contractor_automation.transports import extract_exif_metadata_from_image_bytes
+
+    exif_lat, exif_lon, gps_source, exif_captured_at, exif_integrity = (
+        extract_exif_metadata_from_image_bytes(raw_bytes)
+    )
     if exif_lat is None and device_latitude is not None and device_longitude is not None:
         exif_lat, exif_lon, gps_source = (
             round(float(device_latitude), 6),
@@ -1741,24 +2001,16 @@ def upload_completion_evidence(
     )
 
     with open_backend_service_transaction(settings, actor_user_id=actor_uid) as conn:
-        # Check canonical grievance coordinates for GPS proximity verification (advisory flag!).
-        case_loc = conn.execute(
-            """
-            SELECT latitude, longitude
-            FROM app.grievance_locations
-            WHERE grievance_id = %s
-            ORDER BY updated_at DESC
-            LIMIT 1;
-            """,
-            (g_id,),
-        ).fetchone()
+        # PostGIS-safe canonical grievance coordinates lookup for 150m GPS verification (advisory flag!).
+        case_lat, case_lon, _ = _lookup_grievance_coords(conn, g_id)
         from app.features.contractor_automation.safety_helpers import evaluate_gps_proximity
 
         prox = evaluate_gps_proximity(
             photo_lat=exif_lat,
             photo_lon=exif_lon,
-            case_lat=float(case_loc[0]) if (case_loc and case_loc[0] is not None) else None,
-            case_lon=float(case_loc[1]) if (case_loc and case_loc[1] is not None) else None,
+            case_lat=case_lat,
+            case_lon=case_lon,
+            max_radius_meters=float(getattr(settings, "evidence_max_gps_distance_meters", 150.0)),
         )
         # Check duplicate SHA-256 against citizen's before-photo & previous completion uploads!
         dup_warning: str | None = None
@@ -1810,7 +2062,7 @@ def upload_completion_evidence(
                 exif_lat,
                 exif_lon,
                 gps_source,
-                completion_notes.strip()[:500],
+                _format_evidence_notes(norm_role, completion_notes),
             ),
         ).fetchone()
         assert ev_row is not None
@@ -1818,16 +2070,22 @@ def upload_completion_evidence(
         conn.execute(
             """
             UPDATE app.contractor_assignments
-            SET assignment_status = 'COMPLETED',
-                completed_at = COALESCE(completed_at, now()),
+            SET assignment_status = CASE
+                    WHEN %s = 'AFTER' THEN 'COMPLETED'
+                    ELSE assignment_status
+                END,
+                completed_at = CASE
+                    WHEN %s = 'AFTER' THEN COALESCE(completed_at, now())
+                    ELSE completed_at
+                END,
                 updated_at = now()
             WHERE id = %s;
             """,
-            (assignment_id,),
+            (norm_role, norm_role, assignment_id),
         )
 
         # NEVER move grievance directly to RESOLVED/CLOSED — strictly RESOLUTION_PENDING_REVIEW!
-        if cur_g_status not in {"RESOLUTION_PENDING_REVIEW", "RESOLVED", "CLOSED"}:
+        if norm_role == "AFTER" and cur_g_status not in {"RESOLUTION_PENDING_REVIEW", "RESOLVED", "CLOSED"}:
             conn.execute(
                 """
                 UPDATE app.grievances
@@ -1904,8 +2162,11 @@ def upload_completion_evidence(
         gps_source=ev_row[9],
         gps_distance_meters=prox.distance_meters,
         gps_verification_status=prox.status,
+        evidence_role=norm_role,  # type: ignore[arg-type]
+        exif_captured_at=exif_captured_at,
+        exif_integrity_status=exif_integrity,
         duplicate_match_warning=dup_warning,
-        completion_notes=ev_row[10] or "",
+        completion_notes=_parse_evidence_role_and_notes(ev_row[10])[1],
         verification_status=ev_row[11],
         review_reason=ev_row[12],
         reviewed_at=ev_row[13],
@@ -2055,6 +2316,25 @@ def verify_completion_evidence(
                 event_stage="CITIZEN_COMPLETED",
                 subject=f"[{tracking_ref}] Work Verified & {target_status}",
                 body_text=citizen_done_msg,
+            )
+            from app.features.communications.outbox_publisher import try_emit_domain_event_in_tx
+
+            try_emit_domain_event_in_tx(
+                conn,
+                aggregate_type="grievance",
+                aggregate_id=g_id,
+                event_type="grievance.resolved",
+                correlation_id=uuid.uuid5(uuid.NAMESPACE_URL, f"loksuno-resolve:{ev_id}"),
+                actor_kind=staff_actor_kind(actor_role),
+                actor_id=str(actor.user_id),
+                idempotency_key=f"grievance.resolved:{ev_id}",
+                safe_payload={
+                    "grievance_id": str(g_id),
+                    "assignment_id": str(aid),
+                    "tracking_ref": str(tracking_ref),
+                    "to_status": target_status,
+                    "audience": "citizen",
+                },
             )
             audit_action = "contractor.evidence_approved"
             if hasattr(conn, "pgconn"):
@@ -2459,7 +2739,10 @@ def sweep_confirmation_timeouts_and_calls(
     enqueued_keys: list[str] = []
     from app.features.operations_intelligence.controls import channel_paused
 
-    voice_paused = channel_paused(settings, "VOICE")
+    auto_calling_enabled = bool(
+        getattr(settings, "automated_contractor_calling_enabled", False)
+    )
+    voice_paused = (not auto_calling_enabled) or channel_paused(settings, "VOICE")
 
     with open_backend_service_transaction(settings) as conn:
         dept_filter = "AND a.department_id = %s" if department_id is not None else ""
@@ -2864,14 +3147,87 @@ def _receipt_signing_secret(settings: Settings) -> str:
     return raw
 
 
+def _verify_contractor_assignment_token(
+    settings: Settings,
+    *,
+    stored_hash: str,
+    assignment_id: uuid.UUID,
+    candidate_token: str,
+) -> bool:
+    """Verify legacy SHA-256 confirmation token OR HMAC-signed contractor portal token."""
+    raw = (candidate_token or "").strip()
+    if not raw:
+        return False
+    if secrets.compare_digest(str(stored_hash), _hash_token(raw)):
+        return True
+    try:
+        from app.features.contractor_automation.safety_helpers import verify_signed_action_token
+
+        ok, _err = verify_signed_action_token(
+            secret=_receipt_signing_secret(settings),
+            token=raw,
+            expected_purpose="contractor_portal",
+            expected_target_id=str(assignment_id),
+        )
+        return bool(ok)
+    except Exception:
+        return False
+
+
+def issue_contractor_portal_link(
+    settings: Settings,
+    *,
+    assignment_id: uuid.UUID | str,
+    epoch: int = 1,
+    ttl_seconds: int = 86_400 * 7,
+) -> str | None:
+    """Issue a signed contractor portal URL (`/contractor/respond?assignment=...&token=...`).
+
+    Never emits localhost/127.0.0.1 links in production or staging environments.
+    """
+    base = (
+        getattr(settings, "frontend_base_url", None)
+        or getattr(settings, "contractor_portal_base_url", None)
+        or getattr(settings, "public_app_base_url", None)
+        or "http://127.0.0.1:5173"
+    ).strip().rstrip("/")
+    env_name = (getattr(settings, "app_env", None) or "").strip().lower()
+    if env_name in {"production", "staging"} and any(
+        h in base.lower() for h in ("127.0.0.1", "localhost", "0.0.0.0")
+    ):
+        return None
+    from app.features.contractor_automation.safety_helpers import build_signed_action_token
+
+    aid_str = str(assignment_id).strip()
+    tok = build_signed_action_token(
+        secret=_receipt_signing_secret(settings),
+        purpose="contractor_portal",
+        target_id=aid_str,
+        epoch=epoch,
+        ttl_seconds=ttl_seconds,
+    )
+    return f"{base}/contractor/respond?assignment={aid_str}&token={tok}"
+
+
 def issue_citizen_receipt_link(
     settings: Settings,
     *,
     tracking_ref: str,
     epoch: int = 1,
     ttl_seconds: int = 86_400 * 7,
-) -> str:
+) -> str | None:
     """Issue a signed citizen completion receipt URL scoped to case ref & epoch."""
+    base = (
+        getattr(settings, "frontend_base_url", None)
+        or getattr(settings, "public_app_base_url", None)
+        or getattr(settings, "contractor_portal_base_url", None)
+        or "http://127.0.0.1:5173"
+    ).strip().rstrip("/")
+    env_name = (getattr(settings, "app_env", None) or "").strip().lower()
+    if env_name in {"production", "staging"} and any(
+        h in base.lower() for h in ("127.0.0.1", "localhost", "0.0.0.0")
+    ):
+        return None
     from app.features.contractor_automation.safety_helpers import build_signed_action_token
 
     tok = build_signed_action_token(
@@ -2881,7 +3237,6 @@ def issue_citizen_receipt_link(
         epoch=epoch,
         ttl_seconds=ttl_seconds,
     )
-    base = (getattr(settings, "frontend_base_url", None) or "http://127.0.0.1:5173").rstrip("/")
     return f"{base}/receipt?ref={tracking_ref}&token={tok}"
 
 

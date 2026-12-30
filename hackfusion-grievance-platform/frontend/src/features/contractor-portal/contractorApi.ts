@@ -62,6 +62,16 @@ export interface ContractorCompletionEvidenceItem {
   gps_latitude: number | null
   gps_longitude: number | null
   gps_source: 'exif' | 'device_reported' | 'unavailable'
+  gps_distance_meters?: number | null
+  gps_verification_status?:
+    | 'WITHIN_RADIUS'
+    | 'OUTSIDE_RADIUS'
+    | 'GPS_MISSING'
+    | 'CASE_LOCATION_MISSING'
+  evidence_role?: 'BEFORE' | 'AFTER'
+  exif_captured_at?: string | null
+  exif_integrity_status?: string
+  duplicate_match_warning?: string | null
   completion_notes: string
   verification_status: 'PENDING_REVIEW' | 'APPROVED' | 'REJECTED'
   review_reason: string | null
@@ -132,6 +142,10 @@ export interface ContractorPortalAssignmentView {
   grievance_title: string
   grievance_summary: string
   location_label: string
+  case_latitude?: number | null
+  case_longitude?: number | null
+  google_maps_url?: string | null
+  max_gps_distance_meters?: number
   department_name: string
   contractor_name: string | null
   assignment_status: AssignmentLifecycleState

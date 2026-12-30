@@ -108,12 +108,13 @@ async def officer_upload_completion_evidence(
     assignment_id: uuid.UUID,
     file: UploadFile = File(...),
     completion_notes: str = Form(default=""),
+    evidence_role: str = Form(default="AFTER"),
     device_latitude: float | None = Form(default=None),
     device_longitude: float | None = Form(default=None),
     actor: AuthenticatedCitizen = Depends(get_current_citizen),
     settings: Settings = Depends(get_settings),
 ) -> ContractorCompletionEvidenceItem:
-    """Upload completion photograph with EXIF GPS extraction under officer scope."""
+    """Upload BEFORE/AFTER completion photograph with EXIF GPS extraction under officer scope."""
     raw = await file.read()
     return service.upload_completion_evidence(
         assignment_id=assignment_id,
@@ -121,6 +122,7 @@ async def officer_upload_completion_evidence(
         content_type=file.content_type,
         raw_bytes=raw,
         completion_notes=completion_notes,
+        evidence_role=evidence_role,
         device_latitude=device_latitude,
         device_longitude=device_longitude,
         settings=settings,
@@ -206,11 +208,12 @@ async def contractor_token_upload_evidence(
     token: str = Form(..., min_length=8, max_length=256),
     file: UploadFile = File(...),
     completion_notes: str = Form(default=""),
+    evidence_role: str = Form(default="AFTER"),
     device_latitude: float | None = Form(default=None),
     device_longitude: float | None = Form(default=None),
     settings: Settings = Depends(get_settings),
 ) -> ContractorCompletionEvidenceItem:
-    """Contractor uploads genuine completion photograph & GPS metadata using scoped token."""
+    """Contractor uploads genuine BEFORE/AFTER photograph & GPS metadata using scoped token."""
     raw = await file.read()
     return service.upload_completion_evidence(
         assignment_id=assignment_id,
@@ -218,6 +221,7 @@ async def contractor_token_upload_evidence(
         content_type=file.content_type,
         raw_bytes=raw,
         completion_notes=completion_notes,
+        evidence_role=evidence_role,
         device_latitude=device_latitude,
         device_longitude=device_longitude,
         settings=settings,

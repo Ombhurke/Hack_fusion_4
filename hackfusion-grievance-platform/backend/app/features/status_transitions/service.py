@@ -734,7 +734,12 @@ def apply_status_transition_in_tx(
 
         # Optional milestone WhatsApp outbox row (savepoint-isolated so WhatsApp never
         # blocks or breaks committed status transitions or in-app notifications).
-        if settings is not None and settings.whatsapp_enabled:
+        # Suppressed when n8n owns outbound delivery to prevent duplicate WhatsApp sends.
+        if (
+            settings is not None
+            and settings.whatsapp_enabled
+            and settings.communication_orchestrator_mode != "n8n"
+        ):
             try:
                 from app.features.whatsapp.repository import (
                     enqueue_milestone_whatsapp_if_enabled_in_tx,

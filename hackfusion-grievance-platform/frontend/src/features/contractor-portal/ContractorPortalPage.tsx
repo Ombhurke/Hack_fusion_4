@@ -29,14 +29,18 @@ export const ContractorPortalPage: React.FC = () => {
   const [busy, setBusy] = useState(false)
 
   const [decisionNote, setDecisionNote] = useState('')
+  const [evidenceRole, setEvidenceRole] = useState<'BEFORE' | 'AFTER'>('BEFORE')
   const [photoFile, setPhotoFile] = useState<File | null>(null)
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null)
   const [completionNotes, setCompletionNotes] = useState('')
   const [gpsCoords, setGpsCoords] = useState<{ lat: number; lon: number; accuracy?: number } | null>(null)
   const [gpsError, setGpsError] = useState<string | null>(null)
   const [lastUploadCheck, setLastUploadCheck] = useState<{
+    role?: string
     gpsStatus?: string
     distanceMeters?: number | null
+    exifCapturedAt?: string | null
+    exifIntegrity?: string | null
     duplicateWarning?: string | null
   } | null>(null)
 
@@ -150,6 +154,7 @@ export const ContractorPortalPage: React.FC = () => {
     try {
       const fd = new FormData()
       fd.append('token', token)
+      fd.append('evidence_role', evidenceRole)
       fd.append('file', photoFile)
       fd.append('completion_notes', completionNotes.trim())
       if (gpsCoords) {
@@ -157,18 +162,29 @@ export const ContractorPortalPage: React.FC = () => {
         fd.append('device_longitude', String(gpsCoords.lon))
       }
       const res = (await uploadEvidenceViaContractorPortal(assignmentId, fd)) as {
+        evidence_role?: string
         gps_verification_status?: string
         gps_distance_meters?: number | null
+        exif_captured_at?: string | null
+        exif_integrity_status?: string | null
         duplicate_match_warning?: string | null
       }
       setLastUploadCheck({
+        role: res?.evidence_role || evidenceRole,
         gpsStatus: res?.gps_verification_status,
         distanceMeters: res?.gps_distance_meters,
+        exifCapturedAt: res?.exif_captured_at,
+        exifIntegrity: res?.exif_integrity_status,
         duplicateWarning: res?.duplicate_match_warning,
       })
       handleSelectPhoto(null)
       setCompletionNotes('')
-      setNotice('Completion photo submitted for officer verification.')
+      setNotice(
+        evidenceRole === 'BEFORE'
+          ? 'BEFORE photograph uploaded. Now complete the work and submit the AFTER photograph.'
+          : 'AFTER completion photograph submitted for mandatory officer verification.',
+      )
+      if (evidenceRole === 'BEFORE') setEvidenceRole('AFTER')
       await loadAssignment()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to upload proof photo.')
@@ -231,10 +247,12 @@ export const ContractorPortalPage: React.FC = () => {
                 <p className="font-medium">{notice}</p>
                 {lastUploadCheck?.gpsStatus ? (
                   <p className="tabular-nums">
-                    GPS check: {lastUploadCheck.gpsStatus}
+                    {lastUploadCheck.role ? `${lastUploadCheck.role} · ` : ''}
+                    EXIF GPS check: {lastUploadCheck.gpsStatus}
                     {typeof lastUploadCheck.distanceMeters === 'number'
-                      ? ` (${Math.round(lastUploadCheck.distanceMeters)} m from case location)`
+                      ? ` (${Math.round(lastUploadCheck.distanceMeters)} m / max ${assignment?.max_gps_distance_meters ?? 150} m)`
                       : ''}
+                    {lastUploadCheck.exifIntegrity ? ` · Metadata: ${lastUploadCheck.exifIntegrity}` : ''}
                   </p>
                 ) : null}
                 {lastUploadCheck?.duplicateWarning ? (
@@ -281,7 +299,19 @@ export const ContractorPortalPage: React.FC = () => {
                 </div>
                 <div>
                   <dt className="text-[var(--ls-muted)]">Location</dt>
-                  <dd className="mt-0.5 font-medium text-[var(--ls-ink)]">{assignment.location_label}</dd>
+                  <dd className="mt-0.5 font-medium text-[var(--ls-ink)]">
+                    {assignment.location_label}
+                    {assignment.google_maps_url ? (
+                      <a
+                        href={assignment.google_maps_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="ml-2 inline-flex items-center text-[var(--ls-brand)] underline"
+                      >
+                        Open in Google Maps
+                      </a>
+                    ) : null}
+                  </dd>
                 </div>
                 <div>
                   <dt className="text-[var(--ls-muted)]">Scheduled visit</dt>
@@ -362,9 +392,11 @@ export const ContractorPortalPage: React.FC = () => {
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <p className="text-sm font-medium text-[var(--ls-ink)]">Live camera completion proof</p>
+                    <p className="text-sm font-medium text-[var(--ls-ink)]">
+                      3. Upload BEFORE &amp; AFTER photographs
+                    </p>
                     <p className="text-xs text-[var(--ls-muted)]">
-                      Use the rear camera at the site so GPS distance and server timestamp can be checked
+                      Original photo files are required so server-side EXIF GPS (max {assignment.max_gps_distance_meters ?? 150} m from grievance location) and capture timestamps can be checked. Missing or out-of-range GPS is sent for manual officer review.
                     </p>
                   </div>
                   <button
@@ -376,6 +408,24 @@ export const ContractorPortalPage: React.FC = () => {
                       ? `GPS ready (${gpsCoords.lat.toFixed(4)}, ${gpsCoords.lon.toFixed(4)}${gpsCoords.accuracy ? ` ±${gpsCoords.accuracy}m` : ''})`
                       : 'Attach GPS location'}
                   </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2" role="group" aria-label="Photograph type">
+                  {(['BEFORE', 'AFTER'] as const).map((role) => (
+                    <button
+                      key={role}
+                      type="button"
+                      onClick={() => setEvidenceRole(role)}
+                      aria-pressed={evidenceRole === role}
+                      className={`min-h-[40px] rounded-lg border px-3 text-xs font-semibold transition-colors ${
+                        evidenceRole === role
+                          ? 'border-[var(--ls-brand)] bg-[var(--ls-brand)] text-[var(--ls-on-brand)]'
+                          : 'border-[var(--ls-divider)] bg-[var(--ls-canvas)] text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]'
+                      }`}
+                    >
+                      {role === 'BEFORE' ? 'BEFORE work photo' : 'AFTER work photo'}
+                    </button>
+                  ))}
                 </div>
 
                 {gpsError ? (
@@ -426,7 +476,9 @@ export const ContractorPortalPage: React.FC = () => {
                   disabled={busy || !photoFile}
                   className="min-h-[44px] w-full rounded-lg bg-[var(--ls-brand)] px-4 text-sm font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] disabled:opacity-45"
                 >
-                  {busy ? 'Uploading proof…' : 'Submit proof for officer verification'}
+                  {busy
+                    ? 'Uploading proof…'
+                    : `Submit ${evidenceRole} photo for officer verification`}
                 </button>
               </form>
             ) : null}
@@ -443,9 +495,22 @@ export const ContractorPortalPage: React.FC = () => {
                       key={ev.id ?? idx}
                       className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 py-2"
                     >
-                      <span className="truncate font-medium text-[var(--ls-ink)]">
-                        {ev.original_filename || `Proof ${idx + 1}`}
-                      </span>
+                      <div className="min-w-0">
+                        <span className="mr-2 rounded border border-[var(--ls-divider)] bg-[var(--ls-canvas)] px-1.5 py-0.5 font-mono text-[10px] font-semibold">
+                          {ev.evidence_role || 'AFTER'}
+                        </span>
+                        <span className="truncate font-medium text-[var(--ls-ink)]">
+                          {ev.original_filename || `Proof ${idx + 1}`}
+                        </span>
+                        {ev.gps_verification_status ? (
+                          <span className="ml-2 font-mono text-[10px] tabular-nums text-[var(--ls-muted)]">
+                            {ev.gps_verification_status}
+                            {typeof ev.gps_distance_meters === 'number'
+                              ? ` (${Math.round(ev.gps_distance_meters)}m)`
+                              : ''}
+                          </span>
+                        ) : null}
+                      </div>
                       <span className="font-mono text-[11px] text-[var(--ls-muted)]">
                         {formatStatusLabel(ev.verification_status || 'PENDING')}
                       </span>

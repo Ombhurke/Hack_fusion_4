@@ -12,7 +12,6 @@ Design invariants:
 from __future__ import annotations
 
 import base64
-import hashlib
 import hmac
 import json
 import math
@@ -24,7 +23,20 @@ from zoneinfo import ZoneInfo
 
 _IST = ZoneInfo("Asia/Kolkata")
 _EARTH_RADIUS_M = 6_371_000.0
-DEFAULT_GPS_RADIUS_METERS = 250.0
+DEFAULT_GPS_RADIUS_METERS = 150.0
+
+
+def build_google_maps_url(lat: float | None, lon: float | None) -> str | None:
+    """Return a Google Maps pin URL for non-sensitive valid WGS-84 coordinates."""
+    if lat is None or lon is None:
+        return None
+    try:
+        flat, flon = float(lat), float(lon)
+    except (TypeError, ValueError):
+        return None
+    if not (-90.0 <= flat <= 90.0 and -180.0 <= flon <= 180.0):
+        return None
+    return f"https://www.google.com/maps?q={flat:.6f},{flon:.6f}"
 
 
 @dataclass(frozen=True)

@@ -97,6 +97,9 @@ class ContractorCompletionEvidenceItem(BaseModel):
     gps_verification_status: Literal[
         "WITHIN_RADIUS", "OUTSIDE_RADIUS", "GPS_MISSING", "CASE_LOCATION_MISSING"
     ] = "GPS_MISSING"
+    evidence_role: Literal["BEFORE", "AFTER"] = "AFTER"
+    exif_captured_at: str | None = None
+    exif_integrity_status: str = "UNAVAILABLE"
     duplicate_match_warning: str | None = None
     completion_notes: str = ""
     verification_status: EvidenceVerificationState
@@ -208,6 +211,10 @@ class ContractorPortalAssignmentView(BaseModel):
     grievance_title: str
     grievance_summary: str
     location_label: str
+    case_latitude: float | None = None
+    case_longitude: float | None = None
+    google_maps_url: str | None = None
+    max_gps_distance_meters: float = 150.0
     department_name: str
     contractor_name: str | None = None
     assignment_status: AssignmentLifecycleState

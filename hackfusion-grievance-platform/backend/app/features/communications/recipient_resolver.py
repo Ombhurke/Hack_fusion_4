@@ -83,6 +83,8 @@ class ResolvedDispatchDecision:
     language: Literal["en", "hi", "mr"] = "en"
     grievance_id: str | None = None
     tracking_ref: str | None = None
+    status: str | None = None
+    updated_at: datetime | None = None
     assignment_id: str | None = None
     work_order_number: str | None = None
     is_sensitive: bool = False
@@ -90,6 +92,9 @@ class ResolvedDispatchDecision:
     safe_subject: str | None = None
     safe_summary: str | None = None
     department_name: str | None = None
+    location_text: str | None = None
+    map_url: str | None = None
+    required_action: str | None = None
     visit_window: str | None = None
     deadline_at: datetime | None = None
 
@@ -360,7 +365,7 @@ class PostgresRecipientResolver:
                 """
                 SELECT g.id, g.tracking_ref, g.citizen_user_id, g.is_sensitive,
                        g.identity_hiding, g.public_summary, g.preferred_language,
-                       d.department_name, g.sla_due_at
+                       d.department_name, g.sla_due_at, g.status, g.updated_at
                 FROM app.grievances g
                 JOIN app.departments d ON d.id = g.department_id
                 WHERE g.id = %s
@@ -376,7 +381,19 @@ class PostgresRecipientResolver:
                     detail="Grievance record not found.",
                     grievance_id=str(grievance_id),
                 )
-            gid, ref, citizen_uid, is_sens, hide_id, summary, g_lang, dept_name, sla_due = row
+            (
+                gid,
+                ref,
+                citizen_uid,
+                is_sens,
+                hide_id,
+                summary,
+                g_lang,
+                dept_name,
+                sla_due,
+                g_status,
+                g_updated_at,
+            ) = row
             if event_kind != "verification":
                 consent_row = conn.execute(
                     """
@@ -449,9 +466,11 @@ class PostgresRecipientResolver:
                 language=lang,
                 grievance_id=str(gid),
                 tracking_ref=str(ref),
+                status=str(g_status) if g_status else None,
+                updated_at=g_updated_at if isinstance(g_updated_at, datetime) else None,
                 is_sensitive=bool(is_sens),
                 identity_hiding=bool(hide_id),
-                safe_subject=f"LokSuno Update — {ref}",
+                safe_subject=f"LokSuno Update – Grievance {ref}",
                 safe_summary=safe_msg,
                 department_name=str(dept_name),
                 deadline_at=sla_due,
@@ -736,7 +755,11 @@ class PostgresRecipientResolver:
                        fc.whatsapp_phone, fc.whatsapp_phone_valid,
                        fc.whatsapp_opt_in_status, fc.is_active, fc.availability_status,
                        g.tracking_ref, g.is_sensitive, g.identity_hiding,
-                       d.department_name, wo.work_order_number
+                       d.department_name, wo.work_order_number, g.status, g.updated_at,
+                       COALESCE(
+                           NULLIF(CONCAT_WS(', ', g.broad_locality, g.broad_taluka), ''),
+                           'Not specified'
+                       )
                 FROM app.contractor_assignments ca
                 JOIN app.field_contacts fc ON fc.id = ca.contractor_contact_id
                 JOIN app.grievances g ON g.id = ca.grievance_id
@@ -780,6 +803,9 @@ class PostgresRecipientResolver:
                 hide_id,
                 dept_name,
                 wo_num,
+                g_status,
+                g_updated_at,
+                g_loc_label,
             ) = row
             if str(a_status) != "PENDING_CONFIRMATION":
                 return ResolvedDispatchDecision(
@@ -889,6 +915,23 @@ class PostgresRecipientResolver:
                     )
 
             visit_window = f"{v_date} {v_start}-{v_end}" if v_date else None
+            map_url: str | None = None
+            if not (is_sens or hide_id):
+                from app.features.contractor_automation.safety_helpers import build_google_maps_url
+                from app.features.contractor_automation.service import _lookup_grievance_coords
+
+                c_lat, c_lon, sens_flag = _lookup_grievance_coords(conn, gid)
+                if not sens_flag:
+                    map_url = build_google_maps_url(c_lat, c_lon)
+            loc_text = (
+                "Restricted (view inside contractor portal)"
+                if (is_sens or hide_id)
+                else str(g_loc_label or "Not specified")
+            )
+            req_action = (
+                "Confirm assignment (ACCEPT / DECLINE / CLARIFY) within 2 hours and "
+                "upload BEFORE/AFTER completion photos (150 m EXIF GPS verification)."
+            )
             safe_summary = (
                 f"Work order {wo_num or ca_id} assigned for case {ref}."
                 if (is_sens or hide_id)
@@ -905,13 +948,18 @@ class PostgresRecipientResolver:
                 language="en",
                 grievance_id=str(gid),
                 tracking_ref=str(ref),
+                status=str(g_status) if g_status else None,
+                updated_at=g_updated_at if isinstance(g_updated_at, datetime) else None,
                 assignment_id=str(ca_id),
                 work_order_number=str(wo_num) if wo_num else None,
                 is_sensitive=bool(is_sens),
                 identity_hiding=bool(hide_id),
-                safe_subject="New Work Assignment – Confirmation Required",
+                safe_subject=f"LokSuno Work Assignment – {wo_num or ref}",
                 safe_summary=safe_summary,
                 department_name=str(dept_name),
+                location_text=loc_text,
+                map_url=map_url,
+                required_action=req_action,
                 visit_window=visit_window,
                 deadline_at=res_due if isinstance(res_due, datetime) else datetime.now(UTC),
             )

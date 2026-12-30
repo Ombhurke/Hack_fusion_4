@@ -292,12 +292,17 @@ class Settings(BaseSettings):
     twilio_whatsapp_from: str | None = None
     twilio_pilot_recipient: str | None = None
     twilio_voice_from: str | None = None
+    twilio_phone_number: str | None = None
     twilio_voice_enabled: bool = True
     twilio_request_timeout_seconds: float = 10.0
     twilio_webhook_inbound_url: str | None = None
     twilio_webhook_status_url: str | None = None
     twilio_media_public_base_url: str | None = None
     contractor_portal_base_url: str = "http://127.0.0.1:5173"
+    frontend_base_url: str | None = None
+    contractor_confirmation_timeout_hours: int = 2
+    automated_contractor_calling_enabled: bool = False
+    evidence_max_gps_distance_meters: float = 150.0
     contractor_call_max_retries: int = 2
     contractor_call_retry_cooldown_minutes: int = 30
 
@@ -354,12 +359,6 @@ class Settings(BaseSettings):
     worker_contact_end_hour: int = 20
     public_app_base_url: str = "http://localhost:5173"
     public_api_base_url: str = "http://127.0.0.1:8000"
-
-    # Twilio WhatsApp & Outbound Voice Telephony
-    twilio_account_sid: str | None = None
-    twilio_auth_token: str | None = None
-    twilio_whatsapp_from: str | None = None
-    twilio_phone_number: str | None = None
 
     # ElevenLabs Conversational AI Outbound Calling
     elevenlabs_agent_id: str | None = None

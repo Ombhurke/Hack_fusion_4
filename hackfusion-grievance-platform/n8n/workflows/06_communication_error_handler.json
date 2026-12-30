@@ -1,7 +1,28 @@
 {
   "id": "PC6tRjVuwOOkIwH8",
   "name": "LokSuno - Communication Error Handler",
-  "active": false,
+  "active": true,
+  "publicationStatus": {
+    "status": "published",
+    "versionId": "10a5edcd-e516-49ec-b119-5ceec94b0028",
+    "liveVersionId": "10a5edcd-e516-49ec-b119-5ceec94b0028",
+    "pendingVersionId": null,
+    "triggers": [
+      {
+        "nodeId": "a8bde101-ae5b-4e10-9938-8dff031efeb3",
+        "status": "activated",
+        "errorMessage": null
+      }
+    ],
+    "errorMessage": null
+  },
+  "isArchived": false,
+  "versionId": "10a5edcd-e516-49ec-b119-5ceec94b0028",
+  "activeVersionId": "10a5edcd-e516-49ec-b119-5ceec94b0028",
+  "triggerCount": 0,
+  "nodeCount": 3,
+  "createdAt": "2026-12-29T14:09:12.036Z",
+  "updatedAt": "2026-12-29T14:09:12.036Z",
   "settings": {
     "executionOrder": "v1",
     "timezone": "Asia/Kolkata",
@@ -9,6 +30,34 @@
     "saveDataErrorExecution": "none",
     "saveManualExecutions": false,
     "availableInMCP": true
+  },
+  "tags": [],
+  "parentFolderId": null,
+  "description": "Global PII-scrubbed error classifier and backend escalation reporter. No SMTP, no recursive error handling, retention none.",
+  "canExecute": true,
+  "connections": {
+    "Workflow Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Classify Error & Redact PII",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Error & Redact PII": {
+      "main": [
+        [
+          {
+            "node": "Escalate Failure To Backend",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
   },
   "nodes": [
     {
@@ -64,30 +113,13 @@
       }
     }
   ],
-  "connections": {
-    "Workflow Error Trigger": {
-      "main": [
-        [
-          {
-            "node": "Classify Error & Redact PII",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Classify Error & Redact PII": {
-      "main": [
-        [
-          {
-            "node": "Escalate Failure To Backend",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    }
+  "nodeGroups": [],
+  "activeVersion": {
+    "sameAsDraft": true
   },
-  "tags": [],
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
   "pinData": {}
 }

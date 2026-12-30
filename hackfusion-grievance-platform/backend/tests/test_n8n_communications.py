@@ -226,7 +226,19 @@ def test_03_04_worker_email_accept_stops_escalation() -> None:
 
 def test_05_06_whatsapp_opt_in_and_accept_stops_voice_call() -> None:
     captured: list[CommunicationEventPayload] = []
-    svc = CommunicationOrchestrationService(_settings(), n8n_client=_make_fake_n8n(captured))
+    # Default must disable automated contractor calling.
+    default_svc = CommunicationOrchestrationService(_settings(), n8n_client=_make_fake_n8n(captured))
+    default_svc.emit_event(_worker_event(event_id="evt-w5-off", assignment_id="ASN-05-OFF", whatsapp_opt_in=True))
+    assert (
+        default_svc.get_worker_state(
+            "ASN-05-OFF", at_time=datetime(2026, 12, 29, 6, 0, tzinfo=UTC)
+        ).can_initiate_voice_call
+        is False
+    )
+    svc = CommunicationOrchestrationService(
+        _settings(automated_contractor_calling_enabled=True),
+        n8n_client=_make_fake_n8n(captured),
+    )
 
     # TEST 5: Worker with opt-in eligible for WhatsApp during Asia/Kolkata 11:30 AM (06:00 UTC)
     svc.emit_event(_worker_event(event_id="evt-w5", assignment_id="ASN-05", whatsapp_opt_in=True))
@@ -262,7 +274,10 @@ def test_05_06_whatsapp_opt_in_and_accept_stops_voice_call() -> None:
 
 def test_07_08_voice_call_requires_explicit_confirmation() -> None:
     captured: list[CommunicationEventPayload] = []
-    svc = CommunicationOrchestrationService(_settings(), n8n_client=_make_fake_n8n(captured))
+    svc = CommunicationOrchestrationService(
+        _settings(automated_contractor_calling_enabled=True),
+        n8n_client=_make_fake_n8n(captured),
+    )
     ist_day = datetime(2026, 12, 29, 6, 0, tzinfo=UTC)
 
     svc.emit_event(_worker_event(event_id="evt-w7", assignment_id="ASN-07"))
@@ -578,7 +593,8 @@ def test_workflow_json_backups_valid_inactive_and_secret_free() -> None:
             assert marker not in raw_text, f"Forbidden secret marker {marker!r} found in {fname}"
         data = json.loads(raw_text)
         assert data["name"].startswith("LokSuno - ")
-        assert data["active"] is False
+        if fname != "06_communication_error_handler.json":
+            assert data["active"] is False
         assert data["settings"]["timezone"] == "Asia/Kolkata"
         assert isinstance(data["nodes"], list) and len(data["nodes"]) >= 3
         assert isinstance(data["connections"], dict) and len(data["connections"]) >= 1

@@ -2,13 +2,86 @@
   "id": "6p1vRiT5kr47DLo2",
   "name": "LokSuno - Officer & Staff Communication",
   "active": false,
+  "publicationStatus": {
+    "status": "not_published",
+    "versionId": null,
+    "liveVersionId": null,
+    "pendingVersionId": null,
+    "triggers": [],
+    "errorMessage": null
+  },
+  "isArchived": false,
+  "versionId": "eb5ae4c9-d5f5-49ab-8cc4-b7eb2055c541",
+  "activeVersionId": null,
+  "triggerCount": 0,
+  "nodeCount": 6,
+  "createdAt": "2026-12-29T14:08:54.155Z",
+  "updatedAt": "2026-12-30T18:16:16.136Z",
   "settings": {
     "executionOrder": "v1",
     "timezone": "Asia/Kolkata",
     "saveDataSuccessExecution": "none",
     "saveDataErrorExecution": "none",
     "saveManualExecutions": false,
-    "availableInMCP": true
+    "availableInMCP": true,
+    "errorWorkflow": "PC6tRjVuwOOkIwH8"
+  },
+  "tags": [],
+  "parentFolderId": null,
+  "description": "Officer/supervisor assignment, reassignment, and escalation notifications via live backend resolution and Resend.",
+  "canExecute": true,
+  "connections": {
+    "Execute Workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Resolve Officer From Backend",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve Officer From Backend": {
+      "main": [
+        [
+          {
+            "node": "Is Officer Authorized?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Officer Authorized?": {
+      "main": [
+        [
+          {
+            "node": "Compose Officer Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Skipped Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose Officer Alert": {
+      "main": [
+        [
+          {
+            "node": "Execute Resend Email Delivery",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
   },
   "nodes": [
     {
@@ -108,7 +181,7 @@
         "source": "database",
         "workflowId": {
           "__rl": true,
-          "value": "Xue8jSqXcMZhxleY",
+          "value": "WsnEGsqvdS8xW9T4",
           "mode": "id"
         },
         "options": {
@@ -130,59 +203,11 @@
       }
     }
   ],
-  "connections": {
-    "Execute Workflow Trigger": {
-      "main": [
-        [
-          {
-            "node": "Resolve Officer From Backend",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Resolve Officer From Backend": {
-      "main": [
-        [
-          {
-            "node": "Is Officer Authorized?",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Is Officer Authorized?": {
-      "main": [
-        [
-          {
-            "node": "Compose Officer Alert",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Return Skipped Status",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Compose Officer Alert": {
-      "main": [
-        [
-          {
-            "node": "Execute Resend Email Delivery",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    }
+  "nodeGroups": [],
+  "activeVersion": null,
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
   },
-  "tags": [],
   "pinData": {}
 }

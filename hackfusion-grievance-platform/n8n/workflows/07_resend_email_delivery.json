@@ -2,6 +2,21 @@
   "id": "Xue8jSqXcMZhxleY",
   "name": "LokSuno - Resend Email Delivery",
   "active": false,
+  "publicationStatus": {
+    "status": "not_published",
+    "versionId": null,
+    "liveVersionId": null,
+    "pendingVersionId": null,
+    "triggers": [],
+    "errorMessage": null
+  },
+  "isArchived": false,
+  "versionId": "929d4fa4-e1c9-4b25-85be-81ad39f7837c",
+  "activeVersionId": null,
+  "triggerCount": 0,
+  "nodeCount": 6,
+  "createdAt": "2026-12-29T12:21:01.794Z",
+  "updatedAt": "2026-12-30T18:16:42.714Z",
   "settings": {
     "executionOrder": "v1",
     "binaryMode": "separate",
@@ -9,7 +24,69 @@
     "timezone": "Asia/Kolkata",
     "saveManualExecutions": false,
     "saveDataErrorExecution": "none",
-    "saveDataSuccessExecution": "none"
+    "saveDataSuccessExecution": "none",
+    "errorWorkflow": "PC6tRjVuwOOkIwH8"
+  },
+  "tags": [],
+  "parentFolderId": null,
+  "canExecute": true,
+  "connections": {
+    "When Called by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Validate & Sandbox Gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate & Sandbox Gate": {
+      "main": [
+        [
+          {
+            "node": "Is Ready to Send?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Ready to Send?": {
+      "main": [
+        [
+          {
+            "node": "Send via Resend API",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Skipped Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send via Resend API": {
+      "main": [
+        [
+          {
+            "node": "Redact Delivery Receipt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Return Skipped Status": {
+      "main": [
+        []
+      ]
+    }
   },
   "nodes": [
     {
@@ -42,7 +119,7 @@
           "string": [
             {
               "value1": "={{ $json.status }}",
-              "operation": "equals",
+              "operation": "equal",
               "value2": "ready"
             }
           ]
@@ -112,64 +189,11 @@
       ]
     }
   ],
-  "connections": {
-    "When Called by Another Workflow": {
-      "main": [
-        [
-          {
-            "node": "Validate & Sandbox Gate",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Validate & Sandbox Gate": {
-      "main": [
-        [
-          {
-            "node": "Is Ready to Send?",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Is Ready to Send?": {
-      "main": [
-        [
-          {
-            "node": "Send via Resend API",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Return Skipped Status",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Send via Resend API": {
-      "main": [
-        [
-          {
-            "node": "Redact Delivery Receipt",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Return Skipped Status": {
-      "main": [
-        []
-      ]
-    }
+  "nodeGroups": [],
+  "activeVersion": null,
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
   },
-  "tags": [],
   "pinData": {}
 }

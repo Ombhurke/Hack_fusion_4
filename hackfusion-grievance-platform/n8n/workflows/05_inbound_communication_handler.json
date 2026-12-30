@@ -2,13 +2,162 @@
   "id": "hY9jIBwyEsEBjM1T",
   "name": "LokSuno - Inbound Communication Handler",
   "active": false,
+  "publicationStatus": {
+    "status": "not_published",
+    "versionId": null,
+    "liveVersionId": null,
+    "pendingVersionId": null,
+    "triggers": [],
+    "errorMessage": null
+  },
+  "isArchived": false,
+  "versionId": "e38aad28-da3f-4c4c-9ec0-95d267205a4e",
+  "activeVersionId": null,
+  "triggerCount": 0,
+  "nodeCount": 15,
+  "createdAt": "2026-12-29T14:09:05.630Z",
+  "updatedAt": "2026-12-30T18:16:17.087Z",
   "settings": {
     "executionOrder": "v1",
     "timezone": "Asia/Kolkata",
     "saveDataSuccessExecution": "none",
     "saveDataErrorExecution": "none",
     "saveManualExecutions": false,
-    "availableInMCP": true
+    "availableInMCP": true,
+    "errorWorkflow": "PC6tRjVuwOOkIwH8"
+  },
+  "tags": [],
+  "parentFolderId": null,
+  "description": "Handles all 5 inbound callbacks (signed email action, Twilio WA/status, ElevenLabs decision/post-call). Rejects unsigned callbacks and forwards raw bodies+signatures to FastAPI.",
+  "canExecute": true,
+  "connections": {
+    "Signed Email Action Webhook": {
+      "main": [
+        [
+          {
+            "node": "Forward Signed Action To Backend",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twilio Inbound WhatsApp Webhook": {
+      "main": [
+        [
+          {
+            "node": "Has Twilio WA Signature?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Twilio WA Signature?": {
+      "main": [
+        [
+          {
+            "node": "Forward Twilio WA With Signature",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject Missing Provider Signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twilio Delivery Status Webhook": {
+      "main": [
+        [
+          {
+            "node": "Has Twilio Status Signature?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Twilio Status Signature?": {
+      "main": [
+        [
+          {
+            "node": "Forward Twilio Status With Signature",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject Missing Provider Signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ElevenLabs Decision Tool Webhook": {
+      "main": [
+        [
+          {
+            "node": "Has ElevenLabs Decision Signature?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has ElevenLabs Decision Signature?": {
+      "main": [
+        [
+          {
+            "node": "Forward ElevenLabs Decision With HMAC",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject Missing Provider Signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ElevenLabs Post-Call Webhook": {
+      "main": [
+        [
+          {
+            "node": "Has ElevenLabs Post-Call Signature?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has ElevenLabs Post-Call Signature?": {
+      "main": [
+        [
+          {
+            "node": "Forward ElevenLabs Post-Call With HMAC",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject Missing Provider Signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
   },
   "nodes": [
     {
@@ -390,135 +539,11 @@
       }
     }
   ],
-  "connections": {
-    "Signed Email Action Webhook": {
-      "main": [
-        [
-          {
-            "node": "Forward Signed Action To Backend",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Twilio Inbound WhatsApp Webhook": {
-      "main": [
-        [
-          {
-            "node": "Has Twilio WA Signature?",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Has Twilio WA Signature?": {
-      "main": [
-        [
-          {
-            "node": "Forward Twilio WA With Signature",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Reject Missing Provider Signature",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Twilio Delivery Status Webhook": {
-      "main": [
-        [
-          {
-            "node": "Has Twilio Status Signature?",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Has Twilio Status Signature?": {
-      "main": [
-        [
-          {
-            "node": "Forward Twilio Status With Signature",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Reject Missing Provider Signature",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "ElevenLabs Decision Tool Webhook": {
-      "main": [
-        [
-          {
-            "node": "Has ElevenLabs Decision Signature?",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Has ElevenLabs Decision Signature?": {
-      "main": [
-        [
-          {
-            "node": "Forward ElevenLabs Decision With HMAC",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Reject Missing Provider Signature",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "ElevenLabs Post-Call Webhook": {
-      "main": [
-        [
-          {
-            "node": "Has ElevenLabs Post-Call Signature?",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Has ElevenLabs Post-Call Signature?": {
-      "main": [
-        [
-          {
-            "node": "Forward ElevenLabs Post-Call With HMAC",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Reject Missing Provider Signature",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    }
+  "nodeGroups": [],
+  "activeVersion": null,
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
   },
-  "tags": [],
   "pinData": {}
 }
