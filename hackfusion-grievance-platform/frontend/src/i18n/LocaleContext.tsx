@@ -1,9 +1,12 @@
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { LanguageCode } from '../types/citizen'
 import {
-  activateGoogleIndianTranslation,
   clearGoogleTranslation,
 } from './googleTranslate'
+import {
+  startDomTranslation,
+  stopDomTranslation,
+} from './domTranslator'
 import {
   createTranslator,
   formatLocalizedDate,
@@ -109,21 +112,18 @@ export const LocaleProviderRoot: React.FC<LocaleProviderProps> = ({
   }, [activeLanguage, translator])
 
   useEffect(() => {
-    if (!googleLanguage) return
-    const pathname = typeof window !== 'undefined' ? window.location.pathname : ''
-    if (pathname.startsWith('/officer') || pathname.startsWith('/admin')) {
-      clearGoogleTranslation()
+    if (activeLanguage === 'en') {
+      stopDomTranslation(true)
       return
     }
-    let active = true
-    void activateGoogleIndianTranslation(googleLanguage).then((ok) => {
-      if (!active) return
-      setGoogleTranslateUnavailable(!ok)
-    })
+    // Clear any legacy Google Website Translator widget artifacts so React 19 DOM stays clean
+    clearGoogleTranslation()
+    startDomTranslation(activeLanguage)
+    setGoogleTranslateUnavailable(false)
     return () => {
-      active = false
+      // Only stop when switching languages or unmounting
     }
-  }, [googleLanguage])
+  }, [activeLanguage])
 
   const applyProfilePreference = useCallback((preferredLanguage: LanguageCode) => {
     const safeLang: LanguageCode = isNativeLanguageCode(preferredLanguage)
@@ -167,16 +167,11 @@ export const LocaleProviderRoot: React.FC<LocaleProviderProps> = ({
       setPreferenceError(null)
 
       if (isSupportedGoogleIndianLanguage(nextCode)) {
-        const pathname = typeof window !== 'undefined' ? window.location.pathname : ''
-        if (pathname.startsWith('/officer') || pathname.startsWith('/admin')) {
-          clearGoogleTranslation()
-          setGoogleTranslateUnavailable(true)
-          return
-        }
         writeLocalStorageSafe(GOOGLE_LANG_STORAGE_KEY, nextCode)
         setGoogleLanguage(nextCode)
-        const ok = await activateGoogleIndianTranslation(nextCode)
-        setGoogleTranslateUnavailable(!ok)
+        clearGoogleTranslation()
+        startDomTranslation(nextCode)
+        setGoogleTranslateUnavailable(false)
         return
       }
 
