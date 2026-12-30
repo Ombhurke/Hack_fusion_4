@@ -1869,5 +1869,143 @@
     "sourceOlostepLive": "Official web lookup (Olostep)",
     "sourceOlostepCached": "Official web lookup (cached)",
     "sourceCurated": "Statutory reference"
+  },
+  "publicHome": {
+    "hero": {
+      "title": "Report it. Follow it.",
+      "lead": "Street lights, water, roads or waste in Nanded. Write in Marathi, Hindi or English and follow your report until it is closed.",
+      "report": "Report an issue",
+      "ask": "Ask Sahayak",
+      "trackTitle": "Already reported something?",
+      "trackLabel": "Tracking reference",
+      "trackPlaceholder": "e.g. LS-2026-1042",
+      "trackButton": "Check status",
+      "trackError": "Enter your tracking reference, for example LS-2026-1042.",
+      "credit": "Real streets and houses of Nanded, heights raised. Lights are illustrative.",
+      "creditLink": "Map data: OpenStreetMap, Overture"
+    },
+    "story": {
+      "title": "How one report travels",
+      "example": "An example. The streets are real, the report is made up.",
+      "skip": "Skip the story",
+      "c1": {
+        "title": "A street goes dark.",
+        "text": "The lights on one street fail. Everyone who walks home there notices. Few people know whom to tell.",
+        "alt": "The city at night from above. The street in the middle has no light."
+      },
+      "c2": {
+        "title": "One person writes it down.",
+        "text": "Write it in Marathi, Hindi or English. Sahayak asks for what is missing and prepares a draft. Nothing is sent until you have read it and sent it yourself.",
+        "alt": "A marker shows the place of the dark street light between the houses."
+      },
+      "c3": {
+        "title": "It reaches the right department.",
+        "text": "Fixed rules match the problem to a department. An officer checks the case and decides. Danger and the number of people affected count, not only how many complaints there are.",
+        "alt": "A line runs along the streets of the city to the marked place."
+      },
+      "c4": {
+        "title": "A crew goes out.",
+        "text": "The officer issues a work order. The crew repairs the lights and adds photos from the street as evidence.",
+        "alt": "A repair truck stands beside the street light."
+      },
+      "c5": {
+        "title": "The light is back.",
+        "text": "You see the evidence and say what you think of the result. If the problem is still there, you can dispute it and an officer reviews it.",
+        "alt": "The street light shines again and the street is bright."
+      }
+    },
+    "slip": {
+      "title": "Street light is out",
+      "example": "Example",
+      "sent": "Read and sent by the citizen",
+      "assigned": "Electrical & Street Lighting",
+      "progress": "Work order issued",
+      "resolved": "Photos checked by an officer"
+    },
+    "services": {
+      "title": "What do you want to report?",
+      "all": "View all services",
+      "water-supply": {
+        "name": "Water supply",
+        "text": "Leaks, dirty water, low pressure or no supply."
+      },
+      "roads-transport": {
+        "name": "Roads & transport",
+        "text": "Potholes, damaged roads and broken footpaths."
+      },
+      "sanitation": {
+        "name": "Sanitation",
+        "text": "Missed waste collection, blocked drains and overflowing bins."
+      },
+      "street-lighting": {
+        "name": "Street lighting",
+        "text": "Dark streets, broken poles and open junction boxes."
+      },
+      "environment": {
+        "name": "Environment",
+        "text": "Fallen trees, waste burning and park upkeep."
+      },
+      "animal-husbandry": {
+        "name": "Animal welfare",
+        "text": "Injured or stray animals and veterinary help."
+      },
+      "unsureTitle": "Not sure where it belongs?",
+      "unsureText": "Describe the problem in your own words. Sahayak asks for what is missing and prepares the report.",
+      "photos": "Photos from Wikimedia Commons, cropped:",
+      "chatUser": "The lights on our street are out.",
+      "chatReply": "Which street is it, and since when?"
+    },
+    "proof": {
+      "title": "A photo alone does not close a report.",
+      "text": "The crew's photos are kept with yours. They are checked before the report is marked as resolved. Then it is your turn to answer.",
+      "slider": "Compare before and after the repair",
+      "before": "Before",
+      "after": "After",
+      "note": "Drawn from the example above, not a photo."
+    },
+    "trust": {
+      "title": "Intelligence is not authority.",
+      "text": "Software helps to sort and summarise. Rules and people decide.",
+      "ai": {
+        "name": "AI suggests",
+        "text": "A summary, a category, possible duplicates. Always marked as a suggestion."
+      },
+      "rules": {
+        "name": "Rules check",
+        "text": "The category list sets the department, the time limit and what may never happen automatically."
+      },
+      "officer": {
+        "name": "An officer decides",
+        "text": "Sensitive and restricted steps wait for a person."
+      },
+      "record": {
+        "name": "The record stays",
+        "text": "Who did what, and when, is kept for every important step."
+      },
+      "limitsTitle": "Three limits the software cannot cross",
+      "limit1": "sensitive reports may be closed by software alone.",
+      "limit2": "hours is the longest an AI proposal stays open for an officer. After that it expires.",
+      "limit3": "reports is the smallest group that public statistics may show, so nobody can be recognised."
+    },
+    "close": {
+      "title": "What is broken on your street?",
+      "text": "First you sign in. Then you describe the problem and follow what happens.",
+      "services": "Explore services"
+    },
+    "footer": {
+      "citizens": "For citizens",
+      "staff": "For staff",
+      "about": "About this site",
+      "track": "Track a report",
+      "allServices": "Services",
+      "signIn": "Sign in",
+      "register": "Create an account",
+      "help": "Help & support",
+      "admin": "Admin sign-in",
+      "privacy": "Privacy",
+      "terms": "Terms of use",
+      "accessibility": "Accessibility",
+      "emergency": "Life in danger? Call 112"
+    }
   }
 }

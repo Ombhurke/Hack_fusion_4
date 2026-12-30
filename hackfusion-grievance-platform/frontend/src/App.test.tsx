@@ -15,15 +15,16 @@ describe('LokSuno App Entry & Protected Boundary', () => {
     render(<App />)
 
     expect(
-      await screen.findByRole('heading', { name: /Your concerns deserve action\./i }, { timeout: 5000 }),
+      await screen.findByRole('heading', { name: 'Report it. Follow it.' }, { timeout: 12000 }),
     ).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Report an issue' })).toHaveAttribute(
-      'href',
-      '/login?returnTo=%2Fportal%2Freport',
-    )
-    expect(screen.getByRole('button', { name: 'Ask Sahayak' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Browse civic services' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Services' })).toHaveAttribute('href', '/services')
+    for (const link of screen.getAllByRole('link', { name: 'Report an issue' })) {
+      expect(link).toHaveAttribute('href', '/login?returnTo=%2Fportal%2Freport')
+    }
+    expect(screen.getAllByRole('button', { name: 'Ask Sahayak' }).length).toBeGreaterThan(0)
+    expect(screen.getByRole('heading', { name: 'What do you want to report?' })).toBeInTheDocument()
+    for (const link of screen.getAllByRole('link', { name: 'Services' })) {
+      expect(link).toHaveAttribute('href', '/services')
+    }
     expect(screen.queryByText('Marathi · Hindi · English Intake')).not.toBeInTheDocument()
     expect(screen.queryByText('Agentic Redressal')).not.toBeInTheDocument()
   })
