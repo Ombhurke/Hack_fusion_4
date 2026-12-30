@@ -138,6 +138,30 @@ export function getOfficerNavItems(
   return items
 }
 
+export function getAgenticNavItems(
+  activePath: string,
+  options: OfficerNavOptions = {},
+): WorkspaceNavItem[] {
+  const tr = options.t
+  const isGrievances = activePath.startsWith('/officer/grievances')
+  return [
+    {
+      id: 'agentic_city',
+      label: defaultLabel(tr, 'officerNav.cityOperations', 'City operations'),
+      href: '/officer/agentic',
+      active: !isGrievances,
+      icon: React.createElement(NavIconHome),
+    },
+    {
+      id: 'grievances',
+      label: defaultLabel(tr, 'officerNav.grievances', 'Grievances'),
+      href: '/officer/grievances?mode=agentic',
+      active: isGrievances,
+      icon: React.createElement(NavIconPriority),
+    },
+  ]
+}
+
 export function getOfficerUserMenuItems(t?: Translator['tDynamic']): WorkspaceNavItem[] {
   return [
     {

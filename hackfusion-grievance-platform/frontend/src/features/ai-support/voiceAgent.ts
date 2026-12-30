@@ -70,9 +70,9 @@ function encodeWav16k(samples: Float32Array): Blob {
 /**
  * Continuous client-side Voice Agent:
  * - Hardware DSP (`echoCancellation`, `noiseSuppression`, `autoGainControl`)
- * - 140 Hz - 4500 Hz vocal bandpass filter (preserves Marathi/Hindi/English consonants & sibilants)
- * - 250ms pre-roll ring buffer + trailing-silence trimming so ONLY the spoken
- *   slice (never empty silence) is encoded to 16kHz WAV and sent to the backend.
+ * - 180 Hz - 3800 Hz vocal bandpass filter (cuts AC/fan rumble & static hiss while preserving Marathi/Hindi/English speech)
+ * - Adaptive noise-floor gating with 2-frame hysteresis so single clicks/bumps don't reset end-of-speech
+ * - Snappy 650ms trailing-silence cutoff + 250ms pre-roll ring buffer
  * - Single-submission-per-turn guard (`turnInFlight`) + full state reset on pause/barge-in.
  */
 export async function createHandsFreeVoiceAgent(
@@ -94,15 +94,18 @@ export async function createHandsFreeVoiceAgent(
     window.AudioContext ||
     (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
   const audioCtx = new AudioCtx()
+  if (audioCtx.state === 'suspended' && typeof audioCtx.resume === 'function') {
+    await audioCtx.resume().catch(() => {})
+  }
   const source = audioCtx.createMediaStreamSource(rawStream)
 
   const highPass = audioCtx.createBiquadFilter()
   highPass.type = 'highpass'
-  highPass.frequency.value = 140
+  highPass.frequency.value = 180
 
   const lowPass = audioCtx.createBiquadFilter()
   lowPass.type = 'lowpass'
-  lowPass.frequency.value = 4500
+  lowPass.frequency.value = 3800
 
   const processor = audioCtx.createScriptProcessor(2048, 1, 1)
   const silentGain = audioCtx.createGain()
@@ -126,7 +129,8 @@ export async function createHandsFreeVoiceAgent(
   let speechStartMs = 0
   let lastVoiceMs = 0
   let peakRms = 0
-  let noiseFloor = 0.01
+  let voicedStreak = 0
+  let noiseFloor = 0.004
   let calibrated = 0
   let turnInFlight = false
   let uploadedBytes = 0
@@ -162,7 +166,7 @@ export async function createHandsFreeVoiceAgent(
     const totalLen = keptChunks.reduce((acc, c) => acc + c.length, 0)
     const durationMs = (totalLen / sampleRate) * 1000
     const voicedCount = keptFlags.filter(Boolean).length
-    if (durationMs < 480 || voicedCount < 4 || peakRms < Math.max(0.04, noiseFloor * 2.8)) {
+    if (durationMs < 480 || voicedCount < 3 || peakRms < Math.max(0.018, noiseFloor * 2.8)) {
       rejectedNoiseCount += 1
       return // Drop micro-bursts, clicks, and ambient noise
     }
@@ -201,14 +205,16 @@ export async function createHandsFreeVoiceAgent(
     const now = performance.now()
 
     if (calibrated < 8) {
-      noiseFloor = noiseFloor * 0.75 + rms * 0.25
+      noiseFloor = noiseFloor * 0.75 + Math.min(rms, 0.025) * 0.25
       calibrated += 1
     } else if (!isSpeaking) {
-      noiseFloor = noiseFloor * 0.96 + Math.min(rms, 0.035) * 0.04
+      noiseFloor = noiseFloor * 0.94 + Math.min(rms, 0.025) * 0.06
     }
 
-    const startThreshold = Math.max(0.036, noiseFloor * 3.0)
-    const keepThreshold = Math.max(0.020, noiseFloor * 2.0)
+    // Tuned for real laptop microphones after 180-3800Hz bandpass + noiseSuppression:
+    // normal speaking RMS sits around 0.015-0.06 while quiet room hum sits < 0.005.
+    const startThreshold = Math.max(0.015, noiseFloor * 2.8)
+    const keepThreshold = Math.max(0.010, noiseFloor * 2.0)
 
     if (!isSpeaking) {
       preRoll.push(frameCopy)
@@ -216,10 +222,11 @@ export async function createHandsFreeVoiceAgent(
 
       if (rms >= startThreshold) {
         if (speechStartMs === 0) speechStartMs = now
-        if (now - speechStartMs >= 220) {
+        if (now - speechStartMs >= 150) {
           isSpeaking = true
           lastVoiceMs = now
           peakRms = rms
+          voicedStreak = 2
           activeChunks = [...preRoll]
           activeFlags = preRoll.map(() => true)
           preRoll.length = 0
@@ -236,12 +243,21 @@ export async function createHandsFreeVoiceAgent(
       if (rms > peakRms) peakRms = rms
 
       if (voiced) {
-        lastVoiceMs = now
-      } else if (now - lastVoiceMs >= 900) {
-        isSpeaking = false
-        speechStartMs = 0
-        callbacks.onStatusChange?.('listening')
-        finalizeUtterance()
+        voicedStreak += 1
+        // Require 2 consecutive voiced frames so a single transient click/cough
+        // cannot reset the trailing-silence countdown and stall the turn.
+        if (voicedStreak >= 2) {
+          lastVoiceMs = now
+        }
+      } else {
+        voicedStreak = 0
+        if (now - lastVoiceMs >= 650) {
+          isSpeaking = false
+          speechStartMs = 0
+          voicedStreak = 0
+          callbacks.onStatusChange?.('listening')
+          finalizeUtterance()
+        }
       }
     }
   }
@@ -253,6 +269,7 @@ export async function createHandsFreeVoiceAgent(
       paused = true
       isSpeaking = false
       speechStartMs = 0
+      voicedStreak = 0
       preRoll.length = 0
       activeChunks = []
       activeFlags = []
@@ -260,6 +277,7 @@ export async function createHandsFreeVoiceAgent(
     resume: async () => {
       if (destroyed) return
       speechStartMs = 0
+      voicedStreak = 0
       preRoll.length = 0
       paused = false
       callbacks.onStatusChange?.('listening')

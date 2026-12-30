@@ -28,6 +28,8 @@ interface SupportMessageBubbleListProps {
   voiceStatus: 'idle' | 'initializing' | 'listening' | 'speaking'
   assistantSpeaking?: boolean
   autoplayBlocked?: boolean
+  autoSpeakEnabled?: boolean
+  onToggleAutoSpeak?: () => void
   onEnableAudioPlayback?: () => void
   onInterruptSpeech?: () => void
   onNavigateSafe: (route: string) => void
@@ -173,6 +175,8 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
   voiceStatus,
   assistantSpeaking = false,
   autoplayBlocked = false,
+  autoSpeakEnabled,
+  onToggleAutoSpeak,
   onEnableAudioPlayback,
   onInterruptSpeech,
   onNavigateSafe,
@@ -608,20 +612,20 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
 
     {loading && <p className="text-[11px] italic text-[var(--ls-muted)]">Processing your request...</p>}
 
-    {audioUrl && (
-      <audio
-        ref={audioPlayerRef}
-        controls
-        src={audioUrl}
-        onLoadedMetadata={onAudioLoadedMetadata}
-        onTimeUpdate={onAudioTimeUpdate}
-        onEnded={onAudioEnded}
-        onError={onAudioError}
-        className="h-8 w-full"
-      >
-        <track kind="captions" />
-      </audio>
-    )}
+    <audio
+      ref={audioPlayerRef}
+      controls
+      autoPlay={autoSpeakEnabled !== false}
+      playsInline
+      src={audioUrl ?? undefined}
+      onLoadedMetadata={onAudioLoadedMetadata}
+      onTimeUpdate={onAudioTimeUpdate}
+      onEnded={onAudioEnded}
+      onError={onAudioError}
+      className={audioUrl ? 'h-8 w-full' : 'hidden'}
+    >
+      <track kind="captions" />
+    </audio>
 
     {(() => {
       const statusText = describeVoiceStatusText({
@@ -629,13 +633,40 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
         assistantSpeaking,
         autoplayBlocked,
       })
-      if (!statusText && !autoplayBlocked && !assistantSpeaking) return null
+      const showVoiceToggle =
+        typeof autoSpeakEnabled === 'boolean' &&
+        Boolean(onToggleAutoSpeak) &&
+        (Boolean(audioUrl) || voiceStatus !== 'idle' || assistantSpeaking || autoplayBlocked)
+      if (!statusText && !autoplayBlocked && !assistantSpeaking && !showVoiceToggle) return null
       return (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-hover)] px-2.5 py-1.5">
           <p className={`text-[11px] font-medium ${autoplayBlocked ? 'text-amber-800' : 'text-[var(--ls-ink-secondary)]'}`}>
-            {statusText}
+            {statusText ??
+              (autoSpeakEnabled
+                ? 'Agent voice on — replies speak automatically.'
+                : 'Agent voice paused — select Play to hear replies.')}
           </p>
           <div className="flex items-center gap-1.5">
+            {showVoiceToggle && (
+              <button
+                type="button"
+                aria-pressed={autoSpeakEnabled}
+                onClick={onToggleAutoSpeak}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                  autoSpeakEnabled
+                    ? 'border border-[var(--ls-divider)] bg-white text-[var(--ls-ink)] hover:border-[#24586D]'
+                    : 'bg-[#24586D] text-white hover:bg-[#1E4B5D]'
+                }`}
+                title={
+                  autoSpeakEnabled
+                    ? 'Pause agent speech (stays paused for next prompts)'
+                    : 'Play agent speech (auto-speaks replies)'
+                }
+              >
+                <span aria-hidden="true">{autoSpeakEnabled ? '⏸' : '▶'}</span>
+                <span>{autoSpeakEnabled ? 'Pause' : 'Play'}</span>
+              </button>
+            )}
             {autoplayBlocked && onEnableAudioPlayback && (
               <button
                 type="button"

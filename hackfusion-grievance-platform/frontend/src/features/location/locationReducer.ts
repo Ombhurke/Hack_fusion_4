@@ -77,6 +77,13 @@ export function locationReducer(state: LocationState, action: LocationAction): L
         selectedAddressLabel: action.displayAddress,
       }
 
+    case 'CHOOSE_ON_MAP':
+      return {
+        ...INITIAL_LOCATION_STATE,
+        status: 'choosing_on_map',
+        selectionOrigin: 'manual_map_pin',
+      }
+
     case 'MOVE_PIN': {
       if (state.consentGranted && state.gpsOrigin) {
         return {

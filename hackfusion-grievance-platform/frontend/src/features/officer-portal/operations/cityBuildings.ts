@@ -7,7 +7,8 @@ import type { Building, CityMap, Point } from './cityMap'
  */
 type Facade = 'home' | 'flats' | 'office' | 'shop' | 'door' | 'plain'
 const FACADES: Facade[] = ['home', 'flats', 'office', 'shop', 'door', 'plain']
-const TILES = 4
+/** A map with more buildings than this draws the distant ones without small parts. */
+const MANY = 1500
 const GROUND_FLOOR = 3.4
 const BAY = 3.2
 
@@ -63,7 +64,7 @@ class Surface {
 
 const pickFrom = <T,>(list: T[], n: number) => list[Math.abs(Math.floor(n)) % list.length]
 
-function addBuilding(b: Building, index: number, { groundAt, nearestRoad }: CityMap, out: Record<Facade, Surface>) {
+function addBuilding(b: Building, index: number, { groundAt, nearestRoad }: CityMap, out: Record<Facade, Surface>, detailed: boolean) {
   const seed = (index * 2654435761) >>> 0
   const small = b.area < 26 || b.h < 3.3
   const style: Facade = b.area > 320 && b.h > 8 ? 'office' : b.h > 10.5 ? 'flats' : 'home'
@@ -72,7 +73,7 @@ function addBuilding(b: Building, index: number, { groundAt, nearestRoad }: City
   const roofY = floor + b.h
   const lowerTop = small ? roofY : Math.min(roofY, floor + GROUND_FLOOR)
   const levels = small ? 0 : Math.max(0, Math.round((roofY - lowerTop) / 3.1))
-  const parapet = small ? 0 : 0.8
+  const parapet = small || !detailed ? 0 : 0.8
   const base = Math.min(...b.rings[0].map((p) => groundAt(p.x, p.z))) - 0.6
   const at = (p: Point, y: number) => ({ x: p.x, y, z: p.z })
 
@@ -97,7 +98,7 @@ function addBuilding(b: Building, index: number, { groundAt, nearestRoad }: City
       out.plain.quad([at(c, roofY - 0.05), at(a, roofY - 0.05), at(a, roofY + parapet), at(c, roofY + parapet)], [-n[0], 0, -n[2]], wall)
     }
     const push = (p: Point, y: number, d: number) => ({ x: p.x + n[0] * d, y, z: p.z + n[2] * d })
-    if (shop) {
+    if (shop && detailed) {
       for (let k = 0; k < bays; k += 1) {
         const along = (t: number) => ({ x: a.x + (c.x - a.x) * t, z: a.z + (c.z - a.z) * t })
         const [p, q] = [along((k + 0.04) / bays), along((k + 0.96) / bays)]
@@ -105,7 +106,7 @@ function addBuilding(b: Building, index: number, { groundAt, nearestRoad }: City
       }
     }
     // A slab edge at every floor of a larger building gives the walls real depth.
-    if (b.area > 55 && length > 3) for (let k = 0; k <= levels; k += 1) {
+    if (detailed && b.area > 55 && length > 3) for (let k = 0; k <= levels; k += 1) {
       const y = lowerTop + ((roofY - lowerTop) * k) / Math.max(1, levels)
       out.plain.quad([push(a, y - 0.18, 0.32), push(c, y - 0.18, 0.32), push(c, y, 0.32), push(a, y, 0.32)], n, LEDGE)
       out.plain.quad([push(a, y, 0.32), push(c, y, 0.32), at(c, y), at(a, y)], [0, 1, 0], LEDGE)
@@ -126,7 +127,7 @@ function addBuilding(b: Building, index: number, { groundAt, nearestRoad }: City
       out.plain.color.push(roof.r, roof.g, roof.b)
     }
   }
-  if (small) return
+  if (small || !detailed) return
   const [p0, p1] = b.rings[0]
   const angle = Math.atan2(p1.z - p0.z, p1.x - p0.x)
   // Roof objects stand between a corner and the middle, so they stay inside most outlines.
@@ -144,16 +145,28 @@ function addBuilding(b: Building, index: number, { groundAt, nearestRoad }: City
   }
 }
 
-/** One group of surfaces for each quarter-tile, so tiles outside the view are not drawn. */
-export function buildingGeometry(map: CityMap) {
-  const tiles = new Map<string, Record<Facade, Surface>>()
+/** The buildings in tiles, so tiles outside the view are not drawn. `build` makes the walls and roofs of one tile. */
+export function buildingTiles(map: CityMap) {
+  const many = map.buildings.length > MANY
+  const across = many ? Math.round((map.half.x * 2) / 250) : 4
+  const tiles = new Map<string, { x: number; z: number; members: number[] }>()
   map.buildings.forEach((b, i) => {
-    const key = [b.x / map.half.x, b.z / map.half.z].map((v) => Math.min(TILES - 1, Math.max(0, Math.floor(((v + 1) / 2) * TILES)))).join()
-    const held = tiles.get(key) ?? (Object.fromEntries(FACADES.map((f) => [f, new Surface()])) as Record<Facade, Surface>)
-    tiles.set(key, held)
-    addBuilding(b, i, map, held)
+    const [x, z] = [b.x / map.half.x, b.z / map.half.z].map((v) => Math.min(across - 1, Math.max(0, Math.floor(((v + 1) / 2) * across))))
+    const held = tiles.get(`${x},${z}`)
+    if (held) held.members.push(i)
+    else tiles.set(`${x},${z}`, { x: (((x + 0.5) / across) * 2 - 1) * map.half.x, z: (((z + 0.5) / across) * 2 - 1) * map.half.z, members: [i] })
   })
-  return [...tiles.values()].flatMap((t) => FACADES.flatMap((facade) => (t[facade].position.length ? [{ facade, geometry: t[facade].geometry() }] : [])))
+  return {
+    many,
+    tiles: [...tiles.values()].map(({ x, z, members }) => ({
+      x, z,
+      build(detailed: boolean) {
+        const surfaces = Object.fromEntries(FACADES.map((f) => [f, new Surface()])) as Record<Facade, Surface>
+        for (const i of members) addBuilding(map.buildings[i], i, map, surfaces, detailed)
+        return FACADES.flatMap((facade) => (surfaces[facade].position.length ? [{ facade, geometry: surfaces[facade].geometry() }] : []))
+      },
+    })),
+  }
 }
 
 function canvas(size: number, draw: (g: CanvasRenderingContext2D) => void, repeat: boolean) {
@@ -248,8 +261,8 @@ const LAND = { dry: '#cdb48a', farm: '#d3c26c', shrub: '#a9bd72', forest: '#7fae
 
 /** The colours of the open ground: land use from the map, marble inside the enclosure, green under trees. */
 export function groundTexture(map: CityMap) {
-  const S = 2048
   const [w, h] = [map.half.x * 2, map.half.z * 2]
+  const S = w > 1000 ? 4096 : 2048
   return canvas(S, (g) => {
     // Everything below is drawn in metres. The picture is stretched to the shape of the map.
     g.setTransform(S / w, 0, 0, S / h, S / 2, S / 2)
@@ -301,6 +314,7 @@ export function groundTexture(map: CityMap) {
     }
     // Soft contact shade around every wall.
     g.shadowColor = 'rgba(70,55,35,0.75)'; g.shadowBlur = 9; g.fillStyle = '#b9a98c'
-    for (const b of map.buildings) { g.beginPath(); trace(b.rings[0]); g.fill() }
+    // One path for all of them: a blurred shade for each building takes seconds on a large map.
+    g.beginPath(); for (const b of map.buildings) trace(b.rings[0]); g.fill()
   }, false)
 }

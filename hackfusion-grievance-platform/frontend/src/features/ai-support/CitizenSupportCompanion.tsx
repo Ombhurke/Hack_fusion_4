@@ -373,6 +373,18 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
   )
   const [assistantSpeaking, setAssistantSpeaking] = useState(false)
   const [autoplayBlocked, setAutoplayBlocked] = useState(false)
+  const [autoSpeakEnabled, setAutoSpeakEnabled] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true
+    try {
+      return window.localStorage.getItem('loksuno_voice_auto_speak') !== 'false'
+    } catch {
+      return true
+    }
+  })
+  const autoSpeakEnabledRef = useRef(autoSpeakEnabled)
+  useEffect(() => {
+    autoSpeakEnabledRef.current = autoSpeakEnabled
+  }, [autoSpeakEnabled])
   const [showVoiceCallCard, setShowVoiceCallCard] = useState(false)
   const idCounterRef = useRef(0)
   const nextId = (prefix: string) => {
@@ -405,6 +417,38 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     return getCurrentAccessToken().catch(() => null)
   }, [authToken])
 
+  const micIdleTimeoutRef = useRef<number | null>(null)
+  const voiceSessionActiveRef = useRef(false)
+  const startVoiceTurnRef = useRef<(() => Promise<void>) | null>(null)
+
+  const clearMicIdleTimeout = React.useCallback(() => {
+    if (typeof window !== 'undefined' && micIdleTimeoutRef.current !== null) {
+      window.clearTimeout(micIdleTimeoutRef.current)
+      micIdleTimeoutRef.current = null
+    }
+  }, [])
+
+  const stopVoiceMic = React.useCallback(
+    (endSession = true) => {
+      clearMicIdleTimeout()
+      if (endSession) {
+        voiceSessionActiveRef.current = false
+      }
+      if (typeof window !== 'undefined' && micResumeTimerRef.current !== null) {
+        window.clearTimeout(micResumeTimerRef.current)
+        micResumeTimerRef.current = null
+      }
+      const handle = voiceHandleRef.current
+      voiceHandleRef.current = null
+      if (handle) {
+        void handle.destroy()
+      }
+      setRecording(false)
+      setVoiceStatus('idle')
+    },
+    [clearMicIdleTimeout],
+  )
+
   const pauseVoiceMic = React.useCallback(() => {
     if (typeof window !== 'undefined' && micResumeTimerRef.current !== null) {
       window.clearTimeout(micResumeTimerRef.current)
@@ -424,8 +468,20 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       micResumeTimerRef.current = null
       if (voiceHandleRef.current && recordingRef.current) {
         void voiceHandleRef.current.resume()
+        return
       }
-    }, 220)
+      // Hands-free conversation loop: once the agent finishes speaking,
+      // automatically re-open the mic for the user's next reply (with the
+      // 15s idle safety timeout so it never stays open indefinitely).
+      if (
+        voiceSessionActiveRef.current &&
+        autoSpeakEnabledRef.current &&
+        !voiceHandleRef.current &&
+        startVoiceTurnRef.current
+      ) {
+        void startVoiceTurnRef.current()
+      }
+    }, 300)
   }, [])
 
   // Restore session on mount so minimize/reopen & page navigation preserve conversation
@@ -3122,26 +3178,40 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         cancelSpeechWithState(true)
         const nextUrl = `data:${voiceRes.audio_content_type};base64,${voiceRes.audio_base64}`
         const lang = locale === 'hi' ? 'hi-IN' : locale === 'mr' ? 'mr-IN' : 'en-IN'
+        const shouldAutoSpeak = autoSpeakEnabledRef.current
         audioPlaybackRef.current = {
           messageKey: nextId('vaud'),
           url: nextUrl,
           currentTime: 0,
           duration: 0,
-          hasUnspoken: true,
-          completed: false,
+          hasUnspoken: shouldAutoSpeak,
+          completed: !shouldAutoSpeak,
           fallbackText: voiceRes.assistant_reply || undefined,
           fallbackLang: lang,
         }
         setAutoplayBlocked(false)
-        startedSpeech = true
         setAudioUrl(nextUrl)
-        setAudioTurnId((prev) => prev + 1)
+        if (shouldAutoSpeak) {
+          startedSpeech = true
+          setAudioTurnId((prev) => prev + 1)
+        }
       } else if (voiceRes.assistant_reply) {
         audioPlaybackRef.current = null
         setAutoplayBlocked(false)
         const lang = locale === 'hi' ? 'hi-IN' : locale === 'mr' ? 'mr-IN' : 'en-IN'
-        startedSpeech = true
-        speakTextWithProgress(voiceRes.assistant_reply, lang, 0, nextId('vtts'))
+        if (autoSpeakEnabledRef.current) {
+          startedSpeech = true
+          speakTextWithProgress(voiceRes.assistant_reply, lang, 0, nextId('vtts'))
+        } else {
+          speechPlaybackRef.current = {
+            messageKey: nextId('vtts'),
+            fullText: voiceRes.assistant_reply,
+            lang,
+            spokenCharOffset: 0,
+            hasUnspoken: true,
+            completed: false,
+          }
+        }
       }
 
       await handleAgentResponseArbitration(
@@ -3305,8 +3375,55 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     scheduleResumeVoiceMic()
   }, [cancelSpeechWithState, scheduleResumeVoiceMic])
 
+  const handleToggleAutoSpeak = React.useCallback(() => {
+    const next = !autoSpeakEnabledRef.current
+    autoSpeakEnabledRef.current = next
+    setAutoSpeakEnabled(next)
+    try {
+      window.localStorage.setItem('loksuno_voice_auto_speak', next ? 'true' : 'false')
+    } catch {
+      // Ignore storage quota / privacy mode failures
+    }
+    if (!next) {
+      // Pause active speech immediately, end any active auto-listen loop,
+      // and keep subsequent replies paused until toggled back to Play.
+      stopVoiceMic(true)
+      if (audioPlayerRef.current && !audioPlayerRef.current.paused) {
+        audioPlayerRef.current.pause()
+      }
+      if (audioPlaybackRef.current) {
+        audioPlaybackRef.current.hasUnspoken = false
+      }
+      setAutoplayBlocked(false)
+      cancelSpeechWithState(false)
+      return
+    }
+    // Resume / play current reply immediately inside user click gesture
+    setAutoplayBlocked(false)
+    const el = audioPlayerRef.current
+    const st = audioPlaybackRef.current
+    if (el && st && audioUrl && st.url === audioUrl) {
+      if (st.completed && el.duration > 0 && st.currentTime >= el.duration - 0.1) {
+        st.currentTime = 0
+        try {
+          el.currentTime = 0
+        } catch {
+          // Ignore seek errors before ready
+        }
+      }
+      st.hasUnspoken = true
+      st.completed = false
+      playAssistantAudioElement(el, st)
+      return
+    }
+    const sp = speechPlaybackRef.current
+    if (sp && sp.fullText) {
+      speakTextWithProgress(sp.fullText, sp.lang, sp.completed ? 0 : sp.spokenCharOffset, sp.messageKey)
+    }
+  }, [audioUrl, cancelSpeechWithState, playAssistantAudioElement, speakTextWithProgress, stopVoiceMic])
+
   useEffect(() => {
-    const panelVisible = isOpen && !showHandoff
+    const panelVisible = (variant === 'inline' || isOpen) && !showHandoff
     const panelJustOpened = panelVisible && !prevPanelVisibleRef.current
     const newAudioArrived = audioTurnId !== prevAudioTurnIdRef.current
     prevPanelVisibleRef.current = panelVisible
@@ -3318,8 +3435,8 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
     const st = audioPlaybackRef.current
     if (el && audioUrl && st && st.url === audioUrl && st.hasUnspoken && !st.completed) {
       if (newAudioArrived) {
-        if (typeof el.load === 'function') {
-          el.load()
+        if (el.getAttribute('src') !== audioUrl) {
+          el.src = audioUrl
         }
         try {
           el.currentTime = 0
@@ -3346,6 +3463,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       }
     }
   }, [
+    variant,
     isOpen,
     showHandoff,
     audioUrl,
@@ -3356,13 +3474,15 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
 
   useEffect(() => {
     return () => {
+      voiceSessionActiveRef.current = false
+      clearMicIdleTimeout()
       cancelSpeechWithState(false)
       if (voiceHandleRef.current) {
         void voiceHandleRef.current.destroy()
         voiceHandleRef.current = null
       }
     }
-  }, [cancelSpeechWithState])
+  }, [cancelSpeechWithState, clearMicIdleTimeout])
 
   const handleToggleOpen = () => {
     if (isOpen) {
@@ -3375,10 +3495,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
 
   const handleToggleVoice = async () => {
     if (voiceHandleRef.current) {
-      await voiceHandleRef.current.destroy()
-      voiceHandleRef.current = null
-      setRecording(false)
-      setVoiceStatus('idle')
+      stopVoiceMic()
       setAutoplayBlocked(false)
       audioPlayerRef.current?.pause()
       if (audioPlaybackRef.current) {
@@ -3405,14 +3522,33 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
       return
     }
     try {
+      // Unlock HTMLAudioElement playback inside the real click gesture so async
+      // assistant audio replies can auto-play without browser NotAllowedError.
+      if (autoSpeakEnabledRef.current && audioPlayerRef.current) {
+        const el = audioPlayerRef.current
+        const prevSrc = el.currentSrc
+        if (!prevSrc) {
+          const silentWav =
+            'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA'
+          el.src = silentWav
+          const unlockPromise = el.play?.()
+          if (unlockPromise && typeof unlockPromise.then === 'function') {
+            unlockPromise
+              .then(() => {
+                el.pause()
+                el.currentTime = 0
+              })
+              .catch(() => {})
+          }
+        }
+      }
       const handle = await createHandsFreeVoiceAgent({
         onStatusChange: (st) => {
           setVoiceStatus(st === 'error' ? 'idle' : st)
         },
         onUserSpeechStart: () => {
-          // Safety stop in case speech fires before mic pause settles; while assistant
-          // speech is active the mic is intentionally paused and users interrupt via
-          // the explicit "Stop speaking" button.
+          // User started speaking — cancel the idle no-speech auto-stop timer.
+          clearMicIdleTimeout()
           if (audioPlayerRef.current && !audioPlayerRef.current.paused) {
             audioPlayerRef.current.pause()
           }
@@ -3423,11 +3559,27 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           cancelSpeechWithState(true)
         },
         onUserUtterance: async (wavBlob) => {
+          // Stop & release the mic while the agent thinks and speaks so zero
+          // echo or background noise is picked up; keep voiceSessionActiveRef
+          // true so the mic automatically re-arms after the agent finishes speaking.
+          stopVoiceMic(false)
           await processVoiceBlob(wavBlob)
         },
       })
       voiceHandleRef.current = handle
+      voiceSessionActiveRef.current = true
       setRecording(true)
+      // Safety net: auto-stop AND end the voice loop if no human speech is
+      // detected within 15 seconds so the mic never stays open indefinitely.
+      clearMicIdleTimeout()
+      if (typeof window !== 'undefined') {
+        micIdleTimeoutRef.current = window.setTimeout(() => {
+          micIdleTimeoutRef.current = null
+          if (voiceHandleRef.current === handle) {
+            stopVoiceMic(true)
+          }
+        }, 15_000)
+      }
       return
     } catch (err) {
       const errName = err instanceof Error ? err.name : ''
@@ -3479,6 +3631,11 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
         ])
       }
     }
+  }
+
+  startVoiceTurnRef.current = async () => {
+    if (voiceHandleRef.current || !voiceSessionActiveRef.current) return
+    await handleToggleVoice()
   }
 
   const handleJoinHumanQueue = async () => {
@@ -4048,6 +4205,8 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                   voiceStatus={voiceStatus}
                   assistantSpeaking={assistantSpeaking}
                   autoplayBlocked={autoplayBlocked}
+                  autoSpeakEnabled={autoSpeakEnabled}
+                  onToggleAutoSpeak={handleToggleAutoSpeak}
                   onEnableAudioPlayback={handleEnableAudioPlayback}
                   onInterruptSpeech={handleInterruptAssistantSpeech}
                   onNavigateSafe={navigateSafe}
@@ -4350,6 +4509,8 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                 voiceStatus={voiceStatus}
                 assistantSpeaking={assistantSpeaking}
                 autoplayBlocked={autoplayBlocked}
+                autoSpeakEnabled={autoSpeakEnabled}
+                onToggleAutoSpeak={handleToggleAutoSpeak}
                 onEnableAudioPlayback={handleEnableAudioPlayback}
                 onInterruptSpeech={handleInterruptAssistantSpeech}
                 onNavigateSafe={navigateSafe}

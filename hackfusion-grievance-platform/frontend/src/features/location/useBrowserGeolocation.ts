@@ -26,6 +26,7 @@ export interface UseBrowserGeolocationResult {
     capturedAt: string
     displayAddress?: string | null
   }) => void
+  chooseOnMap: () => void
   movePin: (coords: Coordinates) => void
   resetPinToGps: () => void
   confirmPin: () => void
@@ -277,6 +278,11 @@ export function useBrowserGeolocation(): UseBrowserGeolocationResult {
     [stopActiveAcquisition],
   )
 
+  const chooseOnMap = useCallback(() => {
+    stopActiveAcquisition()
+    dispatch({ type: 'CHOOSE_ON_MAP' })
+  }, [stopActiveAcquisition])
+
   const movePin = useCallback((coords: Coordinates) => {
     const normalized = normalizeCoordinates(coords)
     if (!normalized) return
@@ -308,6 +314,7 @@ export function useBrowserGeolocation(): UseBrowserGeolocationResult {
     confirmConsentAndLocate,
     selectGeocodedLocation,
     applyAgentGpsLocation,
+    chooseOnMap,
     movePin,
     resetPinToGps,
     confirmPin,

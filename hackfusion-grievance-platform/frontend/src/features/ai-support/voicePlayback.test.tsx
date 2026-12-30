@@ -121,6 +121,43 @@ describe('SupportMessageBubbleList voice playback controls', () => {
     expect(onInterrupt).toHaveBeenCalledTimes(1)
   })
 
+  it('renders default Pause button when auto-speak is on and toggles to Play when paused', () => {
+    const onToggle = vi.fn()
+    const { rerender } = renderList({
+      autoSpeakEnabled: true,
+      onToggleAutoSpeak: onToggle,
+    })
+    const pauseBtn = screen.getByRole('button', { name: /Pause/i })
+    expect(pauseBtn).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(pauseBtn)
+    expect(onToggle).toHaveBeenCalledTimes(1)
+
+    rerender(
+      <SupportMessageBubbleList
+        messages={[{ id: 'm1', role: 'assistant', content: 'Please confirm your locality.' }]}
+        draftFlow={INITIAL_DRAFT_FLOW}
+        setDraftFlow={vi.fn()}
+        draftFileInputRef={React.createRef<HTMLInputElement>()}
+        loading={false}
+        audioUrl="data:audio/mpeg;base64,AAAA"
+        audioPlayerRef={React.createRef<HTMLAudioElement>()}
+        voiceStatus="listening"
+        autoSpeakEnabled={false}
+        onToggleAutoSpeak={onToggle}
+        onNavigateSafe={vi.fn()}
+        onTriggerDraftWorkflow={vi.fn()}
+        onSelectTaluka={vi.fn()}
+        onRetryLocationForAddress={vi.fn().mockResolvedValue(undefined)}
+        onPhotoChoice={vi.fn().mockResolvedValue(undefined)}
+        onDraftPhotoSelected={vi.fn()}
+        onFinalizeAndFillRaiseGrievance={vi.fn().mockResolvedValue(undefined)}
+        onSendMessage={vi.fn().mockResolvedValue(undefined)}
+      />,
+    )
+    const playBtn = screen.getByRole('button', { name: /Play/i })
+    expect(playBtn).toHaveAttribute('aria-pressed', 'false')
+  })
+
   it('forwards audio element error event to onAudioError handler', () => {
     const onAudioError = vi.fn()
     const { container } = renderList({ onAudioError })

@@ -262,6 +262,7 @@ class NominatimGeocodingProvider:
         self._base_url = settings.geocoding_nominatim_base_url.rstrip("/")
         self._user_agent = settings.geocoding_user_agent
         self._contact_email = settings.geocoding_contact_email
+        self._district = settings.deployment_district_name.strip()
         self._timeout = max(1.0, float(settings.geocoding_timeout_seconds))
         self._rate_limiter = rate_limiter
         self._client = http_client
@@ -339,6 +340,14 @@ class NominatimGeocodingProvider:
         limit: int = 5,
         language: str = "en",
     ) -> list[GeocodingResultItem]:
+        """Search the served district first, and all of India only when nothing is found there."""
+        if self._district and self._district.lower() not in query.lower():
+            local = self._search(f"{query}, {self._district}", limit=limit, language=language)
+            if local:
+                return local
+        return self._search(query, limit=limit, language=language)
+
+    def _search(self, query: str, *, limit: int, language: str) -> list[GeocodingResultItem]:
         params = {
             "q": query,
             "format": "jsonv2",

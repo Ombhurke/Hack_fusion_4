@@ -391,6 +391,61 @@ describe('LokSuno G1 Location Service, Reducer & Map Picker', () => {
     })
   })
 
+  it('places a pin by tapping the map, without GPS or a search, and saves it as a manual pin', async () => {
+    mockSession()
+    const getCurrentPosition = vi.fn()
+    Object.defineProperty(navigator, 'geolocation', { configurable: true, value: { getCurrentPosition } })
+    let submittedPayload: Record<string, unknown> | null = null
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      submittedPayload = JSON.parse(String(init?.body)) as Record<string, unknown>
+      return new Response(JSON.stringify({ id: 'g', tracking_ref: 'LS-2026-MAP0001', status_history: [] }), { status: 201 })
+    })
+    render(
+      <LocaleProvider>
+        <NewGrievanceScreen
+          categories={CATEGORIES} jurisdictions={JURISDICTIONS} catalogLoading={false} catalogError={null}
+          onRetryCatalog={vi.fn()} onCreated={vi.fn()} onCancel={vi.fn()}
+        />
+      </LocaleProvider>,
+    )
+    fillStep1AndAdvance()
+    fillStep2ManualFields()
+    expect(screen.getByText(/An exact pin helps the team/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Choose on the map' }))
+    // The map opens without a pin, so nothing is suggested as the place of the complaint.
+    expect(screen.queryByTestId('leaflet-marker')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Confirm grievance location' })).toBeNull()
+
+    fireEvent.click(screen.getByTestId('leaflet-map-click-surface'))
+    expect(screen.getByText(/19\.145555, 77\.329999/)).toBeTruthy()
+    expect(screen.getByText('Chosen on the map')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm grievance location' }))
+    advanceFromStep2ToSubmit()
+    await waitFor(() => expect(submittedPayload).not.toBeNull())
+    expect(submittedPayload?.['location']).toMatchObject({
+      latitude: 19.145555, longitude: 77.329999, accuracy_metres: null,
+      location_source: 'MANUAL_MAP_PIN_CONFIRMED', consent_granted: false, confirmed_by_citizen: true,
+    })
+    expect(getCurrentPosition).not.toHaveBeenCalled()
+  })
+
+  it('places a pin with the keyboard, and does not ask for one in a sensitive category', () => {
+    mockSession()
+    render(
+      <LocaleProvider>
+        <NewGrievanceScreen
+          categories={[{ ...CATEGORIES[0], sensitive: true }]} jurisdictions={JURISDICTIONS} catalogLoading={false} catalogError={null}
+          onRetryCatalog={vi.fn()} onCreated={vi.fn()} onCancel={vi.fn()}
+        />
+      </LocaleProvider>,
+    )
+    fillStep1AndAdvance()
+    expect(screen.queryByText(/An exact pin helps the team/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Choose on the map' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Put the pin in the middle of the map' }))
+    expect(screen.getByText(/19\.150000, 77\.300000/)).toBeTruthy()
+  })
+
   it.each([
     [1, /Location permission was denied/i],
     [2, /could not determine a GPS position/i],
