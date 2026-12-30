@@ -1,5 +1,10 @@
 @import "tailwindcss";
 
+@keyframes ls-sidebar-enter {
+  from { transform: translateX(-100%); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
 /*
  * LokSuno Unified Design System Tokens (DESIGN.md)
  * Supports three cohesive appearances via `html[data-theme]`:
