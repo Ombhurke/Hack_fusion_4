@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import { LanguageSelector } from '../../components/LanguageSelector'
 import { StatusBadge } from '../../components/ui'
 import {
@@ -30,18 +30,15 @@ export const ContractorPortalPage: React.FC = () => {
 
   const [decisionNote, setDecisionNote] = useState('')
   const [photoFile, setPhotoFile] = useState<File | null>(null)
+  const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null)
   const [completionNotes, setCompletionNotes] = useState('')
   const [gpsCoords, setGpsCoords] = useState<{ lat: number; lon: number; accuracy?: number } | null>(null)
   const [gpsError, setGpsError] = useState<string | null>(null)
-
-  const previewUrl = useMemo(() => (photoFile ? URL.createObjectURL(photoFile) : null), [photoFile])
-
-  useEffect(() => {
-    if (!previewUrl) return
-    return () => {
-      URL.revokeObjectURL(previewUrl)
-    }
-  }, [previewUrl])
+  const [lastUploadCheck, setLastUploadCheck] = useState<{
+    gpsStatus?: string
+    distanceMeters?: number | null
+    duplicateWarning?: string | null
+  } | null>(null)
 
   const loadAssignment = useCallback(async () => {
     if (!assignmentId || !token) return
@@ -77,10 +74,16 @@ export const ContractorPortalPage: React.FC = () => {
     }
   }, [assignmentId, token])
 
+  useEffect(() => {
+    return () => {
+      if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl)
+    }
+  }, [photoPreviewUrl])
+
   const captureBrowserGps = () => {
     setGpsError(null)
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setGpsError('Location is not available on this device.')
+      setGpsError('Location services are unavailable on this device.')
       return
     }
     navigator.geolocation.getCurrentPosition(
@@ -92,10 +95,19 @@ export const ContractorPortalPage: React.FC = () => {
         })
       },
       () => {
-        setGpsError('Allow location access to attach GPS coordinates.')
+        setGpsError('Could not read GPS location. Enable location permission and retry.')
       },
       { enableHighAccuracy: true, timeout: 8000 },
     )
+  }
+
+  const handleSelectPhoto = (file: File | null) => {
+    if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl)
+    setPhotoFile(file)
+    setPhotoPreviewUrl(file ? URL.createObjectURL(file) : null)
+    if (file && !gpsCoords) {
+      captureBrowserGps()
+    }
   }
 
   const handleDecision = async (decision: 'ACCEPT' | 'REJECT' | 'START_WORK') => {
@@ -128,12 +140,13 @@ export const ContractorPortalPage: React.FC = () => {
   const handleUploadEvidence = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!assignmentId || !token || !photoFile) {
-      setError('Take or select a completion photo first.')
+      setError('Capture or select a JPEG, PNG, or WebP completion photo first.')
       return
     }
     setBusy(true)
     setNotice(null)
     setError(null)
+    setLastUploadCheck(null)
     try {
       const fd = new FormData()
       fd.append('token', token)
@@ -143,10 +156,19 @@ export const ContractorPortalPage: React.FC = () => {
         fd.append('device_latitude', String(gpsCoords.lat))
         fd.append('device_longitude', String(gpsCoords.lon))
       }
-      await uploadEvidenceViaContractorPortal(assignmentId, fd)
-      setPhotoFile(null)
+      const res = (await uploadEvidenceViaContractorPortal(assignmentId, fd)) as {
+        gps_verification_status?: string
+        gps_distance_meters?: number | null
+        duplicate_match_warning?: string | null
+      }
+      setLastUploadCheck({
+        gpsStatus: res?.gps_verification_status,
+        distanceMeters: res?.gps_distance_meters,
+        duplicateWarning: res?.duplicate_match_warning,
+      })
+      handleSelectPhoto(null)
       setCompletionNotes('')
-      setNotice('Proof photo submitted for officer verification.')
+      setNotice('Completion photo submitted for officer verification.')
       await loadAssignment()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to upload proof photo.')
@@ -169,11 +191,11 @@ export const ContractorPortalPage: React.FC = () => {
       <div className="mx-auto max-w-xl space-y-5 rounded-2xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-5 shadow-xs sm:p-6">
         <header className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--ls-divider)] pb-4">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wide text-[var(--ls-brand)]">
-              LokSuno Field Task
+            <p className="text-sm font-medium text-[var(--ls-brand)]">
+              LokSuno field task
             </p>
             <h1 className="mt-1 text-xl font-semibold text-[var(--ls-ink)]">
-              Task Response &amp; Proof Form
+              Task response and completion proof
             </h1>
           </div>
           <LanguageSelector compact />
@@ -182,7 +204,7 @@ export const ContractorPortalPage: React.FC = () => {
         {!assignmentId || !token ? (
           <div className="space-y-2 rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-canvas)] p-4 text-sm text-[var(--ls-ink-secondary)]">
             <p className="font-medium text-[var(--ls-ink)]">
-              Open this form from your WhatsApp or Email link.
+              Open this form from your WhatsApp or email link.
             </p>
             <p className="text-xs leading-relaxed text-[var(--ls-muted)]">
               To accept or reject a task quickly, reply <strong className="text-[var(--ls-ink)]">ACCEPT</strong> or{' '}
@@ -191,7 +213,7 @@ export const ContractorPortalPage: React.FC = () => {
             </p>
           </div>
         ) : loading ? (
-          <div className="h-32 animate-pulse rounded-xl bg-[var(--ls-surface-subtle)]" />
+          <p className="py-8 text-sm text-[var(--ls-muted)]">Loading assignment details…</p>
         ) : error && !assignment ? (
           <p
             role="alert"
@@ -202,12 +224,25 @@ export const ContractorPortalPage: React.FC = () => {
         ) : assignment ? (
           <div className="space-y-4 text-sm">
             {notice ? (
-              <p
+              <div
                 role="status"
-                className="rounded-xl border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] px-3.5 py-2.5 text-xs font-medium text-[var(--ls-state-success-fg)]"
+                className="space-y-1 rounded-xl border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] px-3.5 py-2.5 text-xs text-[var(--ls-state-success-fg)]"
               >
-                {notice}
-              </p>
+                <p className="font-medium">{notice}</p>
+                {lastUploadCheck?.gpsStatus ? (
+                  <p className="tabular-nums">
+                    GPS check: {lastUploadCheck.gpsStatus}
+                    {typeof lastUploadCheck.distanceMeters === 'number'
+                      ? ` (${Math.round(lastUploadCheck.distanceMeters)} m from case location)`
+                      : ''}
+                  </p>
+                ) : null}
+                {lastUploadCheck?.duplicateWarning ? (
+                  <p className="font-medium text-amber-900">
+                    Flagged for officer review: {lastUploadCheck.duplicateWarning}
+                  </p>
+                ) : null}
+              </div>
             ) : null}
 
             {error ? (
@@ -222,7 +257,7 @@ export const ContractorPortalPage: React.FC = () => {
             {/* Task Summary */}
             <section className="space-y-3 rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-canvas)] p-4 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-mono text-sm font-semibold text-[var(--ls-brand)]">
+                <span className="font-mono text-sm font-medium text-[var(--ls-brand)]">
                   {assignment.tracking_ref}
                 </span>
                 <StatusBadge
@@ -249,19 +284,19 @@ export const ContractorPortalPage: React.FC = () => {
                   <dd className="mt-0.5 font-medium text-[var(--ls-ink)]">{assignment.location_label}</dd>
                 </div>
                 <div>
-                  <dt className="text-[var(--ls-muted)]">Visit Window</dt>
-                  <dd className="mt-0.5 font-mono text-[var(--ls-ink)]">
+                  <dt className="text-[var(--ls-muted)]">Scheduled visit</dt>
+                  <dd className="mt-0.5 font-mono tabular-nums text-[var(--ls-ink)]">
                     {assignment.visit_date} ({assignment.visit_window_start.slice(0, 5)}–{assignment.visit_window_end.slice(0, 5)})
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-[var(--ls-muted)]">Deadline</dt>
-                  <dd className="mt-0.5 font-mono text-[var(--ls-ink)]">{assignment.resolution_deadline}</dd>
+                  <dt className="text-[var(--ls-muted)]">Resolution deadline</dt>
+                  <dd className="mt-0.5 font-mono tabular-nums text-[var(--ls-ink)]">{assignment.resolution_deadline}</dd>
                 </div>
               </dl>
               {assignment.work_instructions ? (
                 <div className="border-t border-[var(--ls-divider)] pt-2.5">
-                  <span className="font-semibold text-[var(--ls-ink)]">Instructions: </span>
+                  <span className="font-medium text-[var(--ls-ink)]">Work instructions: </span>
                   <span className="text-[var(--ls-ink-secondary)]">{assignment.work_instructions}</span>
                 </div>
               ) : null}
@@ -271,7 +306,7 @@ export const ContractorPortalPage: React.FC = () => {
             {assignment.assignment_status === 'PENDING_CONFIRMATION' ? (
               <section className="space-y-3 rounded-xl border border-[var(--ls-divider)] p-4 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-1">
-                  <p className="text-sm font-semibold text-[var(--ls-ink)]">1. Confirm this task</p>
+                  <p className="text-sm font-medium text-[var(--ls-ink)]">1. Confirm this task</p>
                   <span className="text-[11px] text-[var(--ls-muted)]">
                     Or reply ACCEPT / REJECT on WhatsApp
                   </span>
@@ -280,25 +315,25 @@ export const ContractorPortalPage: React.FC = () => {
                   rows={2}
                   value={decisionNote}
                   onChange={(e) => setDecisionNote(e.target.value)}
-                  placeholder="Optional note or ETA..."
-                  className="w-full rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-canvas)] p-2.5 text-xs text-[var(--ls-ink)]"
+                  placeholder="Optional ETA or reason for rejection"
+                  className="w-full rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-canvas)] p-2.5 text-sm text-[var(--ls-ink)]"
                 />
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
                     disabled={busy}
                     onClick={() => void handleDecision('ACCEPT')}
-                    className="rounded-lg bg-[var(--ls-brand)] px-4 py-2 font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] disabled:opacity-50"
+                    className="min-h-[44px] rounded-lg bg-emerald-700 px-4 text-sm font-medium text-white transition-colors hover:bg-emerald-800 disabled:opacity-50"
                   >
-                    Accept Assignment
+                    Accept assignment
                   </button>
                   <button
                     type="button"
                     disabled={busy}
                     onClick={() => void handleDecision('REJECT')}
-                    className="rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-4 py-2 font-semibold text-[var(--ls-state-danger-fg)] disabled:opacity-50"
+                    className="min-h-[44px] rounded-lg border border-red-200 bg-red-50 px-4 text-sm font-medium text-red-900 transition-colors hover:bg-red-100 disabled:opacity-50"
                   >
-                    Reject Assignment
+                    Reject assignment
                   </button>
                 </div>
               </section>
@@ -307,14 +342,14 @@ export const ContractorPortalPage: React.FC = () => {
             {/* Step 2: Start Work */}
             {assignment.assignment_status === 'ACCEPTED' ? (
               <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--ls-divider)] p-4 text-xs">
-                <p className="font-semibold text-[var(--ls-ink)]">2. Start field work</p>
+                <p className="text-sm font-medium text-[var(--ls-ink)]">2. Start field work</p>
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => void handleDecision('START_WORK')}
-                  className="rounded-lg bg-[var(--ls-brand)] px-4 py-2 font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] disabled:opacity-50"
+                  className="min-h-[44px] rounded-lg bg-[var(--ls-brand)] px-4 text-sm font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] disabled:opacity-50"
                 >
-                  Mark Field Work In Progress
+                  Mark work in progress
                 </button>
               </section>
             ) : null}
@@ -323,58 +358,75 @@ export const ContractorPortalPage: React.FC = () => {
             {['ACCEPTED', 'IN_PROGRESS', 'COMPLETED'].includes(assignment.assignment_status) ? (
               <form
                 onSubmit={(e) => void handleUploadEvidence(e)}
-                className="space-y-3 rounded-xl border border-[var(--ls-divider)] p-4 text-xs"
+                className="space-y-4 rounded-xl border border-[var(--ls-divider)] p-4 text-xs"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-sm font-semibold text-[var(--ls-ink)]">
-                    Submit completion proof
-                  </p>
+                  <div>
+                    <p className="text-sm font-medium text-[var(--ls-ink)]">Live camera completion proof</p>
+                    <p className="text-xs text-[var(--ls-muted)]">
+                      Use the rear camera at the site so GPS distance and server timestamp can be checked
+                    </p>
+                  </div>
                   <button
                     type="button"
                     onClick={captureBrowserGps}
-                    className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-canvas)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+                    className="min-h-[44px] rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-canvas)] px-3 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
                   >
                     {gpsCoords
-                      ? `GPS ${gpsCoords.lat.toFixed(4)}, ${gpsCoords.lon.toFixed(4)}${gpsCoords.accuracy ? ` (±${gpsCoords.accuracy}m)` : ''}`
-                      : 'Attach GPS Location'}
+                      ? `GPS ready (${gpsCoords.lat.toFixed(4)}, ${gpsCoords.lon.toFixed(4)}${gpsCoords.accuracy ? ` ±${gpsCoords.accuracy}m` : ''})`
+                      : 'Attach GPS location'}
                   </button>
                 </div>
+
                 {gpsError ? (
-                  <p className="text-[11px] text-[var(--ls-state-warning-fg)]">{gpsError}</p>
+                  <p role="alert" className="text-xs text-amber-800">{gpsError}</p>
                 ) : null}
 
-                <label className="block">
-                  <span className="sr-only">Take or choose completion photo</span>
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp"
-                    capture="environment"
-                    onChange={(e) => setPhotoFile(e.target.files?.[0] ?? null)}
-                    className="block w-full rounded-lg border border-dashed border-[var(--ls-border-strong)] bg-[var(--ls-canvas)] p-2.5 text-xs text-[var(--ls-ink)] file:mr-3 file:rounded-md file:border-0 file:bg-[var(--ls-brand)] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-[var(--ls-on-brand)]"
-                  />
-                </label>
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-4 text-sm font-medium text-[var(--ls-ink)] transition-colors hover:bg-[var(--ls-hover)]">
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      capture="environment"
+                      onChange={(e) => handleSelectPhoto(e.target.files?.[0] ?? null)}
+                      className="sr-only"
+                    />
+                    {photoFile ? 'Retake live photo' : 'Open rear camera'}
+                  </label>
+                  <label className="inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-canvas)] px-4 text-sm font-medium text-[var(--ls-muted)] transition-colors hover:bg-[var(--ls-hover)]">
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={(e) => handleSelectPhoto(e.target.files?.[0] ?? null)}
+                      className="sr-only"
+                    />
+                    Choose image file
+                  </label>
+                </div>
 
-                {previewUrl ? (
-                  <img
-                    src={previewUrl}
-                    alt="Selected completion proof preview"
-                    className="max-h-56 w-auto rounded-lg border border-[var(--ls-divider)] object-contain"
-                  />
+                {photoPreviewUrl ? (
+                  <div className="overflow-hidden rounded-lg border border-[var(--ls-divider)]">
+                    <img
+                      src={photoPreviewUrl}
+                      alt="Completion proof preview"
+                      className="max-h-64 w-full object-cover"
+                    />
+                  </div>
                 ) : null}
 
                 <textarea
                   rows={2}
                   value={completionNotes}
                   onChange={(e) => setCompletionNotes(e.target.value)}
-                  placeholder="Short note on completed work..."
-                  className="w-full rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-canvas)] p-2.5 text-xs text-[var(--ls-ink)]"
+                  placeholder="Describe the completed work and site condition"
+                  className="w-full rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-canvas)] p-3 text-sm text-[var(--ls-ink)]"
                 />
                 <button
                   type="submit"
                   disabled={busy || !photoFile}
-                  className="w-full rounded-lg bg-[var(--ls-brand)] px-4 py-2.5 font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] disabled:opacity-50"
+                  className="min-h-[44px] w-full rounded-lg bg-[var(--ls-brand)] px-4 text-sm font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] disabled:opacity-45"
                 >
-                  {busy ? 'Uploading...' : 'Submit Proof Photo'}
+                  {busy ? 'Uploading proof…' : 'Submit proof for officer verification'}
                 </button>
               </form>
             ) : null}
@@ -382,7 +434,7 @@ export const ContractorPortalPage: React.FC = () => {
             {/* Submitted Proofs */}
             {assignment.evidence && assignment.evidence.length > 0 ? (
               <section className="space-y-2 rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-canvas)] p-4 text-xs">
-                <p className="font-semibold text-[var(--ls-ink)]">
+                <p className="font-medium text-[var(--ls-ink)]">
                   Submitted proofs ({assignment.evidence.length})
                 </p>
                 <ul className="space-y-1.5">
@@ -394,7 +446,7 @@ export const ContractorPortalPage: React.FC = () => {
                       <span className="truncate font-medium text-[var(--ls-ink)]">
                         {ev.original_filename || `Proof ${idx + 1}`}
                       </span>
-                      <span className="font-mono text-[10px] text-[var(--ls-muted)]">
+                      <span className="font-mono text-[11px] text-[var(--ls-muted)]">
                         {formatStatusLabel(ev.verification_status || 'PENDING')}
                       </span>
                     </li>

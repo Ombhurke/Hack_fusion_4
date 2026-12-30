@@ -253,3 +253,40 @@ async def twilio_whatsapp_inbound_webhook(
         content='<?xml version="1.0" encoding="UTF-8"?><Response></Response>',
         media_type="application/xml",
     )
+
+
+# === Citizen Completion Receipt, Explicit YES/NO Confirmation & Separate Rating ===
+
+
+@router.get("/citizen-receipt/{tracking_ref}")
+def read_citizen_receipt_route(
+    tracking_ref: str,
+    token: str = Query(..., min_length=16, max_length=512),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    """Read privacy-safe completion receipt using a signed token scoped to ref & epoch."""
+    return service.get_citizen_completion_receipt(
+        tracking_ref=tracking_ref,
+        token=token,
+        settings=settings,
+    )
+
+
+@router.post("/citizen-receipt/{tracking_ref}/feedback")
+async def submit_citizen_receipt_feedback_route(
+    tracking_ref: str,
+    request: Request,
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    """Record explicit YES/NO resolution confirmation separately from optional 1–5 star rating."""
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=422, detail="Invalid JSON feedback payload.")
+    return service.submit_citizen_completion_feedback(
+        tracking_ref=tracking_ref,
+        token=str(body.get("token") or ""),
+        is_resolved=str(body.get("is_resolved") or "none"),
+        rating=int(body["rating"]) if body.get("rating") is not None else None,
+        comment=str(body.get("comment") or ""),
+        settings=settings,
+    )

@@ -130,7 +130,7 @@ export const GrievanceCommunicationThread: React.FC<GrievanceCommunicationThread
   useAutoRefresh(
     () => loadPage(0, false, true),
     Boolean(grievanceRefOrId && !initialPage),
-    10000,
+    4000,
   )
 
   const resolveSenderName = (item: GrievanceMessageItem): string => {

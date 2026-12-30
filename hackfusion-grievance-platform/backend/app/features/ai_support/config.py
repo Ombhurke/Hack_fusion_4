@@ -84,6 +84,7 @@ class AiSupportSettings(BaseSettings):
     # While true, a notice found on the web can be reviewed and rejected but never published.
     policy_lab_dataset_authoritative: bool = True
     policy_olostep_enabled: bool = False
+    civic_rights_olostep_enabled: bool = True
     policy_olostep_max_notices: int = Field(default=5, ge=1, le=10)
     policy_olostep_daily_credit_limit: int = Field(default=100, ge=1, le=10_000)
     olostep_api_key: str | None = Field(
@@ -127,6 +128,10 @@ class AiSupportSettings(BaseSettings):
     @property
     def olostep_ready(self) -> bool:
         return bool(self.policy_olostep_enabled and (self.olostep_api_key or "").strip())
+
+    @property
+    def civic_rights_olostep_ready(self) -> bool:
+        return bool(self.civic_rights_olostep_enabled and (self.olostep_api_key or "").strip())
 
     @property
     def effective_base_url(self) -> str:

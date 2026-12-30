@@ -175,6 +175,19 @@ class PublicInformationSearchToolInput(StrictToolModel):
     url_targets: list[str] = Field(default_factory=list, max_length=3)
 
 
+class LookupCivicRightsInput(StrictToolModel):
+    """Structured tool arguments for Olostep-backed civic laws and citizen rights lookup."""
+
+    title: str = Field(default="", max_length=300)
+    description: str = Field(default="", max_length=2000)
+    category_id: str | None = Field(default=None, max_length=32)
+    category_name: str | None = Field(default=None, max_length=160)
+    subcategory: str | None = Field(default=None, max_length=160)
+    department_name: str | None = Field(default=None, max_length=160)
+    taluka_name: str | None = Field(default=None, max_length=120)
+    sla_days: int | None = Field(default=None, ge=1, le=365)
+
+
 class GetCurrentPageInput(StrictToolModel):
     pass
 

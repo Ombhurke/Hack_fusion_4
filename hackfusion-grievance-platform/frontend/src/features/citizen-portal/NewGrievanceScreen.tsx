@@ -31,12 +31,18 @@ import type {
 } from '../../types/citizen'
 import { buildGrievanceLocationSubmission } from '../location/location-service'
 import { useBrowserGeolocation } from '../location/useBrowserGeolocation'
+import { CivicRightsPanel } from '../ai-support/CivicRightsPanel'
 import {
+  generateDraftIdempotencyKey,
+  isLikelyNetworkError,
   OfflineDraftBanner,
+  reportNetworkFailure,
+  useOfflineConnectivity,
   useOfflineDraft,
   type OfflineDraftFields,
   type OfflineDraftStorage,
   type OfflineGrievanceDraft,
+  type OfflinePendingChatMessage,
 } from '../offline-drafts'
 import {
   matchCategoryFromCatalog,
@@ -106,6 +112,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
   onCancel,
 }) => {
   const { t, nativeLanguage, formatDateTime } = useLocale()
+  const connectivity = useOfflineConnectivity()
   const [title, setTitle] = useState('')
   const [selectedCategoryName, setSelectedCategoryName] = useState('')
   const [selectedCategoryId, setSelectedCategoryId] = useState('')
@@ -161,6 +168,14 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
   const [activeStep, setActiveStep] = useState<1 | 2 | 3 | 4>(1)
   const [showOptionalDetails, setShowOptionalDetails] = useState(false)
   const [confirmingDiscard, setConfirmingDiscard] = useState(false)
+  const [restoredChatNotes, setRestoredChatNotes] = useState<OfflinePendingChatMessage[]>([])
+  const [queuedOfflineMsg, setQueuedOfflineMsg] = useState<string | null>(null)
+  const applyGpsRef = useRef<((payload: {
+    coords: { lat: number; lng: number }
+    accuracyMetres: number | null
+    capturedAt: string
+    displayAddress?: string | null
+  }) => void) | null>(null)
   const [resolvedSessionUserId, setResolvedSessionUserId] = useState<string | null>(null)
   const [resolvedSessionChecked, setResolvedSessionChecked] = useState(false)
   const appliedAgentDraftRef = useRef<string | null>(null)
@@ -193,6 +208,8 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
     lastSavedAt,
     scheduleSave,
     saveNow,
+    saveAttachments,
+    loadAttachments,
     clearDraft,
     dismissExistingDraftBanner,
     cancelPendingSave,
@@ -263,8 +280,44 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
       setIncidentDuration(draft.incidentDuration ?? '')
       setReferenceNumber(draft.referenceNumber ?? '')
       setDesiredOutcome(draft.desiredOutcome ?? '')
+      if (
+        draft.incidentDate ||
+        draft.incidentDuration ||
+        draft.referenceNumber ||
+        draft.desiredOutcome
+      ) {
+        setShowOptionalDetails(true)
+      }
+      if (draft.pendingChatMessages?.length) {
+        setRestoredChatNotes(draft.pendingChatMessages)
+      }
+      if (draft.idempotencyKey) {
+        submitIdempotencyKeyRef.current = draft.idempotencyKey
+      }
+      if (draft.locationPin && applyGpsRef.current) {
+        applyGpsRef.current({
+          coords: { lat: draft.locationPin.lat, lng: draft.locationPin.lng },
+          accuracyMetres: draft.locationPin.accuracyMetres,
+          capturedAt: draft.locationPin.capturedAt,
+          displayAddress: draft.locationPin.displayAddress ?? null,
+        })
+      }
+      // Restore offline attachment blobs when available in IndexedDB.
+      if (draft.attachmentMetas?.length || draft.attachmentsPersisted) {
+        void loadAttachments().then((files) => {
+          if (files.length === 0) return
+          const restored: StagedEvidenceItem[] = files.map((file, idx) => ({
+            localId: `offline-${file.name}-${file.size}-${idx}`,
+            file,
+            status: 'queued',
+            progress: 0,
+          }))
+          setStagedEvidence((prev) => (prev.length > 0 ? prev : restored))
+        })
+      }
       setConfirmedRouting(false)
       setErrorMessage(null)
+      setQueuedOfflineMsg(null)
       setInvalidField(null)
       hasUserEditedRef.current = true
       dismissExistingDraftBanner()
@@ -282,7 +335,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
       }
       setDraftAnnouncement(t('offlineDraft.resumedAnnouncement'))
     },
-    [dismissExistingDraftBanner, t],
+    [dismissExistingDraftBanner, loadAttachments, t],
   )
 
   useEffect(() => {
@@ -428,10 +481,29 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
     return () => window.clearTimeout(timer)
   }, [categories, selectedCategoryId])
 
+  const buildCurrentLocationPin = () => {
+    const st = geolocation.state
+    if (st.status === 'pin_confirmed' && st.pinCoords) {
+      return {
+        lat: st.pinCoords.lat,
+        lng: st.pinCoords.lng,
+        accuracyMetres: st.accuracyMetres ?? null,
+        capturedAt: st.capturedAt || new Date().toISOString(),
+        displayAddress: st.selectedAddressLabel ?? null,
+      }
+    }
+    return null
+  }
+
   const queueDraftSave = (next: OfflineDraftFields) => {
     hasUserEditedRef.current = true
     if (citizenUserId) {
-      scheduleSave(next)
+      scheduleSave({
+        ...next,
+        ...(!connectivity.isOnline ? { offlineState: 'incomplete_offline' as const } : {}),
+        ...(restoredChatNotes.length > 0 ? { pendingChatMessages: restoredChatNotes } : {}),
+        locationPin: buildCurrentLocationPin(),
+      })
     }
   }
 
@@ -728,6 +800,9 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
 
   const geolocation = useBrowserGeolocation()
   const { applyAgentGpsLocation } = geolocation
+  useEffect(() => {
+    applyGpsRef.current = applyAgentGpsLocation
+  }, [applyAgentGpsLocation])
 
   const applyAgentPrefill = useCallback(
     (draft: AgentFilledGrievanceDraft) => {
@@ -1200,7 +1275,21 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
 
   const handleSaveAndExit = async () => {
     if (citizenUserId && hasUserEditedRef.current && !submittedRef.current) {
-      await saveNow(latestFieldsRef.current)
+      const filesToPersist = stagedEvidence.map((item) => item.file)
+      const attRes = filesToPersist.length > 0 ? await saveAttachments(filesToPersist) : null
+      await saveNow({
+        ...latestFieldsRef.current,
+        offlineState: 'incomplete_offline',
+        draftSource: restoredChatNotes.length > 0 ? 'chat+form' : 'form',
+        ...(restoredChatNotes.length > 0 ? { pendingChatMessages: restoredChatNotes } : {}),
+        locationPin: buildCurrentLocationPin(),
+        ...(attRes
+          ? {
+              attachmentMetas: attRes.metas,
+              attachmentsPersisted: attRes.backend === 'indexeddb',
+            }
+          : {}),
+      })
     }
     onCancel()
   }
@@ -1281,17 +1370,74 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
       ...(cleanDesiredOutcome ? { desired_outcome: cleanDesiredOutcome } : {}),
     }
     const payloadSig = JSON.stringify(payloadBody)
-    if (!submitIdempotencyKeyRef.current || submitPayloadSigRef.current !== payloadSig) {
-      submitIdempotencyKeyRef.current =
-        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-          ? crypto.randomUUID()
-          : `griev-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
-      submitPayloadSigRef.current = payloadSig
+    const queueDraftForLaterSync = async (idempotencyKey: string) => {
+      if (!citizenUserId) {
+        setErrorMessage('Sign in is required to queue an offline draft for sending.')
+        return
+      }
+      const filesToPersist = stagedEvidence.map((item) => item.file)
+      const attRes =
+        filesToPersist.length > 0
+          ? await saveAttachments(filesToPersist)
+          : { persistedCount: 0, metas: [], skippedReasons: [], backend: 'indexeddb' as const }
+      const saved = await saveNow({
+        ...latestFieldsRef.current,
+        title: cleanTitle,
+        categoryId: selectedEntry.category_id,
+        categoryName: selectedEntry.category_name,
+        description: cleanDesc,
+        jurisdictionId,
+        locality: cleanLocality,
+        incidentDate,
+        incidentDuration,
+        referenceNumber: cleanRefNumber,
+        desiredOutcome: cleanDesiredOutcome,
+        draftSource: restoredChatNotes.length > 0 ? 'chat+form' : 'form',
+        offlineState: 'queued_for_sync',
+        confirmedRouting: true,
+        idempotencyKey,
+        lastError: null,
+        ...(restoredChatNotes.length > 0 ? { pendingChatMessages: restoredChatNotes } : {}),
+        locationPin: buildCurrentLocationPin(),
+        ...(attRes.metas.length > 0
+          ? {
+              attachmentMetas: attRes.metas,
+              attachmentsPersisted: attRes.backend === 'indexeddb',
+            }
+          : {}),
+      })
+      if (saved) {
+        submittedRef.current = true
+        const skipNote =
+          attRes.skippedReasons.length > 0
+            ? ` Note: ${attRes.skippedReasons.join('; ')}.`
+            : ''
+        setQueuedOfflineMsg(
+          `Saved and queued on this device (${saved.storageBackend === 'localstorage_fallback' ? 'text only' : `${attRes.persistedCount} attachment(s) saved`}). It will send automatically with duplicate protection when you are back online.${skipNote}`,
+        )
+        setDraftAnnouncement('Draft saved offline and queued to send when online.')
+      } else {
+        setErrorMessage('Could not save your draft locally in this browser. Please check storage permissions.')
+      }
     }
+
+    const activeIdempotencyKey =
+      submitIdempotencyKeyRef.current && submitPayloadSigRef.current === payloadSig
+        ? submitIdempotencyKeyRef.current
+        : generateDraftIdempotencyKey()
+    submitIdempotencyKeyRef.current = activeIdempotencyKey
+    submitPayloadSigRef.current = payloadSig
+
+    if (!connectivity.isOnline) {
+      await queueDraftForLaterSync(activeIdempotencyKey)
+      return
+    }
+
     submittingRef.current = true
     setIsSubmitting(true)
+    setQueuedOfflineMsg(null)
     try {
-      const created = await createGrievance(payloadBody, submitIdempotencyKeyRef.current)
+      const created = await createGrievance(payloadBody, activeIdempotencyKey)
       submitIdempotencyKeyRef.current = null
       submitPayloadSigRef.current = null
       submittedRef.current = true
@@ -1375,6 +1521,11 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
         attachments: [...(created.attachments ?? []), ...uploadedAttachments],
       })
     } catch (err) {
+      if (isLikelyNetworkError(err)) {
+        reportNetworkFailure('network_error')
+        await queueDraftForLaterSync(activeIdempotencyKey)
+        return
+      }
       setErrorMessage(
         err instanceof LokSunoApiError
           ? err.message
@@ -1462,12 +1613,24 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
     const { accepted, error } = stageAcceptedEvidenceFiles(files, stagedEvidence.length, t)
     if (error) setEvidenceValidationMsg(error)
     if (accepted.length > 0) {
-      setStagedEvidence((prev) => [...prev, ...accepted])
+      setStagedEvidence((prev) => {
+        const next = [...prev, ...accepted]
+        if (citizenUserId) {
+          void saveAttachments(next.map((item) => item.file))
+        }
+        return next
+      })
     }
   }
 
   const handleRemoveStagedFile = (localId: string) => {
-    setStagedEvidence((prev) => prev.filter((item) => item.localId !== localId))
+    setStagedEvidence((prev) => {
+      const next = prev.filter((item) => item.localId !== localId)
+      if (citizenUserId) {
+        void saveAttachments(next.map((item) => item.file))
+      }
+      return next
+    })
     setEvidenceValidationMsg(null)
   }
 
@@ -1533,6 +1696,53 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
         >
           {patchStatusMsg}
         </div>
+      ) : null}
+
+      {queuedOfflineMsg ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="space-y-2 rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-950"
+        >
+          <p className="font-medium">Draft queued for sending when online</p>
+          <p>{queuedOfflineMsg}</p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={onCancel}
+              className="rounded-md border border-sky-300 bg-white px-3 py-1.5 text-xs font-medium text-sky-950 hover:bg-sky-100"
+            >
+              Back to Home
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {restoredChatNotes.length > 0 ? (
+        <section
+          aria-label="Saved offline chat notes"
+          className="space-y-2 rounded-lg border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs text-amber-950"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="font-medium">
+              Saved from chat while offline ({restoredChatNotes.length})
+            </p>
+            <button
+              type="button"
+              onClick={() => setRestoredChatNotes([])}
+              className="text-xs underline hover:text-amber-900"
+            >
+              Dismiss notes
+            </button>
+          </div>
+          <ul className="space-y-1">
+            {restoredChatNotes.slice(-5).map((note) => (
+              <li key={note.id} className="rounded border border-amber-200/80 bg-white px-2.5 py-1.5 text-[var(--ls-ink)]">
+                {note.text}
+              </li>
+            ))}
+          </ul>
+        </section>
       ) : null}
 
       {pendingPatchConfirm ? (
@@ -1729,22 +1939,24 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
           <div className="h-10 w-40 rounded-md bg-[#14213d]/15" />
           <span className="sr-only">{t('newGrievance.loadingCatalog')}</span>
         </div>
-      ) : catalogError ? (
-        <div
-          role="alert"
-          className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900"
-        >
-          <span>{catalogError}</span>
-          <button
-            type="button"
-            onClick={onRetryCatalog}
-            className="rounded border border-red-300 bg-white px-3 py-1 text-xs font-medium text-red-900"
-          >
-            {t('common.retry')}
-          </button>
-        </div>
       ) : (
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-6" noValidate>
+          {catalogError ? (
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950"
+            >
+              <span>{catalogError}</span>
+              <button
+                type="button"
+                onClick={onRetryCatalog}
+                className="rounded-md border border-amber-400 bg-white px-3 py-1 text-xs font-medium text-amber-950 hover:bg-amber-100"
+              >
+                {t('common.retry')}
+              </button>
+            </div>
+          ) : null}
           <nav
             aria-label={t('newGrievance.stepsNavAriaLabel')}
             className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ls-divider)] pb-4"
@@ -2522,6 +2734,20 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 </label>
               </div>
             ) : null}
+
+            <CivicRightsPanel
+              report={{
+                title: title.trim(),
+                description: description.trim(),
+                category_id: selectedEntry?.category_id ?? null,
+                category_name: selectedEntry?.category_name ?? null,
+                subcategory: selectedEntry?.subcategory ?? null,
+                department_name: selectedEntry?.responsible_department_name ?? null,
+                taluka_name: selectedJurisdiction?.name ?? null,
+                locality: locality.trim() || null,
+                sla_days: selectedEntry?.sla_days ?? null,
+              }}
+            />
           </section>
           ) : null}
 
@@ -2607,7 +2833,11 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                   aria-busy={isSubmitting}
                   className="rounded-lg bg-[#24586D] px-5 py-2 text-sm font-semibold text-white hover:bg-[#1E4B5D] disabled:opacity-50"
                 >
-                  {isSubmitting ? t('newGrievance.submitting') : t('newGrievance.submit')}
+                  {isSubmitting
+                    ? t('newGrievance.submitting')
+                    : !connectivity.isOnline
+                      ? 'Queue to send when online'
+                      : t('newGrievance.submit')}
                 </button>
               )}
             </div>

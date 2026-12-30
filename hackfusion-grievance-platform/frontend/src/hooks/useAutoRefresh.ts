@@ -8,7 +8,7 @@ import { useEffect, useRef } from 'react'
 export function useAutoRefresh(
   onRefresh: () => void | Promise<void>,
   enabled: boolean,
-  intervalMs = 10000,
+  intervalMs = 4000,
 ): void {
   const onRefreshRef = useRef(onRefresh)
   const inFlightRef = useRef(false)

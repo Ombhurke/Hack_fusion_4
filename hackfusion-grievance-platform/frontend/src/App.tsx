@@ -44,6 +44,11 @@ const ContractorPortalPage = lazy(() =>
     default: m.ContractorPortalPage,
   })),
 )
+const CitizenReceiptPage = lazy(() =>
+  import('./features/citizen-portal/CitizenReceiptPage').then((m) => ({
+    default: m.CitizenReceiptPage,
+  })),
+)
 const OfficerInboxPage = lazy(() =>
   import('./features/officer-portal/OfficerInboxPage').then((m) => ({
     default: m.OfficerInboxPage,
@@ -554,6 +559,9 @@ export function App() {
     }
     if (pathname.startsWith('/contractor')) {
       return <ContractorPortalPage />
+    }
+    if (pathname.startsWith('/receipt')) {
+      return <CitizenReceiptPage />
     }
 
     // Policies & Support

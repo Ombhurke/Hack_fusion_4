@@ -34,8 +34,20 @@ const PLACEHOLDER_LOCALITIES = new Set([
   'null',
 ])
 
+const PRIVACY_META_CLAUSE_REGEX =
+  /(?:[,;.\s]+(?:and|also|please)?\s*)?(?:don['’]?t|do\s+not|never)\s+save\b.*$/i
+
+const OFF_TOPIC_TAIL_CLAUSE_REGEX =
+  /(?:[,;.\s]+(?:and|also|plus|then)\s+(?:also\s+)?(?:please\s+)?(?:order|buy|purchase|shop|book\s+(?:a\s+)?(?:ticket|cab|ride|flight|hotel|movie|pizza|food)|deliver|get\s+me\s+(?:a|two|\d+)|play\s+(?:a\s+)?song|tell\s+(?:me\s+)?a\s+joke|write\s+(?:a\s+)?poem)\b.*$)/i
+
+const OFF_TOPIC_STANDALONE_REGEX =
+  /^(?:please\s+)?(?:order|buy|purchase|book\s+(?:a\s+)?(?:ticket|cab|ride|flight|hotel|movie|pizza|food)|play\s+(?:a\s+)?song|tell\s+(?:me\s+)?a\s+joke|write\s+(?:a\s+)?poem)\b/i
+
 export function sanitizeLocalityText(raw: string | null | undefined): string {
-  const clean = (raw ?? '').trim()
+  const clean = (raw ?? '')
+    .replace(PRIVACY_META_CLAUSE_REGEX, '')
+    .replace(/[,;.\s]+$/, '')
+    .trim()
   if (!clean) return ''
   const normalized = clean.replace(/\s+/g, ' ').toLowerCase()
   return PLACEHOLDER_LOCALITIES.has(normalized) ? '' : clean
@@ -79,8 +91,14 @@ const CONVERSATIONAL_GREETING_REGEX =
 export function cleanCitizenIssueStatement(raw: string): string {
   const strippedMeta = raw.trim().replace(META_PREFIX_REGEX, '').trim()
   const strippedGreeting = strippedMeta.replace(CONVERSATIONAL_GREETING_REGEX, '').trim()
-  const chosen = strippedGreeting || strippedMeta
-  if (!chosen) return ''
+  const strippedPrivacy = strippedGreeting.replace(PRIVACY_META_CLAUSE_REGEX, '').trim()
+  const strippedOffTopic = strippedPrivacy.replace(OFF_TOPIC_TAIL_CLAUSE_REGEX, '').trim()
+  const strippedLeadingFor = strippedOffTopic
+    .replace(/^(?:for|about|regarding)\s+(?=\p{L})/iu, '')
+    .replace(/[.!?,\s]+$/, '')
+    .trim()
+  const chosen = strippedLeadingFor || strippedOffTopic || strippedMeta
+  if (!chosen || OFF_TOPIC_STANDALONE_REGEX.test(chosen)) return ''
   return chosen.charAt(0).toUpperCase() + chosen.slice(1)
 }
 
@@ -121,7 +139,16 @@ export function extractCitizenIssueText(messages: ConversationSnippet[]): string
 
   // Keep only substantive civic problem statements so off-topic, greeting, GPS-echo,
   // or navigation chat turns never contaminate the drafted grievance text.
-  const civicLines = nonMetaLines.filter((text) => looksLikeCivicProblem(text))
+  const seen = new Set<string>()
+  const civicLines = nonMetaLines
+    .filter((text) => looksLikeCivicProblem(text))
+    .map((text) => text.replace(/[.!?\s]+$/, '').trim())
+    .filter((text) => {
+      const key = text.toLowerCase()
+      if (!text || seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
   return civicLines.join('. ').trim()
 }
 

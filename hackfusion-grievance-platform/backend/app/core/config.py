@@ -114,10 +114,6 @@ class Settings(BaseSettings):
     # Explicit narrow opt-in permitting allowlisted WhatsApp delivery while keeping
     # HACKFUSION_STRICT_PROFILE=true (16 Nanded talukas only; Voice PSTN still blocked).
     whatsapp_allow_allowlisted_in_strict_profile: bool = False
-    # Optional allowlisted E.164 WhatsApp number notified whenever a new grievance is submitted.
-    whatsapp_submission_alert_number: str = ""
-    # Optional allowlisted E.164 WhatsApp number receiving a copy of SENT contractor emails.
-    whatsapp_contractor_email_mirror_number: str = ""
     whatsapp_media_max_bytes: int = 10_485_760
     whatsapp_media_allowed_hosts: str = "api.twilio.com,media.twiliocdn.com"
     whatsapp_spend_cap_usd: float = 1.50

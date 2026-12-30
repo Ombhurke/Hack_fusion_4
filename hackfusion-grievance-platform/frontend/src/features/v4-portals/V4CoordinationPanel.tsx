@@ -38,6 +38,23 @@ export interface V4CoordinationPanelProps {
   onSnapshotLoaded?: (snapshot: V4CoordinationSnapshotDto) => void
 }
 
+function conciseGateReason(reason: string): string {
+  const lower = reason.toLowerCase()
+  if (lower.includes('citizen verification expired')) {
+    return 'Citizen reply expired. Escalate for review.'
+  }
+  if (lower.includes('citizen confirmation') && lower.includes('verified relevant evidence')) {
+    return 'Needs verified proof or citizen confirmation.'
+  }
+  if (lower.includes('verified relevant evidence')) {
+    return 'Needs verified proof before resolving.'
+  }
+  if (lower.includes('dispute')) {
+    return 'Citizen dispute is active. Review or escalate.'
+  }
+  return reason
+}
+
 function formatClock(iso?: string | null): string {
   if (!iso) return 'Not set'
   const dt = new Date(iso)
@@ -545,27 +562,23 @@ export function V4CoordinationPanel({
     >
       {/* Next action & mailbox health strip */}
       {showConversation ? (
-      <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
-        <div className="space-y-1">
-          <div className="text-xs font-medium text-slate-900">External coordination (Email &amp; WhatsApp)</div>
-          <p className="text-xs text-slate-600">{snap.nextRequiredAction}</p>
-          <p className="font-mono text-[11px] text-slate-500">
-            Mailbox:{' '}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5">
+        <div className="min-w-0 space-y-0.5">
+          <div className="text-xs font-semibold text-slate-900">Field dispatch</div>
+          <p className="truncate font-mono text-[11px] text-slate-500">
             {snap.mailbox.connected
               ? `${snap.mailbox.emailAddress} (${snap.mailbox.status})`
-              : `${snap.mailbox.status}`}
-            {' · '}
-            Mode: {snap.mailbox.deliveryMode}
+              : snap.mailbox.status}
           </p>
           {snap.mailbox.lastSyncError ? (
-            <p className="text-[11px] text-amber-900">Last sync issue: {snap.mailbox.lastSyncError}</p>
+            <p className="text-[11px] text-amber-900">Sync issue: {snap.mailbox.lastSyncError}</p>
           ) : null}
         </div>
         <button
           type="button"
           disabled={busy || !snap.mailbox.connected}
           onClick={() => void handleSyncReplies()}
-          className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
+          className="shrink-0 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
         >
           Sync replies
         </button>
@@ -626,21 +639,15 @@ export function V4CoordinationPanel({
       {/* Directory contact selection */}
       {showConversation ? (
       <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="text-xs font-medium text-slate-900">
-              Matched directory contacts ({snap.departmentCode})
-            </h3>
-            <p className="text-[11px] text-slate-500">{snap.contactMatchNote}</p>
-          </div>
-          <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] text-slate-600">
-            {snap.contractStatusLabel}
-          </span>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-xs font-semibold text-slate-900">
+            Contacts ({snap.departmentCode})
+          </h3>
         </div>
 
         {snap.contacts.length === 0 ? (
           <p className="text-xs text-amber-900">
-            No active directory contacts available for this department.
+            No active contacts for this department.
           </p>
         ) : (
           <ul className="divide-y divide-slate-100 rounded border border-slate-200">
@@ -668,29 +675,19 @@ export function V4CoordinationPanel({
                   />
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-xs font-medium text-slate-900">
-                          {c.fullName} — {c.designation}
-                        </span>
-                        <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-700">
-                          {prefLabel}
-                        </span>
-                      </div>
-                      <span className="font-mono text-[11px] tabular-nums text-slate-500">
-                        {c.contactId} · score {c.score}
+                      <span className="text-xs font-medium text-slate-900">
+                        {c.fullName} — {c.designation}
+                      </span>
+                      <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-700">
+                        {prefLabel}
                       </span>
                     </div>
                     <p className="text-[11px] text-slate-600">
-                      {c.fieldTeam} · {hasEmail ? c.email : 'No valid email'} · {c.jurisdictionLabel ?? 'Department scope'}
+                      {hasEmail ? c.email : 'No valid email'}
+                      {showWa && c.whatsappPhoneMasked ? ` · ${c.whatsappPhoneMasked}` : ''}
                     </p>
                     {showWa ? (
                       <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-                        <span className="font-mono text-slate-600">
-                          WhatsApp: {c.whatsappPhoneMasked ?? 'not set'}
-                        </span>
-                        <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-slate-700">
-                          Consent: {c.whatsappOptInStatus ?? 'unknown'}
-                        </span>
                         <span
                           className={`rounded border px-1.5 py-0.5 font-medium ${
                             c.whatsappWindowActive
@@ -710,12 +707,6 @@ export function V4CoordinationPanel({
                           {c.whatsappReady ? 'WA ready' : c.whatsappBlockedReason ?? 'WA unavailable'}
                         </span>
                       </div>
-                    ) : null}
-                    <p className="text-[11px] text-slate-500">
-                      {c.matchReasons.join(' · ')}
-                    </p>
-                    {c.limitations ? (
-                      <p className="text-[11px] text-slate-500">{c.limitations}</p>
                     ) : null}
                   </div>
                 </li>
@@ -791,7 +782,7 @@ export function V4CoordinationPanel({
                     </div>
                   </div>
                   <textarea
-                    rows={12}
+                    rows={6}
                     maxLength={1600}
                     aria-label="WhatsApp message preview"
                     value={waMessageNote}
@@ -800,12 +791,9 @@ export function V4CoordinationPanel({
                       setWaPreviewTouched(true)
                     }}
                     disabled={busy}
-                    placeholder="Structured case-grounded WhatsApp work-order message."
+                    placeholder="WhatsApp message..."
                     className="w-full rounded border border-slate-300 bg-white px-3 py-2 font-sans text-xs leading-relaxed text-slate-900 focus:border-[#24586D] focus:outline-none focus:ring-1 focus:ring-[#24586D]"
                   />
-                  <p className="text-[10px] text-slate-500">
-                    Editable before approval. Exactly this text is persisted and sent upon clicking Approve &amp; send.
-                  </p>
                 </label>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
@@ -814,7 +802,7 @@ export function V4CoordinationPanel({
                     onClick={() => void handleApproveAndSend('whatsapp')}
                     className="rounded bg-[#24586D] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E4B5D] focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
                   >
-                    Approve &amp; send via WhatsApp
+                    Send WhatsApp
                   </button>
                   {!waChannelReady ? (
                     <span className="text-[11px] text-amber-900">
@@ -832,9 +820,7 @@ export function V4CoordinationPanel({
                   onClick={() => void handleGenerateOrSaveDraft(false)}
                   className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
                 >
-                  {effectiveChannel === 'both'
-                    ? 'Generate dual-channel draft'
-                    : 'Generate formal email draft'}
+                  {effectiveChannel === 'both' ? 'Generate draft' : 'Generate email draft'}
                 </button>
                 {effectiveChannel === 'both' && !waChannelReady ? (
                   <span className="text-[11px] text-amber-900">
@@ -1486,29 +1472,25 @@ export function V4CoordinationPanel({
         {showFinalReview ? (
         <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-xs font-medium text-slate-900">Final officer decision &amp; safety gate</h3>
+            <h3 className="text-sm font-semibold text-slate-900">Final decision</h3>
             {gate ? (
               <span
-                className={`rounded border px-2 py-0.5 text-[11px] font-medium ${
+                className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
                   gate.canResolve
                     ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
                     : 'border-amber-200 bg-amber-50 text-amber-900'
                 }`}
               >
-                {gate.canResolve ? 'Ready to resolve' : 'Blocked by policy gate'}
+                {gate.canResolve ? 'Ready' : 'Blocked'}
               </span>
             ) : null}
           </div>
           {gate ? (
-            <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-[11px]">
-              <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs">
+              <dl className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                 <div>
-                  <dt className="text-slate-500">Current epoch</dt>
-                  <dd className="font-mono tabular-nums text-slate-900">e{gate.currentEpoch}</dd>
-                </div>
-                <div>
-                  <dt className="text-slate-500">Verified proof</dt>
-                  <dd className="font-mono tabular-nums text-slate-900">
+                  <dt className="text-[11px] text-slate-500">Verified proof</dt>
+                  <dd className="font-medium tabular-nums text-slate-900">
                     {gate.finalizedEvidenceCount} file{gate.finalizedEvidenceCount === 1 ? '' : 's'}
                     {gate.adequateInboundEvidenceCount > 0
                       ? ` + ${gate.adequateInboundEvidenceCount} reply`
@@ -1516,38 +1498,51 @@ export function V4CoordinationPanel({
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-slate-500">Citizen reply</dt>
-                  <dd className="font-mono text-slate-900">
-                    {gate.effectiveCitizenOutcome ?? 'none'}
-                    {gate.hasLateOrConflictingReply ? ' (review)' : ''}
+                  <dt className="text-[11px] text-slate-500">Citizen reply</dt>
+                  <dd className="flex flex-wrap items-center gap-2 font-medium text-slate-900">
+                    <span>
+                      {gate.effectiveCitizenOutcome ?? 'none'}
+                      {gate.hasLateOrConflictingReply ? ' (review)' : ''}
+                    </span>
+                    {!gate.canResolve &&
+                    !gate.requiresVerifiedEvidence &&
+                    !gate.effectiveCitizenOutcome ? (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleStartVerification()}
+                        className="text-[11px] font-medium text-[#24586D] hover:underline disabled:opacity-50"
+                      >
+                        Request confirmation
+                      </button>
+                    ) : null}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-slate-500">Evidence policy</dt>
-                  <dd className="text-slate-900">
+                  <dt className="text-[11px] text-slate-500">Policy</dt>
+                  <dd className="font-medium text-slate-900">
                     {gate.requiresVerifiedEvidence ? 'Verified proof required' : 'Proof or confirm'}
                   </dd>
                 </div>
               </dl>
               {gate.blockingReasons.length > 0 ? (
-                <ul className="list-disc space-y-1 pl-4 text-amber-950">
-                  {gate.blockingReasons.map((reason, idx) => (
-                    <li key={idx}>{reason}</li>
-                  ))}
+                <ul className="space-y-0.5 border-t border-slate-200 pt-2 text-[11px] text-amber-950">
+                  {Array.from(new Set(gate.blockingReasons.map(conciseGateReason))).map(
+                    (reason, idx) => (
+                      <li key={idx}>{reason}</li>
+                    ),
+                  )}
                 </ul>
               ) : null}
             </div>
           ) : null}
-          <p className="text-[11px] text-slate-500">
-            Short non-photo notes, empty proof packages, merely format-validated attachments, citizen silence, or uncertain replies never suffice for closure.
-          </p>
           <textarea
             rows={2}
             value={finalRationale}
             onChange={(e) => setFinalRationale(e.target.value)}
             disabled={busy}
-            placeholder="Record verification rationale before resolving, requesting rework, or escalating"
-            className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#24586D] focus:outline-none focus:ring-1 focus:ring-[#24586D]"
+            placeholder="Add rationale before deciding..."
+            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#24586D] focus:outline-none focus:ring-1 focus:ring-[#24586D]"
           />
           {role !== 'officer' &&
           gate?.effectiveCitizenOutcome &&
@@ -1567,7 +1562,7 @@ export function V4CoordinationPanel({
               type="button"
               disabled={busy || resolveBlocked}
               onClick={() => void handleFinalDecision('RESOLVE')}
-              className="rounded bg-[#24586D] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E4B5D] focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
+              className="rounded-md bg-[#24586D] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E4B5D] focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
             >
               Mark resolved
             </button>
@@ -1575,7 +1570,7 @@ export function V4CoordinationPanel({
               type="button"
               disabled={busy}
               onClick={() => void handleFinalDecision('REQUEST_REWORK')}
-              className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
+              className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
             >
               Request rework
             </button>
@@ -1583,7 +1578,7 @@ export function V4CoordinationPanel({
               type="button"
               disabled={busy}
               onClick={() => void handleFinalDecision('ESCALATE')}
-              className="rounded border border-amber-300 bg-white px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-50 focus:outline-none focus:ring-2 focus:ring-amber-400 disabled:opacity-50"
+              className="rounded-md border border-amber-300 bg-white px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-50 focus:outline-none focus:ring-2 focus:ring-amber-400 disabled:opacity-50"
             >
               Escalate
             </button>

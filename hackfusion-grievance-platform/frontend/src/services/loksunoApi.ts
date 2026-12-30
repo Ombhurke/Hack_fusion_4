@@ -60,6 +60,10 @@ import type {
   ScorecardFilters,
   TrendsFilters,
 } from '../types/officer'
+import {
+  reportNetworkFailure,
+  reportNetworkSuccess,
+} from '../features/offline-drafts/offlineConnectivity'
 import { getCurrentAccessToken } from './authService'
 
 function resolveApiBaseUrl(): string {
@@ -132,11 +136,14 @@ async function authorizedFetch(path: string, init: RequestInit = {}): Promise<Re
     if (init.signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
       throw err
     }
+    reportNetworkFailure('network_error')
     throw new LokSunoApiError(
       0,
       'Unable to reach the LokSuno server. Please verify the API service is running.',
     )
   }
+
+  reportNetworkSuccess()
 
   if (!response.ok) {
     let message =

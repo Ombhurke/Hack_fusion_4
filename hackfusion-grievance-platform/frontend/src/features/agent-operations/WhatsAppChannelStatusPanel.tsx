@@ -223,12 +223,14 @@ export const WhatsAppChannelStatusPanel: React.FC<Props> = ({ caseId }) => {
     <section className="rounded-lg border border-slate-200 bg-white p-4 text-slate-900">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h4 className="text-xs font-semibold text-slate-900">WhatsApp Channel Status</h4>
-          <p className="text-[11px] text-slate-500">
-            {caseId
-              ? `Stored outbound/inbound ${providerLabel} receipts linked to this grievance.`
-              : `${providerLabel} readiness, template approval state, webhook path, and spend caps.`}
-          </p>
+          <h4 className="text-xs font-semibold text-slate-900">
+            {caseId ? 'WhatsApp' : 'WhatsApp Channel Status'}
+          </h4>
+          {!caseId ? (
+            <p className="text-[11px] text-slate-500">
+              {providerLabel} readiness, template approval state, webhook path, and spend caps.
+            </p>
+          ) : null}
         </div>
         <div className="flex items-center gap-2">
           {config?.provider ? (

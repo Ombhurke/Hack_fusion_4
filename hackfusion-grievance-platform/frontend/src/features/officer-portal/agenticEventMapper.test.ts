@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { deduplicateAndSortEvents, type SharedDomainEvent } from './agenticApi'
-import { WORKFLOW_STATIONS, classifyEventToStation, deriveStationStates, hasRejectionOrReassignment } from './agenticEventMapper'
+import { WORKFLOW_STATIONS, classifyEventToStation, deriveStationStates, hasRejectionOrReassignment, trackWorkflowCompletions } from './agenticEventMapper'
 
 function makeEvent(overrides: Partial<SharedDomainEvent>): SharedDomainEvent {
   return {
@@ -139,5 +139,42 @@ describe('Nine workflow models', () => {
       work('contractor.assignment.timeout', 'TIMEOUT'),
       work('contractor.assignment.accepted', 'ACCEPTED'),
     ])).toBe(false)
+  })
+})
+
+describe('Live workflow completion animations', () => {
+  it('emits a cue for every confirmed stage once across overlapping polls', () => {
+    const track = trackWorkflowCompletions()
+    const completed = [
+      makeEvent({ event_type: 'agent.execution.completed' }),
+      makeEvent({ event_type: 'contractor.discovery.completed', source_group: 'group4_work_order' }),
+      makeEvent({ event_type: 'ASSIGNMENT_DISPATCH', delivery_status: 'DELIVERED', source_group: 'group4_work_order' }),
+      makeEvent({ event_type: 'contractor.assignment.accepted', contractor_response: 'ACCEPTED', source_group: 'group4_work_order' }),
+      makeEvent({ event_type: 'CITIZEN_CONTRACTOR_CONFIRMED', delivery_status: 'DELIVERED', source_group: 'group4_work_order' }),
+      makeEvent({ event_type: 'contractor.assignment.updated', contractor_response: 'COMPLETED', source_group: 'group4_work_order' }),
+      makeEvent({ event_type: 'EVIDENCE_SUBMITTED', status: 'SUBMITTED', source_group: 'group4_work_order' }),
+      makeEvent({ event_type: 'EVIDENCE_APPROVED', status: 'APPROVED', source_group: 'group4_work_order' }),
+      makeEvent({ event_type: 'CITIZEN_COMPLETED', delivery_status: 'DELIVERED', source_group: 'group4_work_order' }),
+    ].map((event, index) => ({ ...event, event_id: String(index) }))
+    expect(track('grv-1', [], false)).toEqual([])
+    expect(track('grv-1', completed, false)).toEqual(WORKFLOW_STATIONS.map(({ id }) => id))
+    expect(track('grv-1', completed, false)).toEqual([])
+  })
+
+  it('ignores initial history, failed or unconfirmed events and replay catch-up', () => {
+    const track = trackWorkflowCompletions()
+    const history = makeEvent({})
+    const notice = makeEvent({ event_id: 'dispatch', source_group: 'group4_work_order', event_type: 'CITIZEN_COMPLETED' })
+    const sent = { ...notice, delivery_status: 'SENT' }
+    const delivered = { ...notice, delivery_status: 'DELIVERED' }
+    const failed = makeEvent({ event_id: 'rejected', source_group: 'group4_work_order', event_type: 'EVIDENCE_REJECTED', status: 'REJECTED' })
+    expect(track('grv-1', [history], false)).toEqual([])
+    expect(track('grv-1', [history, sent, failed], false)).toEqual([])
+    expect(track('grv-1', [history, delivered], false)).toEqual(['citizen_notification'])
+    const later = makeEvent({ event_id: 'later' })
+    expect(track('grv-1', [later], true)).toEqual([])
+    expect(track('grv-1', [later, makeEvent({ event_id: 'during-exit' })], false)).toEqual([])
+    expect(track('grv-2', [history], false)).toEqual([])
+    expect(track('grv-2', [makeEvent({ event_id: 'other-case' })], false)).toEqual([])
   })
 })

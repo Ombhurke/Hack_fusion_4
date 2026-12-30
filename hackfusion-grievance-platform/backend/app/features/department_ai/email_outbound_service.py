@@ -262,7 +262,7 @@ class _EmailOutboundMixin:
                 raw_base64url=raw_b64,
                 thread_id=record.provider_thread_id,
             )
-            updated = self._repo.transition_outbound_status(
+            return self._repo.transition_outbound_status(
                 record.id,
                 expected_statuses=("SENDING",),
                 new_status="SENT",
@@ -271,22 +271,6 @@ class _EmailOutboundMixin:
                 mark_sent=True,
                 mark_approval_status="EXECUTED" if (mark_approval and record.approval_id) else None,
             )
-            try:
-                from app.features.whatsapp.alerts import mirror_contractor_email_to_whatsapp
-
-                mirror_contractor_email_to_whatsapp(
-                    self._settings,
-                    outbound_id=record.id,
-                    grievance_id=record.grievance_id,
-                    recipient_email=record.recipient_email,
-                    subject=record.subject,
-                    body_text=record.body_text,
-                    provider_message_id=sent.provider_message_id,
-                )
-            except Exception:
-                # Never mark an already-SENT Gmail message failed due to WhatsApp mirror errors.
-                pass
-            return updated
         except EmailError as exc:
             if exc.code == "send_uncertain":
                 return self._repo.transition_outbound_status(

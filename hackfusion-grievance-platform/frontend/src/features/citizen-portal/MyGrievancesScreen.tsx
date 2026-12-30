@@ -2,6 +2,7 @@ import React, { useId, useMemo, useRef, useState } from 'react'
 import { ReceiptDownloadButton } from '../../components/ReceiptDownloadButton'
 import { StatusPill } from '../../components/StatusPill'
 import { RadiusSearchPanel } from '../location/RadiusSearchPanel'
+import { CivicRightsPanel } from '../ai-support/CivicRightsPanel'
 import { resolveCategoryLabel } from '../../i18n/controlledCatalog'
 import { translateCanonicalStatus } from '../../i18n/i18n'
 import { useLocale } from '../../i18n/localeContextState'
@@ -343,79 +344,96 @@ export const MyGrievancesScreen: React.FC<MyGrievancesScreenProps> = ({
                     return (
                       <li
                         key={item.id}
-                        className="flex flex-wrap items-center justify-between gap-4 px-5 py-4 transition-colors hover:bg-[var(--ls-surface-paper)]/70"
+                        className="space-y-3 px-5 py-4 transition-colors hover:bg-[var(--ls-surface-paper)]/70"
                       >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span
-                              translate="no"
-                              className="notranslate rounded border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-2 py-0.5 font-mono text-xs font-semibold text-[var(--ls-ink)]"
-                            >
-                              {item.tracking_ref}
-                            </span>
-                            <StatusPill
-                              canonicalStatus={item.canonical_status}
-                              label={translateCanonicalStatus(
-                                tDynamic,
-                                item.canonical_status,
-                                item.status_label,
-                              )}
-                            />
-                            {needsResolutionAction ? (
-                              <span className="rounded bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-900">
-                                {t('myGrievances.resolutionReviewNeeded')}
+                        <div className="flex flex-wrap items-center justify-between gap-4">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                translate="no"
+                                className="notranslate rounded border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-2 py-0.5 font-mono text-xs font-semibold text-[var(--ls-ink)]"
+                              >
+                                {item.tracking_ref}
                               </span>
-                            ) : null}
+                              <StatusPill
+                                canonicalStatus={item.canonical_status}
+                                label={translateCanonicalStatus(
+                                  tDynamic,
+                                  item.canonical_status,
+                                  item.status_label,
+                                )}
+                              />
+                              {needsResolutionAction ? (
+                                <span className="rounded bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-900">
+                                  {t('myGrievances.resolutionReviewNeeded')}
+                                </span>
+                              ) : null}
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => onOpenDetail(item.tracking_ref)}
+                              className="mt-1.5 block text-left"
+                            >
+                              <span
+                                translate="no"
+                                className="notranslate text-sm font-semibold text-[var(--ls-ink)] hover:text-[#24586D]"
+                              >
+                                {item.title}
+                              </span>
+                            </button>
+
+                            <p className="mt-0.5 text-xs text-[var(--ls-muted)]">
+                              <span translate="no" className="notranslate">
+                                {categoryLabel}
+                              </span>
+                              {item.department_name ? (
+                                <>
+                                  {' · '}
+                                  <span translate="no" className="notranslate">
+                                    {item.department_name}
+                                  </span>
+                                </>
+                              ) : null}
+                              {item.taluka_name ? ` · ${item.taluka_name}` : ''}
+                              {' · '}
+                              {t('myGrievances.submittedOn', { date: formatDate(item.created_at) })}
+                              {item.updated_at !== item.created_at
+                                ? ` · ${t('myGrievances.updatedOn', { date: formatDate(item.updated_at) })}`
+                                : ''}
+                            </p>
                           </div>
 
-                          <button
-                            type="button"
-                            onClick={() => onOpenDetail(item.tracking_ref)}
-                            className="mt-1.5 block text-left"
-                          >
-                            <span
-                              translate="no"
-                              className="notranslate text-sm font-semibold text-[var(--ls-ink)] hover:text-[#24586D]"
+                          <div className="flex flex-wrap items-center gap-2">
+                            <ReceiptDownloadButton
+                              trackingRef={item.tracking_ref}
+                              variant="compact"
+                              onError={setReceiptError}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => onOpenDetail(item.tracking_ref)}
+                              className="rounded-lg border border-[var(--ls-border)] bg-white px-3.5 py-1.5 text-xs font-semibold text-[var(--ls-ink)] hover:border-[#24586D] hover:text-[#24586D]"
                             >
-                              {item.title}
-                            </span>
-                          </button>
-
-                          <p className="mt-0.5 text-xs text-[var(--ls-muted)]">
-                            <span translate="no" className="notranslate">
-                              {categoryLabel}
-                            </span>
-                            {item.department_name ? (
-                              <>
-                                {' · '}
-                                <span translate="no" className="notranslate">
-                                  {item.department_name}
-                                </span>
-                              </>
-                            ) : null}
-                            {item.taluka_name ? ` · ${item.taluka_name}` : ''}
-                            {' · '}
-                            {t('myGrievances.submittedOn', { date: formatDate(item.created_at) })}
-                            {item.updated_at !== item.created_at
-                              ? ` · ${t('myGrievances.updatedOn', { date: formatDate(item.updated_at) })}`
-                              : ''}
-                          </p>
+                              {t('myGrievances.openDetails')}
+                            </button>
+                          </div>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-2">
-                          <ReceiptDownloadButton
-                            trackingRef={item.tracking_ref}
-                            variant="compact"
-                            onError={setReceiptError}
-                          />
-                          <button
-                            type="button"
-                            onClick={() => onOpenDetail(item.tracking_ref)}
-                            className="rounded-lg border border-[var(--ls-border)] bg-white px-3.5 py-1.5 text-xs font-semibold text-[var(--ls-ink)] hover:border-[#24586D] hover:text-[#24586D]"
-                          >
-                            {t('myGrievances.openDetails')}
-                          </button>
-                        </div>
+                        <CivicRightsPanel
+                          variant="compact"
+                          report={{
+                            title: item.title,
+                            category_id: item.category_id,
+                            category_name: item.category_name,
+                            subcategory: item.subcategory,
+                            department_name: item.department_name,
+                            taluka_name: item.taluka_name,
+                            locality: item.locality,
+                            sla_days: item.sla_days,
+                            tracking_ref: item.tracking_ref,
+                          }}
+                        />
                       </li>
                     )
                   })}

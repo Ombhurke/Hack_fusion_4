@@ -4,6 +4,7 @@ import {
   clearAllCitizenDraftBridges,
 } from '../features/ai-support/grievanceDraftBridge'
 import { purgeAllChatHistory } from '../features/ai-support/chatHistoryStorage'
+import { clearOfflineSessionSnapshot } from '../features/offline-drafts/offlineConnectivity'
 import { clearAllStoredAvatars } from './avatarStorage'
 import {
   getMagicLinkRedirectUrl,
@@ -810,6 +811,7 @@ export async function signOutCitizenSession(): Promise<{ ok: boolean; error?: Au
   clearAllCitizenDraftBridges()
   purgeAllChatHistory()
   clearAllStoredAvatars()
+  clearOfflineSessionSnapshot()
   if (typeof window !== 'undefined') {
     try {
       window.sessionStorage.removeItem('loksuno_pending_auth_return_to')

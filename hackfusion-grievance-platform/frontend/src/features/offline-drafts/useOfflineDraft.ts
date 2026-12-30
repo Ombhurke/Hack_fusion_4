@@ -2,9 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { getDefaultOfflineDraftStorage } from './offlineDraftStorage'
 import {
   hasMeaningfulDraftContent,
+  OFFLINE_DRAFT_UPDATED_EVENT,
   type OfflineDraftFields,
   type OfflineDraftStorage,
   type OfflineGrievanceDraft,
+  type SaveAttachmentsResult,
 } from './offlineDraftTypes'
 
 export type DraftSaveState = 'idle' | 'saving' | 'saved' | 'unavailable'
@@ -23,6 +25,8 @@ export interface UseOfflineDraftResult {
   refreshDraft: () => Promise<OfflineGrievanceDraft | null>
   scheduleSave: (fields: OfflineDraftFields) => void
   saveNow: (fields: OfflineDraftFields) => Promise<OfflineGrievanceDraft | null>
+  saveAttachments: (files: File[]) => Promise<SaveAttachmentsResult>
+  loadAttachments: () => Promise<File[]>
   clearDraft: () => Promise<void>
   dismissExistingDraftBanner: () => void
   cancelPendingSave: () => void
@@ -201,6 +205,58 @@ export function useOfflineDraft({
     }
   }, [activeStorage, cancelPendingSave, userId])
 
+  const saveAttachments = useCallback(
+    async (files: File[]): Promise<SaveAttachmentsResult> => {
+      if (!userId || !activeStorage.saveDraftAttachments) {
+        return { persistedCount: 0, metas: [], skippedReasons: [], backend: 'unavailable' }
+      }
+      return activeStorage.saveDraftAttachments(userId, files)
+    },
+    [activeStorage, userId],
+  )
+
+  const loadAttachments = useCallback(async (): Promise<File[]> => {
+    if (!userId || !activeStorage.loadDraftAttachments) return []
+    return activeStorage.loadDraftAttachments(userId)
+  }, [activeStorage, userId])
+
+  useEffect(() => {
+    if (!userId || typeof window === 'undefined') return
+    const onUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ userId?: string }>).detail
+      if (detail?.userId && detail.userId !== userId) return
+      void activeStorage
+        .loadDraft(userId)
+        .then((loaded) => {
+          if (!mountedRef.current) return
+          setExistingDraft(loaded)
+          if (loaded) setLastSavedAt(loaded.savedAt)
+        })
+        .catch(() => {
+          // ignore
+        })
+    }
+    window.addEventListener(OFFLINE_DRAFT_UPDATED_EVENT, onUpdated)
+    let bc: BroadcastChannel | null = null
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        bc = new BroadcastChannel('loksuno_offline_drafts_channel')
+        bc.onmessage = (msg) => {
+          const data = msg.data as { userId?: string } | undefined
+          if (data?.userId === userId) {
+            void refreshDraft()
+          }
+        }
+      } catch {
+        bc = null
+      }
+    }
+    return () => {
+      window.removeEventListener(OFFLINE_DRAFT_UPDATED_EVENT, onUpdated)
+      bc?.close()
+    }
+  }, [activeStorage, refreshDraft, userId])
+
   const dismissExistingDraftBanner = useCallback(() => {
     setExistingDraft(null)
   }, [])
@@ -213,6 +269,8 @@ export function useOfflineDraft({
     refreshDraft,
     scheduleSave,
     saveNow,
+    saveAttachments,
+    loadAttachments,
     clearDraft,
     dismissExistingDraftBanner,
     cancelPendingSave,

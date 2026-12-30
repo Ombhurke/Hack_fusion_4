@@ -68,6 +68,15 @@ function normalizePhoneForInput(raw: string): string {
   return raw.trim().replace(PHONE_CLEAN_RE, '')
 }
 
+function normalizePhoneToE164(raw: string): string {
+  const cleaned = normalizePhoneForInput(raw)
+  if (!cleaned) return ''
+  if (/^0[6-9][0-9]{9}$/.test(cleaned)) return `+91${cleaned.slice(1)}`
+  if (/^91[6-9][0-9]{9}$/.test(cleaned)) return `+${cleaned}`
+  if (/^[6-9][0-9]{9}$/.test(cleaned)) return `+91${cleaned}`
+  return cleaned
+}
+
 function LineIcon({ path }: { path: string }) {
   return (
     <svg
@@ -344,7 +353,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const handleRequestPhoneOtp = async () => {
     setOtpError(null)
     setOtpMessage(null)
-    const cleaned = normalizePhoneForInput(contactPhone)
+    const cleaned = normalizePhoneToE164(contactPhone)
     if (!cleaned || !PHONE_VALID_RE.test(cleaned)) {
       setOtpError('Enter a valid mobile number (e.g. +919876543210) before requesting OTP.')
       phoneInputRef.current?.focus()
@@ -403,16 +412,16 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         setVerifiedPhoneOverride(otpChallengePhone)
       }
       setOtpMessage(verified.message)
-      if (!isFirstTimeSetup) {
-        try {
-          const refreshed = await fetchMyProfile()
-          if (refreshed.verified_phone_e164) {
-            setVerifiedPhoneOverride(refreshed.verified_phone_e164)
-          }
-          onSaved(refreshed)
-        } catch {
-          // Keep verified confirmation visible even if background profile refresh fails.
+      try {
+        const refreshed = await fetchMyProfile()
+        if (refreshed.verified_phone_e164) {
+          setVerifiedPhoneOverride(refreshed.verified_phone_e164)
         }
+        if (!isFirstTimeSetup) {
+          onSaved(refreshed)
+        }
+      } catch {
+        // Keep verified confirmation visible even if background profile refresh fails.
       }
     } catch (err) {
       if (err instanceof LokSunoApiError) {
@@ -480,8 +489,22 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       return
     }
 
-    const cleanedPhone = normalizePhoneForInput(contactPhone)
-    if (cleanedPhone && !PHONE_VALID_RE.test(cleanedPhone)) {
+    const trimmedEmail = (profile.email ?? '').trim()
+    if (!trimmedEmail) {
+      setErrorMessage('A verified email address is required for your citizen account.')
+      setActiveSection('account')
+      return
+    }
+
+    const cleanedPhone = normalizePhoneToE164(contactPhone)
+    if (!cleanedPhone) {
+      setErrorMessage('Mobile number is required. Please enter a valid 10-digit or +91 number.')
+      setInvalidField('phone')
+      setActiveSection('account')
+      phoneInputRef.current?.focus()
+      return
+    }
+    if (!PHONE_VALID_RE.test(cleanedPhone)) {
       setErrorMessage(t('profile.validationPhoneInvalid'))
       setInvalidField('phone')
       setActiveSection('account')
@@ -575,13 +598,12 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
   const effectiveVerifiedPhone = verifiedPhoneOverride ?? profile.verified_phone_e164 ?? null
   const isPhoneVerified = Boolean(effectiveVerifiedPhone) || Boolean(profile.phone_verified)
-  const normalizedPhoneInput = normalizePhoneForInput(contactPhone)
+  const normalizedPhoneInput = normalizePhoneToE164(contactPhone)
   const isCurrentInputVerified =
     isPhoneVerified &&
     Boolean(effectiveVerifiedPhone) &&
     Boolean(normalizedPhoneInput) &&
-    (normalizedPhoneInput === effectiveVerifiedPhone ||
-      `+91${normalizedPhoneInput}` === effectiveVerifiedPhone)
+    normalizedPhoneInput === normalizePhoneToE164(effectiveVerifiedPhone ?? '')
   const phonePendingSwitch =
     Boolean(effectiveVerifiedPhone) &&
     Boolean(normalizedPhoneInput) &&
@@ -590,7 +612,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     otpChallenge?.status === 'PENDING' &&
     Boolean(otpChallengePhone) &&
     Boolean(normalizedPhoneInput) &&
-    normalizedPhoneInput !== otpChallengePhone
+    normalizedPhoneInput !== normalizePhoneToE164(otpChallengePhone ?? '')
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-6">
@@ -651,14 +673,14 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             />
             <StatusBadge
               tone={
-                profile.phone_verified
+                isPhoneVerified
                   ? 'verified'
                   : phoneOtpAvailable
                     ? 'pending'
                     : 'unavailable'
               }
               label={
-                profile.phone_verified
+                isPhoneVerified
                   ? 'Mobile verified'
                   : phoneOtpAvailable
                     ? 'Mobile OTP pending'
@@ -761,7 +783,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                   <div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <label htmlFor={emailId} className="text-sm font-medium text-slate-900">
-                        Email address
+                        Email address <span className="text-red-700">*</span>
                       </label>
                       <StatusBadge
                         tone={profile.email_verified ? 'verified' : 'pending'}
@@ -897,12 +919,13 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                             type="text"
                             inputMode="numeric"
                             autoComplete="one-time-code"
+                            maxLength={10}
                             value={otpCode}
                             onChange={(e) => {
-                              setOtpCode(e.target.value)
+                              setOtpCode(e.target.value.replace(/[^0-9]/g, ''))
                               if (otpError) setOtpError(null)
                             }}
-                            placeholder="Enter numeric code"
+                            placeholder="Enter 4-digit SMS code"
                             className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-900 focus:border-[#24586D] focus:outline-none"
                           />
                         </div>

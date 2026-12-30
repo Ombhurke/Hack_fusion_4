@@ -6,6 +6,7 @@ import { LocaleProvider } from '../../i18n/LocaleContext'
 import { navigateSpa } from '../ai-support/tourEngine'
 import { getOfficerNavItems } from './officerNav'
 import { OfficerContentSkeleton, OfficerShellSkeleton } from './OfficerSkeleton'
+import { useAutoRefresh } from '../../hooks/useAutoRefresh'
 import { useLocale } from '../../i18n/localeContextState'
 import {
   processAuthCallbackAndRestoreSession,
@@ -152,6 +153,7 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
 
   const [data, setData] = useState<OfficerWorkloadCalendarResponse | null>(null)
   const [selectedEvent, setSelectedEvent] = useState<OfficerCalendarEvent | null>(null)
+  const [filtersOpen, setFiltersOpen] = useState<boolean>(false)
   const [isLoading, setIsLoading] = useState<boolean>(false)
   const [accessDenied, setAccessDenied] = useState<boolean>(false)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -212,10 +214,12 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
     }
   }, [])
 
-  const loadCalendar = useCallback(async () => {
-    setIsLoading(true)
-    setLoadError(null)
-    setAccessDenied(false)
+  const loadCalendar = useCallback(async (silent = false) => {
+    if (!silent) {
+      setIsLoading(true)
+      setLoadError(null)
+      setAccessDenied(false)
+    }
     try {
       const response = await fetchOfficerWorkloadCalendar({
         ...filters,
@@ -225,6 +229,7 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
       })
       setData(response)
     } catch (err) {
+      if (silent) return
       if (err instanceof LokSunoApiError && err.status === 403) {
         setAccessDenied(true)
         setData(null)
@@ -234,17 +239,31 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
         setLoadError(t('officerCalendar.loadError'))
       }
     } finally {
-      setIsLoading(false)
+      if (!silent) {
+        setIsLoading(false)
+      }
     }
   }, [filters, view, windowRange, t])
 
   useEffect(() => {
     if (!authSession?.isAuthenticated) return
     const timer = window.setTimeout(() => {
-      void loadCalendar()
+      void loadCalendar(false)
     }, 0)
     return () => window.clearTimeout(timer)
   }, [authSession?.isAuthenticated, authSession?.userId, loadCalendar])
+
+  useAutoRefresh(
+    () => loadCalendar(true),
+    Boolean(authSession?.isAuthenticated && !accessDenied),
+    4000,
+  )
+
+  const activeFilterCount = [
+    filters.priority,
+    filters.status,
+    filters.assigned_scope && filters.assigned_scope !== 'all' ? filters.assigned_scope : '',
+  ].filter(Boolean).length
 
   const handleChangeFilter = <K extends keyof OfficerWorkloadCalendarFilters>(
     key: K,
@@ -456,13 +475,13 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
     <WorkspaceShell
       workspaceLabel="OFFICER WORKSPACE"
       title={t('officerCalendar.navTab')}
-      subtitle="Plan field visits around real SLA deadlines—spot tight days before they slip."
+      subtitle="Live SLA deadlines and scheduled field visits."
       navItems={getOfficerNavItems('/officer/calendar', { isAdmin })}
       userLabel={authSession.email}
       onSignOut={() => void signOutAndRedirectToLogin()}
       helpHref="/help"
     >
-      <div className="space-y-6">
+      <div className="space-y-4">
         {accessDenied ? (
           <section
             role="alert"
@@ -475,17 +494,34 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
           </section>
         ) : (
           <>
-            <section className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div>
-                  <h1 className="text-lg font-semibold text-[var(--ls-ink)]">
-                    {t('officerCalendar.heading')}
-                  </h1>
-                  <p className="mt-1 text-xs text-[var(--ls-muted)]">{t('officerCalendar.subheading')}</p>
+            <section className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span
+                    role="status"
+                    aria-live="polite"
+                    className="text-sm font-semibold tabular-nums text-[var(--ls-ink)]"
+                  >
+                    {periodLabel}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
+                    Live
+                  </span>
                 </div>
 
-                {/* View Switcher & Date Navigation */}
+                {/* View Switcher, Date Navigation & Filters Toggle */}
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    aria-expanded={filtersOpen}
+                    onClick={() => setFiltersOpen((prev) => !prev)}
+                    className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                  >
+                    {filtersOpen ? 'Hide filters' : 'Filters'}
+                    {activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+                  </button>
+
                   <div
                     role="group"
                     aria-label={t('officerCalendar.viewSwitcherLabel')}
@@ -543,28 +579,21 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
                 </div>
               </div>
 
-              <p
-                role="status"
-                aria-live="polite"
-                className="mt-3 text-xs font-medium tabular-nums text-[var(--ls-ink)]"
-              >
-                {periodLabel} · {t('officerCalendar.activeWindowLabel')}: {windowRange.start_date} –{' '}
-                {windowRange.end_date} ({data?.data_availability.timezone ?? 'Asia/Kolkata'})
-              </p>
-
               {data && data.summary.missing_sla_count > 0 && data.data_availability.sla_unavailable_reason ? (
-                <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-950">
+                <div className="mt-2.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
                   {data.data_availability.sla_unavailable_reason}
                 </div>
               ) : null}
             </section>
 
-            <CalendarFilters
-              filters={filters}
-              filterOptions={data?.filter_options}
-              onChangeFilter={handleChangeFilter}
-              onReset={handleResetFilters}
-            />
+            {filtersOpen ? (
+              <CalendarFilters
+                filters={filters}
+                filterOptions={data?.filter_options}
+                onChangeFilter={handleChangeFilter}
+                onReset={handleResetFilters}
+              />
+            ) : null}
 
             {loadError ? (
               <section
@@ -589,51 +618,51 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
                 {/* Workload Summary Indicators */}
                 <section aria-label={t('officerCalendar.summaryHeading')}>
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-                    <div className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs">
-                      <p className="text-xs text-[var(--ls-muted)]">
+                    <div className="rounded-lg border border-[var(--ls-border)] bg-white px-3.5 py-2.5 shadow-xs">
+                      <p className="text-[11px] text-[var(--ls-muted)]">
                         {t('officerCalendar.summary.assigned')}
                       </p>
-                      <p className="mt-1 text-xl font-semibold tabular-nums text-[var(--ls-ink)]">
+                      <p className="mt-0.5 text-xl font-semibold tabular-nums text-[var(--ls-ink)]">
                         {data.summary.assigned_count}
                       </p>
                     </div>
-                    <div className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs">
-                      <p className="text-xs text-[var(--ls-muted)]">
+                    <div className="rounded-lg border border-[var(--ls-border)] bg-white px-3.5 py-2.5 shadow-xs">
+                      <p className="text-[11px] text-[var(--ls-muted)]">
                         {t('officerCalendar.summary.unassigned')}
                       </p>
-                      <p className="mt-1 text-xl font-semibold tabular-nums text-amber-700">
+                      <p className="mt-0.5 text-xl font-semibold tabular-nums text-amber-700">
                         {data.summary.unassigned_count}
                       </p>
                     </div>
-                    <div className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs">
-                      <p className="text-xs text-[var(--ls-muted)]">
+                    <div className="rounded-lg border border-[var(--ls-border)] bg-white px-3.5 py-2.5 shadow-xs">
+                      <p className="text-[11px] text-[var(--ls-muted)]">
                         {t('officerCalendar.summary.criticalHigh')}
                       </p>
-                      <p className="mt-1 text-xl font-semibold tabular-nums text-[var(--ls-ink)]">
+                      <p className="mt-0.5 text-xl font-semibold tabular-nums text-[var(--ls-ink)]">
                         {data.summary.critical_high_count}
                       </p>
                     </div>
-                    <div className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs">
-                      <p className="text-xs text-[var(--ls-muted)]">
+                    <div className="rounded-lg border border-[var(--ls-border)] bg-white px-3.5 py-2.5 shadow-xs">
+                      <p className="text-[11px] text-[var(--ls-muted)]">
                         {t('officerCalendar.summary.upcomingDeadlines')}
                       </p>
-                      <p className="mt-1 text-xl font-semibold tabular-nums text-[var(--ls-brand-800)]">
+                      <p className="mt-0.5 text-xl font-semibold tabular-nums text-[var(--ls-brand-800)]">
                         {data.summary.upcoming_verified_deadlines}
                       </p>
                     </div>
-                    <div className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs">
-                      <p className="text-xs text-[var(--ls-muted)]">
+                    <div className="rounded-lg border border-[var(--ls-border)] bg-white px-3.5 py-2.5 shadow-xs">
+                      <p className="text-[11px] text-[var(--ls-muted)]">
                         {t('officerCalendar.summary.overdueDeadlines')}
                       </p>
-                      <p className="mt-1 text-xl font-semibold tabular-nums text-red-700">
+                      <p className="mt-0.5 text-xl font-semibold tabular-nums text-red-700">
                         {data.summary.overdue_verified_deadlines}
                       </p>
                     </div>
-                    <div className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs">
-                      <p className="text-xs text-[var(--ls-muted)]">
+                    <div className="rounded-lg border border-[var(--ls-border)] bg-white px-3.5 py-2.5 shadow-xs">
+                      <p className="text-[11px] text-[var(--ls-muted)]">
                         {t('officerCalendar.summary.missingSla')}
                       </p>
-                      <p className="mt-1 text-xl font-semibold tabular-nums text-[var(--ls-ink)]">
+                      <p className="mt-0.5 text-xl font-semibold tabular-nums text-[var(--ls-ink)]">
                         {data.summary.missing_sla_count}
                       </p>
                     </div>

@@ -1,3 +1,8 @@
+import {
+  isLikelyNetworkError,
+  reportNetworkFailure,
+  reportNetworkSuccess,
+} from '../offline-drafts/offlineConnectivity'
 import type { SafePageObservation } from './pageObserver'
 import type {
   ClientSupportContext,
@@ -45,39 +50,79 @@ function buildHeaders(
   return headers
 }
 
+export class SupportApiError extends Error {
+  status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.name = 'SupportApiError'
+    this.status = status
+  }
+}
+
 async function fetchWithLatencyTolerance(
   input: string,
   init: RequestInit,
-  timeoutMs = 45000,
+  timeoutMs = 18000,
   allowRetry = true,
 ): Promise<Response> {
-  const transientStatuses = new Set([502, 503, 504])
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    reportNetworkFailure('navigator_offline')
+    throw new SupportApiError(0, 'Network connection lost while waiting for the support service.')
+  }
+
+  const transientStatuses = new Set([502, 504])
   const maxAttempts = allowRetry ? 2 : 1
   let lastError: unknown = null
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
-    const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : null
+    let abortedForOffline = false
+    const onOffline = () => {
+      abortedForOffline = true
+      controller?.abort()
+    }
+    if (typeof window !== 'undefined' && controller) {
+      window.addEventListener('offline', onOffline, { once: true })
+    }
+    const timer =
+      controller && typeof window !== 'undefined'
+        ? window.setTimeout(() => controller.abort(), timeoutMs)
+        : null
     try {
       const res = await fetch(input, controller ? { ...init, signal: controller.signal } : init)
       if (transientStatuses.has(res.status) && attempt + 1 < maxAttempts) {
-        await new Promise((r) => window.setTimeout(r, 600))
+        await new Promise((r) => window.setTimeout(r, 500))
         continue
+      }
+      if (res.ok) {
+        reportNetworkSuccess()
       }
       return res
     } catch (err) {
       lastError = err
+      const offlineNow =
+        abortedForOffline || (typeof navigator !== 'undefined' && navigator.onLine === false)
+      if (offlineNow) {
+        reportNetworkFailure('navigator_offline')
+        throw new SupportApiError(0, 'Network connection lost while waiting for the support service.')
+      }
+      if (isLikelyNetworkError(err)) {
+        reportNetworkFailure('network_error')
+        throw new SupportApiError(0, 'Network connection lost while waiting for the support service.')
+      }
       if (attempt + 1 < maxAttempts) {
-        await new Promise((r) => window.setTimeout(r, 600))
+        await new Promise((r) => window.setTimeout(r, 500))
         continue
       }
     } finally {
-      if (timer !== null) window.clearTimeout(timer)
+      if (timer !== null && typeof window !== 'undefined') window.clearTimeout(timer)
+      if (typeof window !== 'undefined') window.removeEventListener('offline', onOffline)
     }
   }
+  reportNetworkFailure('network_error')
   throw lastError instanceof Error
     ? lastError
-    : new Error('Network request timed out waiting for the support service.')
+    : new SupportApiError(0, 'Network request timed out waiting for the support service.')
 }
 
 async function parseJsonOrThrow<T>(res: Response): Promise<T> {
@@ -89,18 +134,28 @@ async function parseJsonOrThrow<T>(res: Response): Promise<T> {
           detail?: string | { user_message?: string; error_code?: string }
         }
         if (typeof parsed.detail === 'string' && parsed.detail.trim()) {
-          throw new Error(parsed.detail)
+          const msg = parsed.detail.trim()
+          if (isLikelyNetworkError(new SupportApiError(res.status, msg))) {
+            reportNetworkFailure('network_error')
+          }
+          throw new SupportApiError(res.status, msg)
         }
         if (parsed.detail && typeof parsed.detail === 'object' && parsed.detail.user_message) {
-          throw new Error(parsed.detail.user_message)
+          throw new SupportApiError(res.status, parsed.detail.user_message)
         }
       } catch (inner) {
-        if (inner instanceof Error && !inner.message.includes('JSON')) {
+        if (inner instanceof SupportApiError) {
           throw inner
+        }
+        if (inner instanceof Error && !inner.message.includes('JSON')) {
+          throw new SupportApiError(res.status, inner.message)
         }
       }
     }
-    throw new Error(text || `Support service error (HTTP ${res.status}).`)
+    if (res.status === 502 || res.status === 503 || res.status === 504) {
+      reportNetworkFailure('network_error')
+    }
+    throw new SupportApiError(res.status, text || `Support service error (HTTP ${res.status}).`)
   }
   return (await res.json()) as T
 }
@@ -109,11 +164,16 @@ export async function createSupportSession(
   preferredLanguage: SupportedLocale,
   authToken?: string | null,
 ): Promise<SupportSessionResponse> {
-  const res = await fetch(`${API_BASE}/api/v1/ai/support/sessions`, {
-    method: 'POST',
-    headers: buildHeaders(authToken),
-    body: JSON.stringify({ preferred_language: preferredLanguage }),
-  })
+  const res = await fetchWithLatencyTolerance(
+    `${API_BASE}/api/v1/ai/support/sessions`,
+    {
+      method: 'POST',
+      headers: buildHeaders(authToken),
+      body: JSON.stringify({ preferred_language: preferredLanguage }),
+    },
+    10000,
+    false,
+  )
   return parseJsonOrThrow<SupportSessionResponse>(res)
 }
 
@@ -122,10 +182,15 @@ export async function resumeSupportSession(
   authToken?: string | null,
   anonToken?: string | null,
 ): Promise<SupportSessionResponse> {
-  const res = await fetch(`${API_BASE}/api/v1/ai/support/sessions/${sessionId}`, {
-    method: 'GET',
-    headers: buildHeaders(authToken, anonToken, false),
-  })
+  const res = await fetchWithLatencyTolerance(
+    `${API_BASE}/api/v1/ai/support/sessions/${sessionId}`,
+    {
+      method: 'GET',
+      headers: buildHeaders(authToken, anonToken, false),
+    },
+    10000,
+    false,
+  )
   return parseJsonOrThrow<SupportSessionResponse>(res)
 }
 
@@ -159,7 +224,7 @@ export async function sendSupportMessage(
         ...(extras?.taskTransition ? { task_transition: extras.taskTransition } : {}),
       }),
     },
-    45000,
+    18000,
     Boolean(extras?.requestId),
   )
   return parseJsonOrThrow<SupportMessageResponse>(res)
@@ -207,7 +272,7 @@ export async function sendSupportMessageWithAttachments(
       headers: buildHeaders(authToken, anonToken, false),
       body: form,
     },
-    60000,
+    30000,
     Boolean(extras?.requestId),
   )
   return parseJsonOrThrow<SupportMessageResponse>(res)

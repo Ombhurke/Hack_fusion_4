@@ -176,13 +176,15 @@ export const AuditComparisonSection: React.FC<AuditComparisonPanelProps> = ({
             </section>
           ) : (
             <>
-              <AuditEventFilters
-                filters={filters}
-                availableEventTypes={effectiveData?.available_event_types ?? []}
-                allowedFields={effectiveData?.allowed_fields ?? {}}
-                onChangeFilter={handleChangeFilter}
-                onReset={handleResetFilters}
-              />
+              {!embedded && (
+                <AuditEventFilters
+                  filters={filters}
+                  availableEventTypes={effectiveData?.available_event_types ?? []}
+                  allowedFields={effectiveData?.allowed_fields ?? {}}
+                  onChangeFilter={handleChangeFilter}
+                  onReset={handleResetFilters}
+                />
+              )}
 
               {effectiveLoadError ? (
                 <section

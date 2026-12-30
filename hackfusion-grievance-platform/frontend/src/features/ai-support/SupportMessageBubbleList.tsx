@@ -2,6 +2,7 @@ import React from 'react'
 import type { LanguageCode } from '../../types/citizen'
 import { EVIDENCE_INPUT_ACCEPT } from '../evidence/evidence-utils'
 import { DraftReviewSubmitCard } from './DraftReviewSubmitCard'
+import { requestCitizenPortalNewGrievance } from './grievanceDraftBridge'
 import { PublicInformationCard } from './PublicInformationCard'
 import {
   type AgentDraftFlowState,
@@ -598,7 +599,28 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
             </div>
           )}
 
-        {m.errorRetryText && (
+        {m.intent === 'offline_saved' && (
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => requestCitizenPortalNewGrievance()}
+              className="rounded-md bg-[#24586D] px-3 py-1.5 text-[11px] font-medium text-white transition-colors hover:bg-[#1E4B5D]"
+            >
+              Open manual form
+            </button>
+            {m.errorRetryText && (
+              <button
+                type="button"
+                onClick={() => void onSendMessage(m.errorRetryText, undefined, { isRetry: true })}
+                className="rounded-md border border-[var(--ls-divider)] bg-white px-3 py-1.5 text-[11px] font-medium text-[var(--ls-ink)] transition-colors hover:bg-[var(--ls-hover)]"
+              >
+                Retry
+              </button>
+            )}
+          </div>
+        )}
+
+        {m.intent !== 'offline_saved' && m.errorRetryText && (
           <button
             type="button"
             onClick={() => void onSendMessage(m.errorRetryText, undefined, { isRetry: true })}

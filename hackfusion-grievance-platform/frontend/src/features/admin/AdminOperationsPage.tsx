@@ -126,45 +126,22 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
       title={t('adminOperations.title')}
       subtitle={t('adminOperations.subtitle')}
       headerAction={
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => navigateSpa('/admin/executions')}
-          >
-            {t('adminNav.executionExplorer')}
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => navigateSpa('/admin/ai-employees')}
-          >
-            {t('adminNav.aiStudio')}
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => navigateSpa('/admin/departments')}
-          >
-            {t('adminNav.departments')}
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              if (activeView === 'delivery') {
-                void loadOutboxData()
-              } else if (activeView === 'overview') {
-                void loadOverviewData()
-                void loadOutboxData()
-              } else {
-                void loadOverviewData()
-              }
-            }}
-          >
-            {t('adminOperations.refresh')}
-          </Button>
-        </div>
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => {
+            if (activeView === 'delivery') {
+              void loadOutboxData()
+            } else if (activeView === 'overview') {
+              void loadOverviewData()
+              void loadOutboxData()
+            } else {
+              void loadOverviewData()
+            }
+          }}
+        >
+          {t('adminOperations.refresh')}
+        </Button>
       }
       userLabel={auth.email}
       onSignOut={() => void auth.signOutToLogin()}

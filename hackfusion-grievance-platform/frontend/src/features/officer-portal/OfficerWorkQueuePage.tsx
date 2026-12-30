@@ -509,7 +509,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
   useAutoRefresh(
     () => loadQueue(true),
     Boolean(authSession?.isAuthenticated && !accessDenied && layoutMode === 'list' && !isLoading),
-    10000,
+    4000,
   )
 
   const uniqueCategories = useMemo(() => {
@@ -893,56 +893,46 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
     }
   }
 
-  const listPane = (
+  const layoutToggle = (
     <div
-      ref={listScrollContainerRef}
-      onScroll={(e) => {
-        savedScrollYRef.current = e.currentTarget.scrollTop
-      }}
-      className="min-h-0 flex-1 space-y-4 lg:overflow-y-auto"
+      role="group"
+      aria-label="Workspace layout"
+      className="inline-flex items-center rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-0.5 shadow-2xs"
     >
-      {/* Top Header matching img1 */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-[28px] font-bold tracking-tight text-[var(--ls-ink)]">
-          {pageTitle}
-        </h1>
-        <div
-          role="group"
-          aria-label="Workspace layout"
-          className="inline-flex items-center rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-0.5 shadow-2xs"
-        >
-          <button
-            type="button"
-            aria-pressed={layoutMode === 'list'}
-            onClick={() => handleLayoutModeChange('list')}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-              layoutMode === 'list'
-                ? 'bg-[var(--ls-selected)] text-[var(--ls-brand)]'
-                : 'text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)]'
-            }`}
-          >
-            <IconList className="h-4 w-4" />
-            <span>List</span>
-          </button>
-          <button
-            type="button"
-            aria-pressed={layoutMode === 'calendar'}
-            onClick={() => handleLayoutModeChange('calendar')}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-              layoutMode === 'calendar'
-                ? 'bg-[var(--ls-selected)] text-[var(--ls-brand)]'
-                : 'text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)]'
-            }`}
-          >
-            <IconCalendar className="h-4 w-4" />
-            <span>Calendar</span>
-          </button>
-        </div>
-      </div>
+      <button
+        type="button"
+        aria-pressed={layoutMode === 'list'}
+        onClick={() => handleLayoutModeChange('list')}
+        className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
+          layoutMode === 'list'
+            ? 'bg-[var(--ls-selected)] text-[var(--ls-brand)]'
+            : 'text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)]'
+        }`}
+      >
+        <IconList className="h-4 w-4" />
+        <span>List</span>
+      </button>
+      <button
+        type="button"
+        aria-pressed={layoutMode === 'calendar'}
+        onClick={() => handleLayoutModeChange('calendar')}
+        className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
+          layoutMode === 'calendar'
+            ? 'bg-[var(--ls-selected)] text-[var(--ls-brand)]'
+            : 'text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)]'
+        }`}
+      >
+        <IconCalendar className="h-4 w-4" />
+        <span>Calendar</span>
+      </button>
+    </div>
+  )
 
+  const listPane = (
+    <div className="flex min-h-0 flex-1 flex-col gap-3 lg:overflow-hidden">
       {/* Quick-filter underline tabs */}
       {layoutMode === 'list' && (
-        <div className="-mx-1 overflow-x-auto border-b border-[var(--ls-divider)] px-1">
+        <div className="-mx-1 shrink-0 overflow-x-auto border-b border-[var(--ls-divider)] px-1">
           <div role="tablist" aria-label="Queue scope tabs" className="flex min-w-max items-center gap-6">
             {quickTabs.map((tab) => {
               const active = scopeTab === tab.key
@@ -985,11 +975,13 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
       )}
 
       {layoutMode === 'calendar' ? (
-        <OfficerWorkloadCalendar embedded />
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <OfficerWorkloadCalendar embedded />
+        </div>
       ) : (
         <>
-          {/* Single-row toolbar matching img1 */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
+          {/* Single-row toolbar */}
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5">
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
               <form
                 onSubmit={(e) => {
@@ -1387,13 +1379,20 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                 <p className="mt-1.5 text-sm text-[var(--ls-muted)]">{t('officerQueue.emptyBody')}</p>
               </div>
             ) : (
-              <div className="overflow-x-auto rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface)]">
+              <div
+                ref={listScrollContainerRef}
+                onScroll={(e) => {
+                  savedScrollYRef.current = e.currentTarget.scrollTop
+                }}
+                className="min-h-0 flex-1 overflow-auto rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface)]"
+                style={{ overscrollBehaviorX: 'contain' }}
+              >
                 <table
                   aria-label={t('officerQueue.heading')}
-                  className="w-full min-w-[860px] border-collapse text-left text-sm"
+                  className="w-full border-collapse text-left text-sm"
                 >
-                  <thead>
-                    <tr className="border-b border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)]/70 text-xs font-semibold text-[var(--ls-muted)]">
+                  <thead className="sticky top-0 z-10 bg-[var(--ls-surface-subtle)]">
+                    <tr className="border-b border-[var(--ls-divider)] text-xs font-semibold text-[var(--ls-muted)]">
                       <th scope="col" className="w-11 px-4 py-3">
                         <input
                           type="checkbox"
@@ -1447,7 +1446,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                               className="h-4 w-4 rounded border-[var(--ls-border-strong)] accent-[var(--ls-brand)]"
                             />
                           </td>
-                          <td className={`px-3 ${padY} min-w-[230px] max-w-sm`}>
+                          <td className={`px-3 ${padY} min-w-0 max-w-[280px]`}>
                             <div
                               translate="no"
                               data-private-content="true"
@@ -1462,16 +1461,16 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                               {row.tracking_ref}
                             </div>
                           </td>
-                          <td className={`px-3 ${padY} whitespace-nowrap`}>
+                          <td className={`px-3 ${padY} max-w-[190px]`}>
                             {(() => {
                               const loc = formatCompactLocation(row.locality, row.taluka_name)
                               return (
                                 <>
-                                  <div className="text-sm font-medium text-[var(--ls-ink)]">
+                                  <div title={loc.primary} className="truncate text-sm font-medium text-[var(--ls-ink)]">
                                     {loc.primary}
                                   </div>
                                   {loc.secondary ? (
-                                    <div className="mt-0.5 text-xs text-[var(--ls-muted)]">
+                                    <div className="mt-0.5 truncate text-xs text-[var(--ls-muted)]">
                                       {loc.secondary}
                                     </div>
                                   ) : null}
@@ -1541,7 +1540,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
           )}
 
           {queueData && queueData.total_count > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-sm text-[var(--ls-muted)]">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 pt-1 text-sm text-[var(--ls-muted)]">
               <span>
                 {t('officerQueue.paginationRange', {
                   start: startIndex,
@@ -1611,6 +1610,8 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
     <StaffScopeContext.Provider value={effectiveStaffScope}>
       <WorkspaceShell
         workspaceLabel={isAgenticMode ? 'AGENTIC OPERATIONS' : 'OFFICER WORKSPACE'}
+        title={selectedCase ? undefined : pageTitle}
+        headerAction={selectedCase ? undefined : layoutToggle}
         navItems={
           isAgenticMode
             ? getAgenticNavItems('/officer/grievances', { isAdmin })
