@@ -57,6 +57,7 @@ from app.features.department_ai.schemas import (
 )
 from app.features.operations_intelligence import employee_onboarding as onboarding
 from app.features.operations_intelligence import manager_agent
+from app.features.operations_intelligence import manager_ui_blocks as ui_blocks
 from app.features.operations_intelligence import repository as repo
 from app.features.operations_intelligence.detection import detect
 from app.features.operations_intelligence.metrics import compute_metrics
@@ -857,36 +858,131 @@ def _execute_tool(
         actionable.sort(key=lambda p: int(p.get("proposal_version") or 1), reverse=True)
         target_prop = actionable[0] if actionable else None
 
-        # If no actionable proposal exists yet for this single department, create ONE scoped proposal first.
+        # If no actionable proposal exists yet for this single department:
+        # - When a live employee exists (e.g. D002 v1), seed the DIFF proposal DIRECTLY from its
+        #   exact current config so unrelated fields (instructions, purpose, model) stay untouched!
+        # - Only when no live employee exists, generate a fresh scoped CREATE proposal.
         if target_prop is None:
-            created_res = onboarding.propose_onboarding(
-                ctx.actor,
-                ctx.settings,
-                reason=f"Scoped proposal created for edit: {a.edit_note}",
-                department_ids=[str(dept.id)],
-                use_model=False,
-            )
-            created_items = [
-                *created_res.get("created", []),
-                *created_res.get("refreshed", []),
-            ]
-            if not created_items:
-                return (
-                    "FAILED",
-                    {
-                        "error_code": "PROPOSAL_CREATE_FAILED",
-                        "detail": f"No actionable proposal could be prepared for {dept.source_department_id}.",
-                    },
-                    [],
+            cur_emp = bundle.existing_employees.get(dept.id)
+            if cur_emp is not None:
+                from app.features.department_ai.validators import compute_config_sha256
+
+                seed_draft = DepartmentEmployeeDraftInput(
+                    department_id=dept.id,
+                    template_id=bundle.default_template_id,
+                    template_version_id=bundle.default_template_version_id,
+                    employee_name=cur_emp.employee_name,
+                    purpose=cur_emp.purpose,
+                    instructions=cur_emp.instructions,
+                    model_provider=cur_emp.model_provider,  # type: ignore[arg-type]
+                    model_name=cur_emp.model_name,
+                    temperature=cur_emp.temperature,
+                    scope_mode=cur_emp.scope_mode,  # type: ignore[arg-type]
+                    jurisdiction_ids=list(cur_emp.jurisdiction_ids),
+                    enabled_capabilities=list(cur_emp.enabled_capabilities),  # type: ignore[arg-type]
+                    tool_grants=[
+                        ToolGrantInput.model_validate(g)
+                        for g in cur_emp.tool_grants
+                        if isinstance(g, dict) and g.get("tool_name")
+                    ],
+                    connector_bindings=[],
+                    operational_limits=OperationalLimits.model_validate(
+                        cur_emp.operational_limits or {}
+                    ),
+                    escalation_policy=onboarding.default_escalation_policy(),
+                    status="draft",
+                    expected_draft_version=cur_emp.draft_version,
                 )
-            pid_new = uuid.UUID(str(created_items[0]["proposal_id"]))
-            with open_backend_service_transaction(ctx.settings) as conn:
-                new_rows = repo.load_manager_events(
-                    conn, onboarding.ONBOARDING_EVENT_FAMILY, correlation_id=pid_new
+                seed_payload = seed_draft.model_dump(mode="json")
+                seed_sha = compute_config_sha256(seed_payload)
+                pid_new = uuid.uuid4()
+                with open_backend_service_transaction(
+                    ctx.settings, actor_user_id=ctx.actor.user_id
+                ) as conn:
+                    repo.lock_ledger(conn)
+                    repo.append_manager_event(
+                        conn,
+                        onboarding.PROPOSAL_CREATED,
+                        pid_new,
+                        {
+                            "proposal_kind": "onboarding",
+                            "proposal_version": 1,
+                            "action": "DIFF",
+                            "idempotency_key": f"chat-diff-{pid_new.hex[:16]}",
+                            "content_sha256": seed_sha,
+                            "department_id": str(dept.id),
+                            "source_department_id": dept.source_department_id,
+                            "department_name": dept.department_name,
+                            "service_scope": dept.service_scope or "",
+                            "policy_version": bundle.policy_version,
+                            "policy_snapshot_id": bundle.policy_snapshot_id,
+                            "diff_fields": [],
+                            "base_category_ids": [
+                                c.category_id
+                                for c in bundle.categories
+                                if c.responsible_department_id == dept.id
+                            ],
+                            "local_rule_override_count": sum(
+                                1 for r in bundle.local_rules if r.department_id == dept.id
+                            ),
+                            "taluka_scope_count": len(dept.jurisdiction_ids),
+                            "base_draft_version": cur_emp.draft_version,
+                            "previous_revision": cur_emp.published_revision_number,
+                            "validation_valid": True,
+                            "publish_ready": True,
+                            "validation_warnings": [],
+                            "manual_edited": False,
+                            "refresh_source": "chat_targeted_diff",
+                            "generation_method": "live_employee_clone",
+                            "proposed_rationale": (
+                                f"Seeded verbatim from live {dept.source_department_id} "
+                                f"v{cur_emp.published_revision_number or '?'} for targeted edit."
+                            ),
+                            "draft": seed_payload,
+                            "note": f"Scoped DIFF created for targeted edit: {a.edit_note}",
+                            "outcome": "PENDING",
+                        },
+                        actor_kind="admin",
+                        actor_id=str(ctx.actor.user_id),
+                    )
+                    new_rows = repo.load_manager_events(
+                        conn, onboarding.ONBOARDING_EVENT_FAMILY, correlation_id=pid_new
+                    )
+                target_prop = onboarding._fold_onboarding_proposals(new_rows).get(str(pid_new))
+                if target_prop is None:
+                    return "FAILED", {"error_code": "PROPOSAL_LOAD_FAILED"}, []
+            else:
+                created_res = onboarding.propose_onboarding(
+                    ctx.actor,
+                    ctx.settings,
+                    reason=f"Scoped proposal created for edit: {a.edit_note}",
+                    department_ids=[str(dept.id)],
+                    use_model=False,
                 )
-            target_prop = onboarding._fold_onboarding_proposals(new_rows).get(str(pid_new))
-            if target_prop is None:
-                return "FAILED", {"error_code": "PROPOSAL_LOAD_FAILED"}, []
+                created_items = [
+                    *created_res.get("created", []),
+                    *created_res.get("refreshed", []),
+                ]
+                if not created_items:
+                    return (
+                        "FAILED",
+                        {
+                            "error_code": "PROPOSAL_CREATE_FAILED",
+                            "detail": (
+                                f"No actionable proposal could be prepared for "
+                                f"{dept.source_department_id}."
+                            ),
+                        },
+                        [],
+                    )
+                pid_new = uuid.UUID(str(created_items[0]["proposal_id"]))
+                with open_backend_service_transaction(ctx.settings) as conn:
+                    new_rows = repo.load_manager_events(
+                        conn, onboarding.ONBOARDING_EVENT_FAMILY, correlation_id=pid_new
+                    )
+                target_prop = onboarding._fold_onboarding_proposals(new_rows).get(str(pid_new))
+                if target_prop is None:
+                    return "FAILED", {"error_code": "PROPOSAL_LOAD_FAILED"}, []
 
         cur_ver = int(target_prop.get("proposal_version") or 1)
         if a.expected_proposal_version is not None and a.expected_proposal_version != cur_ver:
@@ -1729,6 +1825,7 @@ def send_chat_message(
                         tc for tc in sess["tool_calls"] if tc.get("turn_id") == str(active_turn_id)
                     ],
                     "referenced_proposal_ids": list(msg.get("referenced_proposal_ids") or []),
+                    "ui_blocks": ui_blocks.validate_ui_blocks(list(msg.get("ui_blocks") or [])),
                 }
         eff_selected_id = (
             selected_department_id
@@ -1783,6 +1880,18 @@ def send_chat_message(
                 actor_kind="system",
                 actor_id="manager_agent",
             )
+            guard_blocks = ui_blocks.validate_ui_blocks(
+                [
+                    ui_blocks.ErrorReportBlock(
+                        error_code="INPUT_GUARDRAIL_BLOCKED",
+                        title="Instruction blocked by safety guardrails",
+                        detail=refusal,
+                        source="safety.guardrail",
+                        recoverable=False,
+                        suggested_action="Rephrase without requesting secret access or approval bypass.",
+                    ).model_dump(mode="json")
+                ]
+            )
             assistant_payload = {
                 "turn_id": str(active_turn_id),
                 "role": "assistant",
@@ -1791,6 +1900,7 @@ def send_chat_message(
                 "selected_department_id": eff_selected_id,
                 "referenced_proposal_ids": [],
                 "recovery_proposals": [],
+                "ui_blocks": guard_blocks,
                 "model_method": "safety_guardrail",
             }
             repo.append_manager_event(
@@ -1816,6 +1926,7 @@ def send_chat_message(
                 }
             ],
             "referenced_proposal_ids": [],
+            "ui_blocks": guard_blocks,
         }
 
     # Resolve provider transport honestly — NEVER fabricate replies when unconfigured.
@@ -1826,6 +1937,18 @@ def send_chat_message(
                 f"LLM provider '{provider}' ({model_name}) is not configured. "
                 "Configure provider credentials or use the deterministic proposal/diagnosis buttons."
             )
+            unconf_blocks = ui_blocks.validate_ui_blocks(
+                [
+                    ui_blocks.ErrorReportBlock(
+                        error_code="PROVIDER_UNCONFIGURED",
+                        title="Model provider is not configured",
+                        detail=err_msg,
+                        source=f"provider:{provider}",
+                        recoverable=True,
+                        suggested_action="Configure provider credentials in server environment.",
+                    ).model_dump(mode="json")
+                ]
+            )
             assistant_payload = {
                 "turn_id": str(active_turn_id),
                 "role": "assistant",
@@ -1835,6 +1958,7 @@ def send_chat_message(
                 "selected_department_id": eff_selected_id,
                 "referenced_proposal_ids": [],
                 "recovery_proposals": [],
+                "ui_blocks": unconf_blocks,
                 "model_method": "none",
             }
             with open_backend_service_transaction(settings, actor_user_id=actor.user_id) as conn:
@@ -1853,6 +1977,7 @@ def send_chat_message(
                 "message": assistant_payload,
                 "tool_calls": [],
                 "referenced_proposal_ids": [],
+                "ui_blocks": unconf_blocks,
             }
         tx: DepartmentModelTransport = HttpxDepartmentModelTransport(settings)
     else:
@@ -1897,6 +2022,7 @@ def send_chat_message(
     )
     tool_specs = _tool_specs_for_model()
     recorded_tools: list[dict[str, Any]] = []
+    turn_ui_blocks: list[dict[str, Any]] = []
     total_tool_calls = 0
     final_text: str | None = None
     turn_status = "completed"
@@ -2009,6 +2135,42 @@ def send_chat_message(
                     "result_preview": _redact_obj(result_payload, max_str=300),
                 }
                 recorded_tools.append(tc_record)
+
+                # Build validated server-derived typed UI blocks from actual tool output.
+                enriched_props: list[dict[str, Any]] = []
+                if outcome == "SUCCEEDED" and tc.tool_name in {
+                    "employees.edit_proposal",
+                    "employees.compare_revisions",
+                    "employees.propose_onboarding",
+                }:
+                    cand_pids: list[str] = []
+                    if result_payload.get("proposal_id"):
+                        cand_pids.append(str(result_payload["proposal_id"]))
+                    for item in (
+                        *(result_payload.get("created") or []),
+                        *(result_payload.get("refreshed") or []),
+                    ):
+                        if isinstance(item, dict) and item.get("proposal_id"):
+                            cand_pids.append(str(item["proposal_id"]))
+                    for c_pid in list(dict.fromkeys(cand_pids))[:3]:
+                        try:
+                            enriched_props.append(
+                                onboarding.get_onboarding_proposal_detail(
+                                    actor, settings, uuid.UUID(c_pid)
+                                )
+                            )
+                        except Exception:
+                            pass
+                turn_ui_blocks.extend(
+                    ui_blocks.build_ui_blocks_for_tool(
+                        tool_name=tc.tool_name,
+                        outcome=outcome,
+                        result_payload=result_payload,
+                        duration_ms=dur_ms,
+                        source_refs=source_refs,
+                        enriched_proposals=enriched_props,
+                    )
+                )
                 with open_backend_service_transaction(settings, actor_user_id=actor.user_id) as conn:
                     repo.append_manager_event(
                         conn,
@@ -2039,15 +2201,43 @@ def send_chat_message(
         turn_status = "error"
         error_code = exc.code
         final_text = f"Manager model call failed safely ({exc.code}). No changes were published."
+        turn_ui_blocks.extend(
+            ui_blocks.validate_ui_blocks(
+                [
+                    ui_blocks.ErrorReportBlock(
+                        error_code=exc.code,
+                        title="Model provider call failed",
+                        detail=final_text,
+                        source=f"provider:{provider}",
+                        recoverable=True,
+                        suggested_action="Retry the turn after checking provider availability.",
+                    ).model_dump(mode="json")
+                ]
+            )
+        )
     except Exception as exc:
         logger.warning("Manager chat unexpected error: %s", type(exc).__name__)
         turn_status = "error"
         error_code = type(exc).__name__
         final_text = "Manager turn failed safely due to an internal error. No changes were published."
+        turn_ui_blocks.extend(
+            ui_blocks.validate_ui_blocks(
+                [
+                    ui_blocks.ErrorReportBlock(
+                        error_code=error_code,
+                        title="Unexpected Manager turn error",
+                        detail=final_text,
+                        source="manager_chat",
+                        recoverable=True,
+                    ).model_dump(mode="json")
+                ]
+            )
+        )
 
     unique_pids = list(dict.fromkeys(tool_ctx.referenced_proposal_ids))
     if ambiguous_candidates and turn_status == "completed":
         turn_status = "needs_clarification"
+    validated_blocks = ui_blocks.validate_ui_blocks(turn_ui_blocks)
 
     assistant_payload = {
         "turn_id": str(active_turn_id),
@@ -2059,6 +2249,7 @@ def send_chat_message(
         "referenced_proposal_ids": unique_pids,
         "recovery_proposals": tool_ctx.pending_recovery_proposals,
         "ambiguous_candidates": ambiguous_candidates,
+        "ui_blocks": validated_blocks,
         "tool_calls_count": len(recorded_tools),
         "model_method": f"model:{provider}/{model_name}",
     }
@@ -2079,4 +2270,5 @@ def send_chat_message(
         "message": assistant_payload,
         "tool_calls": recorded_tools,
         "referenced_proposal_ids": unique_pids,
+        "ui_blocks": validated_blocks,
     }

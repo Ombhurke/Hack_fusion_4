@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, InlineNotice, StatusBadge } from '../../components/ui'
 import { featureAuthFetch } from '../sharedAuthFetch'
+import { ManagerUiBlocks } from './ManagerUiBlocks'
 
 export interface ChatToolMeta {
   name: string
@@ -50,6 +51,7 @@ export interface ChatMessageRecord {
   recovery_proposals?: ChatRecoveryProposal[]
   ambiguous_candidates?: ChatAmbiguousCandidate[]
   tool_calls_count?: number
+  ui_blocks?: Array<Record<string, unknown>>
   model_method?: string
   occurred_at?: string
 }
@@ -601,6 +603,15 @@ export const ManagerChatWorkspace: React.FC<ManagerChatWorkspaceProps> = ({
                     )}
 
                     <div className="whitespace-pre-wrap leading-relaxed">{m.content}</div>
+
+                    {!isUser && m.ui_blocks && m.ui_blocks.length > 0 && (
+                      <ManagerUiBlocks
+                        blocks={m.ui_blocks}
+                        onOpenProposal={onOpenProposal}
+                        onProposalsChanged={onProposalsChanged}
+                        onInspectDepartment={(deptId) => void handleSelectDepartment(deptId)}
+                      />
+                    )}
 
                     {m.status === 'error' && lastFailedPrompt && idx === messages.length - 1 && (
                       <Button

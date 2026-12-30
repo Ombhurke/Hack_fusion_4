@@ -504,3 +504,138 @@ def test_guardrail_provider_failure_cancellation_and_tool_budget(
     )
     blocked = [tc for tc in res_loop["tool_calls"] if tc["outcome"] == "BLOCKED"]
     assert len(blocked) == 4
+
+
+def test_typed_ui_blocks_single_field_multiline_empty_chart_error_and_registry_validation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.features.operations_intelligence import manager_ui_blocks as ub
+
+    # 1. Unknown/malformed block rejected by strict discriminated union validator.
+    validated = ub.validate_ui_blocks(
+        [
+            {"type": "raw_html", "html": "<script>alert(1)</script>"},
+            {"type": "kpi_row", "title": "Bad", "items": [], "extra_field": 123},
+        ]
+    )
+    assert validated == []
+
+    # 2. Single-field edit emits config_diff_card with only changed field + preserved count.
+    h = _make_harness(monkeypatch)
+    d002_id = str(h["d002_state"].department_id)
+    session = manager_chat.create_chat_session(
+        h["admin"], h["settings"], title="UI blocks test", selected_department_id=d002_id
+    )
+    sid = uuid.UUID(session["session_id"])
+
+    tx_single = _ScriptedTransport(
+        [
+            ModelTurnResponse(
+                text=None,
+                tool_calls=[
+                    ModelToolCall(
+                        call_id="sf1",
+                        tool_name="employees.edit_proposal",
+                        arguments={
+                            "department": "D002",
+                            "edit_note": "Change timeout only",
+                            "timeout_seconds": 120,
+                        },
+                    )
+                ],
+            ),
+            ModelTurnResponse(text="Updated timeout_seconds to 120.", tool_calls=[]),
+        ]
+    )
+    res_single = manager_chat.send_chat_message(
+        h["admin"], h["settings"], sid, content="Only change D002 timeout to 120s", transport=tx_single
+    )
+    diff_cards = [b for b in res_single["ui_blocks"] if b["type"] == "config_diff_card"]
+    assert len(diff_cards) == 1
+    card = diff_cards[0]
+    assert card["source_department_id"] == "D002"
+    assert card["current_published_revision"] == 1
+    assert card["preserved_fields_count"] >= 8
+    assert [c["field"] for c in card["changes"]] == ["operational_limits.timeout_seconds"]
+    assert card["changes"][0]["current"] == "90"
+    assert card["changes"][0]["proposed"] == "120"
+    assert card["changes"][0]["is_multiline"] is False
+
+    # 3. Multiline instructions edit emits unified diff lines.
+    tx_multi = _ScriptedTransport(
+        [
+            ModelTurnResponse(
+                text=None,
+                tool_calls=[
+                    ModelToolCall(
+                        call_id="ml1",
+                        tool_name="employees.edit_proposal",
+                        arguments={
+                            "department": "D002",
+                            "edit_note": "Append drinking water escalation rule",
+                            "instructions_append": "Line A: Check tanker ETA.\nLine B: Notify ward officer.",
+                            "expected_proposal_version": card["proposal_version"],
+                        },
+                    )
+                ],
+            ),
+            ModelTurnResponse(text="Added multiline water instructions.", tool_calls=[]),
+        ]
+    )
+    res_multi = manager_chat.send_chat_message(
+        h["admin"], h["settings"], sid, content="Append drinking water instructions", transport=tx_multi
+    )
+    multi_card = next(b for b in res_multi["ui_blocks"] if b["type"] == "config_diff_card")
+    assert multi_card["proposal_version"] == card["proposal_version"] + 1
+    inst_ch = next(c for c in multi_card["changes"] if c["field"] == "instructions")
+    assert inst_ch["is_multiline"] is True
+    assert any(ln["kind"] == "added" and "Line A: Check tanker ETA." in ln["text"] for ln in inst_ch["diff_lines"])
+
+    # 4. Empty chart query returns honest empty_reason and zero series points.
+    empty_ops_blocks = ub.build_ui_blocks_for_tool(
+        tool_name="operations.overview",
+        outcome="SUCCEEDED",
+        result_payload={
+            "dead_letter_count": 0,
+            "failed_count": 0,
+            "active_findings_total": 0,
+            "escalated_incidents_count": 0,
+            "job_status_counts": {},
+            "top_findings": [],
+        },
+        duration_ms=5,
+        source_refs=["app.workflow_jobs"],
+    )
+    chart_block = next(b for b in empty_ops_blocks if b["type"] == "bar_chart")
+    assert chart_block["series"] == []
+    assert chart_block["empty_reason"]
+
+    # 5. Error state & blocked tool emit structured error_report.
+    err_blocks = ub.build_ui_blocks_for_tool(
+        tool_name="employees.propose_onboarding",
+        outcome="BLOCKED",
+        result_payload={"error_code": "TARGET_DEPARTMENT_REQUIRED", "detail": "Specify one dept."},
+        duration_ms=1,
+        source_refs=[],
+    )
+    assert err_blocks[0]["type"] == "error_report"
+    assert err_blocks[0]["error_code"] == "TARGET_DEPARTMENT_REQUIRED"
+
+    # 6. Policy comparison emits policy_comparison block.
+    pol_blocks = ub.build_ui_blocks_for_tool(
+        tool_name="policy.compare_snapshots",
+        outcome="SUCCEEDED",
+        result_payload={
+            "from_version": "V1",
+            "to_version": "V4",
+            "from_counts": {"departments": 20, "categories": 30, "local_rules": 0},
+            "to_counts": {"departments": 28, "categories": 60, "local_rules": 240},
+            "added_categories": ["C031"],
+        },
+        duration_ms=8,
+        source_refs=["snapshot:V1", "snapshot:V4"],
+    )
+    cmp_block = next(b for b in pol_blocks if b["type"] == "policy_comparison")
+    assert cmp_block["left_label"] == "V1"
+    assert cmp_block["right_label"] == "V4"
+    assert any(r["attribute"] == "Local rules" and r["changed"] is True for r in cmp_block["rows"])
