@@ -84,7 +84,8 @@ class AiApprovalService:
         ):
             self._on_communication_approval_executed(actor, approval)
             approval = self._repo.get_approval(actor.user_id, approval.id)
-            executed = approval.status == "EXECUTED"
+            exec_res = dict(approval.execution_result or {})
+            executed = bool(approval.status == "EXECUTED" and exec_res.get("dispatched", True))
             if approval.work_item_id is not None:
                 work_item = self._repo.get_work_item_detail(actor.user_id, approval.work_item_id)
         if (
@@ -104,9 +105,13 @@ class AiApprovalService:
             if approval.status in {"APPROVED", "EXECUTED", "REJECTED"}:
                 accepted = approval.status != "REJECTED"
                 item = work_item.work_item if work_item else None
-                # SQL already creates the exact resume job for an approved checkpoint.
-                # Never enqueue a second job just because the approved action executed.
-                resumed = item and item.status == "QUEUED_FOR_EMPLOYEE" and item.workflow_job_id
+                # Never emit continuation resume if PROPOSE_COMMUNICATION did not actually dispatch.
+                if approval.action_type == "PROPOSE_COMMUNICATION" and accepted and not executed:
+                    resumed = None
+                else:
+                    # SQL already creates the exact resume job for an approved checkpoint.
+                    # Never enqueue a second job just because the approved action executed.
+                    resumed = item and item.status == "QUEUED_FOR_EMPLOYEE" and item.workflow_job_id
                 record_domain_continuation(
                     event_id=f"approval:{approval.id}:{'accepted' if accepted else 'rejected'}",
                     grievance_id=str(approval.grievance_id),
@@ -130,7 +135,18 @@ class AiApprovalService:
         )
 
 
-def build_ai_approval_service(settings: Settings | None = None) -> AiApprovalService:
+def build_ai_approval_service(
+    settings: Settings | None = None,
+    *,
+    repo: Phase4Repository | None = None,
+    email_gateway: object | None = None,
+    whatsapp_gateway: object | None = None,
+    voice_gateway: object | None = None,
+    comm_tx_factory: object | None = None,
+    comm_state_loader: object | None = None,
+    comm_resume_emitter: object | None = None,
+) -> AiApprovalService:
+    """Production approval service wiring both email and unified PROPOSE_COMMUNICATION gateways."""
     cfg = settings or get_settings()
 
     def _dispatch_email(actor: AuthenticatedCitizen, approval_id: UUID) -> None:
@@ -138,7 +154,27 @@ def build_ai_approval_service(settings: Settings | None = None) -> AiApprovalSer
 
         build_department_email_service(cfg).execute_by_approval_id(actor, approval_id)
 
+    def _dispatch_communication(
+        actor: AuthenticatedCitizen, approval: AiActionApprovalRecord
+    ) -> None:
+        from app.features.department_ai.employee_comm_orchestrator import (
+            execute_approved_communication_proposal,
+        )
+
+        execute_approved_communication_proposal(
+            actor,
+            approval,
+            cfg,
+            tx_factory=comm_tx_factory,
+            state_loader=comm_state_loader,
+            email_gateway=email_gateway,
+            whatsapp_gateway=whatsapp_gateway,
+            voice_gateway=voice_gateway,
+            resume_emitter=comm_resume_emitter,
+        )
+
     return AiApprovalService(
-        repo=PostgresPhase4Repository(cfg),
+        repo=repo or PostgresPhase4Repository(cfg),
         on_email_approval_executed=_dispatch_email,
+        on_communication_approval_executed=_dispatch_communication,
     )

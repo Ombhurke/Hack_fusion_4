@@ -598,3 +598,638 @@ def build_employee_communication_proposal(
         allowed_to_queue=(len(selection.available_channels) > 0 and not any(b.channel == "policy" for b in blockers) and not any(b.code in {"STALE_CASE_VERSION", "STALE_WORKFLOW_EPOCH", "STALE_ORDER_VERSION", "STALE_POLICY_VERSION"} for b in blockers)),
         blockers=tuple(blockers),
     )
+
+
+def _compute_resume_event_id(approval_id: str, workflow_epoch: int) -> str:
+    return f"comm-dispatch-resume:{approval_id}:e{workflow_epoch}"
+
+
+def _default_load_live_fence_state(
+    conn: Any,
+    settings: Settings,
+    *,
+    grievance_id: str,
+    department_id: str,
+    contact_id: str,
+    work_order_task_id: str | None,
+    pinned_policy_version: str,
+) -> dict[str, Any]:
+    """Read fresh live case, thread epoch, work order, contact, policy & channel readiness."""
+    from app.features.work_orders.policy_incident_adapter import (
+        verify_policy_version_against_active_pointer,
+    )
+
+    g_row = conn.execute(
+        """
+        SELECT g.id::text, g.tracking_ref, g.department_id::text, g.jurisdiction_id::text,
+               g.version, g.status, g.is_sensitive, g.identity_hiding, g.title
+        FROM app.grievances g
+        WHERE g.id = %s::uuid
+        LIMIT 1
+        """,
+        (grievance_id,),
+    ).fetchone()
+    if g_row is None:
+        return {"found": False, "error_code": "GRIEVANCE_NOT_FOUND"}
+
+    t_row = conn.execute(
+        """
+        SELECT id::text, epoch, status
+        FROM app.v4_workflow_threads
+        WHERE grievance_id = %s::uuid OR case_id = %s
+        ORDER BY updated_at DESC
+        LIMIT 1
+        """,
+        (grievance_id, grievance_id),
+    ).fetchone()
+
+    if work_order_task_id:
+        wo_row = conn.execute(
+            """
+            SELECT id::text, task_id, task_revision, status, officer_reviewed
+            FROM app.v4_work_order_tasks
+            WHERE case_id = %s AND task_id = %s
+            ORDER BY updated_at DESC
+            LIMIT 1
+            """,
+            (grievance_id, work_order_task_id),
+        ).fetchone()
+    else:
+        wo_row = conn.execute(
+            """
+            SELECT id::text, task_id, task_revision, status, officer_reviewed
+            FROM app.v4_work_order_tasks
+            WHERE case_id = %s
+            ORDER BY updated_at DESC
+            LIMIT 1
+            """,
+            (grievance_id,),
+        ).fetchone()
+
+    mb_row = conn.execute(
+        """
+        SELECT 1 FROM app.department_mailbox_connections
+        WHERE department_id = %s::uuid AND status = 'connected'
+        LIMIT 1
+        """,
+        (department_id,),
+    ).fetchone()
+    email_ready = mb_row is not None and (settings.email_delivery_mode or "disabled").strip().lower() in {
+        "sandbox",
+        "live",
+    }
+
+    contact: ApprovedDirectoryContact | None = None
+    fc_row = None
+    try:
+        conn.execute("SAVEPOINT exec_comm_fc_sp;")
+        fc_row = conn.execute(
+            """
+            SELECT id::text, document_version_id::text, full_name, department_id::text,
+                   jurisdiction_id::text, is_active, email, email_valid,
+                   whatsapp_phone, whatsapp_phone_valid, whatsapp_opt_in_status,
+                   allowed_channels, preferred_channel, voice_opt_in_status
+            FROM app.field_contacts
+            WHERE (id::text = %s OR extra_attributes->>'contact_id' = %s)
+              AND department_id = %s::uuid
+            LIMIT 1
+            """,
+            (contact_id, contact_id, department_id),
+        ).fetchone()
+        conn.execute("RELEASE SAVEPOINT exec_comm_fc_sp;")
+    except Exception:
+        conn.execute("ROLLBACK TO SAVEPOINT exec_comm_fc_sp;")
+        fc_row = conn.execute(
+            """
+            SELECT id::text, document_version_id::text, full_name, department_id::text,
+                   jurisdiction_id::text, is_active, email, email_valid,
+                   whatsapp_phone, whatsapp_phone_valid, whatsapp_opt_in_status,
+                   allowed_channels, preferred_channel, 'unknown'::text
+            FROM app.field_contacts
+            WHERE (id::text = %s OR extra_attributes->>'contact_id' = %s)
+              AND department_id = %s::uuid
+            LIMIT 1
+            """,
+            (contact_id, contact_id, department_id),
+        ).fetchone()
+
+    wa_window_open = False
+    if fc_row is not None:
+        raw_ch = fc_row[11]
+        ch_tuple = (
+            tuple(str(x).strip().lower() for x in json.loads(raw_ch))
+            if isinstance(raw_ch, str)
+            else (tuple(str(x).strip().lower() for x in raw_ch) if isinstance(raw_ch, list) else ("email",))
+        )
+        contact = ApprovedDirectoryContact(
+            contact_id=str(fc_row[0]),
+            contact_version=str(fc_row[1] or "v1"),
+            full_name=str(fc_row[2] or ""),
+            department_id=str(fc_row[3]),
+            jurisdiction_id=str(fc_row[4]) if fc_row[4] else None,
+            is_active=bool(fc_row[5]),
+            email=str(fc_row[6]) if (fc_row[6] and bool(fc_row[7])) else None,
+            whatsapp_phone=str(fc_row[8]) if fc_row[8] else None,
+            whatsapp_phone_valid=bool(fc_row[9]),
+            whatsapp_opt_in_status=str(fc_row[10] or "unknown"),
+            allowed_channels=ch_tuple,
+            preferred_channel=str(fc_row[12] or "email"),
+            voice_consent_confirmed=(str(fc_row[13] or "unknown").lower() == "opted_in"),
+        )
+        if contact.whatsapp_phone:
+            from_addr = (
+                (settings.meta_whatsapp_phone_number_id or "").strip()
+                if (settings.whatsapp_provider or "").strip().lower() == "meta_cloud"
+                else (settings.twilio_whatsapp_sender or "").strip()
+            )
+            sw_row = conn.execute(
+                """
+                SELECT expires_at, opt_out_status
+                FROM app.whatsapp_service_windows
+                WHERE recipient_address = %s
+                  AND (%s = '' OR from_address = %s)
+                ORDER BY expires_at DESC
+                LIMIT 1
+                """,
+                (contact.whatsapp_phone, from_addr, from_addr),
+            ).fetchone()
+            wa_window_open = bool(
+                sw_row is not None
+                and str(sw_row[1] or "active") != "opted_out"
+                and sw_row[0] is not None
+                and sw_row[0] > datetime.now(UTC)
+            )
+
+    wa_template_ready = bool(
+        (settings.meta_whatsapp_template_contractor_name or "").strip()
+        if (settings.whatsapp_provider or "").strip().lower() == "meta_cloud"
+        else (settings.twilio_whatsapp_template_contractor_sid or "").strip()
+    )
+    active_policy_ver, pol_err = verify_policy_version_against_active_pointer(
+        conn, expected_policy_version=pinned_policy_version
+    )
+    return {
+        "found": True,
+        "grievance_id": str(g_row[0]),
+        "tracking_ref": str(g_row[1]),
+        "department_id": str(g_row[2]),
+        "jurisdiction_id": str(g_row[3]) if g_row[3] else None,
+        "case_version": int(g_row[4]),
+        "status": str(g_row[5]),
+        "is_sensitive": bool(g_row[6]),
+        "identity_hiding": bool(g_row[7]),
+        "title": str(g_row[8] or ""),
+        "thread_id": str(t_row[0]) if t_row else None,
+        "workflow_epoch": int(t_row[1]) if t_row else 1,
+        "work_order_pk": str(wo_row[0]) if wo_row else None,
+        "work_order_task_id": str(wo_row[1]) if wo_row else None,
+        "work_order_revision": int(wo_row[2]) if (wo_row and wo_row[2] is not None) else None,
+        "officer_reviewed": bool(wo_row[4]) if wo_row else False,
+        "contact": contact,
+        "email_provider_ready": email_ready,
+        "whatsapp_window_open": wa_window_open,
+        "whatsapp_template_ready": wa_template_ready,
+        "active_policy_version": active_policy_ver,
+        "policy_error": pol_err,
+        "daily_voice_calls_used": 0,
+    }
+
+
+def _persist_approval_execution_result(
+    conn: Any,
+    *,
+    approval_id: str,
+    approval_status: str,
+    execution_result: dict[str, Any],
+    mark_executed_at: bool = False,
+) -> None:
+    if mark_executed_at:
+        conn.execute(
+            """
+            UPDATE app.ai_action_approvals
+            SET status = %s,
+                executed_at = COALESCE(executed_at, now()),
+                execution_result = %s::jsonb,
+                updated_at = now()
+            WHERE id = %s::uuid
+            """,
+            (approval_status, json.dumps(execution_result, default=str), approval_id),
+        )
+    else:
+        conn.execute(
+            """
+            UPDATE app.ai_action_approvals
+            SET status = %s,
+                execution_result = %s::jsonb,
+                updated_at = now()
+            WHERE id = %s::uuid
+            """,
+            (approval_status, json.dumps(execution_result, default=str), approval_id),
+        )
+
+
+def execute_approved_communication_proposal(
+    actor: Any,
+    approval: Any,
+    settings: Settings,
+    *,
+    tx_factory: Any | None = None,
+    state_loader: Any | None = None,
+    email_gateway: Any | None = None,
+    whatsapp_gateway: Any | None = None,
+    voice_gateway: Any | None = None,
+    resume_emitter: Any | None = None,
+) -> dict[str, Any]:
+    """Canonical production executor for officer-approved `PROPOSE_COMMUNICATION` approvals."""
+    from app.core.database import open_backend_service_transaction
+    from app.features.whatsapp.service import is_recipient_allowlisted
+
+    open_tx = tx_factory or (lambda: open_backend_service_transaction(settings))
+    approval_id = str(approval.id)
+    payload = dict(approval.action_payload or {})
+    idempotency_key = f"comm-approval:{approval_id}"
+
+    pinned_channels = tuple(
+        str(c).strip().lower()
+        for c in (payload.get("selected_channels") or [])
+        if str(c).strip().lower() in {"email", "whatsapp", "voice"}
+    )
+    pinned_req_channels = tuple(
+        str(c).strip().lower()
+        for c in (payload.get("requested_channels") or pinned_channels)
+        if str(c).strip().lower() in {"email", "whatsapp", "voice"}
+    )
+    recomputed_digest = compute_communication_content_digest(
+        grievance_id=str(payload.get("grievance_id") or approval.grievance_id),
+        tracking_ref=str(payload.get("tracking_ref") or ""),
+        case_version=int(payload.get("case_version") or approval.expected_case_version),
+        workflow_epoch=int(payload.get("workflow_epoch") or 1),
+        policy_version=str(payload.get("policy_version") or ""),
+        work_order_task_id=payload.get("work_order_task_id"),
+        work_order_revision=payload.get("work_order_revision"),
+        contact_id=payload.get("contact_id"),
+        selected_channels=pinned_req_channels,
+        subject=str(payload.get("subject") or ""),
+        body_text=str(payload.get("body_text") or ""),
+        voice_objective=payload.get("voice_objective"),
+        voice_cycle_id=payload.get("voice_cycle_id"),
+    )
+    pinned_digest = str(payload.get("content_digest") or "")
+
+    with open_tx() as conn:
+        row = conn.execute(
+            """
+            SELECT status, execution_result
+            FROM app.ai_action_approvals
+            WHERE id = %s::uuid
+            FOR UPDATE
+            """,
+            (approval_id,),
+        ).fetchone()
+        if row is None:
+            return {"status": "BLOCKED", "reason_code": "APPROVAL_NOT_FOUND", "dispatched": False}
+        cur_status = str(row[0] or "")
+        cur_res = dict(row[1] or {}) if isinstance(row[1], dict) else {}
+        claim_state = str(cur_res.get("claim_state") or "")
+        if cur_status == "EXECUTED" or claim_state == "EXECUTED":
+            return {**cur_res, "replayed": True}
+        if claim_state == "CLAIMING":
+            return {
+                "status": "BLOCKED",
+                "reason_code": "DISPATCH_ALREADY_IN_FLIGHT",
+                "dispatched": False,
+                "idempotency_key": idempotency_key,
+            }
+        if claim_state == "UNKNOWN":
+            return {
+                "status": "UNKNOWN",
+                "reason_code": "PRIOR_DISPATCH_OUTCOME_UNKNOWN",
+                "dispatched": False,
+                "idempotency_key": idempotency_key,
+            }
+        if cur_status != "APPROVED":
+            return {
+                "status": "BLOCKED",
+                "reason_code": f"APPROVAL_NOT_APPROVED_{cur_status}",
+                "dispatched": False,
+            }
+
+        if not pinned_digest or recomputed_digest != pinned_digest:
+            blocked_res = {
+                "status": "BLOCKED",
+                "claim_state": "FAILED",
+                "reason_code": "CONTENT_DIGEST_MISMATCH",
+                "detail": "Approved communication payload digest does not match pinned content_digest.",
+                "dispatched": False,
+                "resume_emitted": False,
+                "idempotency_key": idempotency_key,
+            }
+            _persist_approval_execution_result(
+                conn, approval_id=approval_id, approval_status="FAILED", execution_result=blocked_res
+            )
+            return blocked_res
+
+        loader = state_loader or _default_load_live_fence_state
+        live = loader(
+            conn,
+            settings,
+            grievance_id=str(approval.grievance_id),
+            department_id=str(approval.department_id),
+            contact_id=str(payload.get("contact_id") or ""),
+            work_order_task_id=payload.get("work_order_task_id"),
+            pinned_policy_version=str(payload.get("policy_version") or ""),
+        )
+        fence_err: str | None = None
+        if not live.get("found"):
+            fence_err = str(live.get("error_code") or "GRIEVANCE_NOT_FOUND")
+        elif int(live["case_version"]) != int(approval.expected_case_version):
+            fence_err = "STALE_CASE_VERSION"
+        elif int(live["workflow_epoch"]) != int(payload.get("workflow_epoch") or 1):
+            fence_err = "STALE_WORKFLOW_EPOCH"
+        elif (
+            payload.get("work_order_revision") is not None
+            and live.get("work_order_revision") is not None
+            and int(live["work_order_revision"]) != int(payload["work_order_revision"])
+        ):
+            fence_err = "STALE_ORDER_VERSION"
+        elif live.get("policy_error") or not live.get("active_policy_version"):
+            fence_err = str(live.get("policy_error") or "STALE_POLICY_VERSION")
+        elif live.get("contact") is None or not live["contact"].is_active:
+            fence_err = "CONTACT_INACTIVE_OR_OUT_OF_SCOPE"
+
+        if fence_err:
+            blocked_res = {
+                "status": "BLOCKED",
+                "claim_state": "FAILED",
+                "reason_code": fence_err,
+                "detail": f"Live fence check failed before dispatch ({fence_err}).",
+                "dispatched": False,
+                "resume_emitted": False,
+                "idempotency_key": idempotency_key,
+            }
+            _persist_approval_execution_result(
+                conn, approval_id=approval_id, approval_status="FAILED", execution_result=blocked_res
+            )
+            return blocked_res
+
+        contact: ApprovedDirectoryContact = live["contact"]
+        if (
+            payload.get("contact_version")
+            and str(contact.contact_version) != str(payload.get("contact_version"))
+        ):
+            blocked_res = {
+                "status": "BLOCKED",
+                "claim_state": "FAILED",
+                "reason_code": "STALE_CONTACT_VERSION",
+                "detail": "Approved directory contact version changed before dispatch.",
+                "dispatched": False,
+                "resume_emitted": False,
+                "idempotency_key": idempotency_key,
+            }
+            _persist_approval_execution_result(
+                conn, approval_id=approval_id, approval_status="FAILED", execution_result=blocked_res
+            )
+            return blocked_res
+
+        sel = select_approved_department_contact(
+            settings,
+            contacts=[contact],
+            department_id=str(live["department_id"]),
+            jurisdiction_id=live.get("jurisdiction_id"),
+            requested_contact_id=contact.contact_id,
+            requested_channels=pinned_channels,  # type: ignore[arg-type]
+            email_provider_ready=bool(live.get("email_provider_ready", False)),
+            whatsapp_window_open=bool(live.get("whatsapp_window_open", False)),
+            whatsapp_template_ready=bool(live.get("whatsapp_template_ready", False)),
+            daily_voice_calls_used=int(live.get("daily_voice_calls_used", 0)),
+        )
+        prior_receipts: dict[str, dict[str, Any]] = {
+            str(r["channel"]): dict(r)
+            for r in (cur_res.get("channel_receipts") or [])
+            if isinstance(r, dict) and r.get("channel")
+        }
+        eligible_channels = [
+            ch for ch in sel.available_channels
+            if prior_receipts.get(ch, {}).get("status") not in {"SENT", "QUEUED"}
+        ]
+        blockers_list = [
+            {"channel": b.channel, "code": b.code, "detail": b.detail}
+            for b in sel.blockers
+        ]
+        if "whatsapp" in eligible_channels and not is_recipient_allowlisted(
+            settings, str(contact.whatsapp_phone or "")
+        ):
+            eligible_channels.remove("whatsapp")
+            blockers_list.append(
+                {
+                    "channel": "whatsapp",
+                    "code": "RECIPIENT_NOT_ALLOWLISTED",
+                    "detail": "Recipient phone is outside WHATSAPP_RECIPIENT_ALLOWLIST.",
+                }
+            )
+
+        if not eligible_channels and not any(
+            r.get("status") in {"SENT", "QUEUED"} for r in prior_receipts.values()
+        ):
+            blocked_res = {
+                "status": "BLOCKED",
+                "claim_state": "FAILED",
+                "reason_code": blockers_list[0]["code"] if blockers_list else "NO_ELIGIBLE_CHANNEL",
+                "detail": "All requested communication channels are disabled, unconfigured, or blocked.",
+                "dispatched": False,
+                "resume_emitted": False,
+                "blockers": blockers_list,
+                "channel_receipts": list(prior_receipts.values()),
+                "idempotency_key": idempotency_key,
+            }
+            _persist_approval_execution_result(
+                conn, approval_id=approval_id, approval_status="FAILED", execution_result=blocked_res
+            )
+            return blocked_res
+
+        claim_token = str(uuid.uuid4())
+        claiming_res = {
+            "status": "CLAIMING",
+            "claim_state": "CLAIMING",
+            "claim_token": claim_token,
+            "idempotency_key": idempotency_key,
+            "content_digest": pinned_digest,
+            "channel_receipts": list(prior_receipts.values()),
+            "blockers": blockers_list,
+        }
+        _persist_approval_execution_result(
+            conn, approval_id=approval_id, approval_status="APPROVED", execution_result=claiming_res
+        )
+
+    channel_receipts: dict[str, dict[str, Any]] = dict(prior_receipts)
+    ambiguous_error = False
+    for ch in eligible_channels:
+        ch_idem = f"{idempotency_key}:{ch}"
+        try:
+            if ch == "email":
+                if email_gateway is None:
+                    channel_receipts[ch] = {
+                        "channel": ch,
+                        "status": "BLOCKED",
+                        "error_code": "EMAIL_GATEWAY_NOT_WIRED",
+                        "idempotency_key": ch_idem,
+                    }
+                    continue
+                rcpt = email_gateway(
+                    actor=actor,
+                    settings=settings,
+                    approval=approval,
+                    contact=contact,
+                    live=live,
+                    subject=str(payload.get("subject") or ""),
+                    body_text=str(payload.get("body_text") or ""),
+                    idempotency_key=ch_idem,
+                )
+                channel_receipts[ch] = {"channel": ch, "idempotency_key": ch_idem, **dict(rcpt)}
+            elif ch == "whatsapp":
+                if whatsapp_gateway is not None:
+                    rcpt = whatsapp_gateway(
+                        actor=actor,
+                        settings=settings,
+                        approval=approval,
+                        contact=contact,
+                        live=live,
+                        body_text=str(payload.get("body_text") or ""),
+                        idempotency_key=ch_idem,
+                    )
+                    channel_receipts[ch] = {"channel": ch, "idempotency_key": ch_idem, **dict(rcpt)}
+                else:
+                    from app.features.whatsapp.repository import (
+                        enqueue_contractor_whatsapp_if_enabled_in_tx,
+                    )
+
+                    with open_tx() as wconn:
+                        wa_st, wa_val = enqueue_contractor_whatsapp_if_enabled_in_tx(
+                            wconn,
+                            settings,
+                            grievance_id=str(live["grievance_id"]),
+                            tracking_ref=str(live["tracking_ref"]),
+                            department_id=str(live["department_id"]),
+                            contact_id=contact.contact_id,
+                            work_order_task_id=str(live.get("work_order_task_id") or approval_id),
+                            workflow_epoch=int(live["workflow_epoch"]),
+                            case_version=int(live["case_version"]),
+                            summary=str(payload.get("subject") or live["title"]),
+                            proof_required_label="Before/after proof required by policy.",
+                            approved_body_override=str(payload.get("body_text") or ""),
+                        )
+                    channel_receipts[ch] = {
+                        "channel": ch,
+                        "status": "QUEUED" if wa_st in {"reserved", "duplicate"} else "BLOCKED",
+                        "provider_id": str(wa_val) if wa_st in {"reserved", "duplicate"} else None,
+                        "error_code": None if wa_st in {"reserved", "duplicate"} else str(wa_val),
+                        "idempotency_key": ch_idem,
+                    }
+            elif ch == "voice":
+                if voice_gateway is None:
+                    channel_receipts[ch] = {
+                        "channel": ch,
+                        "status": "BLOCKED",
+                        "error_code": "VOICE_GATEWAY_NOT_ENABLED",
+                        "idempotency_key": ch_idem,
+                    }
+                    continue
+                rcpt = voice_gateway(
+                    actor=actor,
+                    settings=settings,
+                    approval=approval,
+                    contact=contact,
+                    live=live,
+                    objective=str(payload.get("voice_objective") or ""),
+                    cycle_id=payload.get("voice_cycle_id"),
+                    idempotency_key=ch_idem,
+                )
+                channel_receipts[ch] = {"channel": ch, "idempotency_key": ch_idem, **dict(rcpt)}
+        except Exception as exc:
+            ambiguous_error = True
+            channel_receipts[ch] = {
+                "channel": ch,
+                "status": "UNKNOWN",
+                "error_code": f"GATEWAY_EXCEPTION:{type(exc).__name__}",
+                "idempotency_key": ch_idem,
+            }
+
+    succeeded = [ch for ch, r in channel_receipts.items() if r.get("status") in {"SENT", "QUEUED"}]
+    failed_or_blocked = [ch for ch in pinned_channels if ch not in succeeded]
+    partial_failure = bool(succeeded and (failed_or_blocked or blockers_list))
+    resume_event_id = _compute_resume_event_id(approval_id, int(live["workflow_epoch"]))
+
+    if ambiguous_error:
+        final_approval_status = "FAILED"
+        final_state = "UNKNOWN"
+    elif succeeded and not failed_or_blocked:
+        final_approval_status = "EXECUTED"
+        final_state = "EXECUTED"
+    elif succeeded:
+        final_approval_status = "EXECUTED"
+        final_state = "PARTIAL"
+    else:
+        final_approval_status = "FAILED"
+        final_state = "BLOCKED"
+
+    final_result: dict[str, Any] = {
+        "status": final_state,
+        "claim_state": "UNKNOWN" if ambiguous_error else ("EXECUTED" if succeeded else "FAILED"),
+        "claim_token": claim_token,
+        "idempotency_key": idempotency_key,
+        "content_digest": pinned_digest,
+        "dispatched": bool(succeeded),
+        "partial_failure": partial_failure,
+        "succeeded_channels": succeeded,
+        "failed_or_blocked_channels": failed_or_blocked,
+        "channel_receipts": list(channel_receipts.values()),
+        "blockers": blockers_list,
+        "resume_event_id": resume_event_id if succeeded else None,
+        "resume_emitted": False,
+    }
+
+    with open_tx() as conn:
+        if succeeded and not cur_res.get("resume_emitted"):
+            if resume_emitter is not None:
+                resume_emitter(
+                    conn,
+                    approval_id=approval_id,
+                    resume_event_id=resume_event_id,
+                    live=live,
+                    succeeded_channels=succeeded,
+                    partial_failure=partial_failure,
+                )
+            elif live.get("work_order_pk"):
+                conn.execute(
+                    """
+                    INSERT INTO app.v4_work_order_events (
+                        work_order_task_pk, event_kind, actor_id, note, event_payload
+                    )
+                    VALUES (%s::uuid, 'communication.dispatched', %s, %s, %s::jsonb)
+                    """,
+                    (
+                        str(live["work_order_pk"]),
+                        str(actor.user_id),
+                        f"Approved communication dispatched on {','.join(succeeded)} (partial={partial_failure}).",
+                        json.dumps(
+                            {
+                                "approval_id": approval_id,
+                                "resume_event_id": resume_event_id,
+                                "succeeded_channels": succeeded,
+                                "partial_failure": partial_failure,
+                                "content_digest": pinned_digest,
+                            }
+                        ),
+                    ),
+                )
+            final_result["resume_emitted"] = True
+
+        _persist_approval_execution_result(
+            conn,
+            approval_id=approval_id,
+            approval_status=final_approval_status,
+            execution_result=final_result,
+            mark_executed_at=bool(succeeded),
+        )
+
+    return final_result
