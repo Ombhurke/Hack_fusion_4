@@ -172,6 +172,10 @@ def evaluate_voice_result_for_ai_employee(
         return "review_late_response_separately"
     if disagreement_detected:
         return "hold_disagreement_for_officer_review"
+    if kind in {"no_answer", "silence", "voicemail", "busy", "failed", "transport_completed"}:
+        return "await_explicit_confirmation"
+    if outcome in {"no_answer", "silence", "voicemail", "busy", "failed", "unknown"}:
+        return "await_explicit_confirmation"
     if not explicitly_confirmed:
         return "await_explicit_confirmation"
     if kind == "clarification":
@@ -632,8 +636,17 @@ class VoiceIntegrationService:
         self._assert_department_scope(snap, officer_department_id, allowed_department_ids)
         if snap.get("opted_out"):
             raise HTTPException(status_code=409, detail="Citizen opted out of voice outreach.")
+        if req.objective_type not in {"clarification", "resolution_verification", "contractor_followup"}:
+            raise HTTPException(status_code=400, detail="Unsupported voice call objective.")
         if req.objective_type == "resolution_verification" and not req.cycle_id:
             raise HTTPException(status_code=400, detail="cycle_id is required for verification suggestions.")
+        if req.objective_type == "clarification" and not req.missing_fields and not req.questions:
+            raise HTTPException(
+                status_code=400,
+                detail="Clarification suggestions require grounded missing_fields or questions.",
+            )
+        # Never infer voice consent from WhatsApp opt-in or caller ID.
+        voice_consent = bool(snap.get("voice_consent_active", snap.get("consent_active", False)))
         sensitive = bool(snap.get("sensitive") or snap.get("identity_hiding"))
         item, created = self.store.upsert_suggestion(
             {
@@ -652,6 +665,7 @@ class VoiceIntegrationService:
                 "source_event_kind": req.source_event_kind,
                 "schedule_state": "pending_officer_review",
                 "sensitive_or_identity_hiding": sensitive,
+                "voice_consent_confirmed": voice_consent,
                 "status": "pending_officer_review",
                 "decision_note": None,
                 "live_call_dispatched": False,
@@ -696,7 +710,15 @@ class VoiceIntegrationService:
             raise HTTPException(status_code=403, detail="Cross-department access denied.")
 
         snap = self.case_state_reader.read_case_state(item["case_ref"]) if self.case_state_reader else None
-        citizen_consent = bool(snap and snap.get("consent_active", False))
+        if decision == "approve" and snap is not None:
+            live_ver = int(snap.get("case_version") or 0)
+            pinned_ver = int(item.get("case_version") or 0)
+            if pinned_ver and live_ver and live_ver != pinned_ver:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"STALE_SUGGESTION_CASE_VERSION: expected v{pinned_ver}, live case is v{live_ver}.",
+                )
+        citizen_consent = bool(snap and snap.get("voice_consent_active", snap.get("consent_active", False)))
         status_val = f"{decision}_offline" if decision != "reject" else "rejected"
         planner_intent_id: str | None = None
         if decision == "approve" and hasattr(self.store, "enqueue_and_optionally_approve_intent"):

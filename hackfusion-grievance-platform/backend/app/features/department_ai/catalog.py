@@ -320,4 +320,30 @@ TOOL_CATALOG: dict[str, ToolCatalogEntry] = {
         ),
         is_read_only=True,
     ),
+    "communication.select_contact": ToolCatalogEntry(
+        tool_name="communication.select_contact",
+        display_name="Select Approved Directory Contact",
+        category="read",
+        risk_tier="low",
+        requires_human_approval=False,
+        supports_scope_patterns=True,
+        description=(
+            "Select an active approved contractor/contact within department and jurisdiction scope "
+            "and surface explicit channel/consent/window/provider blockers (never invents contacts)."
+        ),
+        is_read_only=True,
+    ),
+    "communication.propose": ToolCatalogEntry(
+        tool_name="communication.propose",
+        display_name="Propose Unified Multi-Channel Outreach",
+        category="communication",
+        risk_tier="high",
+        requires_human_approval=True,
+        supports_scope_patterns=True,
+        description=(
+            "Propose one pinned, auditable email, WhatsApp-only, dual-channel, or voice outreach "
+            "packet bound to case version, epoch, policy version, and work order for officer approval."
+        ),
+        is_read_only=False,
+    ),
 }

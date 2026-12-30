@@ -2687,8 +2687,31 @@ class PostgresV4LifecycleCoordinator:
                 status_code=status.HTTP_409_CONFLICT,
                 detail="WhatsApp sending is currently disabled.",
             )
+        from app.features.operations_intelligence.controls import is_channel_blocked
+        from app.features.work_orders.policy_incident_adapter import (
+            resolve_server_lab_mock_mode,
+            verify_policy_version_against_active_pointer,
+        )
+
+        if resolve_server_lab_mock_mode(self._settings):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Strict lab mode blocks live WhatsApp dispatch.",
+            )
+        wa_paused, wa_pause_code = is_channel_blocked(self._settings, "WHATSAPP")
+        if wa_paused:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"WhatsApp dispatch is paused ({wa_pause_code or 'CHANNEL_PAUSED'}).",
+            )
 
         with open_backend_service_transaction(self._settings) as conn:
+            authoritative_policy_ver, pol_err = verify_policy_version_against_active_pointer(conn)
+            if pol_err is not None or not authoritative_policy_ver:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Active DB policy snapshot required before dispatch ({pol_err or 'MISSING_POLICY'}).",
+                )
             mailbox = self._mailbox_health(conn, dept_id)
             gmail_notice = (
                 None

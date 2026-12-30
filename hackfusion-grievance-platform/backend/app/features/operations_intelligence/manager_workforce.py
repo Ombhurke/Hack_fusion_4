@@ -496,6 +496,22 @@ def inspect_case_deep(
     if c_err:
         unavailable.append("contractor_communication_logs")
 
+    wa_dispatches, wa_err = _safe_query(
+        conn,
+        """
+        SELECT id::text, flow_kind, status, provider, provider_status,
+               provider_error_code, attempt_count, case_epoch, case_version,
+               work_order_id::text, sent_at, delivered_at, read_at, updated_at
+        FROM app.whatsapp_dispatches
+        WHERE grievance_id = %s
+        ORDER BY updated_at DESC
+        LIMIT 15;
+        """,
+        (gid,),
+    )
+    if wa_err:
+        unavailable.append("whatsapp_dispatches")
+
     tools, tl_err = _safe_query(
         conn,
         """
@@ -658,6 +674,16 @@ def inspect_case_deep(
         ],
         "communications": [
             {**c, "attempted_at": _iso(c.get("attempted_at"))} for c in (comms or [])
+        ],
+        "whatsapp_dispatches": [
+            {
+                **wd,
+                "sent_at": _iso(wd.get("sent_at")),
+                "delivered_at": _iso(wd.get("delivered_at")),
+                "read_at": _iso(wd.get("read_at")),
+                "updated_at": _iso(wd.get("updated_at")),
+            }
+            for wd in (wa_dispatches or [])
         ],
         "tool_timeline": [
             {**tl, "created_at": _iso(tl.get("created_at"))} for tl in (tools or [])
