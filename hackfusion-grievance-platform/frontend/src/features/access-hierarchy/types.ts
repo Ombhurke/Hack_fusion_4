@@ -36,6 +36,7 @@ export interface StaffProvisioningRequest {
   assigned_role: 'officer' | 'admin'
   department_id?: string | null
   jurisdiction_id?: string | null
+  assignment_id?: string | null
   action?: ProvisionAction
   expires_at?: string | null
   reason: string

@@ -55,6 +55,7 @@ from app.features.work_orders.schemas import (
     ToggleContractorStatusRequest,
     TransitionWorkOrderStatusRequest,
     UpdateContractorRequest,
+    V4ActiveWorkOrderSummary,
     WorkOrderDomainEventItem,
     WorkOrderDomainEventType,
     WorkOrderEventsResponse,
@@ -1442,6 +1443,71 @@ def get_work_orders_workspace(
             (target_depts,),
         ).fetchall()
 
+        v4_tasks: list[V4ActiveWorkOrderSummary] = []
+        has_v4_tasks = conn.execute(
+            "SELECT to_regclass('app.v4_work_order_tasks') IS NOT NULL"
+        ).fetchone()
+        if has_v4_tasks and has_v4_tasks[0]:
+            now_utc = datetime.now(UTC)
+            v4_rows = conn.execute(
+                """
+                SELECT
+                    t.id::text,
+                    t.task_id,
+                    t.case_id,
+                    g.tracking_ref,
+                    t.title,
+                    g.department_id,
+                    d.department_name,
+                    g.priority,
+                    t.status,
+                    COALESCE(fc.full_name, t.responsible_party_id),
+                    t.task_revision,
+                    t.due_at,
+                    t.updated_at
+                FROM app.v4_work_order_tasks t
+                JOIN app.grievances g
+                  ON g.id::text = t.case_id OR g.tracking_ref = t.case_id
+                JOIN app.departments d ON d.id = g.department_id
+                LEFT JOIN app.field_contacts fc
+                  ON fc.department_id = g.department_id
+                 AND (
+                     fc.id::text = t.responsible_party_id
+                     OR fc.contact_id = t.responsible_party_id
+                 )
+                WHERE g.department_id = ANY(%s)
+                ORDER BY t.updated_at DESC NULLS LAST, t.created_at DESC
+                LIMIT 120;
+                """,
+                (target_depts,),
+            ).fetchall()
+            for r in v4_rows:
+                st = str(r[8] or "PLANNED")
+                due_at = r[11]
+                is_overdue = bool(
+                    due_at is not None
+                    and due_at < now_utc
+                    and st not in {"COMPLETED", "CANCELLED", "CLOSED"}
+                )
+                v4_tasks.append(
+                    V4ActiveWorkOrderSummary(
+                        id=str(r[0]),
+                        task_id=str(r[1]),
+                        case_id=str(r[2]),
+                        tracking_ref=str(r[3]) if r[3] else None,
+                        title=str(r[4] or ""),
+                        department_id=r[5],
+                        department_name=str(r[6]) if r[6] else None,
+                        priority=str(r[7]) if r[7] else None,  # type: ignore[arg-type]
+                        status=st,
+                        responsible_label=str(r[9]) if r[9] else None,
+                        task_revision=int(r[10] or 1),
+                        due_at=due_at,
+                        is_overdue=is_overdue,
+                        updated_at=r[12],
+                    )
+                )
+
     kpis = WorkOrderSummaryKPIs(
         total_work_orders=len(all_items),
         draft_or_ready=sum(1 for w in all_items if w.status in {"DRAFT", "READY_FOR_ASSIGNMENT"}),
@@ -1489,6 +1555,7 @@ def get_work_orders_workspace(
     return WorkOrderWorkspaceResponse(
         kpis=kpis,
         work_orders=filtered,
+        v4_tasks=v4_tasks,
         eligible_grievances=[
             EligibleGrievanceForWorkOrder(
                 grievance_id=gr[0],

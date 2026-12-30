@@ -14,8 +14,8 @@ import {
   type SyncStatus,
 } from './operationsApi'
 
-export const POLL_MS = 10_000
-export const RESYNC_MS = 60_000
+export const POLL_MS = 4_000
+export const RESYNC_MS = 30_000
 const MAX_BACKOFF_MS = 120_000
 const MAX_EVENTS = 500
 const PAGE = 200

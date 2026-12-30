@@ -31,6 +31,7 @@ import type {
 } from '../../types/citizen'
 import { buildGrievanceLocationSubmission } from '../location/location-service'
 import { useBrowserGeolocation } from '../location/useBrowserGeolocation'
+import { CivicRightsPanel } from '../ai-support/CivicRightsPanel'
 import {
   generateDraftIdempotencyKey,
   isLikelyNetworkError,
@@ -2733,6 +2734,20 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 </label>
               </div>
             ) : null}
+
+            <CivicRightsPanel
+              report={{
+                title: title.trim(),
+                description: description.trim(),
+                category_id: selectedEntry?.category_id ?? null,
+                category_name: selectedEntry?.category_name ?? null,
+                subcategory: selectedEntry?.subcategory ?? null,
+                department_name: selectedEntry?.responsible_department_name ?? null,
+                taluka_name: selectedJurisdiction?.name ?? null,
+                locality: locality.trim() || null,
+                sla_days: selectedEntry?.sla_days ?? null,
+              }}
+            />
           </section>
           ) : null}
 

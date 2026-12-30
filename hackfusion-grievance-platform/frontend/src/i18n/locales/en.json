@@ -1854,5 +1854,20 @@
     "claimSuccessPrefix": "Grievance claimed and linked:",
     "claimIdentityProcessing": "Identity check: {identity} · Processing: {processing}",
     "claimOpenGrievance": "Open grievance"
+  },
+  "civicRights": {
+    "promptSentence": "Want to know your rights and civic laws for this grievance?",
+    "showButton": "Know your rights",
+    "hideButton": "Hide rights",
+    "heading": "Applicable civic laws and citizen rights",
+    "loading": "Checking applicable civic laws and rights...",
+    "errorFallback": "Unable to load civic rights information right now.",
+    "lawsHeading": "Laws, articles, and sections",
+    "rightsHeading": "Your key rights",
+    "thingsToKnowHeading": "Things to keep in mind",
+    "sourcesHeading": "Official references",
+    "sourceOlostepLive": "Official web lookup (Olostep)",
+    "sourceOlostepCached": "Official web lookup (cached)",
+    "sourceCurated": "Statutory reference"
   }
 }

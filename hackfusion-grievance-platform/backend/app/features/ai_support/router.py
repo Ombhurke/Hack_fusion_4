@@ -23,6 +23,12 @@ from app.features.ai_support.attachment_intelligence import (
     MAX_ATTACHMENT_SIZE_BYTES,
     RawAttachmentUpload,
 )
+from app.features.ai_support.civic_rights import (
+    CivicRightsRequest,
+    CivicRightsResponse,
+    lookup_civic_rights,
+)
+from app.features.ai_support.config import AiSupportSettings, get_ai_support_settings
 from app.features.ai_support.dependencies import (
     get_handoff_service,
     get_optional_citizen,
@@ -86,6 +92,8 @@ from app.features.ai_support.speech import (
     get_ai_speech_settings,
 )
 from app.features.ai_support.telemetry import InMemoryTelemetryEmitter
+from app.features.public_info.dependencies import get_civic_rights_olostep_client
+from app.features.public_info.olostep_source import OlostepClient
 
 router = APIRouter(prefix="/ai/support", tags=["ai-support"])
 
@@ -1664,3 +1672,22 @@ def control_guidance_session(
         preferred_language=rec.preferred_language,
     )
     return next_state
+
+
+@router.post(
+    "/civic-rights",
+    response_model=CivicRightsResponse,
+    summary="Look up applicable civic laws, articles/sections, and citizen rights via Olostep",
+)
+async def lookup_grievance_civic_rights(
+    payload: CivicRightsRequest,
+    _citizen: AuthenticatedCitizen | None = Depends(get_optional_citizen),
+    ai_settings: AiSupportSettings = Depends(get_ai_support_settings),
+    olostep_client: OlostepClient | None = Depends(get_civic_rights_olostep_client),
+) -> CivicRightsResponse:
+    """Dynamically explain which civic laws/sections cover a grievance in the user's language."""
+    return await lookup_civic_rights(
+        payload,
+        olostep_client=olostep_client,
+        ai_settings=ai_settings,
+    )

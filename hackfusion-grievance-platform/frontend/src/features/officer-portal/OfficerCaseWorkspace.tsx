@@ -35,6 +35,7 @@ import {
   createInboundAttachmentSignedLink,
   fetchCaseCoordination,
   refreshSignedProofLink,
+  reviewCaseEvidenceItem,
   type CoordinationEvidenceItemDto,
   type V4CoordinationSnapshotDto,
 } from '../v4-portals/v4ApiClient'
@@ -179,6 +180,12 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
   >({})
   const [previewBusyKey, setPreviewBusyKey] = useState<string | null>(null)
   const [evidenceError, setEvidenceError] = useState<string | null>(null)
+  const [reviewingEvidence, setReviewingEvidence] = useState<{
+    key: string
+    decision: 'verified' | 'rejected'
+    note: string
+  } | null>(null)
+  const [reviewBusy, setReviewBusy] = useState(false)
 
   // Read-only work timeline
   const [replayTimeline, setReplayTimeline] = useState<OperationalReplayResponse | null>(null)
@@ -416,6 +423,38 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
     } finally {
       setPreviewBusyKey(null)
     }
+  }
+
+  const handleCommitEvidenceReview = async (ei: CoordinationEvidenceItemDto) => {
+    if (!v4Auth?.token || !v4Snapshot || !reviewingEvidence) return
+    const rationale = reviewingEvidence.note.trim()
+    if (rationale.length < 5) {
+      setEvidenceError('Add a short note (min 5 chars).')
+      return
+    }
+    setReviewBusy(true)
+    setEvidenceError(null)
+    const res = await reviewCaseEvidenceItem({
+      role: v4Role,
+      caseId: item.id,
+      sourceKind: ei.sourceKind,
+      sourceRefId: ei.sourceRefId,
+      decision: reviewingEvidence.decision,
+      relevanceStatus: reviewingEvidence.decision === 'verified' ? 'relevant' : 'irrelevant',
+      rationale,
+      expectedEpoch: v4Snapshot.epoch,
+      expectedPackageVersion: ei.packageVersion ?? null,
+      expectedReviewRevision: ei.reviewRevision,
+      expectedContentSha256: ei.contentSha256 || null,
+      authToken: v4Auth.token,
+    })
+    setReviewBusy(false)
+    if (!res.ok) {
+      setEvidenceError(res.message)
+      return
+    }
+    setReviewingEvidence(null)
+    handleMutated()
   }
 
   const handleSendOfficerReply = async (e: React.FormEvent) => {
@@ -728,7 +767,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                     onClick={() => setShowRoutingPanel((v) => !v)}
                     className="mt-2.5 text-sm font-medium text-[var(--ls-brand)] hover:underline"
                   >
-                    {showRoutingPanel ? 'Hide routing and policy' : 'Inspect routing and policy'}
+                    {showRoutingPanel ? 'Hide routing & policy' : 'View routing & policy'}
                   </button>
                 </section>
 
@@ -736,10 +775,10 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                   <h2 className="text-sm font-semibold text-[var(--ls-ink)]">Internal notes</h2>
                   <p className="mt-1.5 text-sm text-[var(--ls-muted)]">
                     {notesCount === null
-                      ? 'Staff-only notes.'
+                      ? 'Staff only'
                       : notesCount === 0
-                        ? 'No notes yet.'
-                        : `${notesCount} note${notesCount === 1 ? '' : 's'} saved.`}
+                        ? 'No notes yet'
+                        : `${notesCount} note${notesCount === 1 ? '' : 's'}`}
                   </p>
                   <button
                     type="button"
@@ -760,10 +799,10 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                   <h2 className="text-sm font-semibold text-[var(--ls-ink)]">Evidence &amp; related reports</h2>
                   <p className="mt-1.5 text-sm text-[var(--ls-muted)]">
                     {caseAttachments.length > 0
-                      ? `${caseAttachments.length} attachment${caseAttachments.length === 1 ? '' : 's'} loaded for inspection.`
-                      : 'Open evidence to inspect citizen files and submitted field proofs.'}
+                      ? `${caseAttachments.length} attachment${caseAttachments.length === 1 ? '' : 's'}`
+                      : 'No attachments yet'}
                     {caseDetailMeta?.related_grievances && caseDetailMeta.related_grievances.length > 0
-                      ? ` ${caseDetailMeta.related_grievances.length} related report${caseDetailMeta.related_grievances.length === 1 ? '' : 's'} found.`
+                      ? ` · ${caseDetailMeta.related_grievances.length} related`
                       : ''}
                   </p>
                   <div className="mt-2.5 flex flex-wrap items-center gap-4">
@@ -772,7 +811,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                       onClick={() => setActiveTab('evidence')}
                       className="text-sm font-medium text-[var(--ls-brand)] hover:underline"
                     >
-                      Inspect evidence
+                      Open evidence
                     </button>
                     <button
                       type="button"
@@ -780,7 +819,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                       onClick={() => setShowRelatedPanel((v) => !v)}
                       className="text-sm font-medium text-[var(--ls-brand)] hover:underline"
                     >
-                      {showRelatedPanel ? 'Hide related reports' : 'Related reports'}
+                      {showRelatedPanel ? 'Hide related' : 'Related reports'}
                     </button>
                   </div>
                 </section>
@@ -788,13 +827,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                 <section className="py-5">
                   <h2 className="text-sm font-semibold text-[var(--ls-ink)]">Responsible officer</h2>
                   <p className="mt-1.5 text-sm text-[var(--ls-ink-secondary)]">
-                    {item.assigned_officer_id
-                      ? officerLabel
-                      : 'Unassigned — AI employee checks eligibility and proposes assignment.'}
-                  </p>
-                  <p className="mt-1 text-xs text-[var(--ls-muted)]">
-                    Routine routing, officer selection, and status progression are owned by the AI
-                    Employee. Officers review, approve, and resolve exceptions.
+                    {item.assigned_officer_id ? officerLabel : 'Unassigned'}
                   </p>
                   <button
                     type="button"
@@ -802,9 +835,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                     onClick={() => setShowAssignmentPanel((v) => !v)}
                     className="mt-2.5 text-xs font-medium text-[var(--ls-muted)] hover:text-[var(--ls-ink)] hover:underline"
                   >
-                    {showAssignmentPanel
-                      ? 'Hide exception controls'
-                      : 'Exception / manual override'}
+                    {showAssignmentPanel ? 'Hide override' : 'Manual override'}
                   </button>
                 </section>
 
@@ -812,17 +843,17 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                   <h2 className="text-sm font-semibold text-[var(--ls-ink)]">AI activity</h2>
                   <p className="mt-1.5 text-sm text-[var(--ls-muted)]">
                     {latestAiRun
-                      ? `Latest run status: ${humanize(latestAiRun.status)} (model-generated advisory output).`
+                      ? `Latest run: ${humanize(latestAiRun.status)}`
                       : aiSummaryTrimmed
-                        ? 'Model-generated summary available on this report.'
-                        : 'No verified recommendation shown yet.'}
+                        ? 'Summary available'
+                        : 'No runs yet'}
                   </p>
                   <button
                     type="button"
                     onClick={() => setActiveTab('work_orders')}
                     className="mt-2.5 text-sm font-medium text-[var(--ls-brand)] hover:underline"
                   >
-                    Open work timeline
+                    Open timeline
                   </button>
                 </section>
               </div>
@@ -888,11 +919,8 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
 
             {showAssignmentPanel ? (
               <div className="space-y-4 border-t border-[var(--ls-divider)] pt-5">
-                <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-4 py-2.5 text-xs text-amber-900">
-                  <span className="font-semibold">Exception / manual override:</span> Routine officer
-                  assignment and status progression are managed by the department AI Employee. Use
-                  these controls only for verified exceptions or corrections — every action is
-                  permanently audited and version-fenced.
+                <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3.5 py-2 text-xs text-amber-900">
+                  Manual override — all changes are audited.
                 </div>
                 <div className="grid items-start gap-4 xl:grid-cols-2">
                   <div className="space-y-4 rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-canvas)] p-4">
@@ -980,7 +1008,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
 
             {awaitsWorkOrderDecision(v4Snapshot) ? (
               <button type="button" onClick={() => setActiveTab('final_review')} className="text-sm font-semibold text-[var(--ls-brand)] underline">
-                This work order waits for your decision. Open Final Review
+                Pending work order decision — Open Final Review
               </button>
             ) : null}
 
@@ -1029,10 +1057,10 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
             >
               {(
                 [
-                  ['email', 'Field Email Thread'],
+                  ['email', 'Email'],
                   ['whatsapp', 'WhatsApp'],
-                  ['citizen', 'Citizen Thread'],
-                  ['internal', 'Internal Notes'],
+                  ['citizen', 'Citizen'],
+                  ['internal', 'Notes'],
                 ] as Array<['email' | 'whatsapp' | 'citizen' | 'internal', string]>
               ).map(([ch, label]) => (
                 <button
@@ -1075,12 +1103,9 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
             {commChannel === 'internal' ? (
               <section className="space-y-2 rounded-lg border border-slate-200 bg-white p-4">
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-xs font-medium text-slate-900">Internal staff notes</h3>
+                  <h3 className="text-xs font-medium text-slate-900">Internal notes</h3>
                   <StatusBadge label="Staff only" tone="neutral" />
                 </div>
-                <p className="text-[11px] text-slate-500">
-                  Private notes are never shown to citizens.
-                </p>
                 <InternalOfficerNotesPanel grievanceRefOrId={item.tracking_ref} />
               </section>
             ) : null}
@@ -1089,7 +1114,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
               <section className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-xs font-medium text-slate-900">Citizen thread</h3>
-                  <StatusBadge label="Visible to complainant" tone="info" />
+                  <StatusBadge label="Citizen-visible" tone="info" />
                 </div>
                 {replyError ? (
                   <div role="alert" className="rounded border border-red-200 bg-red-50 p-2 text-xs text-red-900">
@@ -1237,17 +1262,90 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                               {ei.sourceRole === 'contractor_email' ? 'Contractor' : humanize(ei.sourceRole)} · {formatDateTime(ei.receivedAtIso)}
                             </p>
                           </div>
-                          {ei.canSignLink ? (
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {ei.canSignLink ? (
+                              <button
+                                type="button"
+                                disabled={previewBusyKey === key}
+                                onClick={() => void handleToggleProofPreview(ei)}
+                                className="rounded-md border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)] disabled:opacity-50"
+                              >
+                                {previewBusyKey === key ? 'Loading…' : preview ? 'Hide' : 'View'}
+                              </button>
+                            ) : null}
+                            {ei.canReview && ei.verificationStatus !== 'verified' ? (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={reviewBusy}
+                                  onClick={() =>
+                                    setReviewingEvidence({
+                                      key,
+                                      decision: 'verified',
+                                      note: '',
+                                    })
+                                  }
+                                  className="rounded-md bg-[#24586D] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#1E4B5D] disabled:opacity-50"
+                                >
+                                  Verify
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={reviewBusy}
+                                  onClick={() =>
+                                    setReviewingEvidence({
+                                      key,
+                                      decision: 'rejected',
+                                      note: '',
+                                    })
+                                  }
+                                  className="rounded-md border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-800 hover:bg-red-50 disabled:opacity-50"
+                                >
+                                  Reject
+                                </button>
+                              </>
+                            ) : null}
+                          </div>
+                        </div>
+                        {reviewingEvidence?.key === key ? (
+                          <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-[var(--ls-divider)] pt-2">
+                            <input
+                              type="text"
+                              value={reviewingEvidence.note}
+                              onChange={(e) =>
+                                setReviewingEvidence((prev) =>
+                                  prev ? { ...prev, note: e.target.value } : null,
+                                )
+                              }
+                              placeholder={
+                                reviewingEvidence.decision === 'verified'
+                                  ? 'Verification note (min 5 chars)...'
+                                  : 'Rejection reason (min 5 chars)...'
+                              }
+                              className="min-w-48 flex-1 rounded-md border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs text-[var(--ls-ink)] focus:border-[#24586D] focus:outline-none"
+                            />
                             <button
                               type="button"
-                              disabled={previewBusyKey === key}
-                              onClick={() => void handleToggleProofPreview(ei)}
-                              className="rounded-md border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)] disabled:opacity-50"
+                              disabled={reviewBusy}
+                              onClick={() => void handleCommitEvidenceReview(ei)}
+                              className={`rounded-md px-2.5 py-1 text-xs font-medium text-white disabled:opacity-50 ${
+                                reviewingEvidence.decision === 'verified'
+                                  ? 'bg-[#24586D] hover:bg-[#1E4B5D]'
+                                  : 'bg-red-700 hover:bg-red-800'
+                              }`}
                             >
-                              {previewBusyKey === key ? 'Loading…' : preview ? 'Hide' : 'View'}
+                              {reviewBusy ? 'Saving…' : reviewingEvidence.decision === 'verified' ? 'Confirm' : 'Confirm reject'}
                             </button>
-                          ) : null}
-                        </div>
+                            <button
+                              type="button"
+                              disabled={reviewBusy}
+                              onClick={() => setReviewingEvidence(null)}
+                              className="rounded-md border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : null}
                         {preview ? (
                           <div className="mt-2.5 rounded border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-2">
                             {preview.mimeType.startsWith('image/') ? (
@@ -1332,9 +1430,9 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
               </p>
             )}
 
-            <details className="rounded-lg border border-slate-200 bg-white p-3">
-              <summary className="cursor-pointer text-base font-semibold text-slate-900">
-                Audit history &amp; field diffs
+            <details className="rounded-lg border border-slate-200 bg-white px-4 py-3">
+              <summary className="cursor-pointer text-sm font-semibold text-slate-900">
+                Audit history
               </summary>
               <div className="mt-3">
                 <AuditComparisonSection initialRefOrId={item.tracking_ref} embedded />

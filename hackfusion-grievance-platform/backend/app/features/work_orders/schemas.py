@@ -287,11 +287,31 @@ class WorkOrderSummaryKPIs(BaseModel):
     active_contractors: int = 0
 
 
+class V4ActiveWorkOrderSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    task_id: str
+    case_id: str
+    tracking_ref: str | None = None
+    title: str
+    department_id: uuid.UUID | None = None
+    department_name: str | None = None
+    priority: PriorityLevel | None = None
+    status: str
+    responsible_label: str | None = None
+    task_revision: int = 1
+    due_at: datetime | None = None
+    is_overdue: bool = False
+    updated_at: datetime | None = None
+
+
 class WorkOrderWorkspaceResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     kpis: WorkOrderSummaryKPIs
     work_orders: list[WorkOrderItem] = Field(default_factory=list)
+    v4_tasks: list[V4ActiveWorkOrderSummary] = Field(default_factory=list)
     eligible_grievances: list[EligibleGrievanceForWorkOrder] = Field(default_factory=list)
     contractors: list[ContractorDirectoryRecord] = Field(default_factory=list)
 

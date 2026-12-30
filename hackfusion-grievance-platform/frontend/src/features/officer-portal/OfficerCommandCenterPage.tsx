@@ -39,8 +39,56 @@ function actionTone(kind: string): BadgeTone {
   }
 }
 
+function toTitleCase(raw: string): string {
+  return raw
+    .replace(/_/g, ' ')
+    .toLowerCase()
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+}
+
+function formatCompactActivityTime(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  try {
+    return d.toLocaleString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      day: 'numeric',
+      month: 'short',
+      hour: 'numeric',
+      minute: '2-digit',
+    })
+  } catch {
+    return d.toLocaleDateString('en-IN')
+  }
+}
+
+function formatActivitySummary(summary: string, eventType: string): string {
+  const raw = (summary || eventType || '').trim()
+  if (/predictive_intelligence_agent/i.test(raw)) {
+    return /fail/i.test(raw) ? 'Risk check unavailable' : 'Risk check completed'
+  }
+  if (/incident_intelligence_agent/i.test(raw)) {
+    return /fail/i.test(raw) ? 'Duplicate check unavailable' : 'Duplicate check completed'
+  }
+  if (/case_memory_agent/i.test(raw)) {
+    return /fail/i.test(raw) ? 'History check skipped' : 'History check completed'
+  }
+  if (/classified_and_evaluated/i.test(raw)) {
+    return /fail/i.test(raw) ? 'Classification failed' : 'Case classified'
+  }
+  if (raw.includes('.') && /^[a-z0-9_.]+(\s*\([A-Z_]+\))?$/i.test(raw)) {
+    const cleaned = raw
+      .replace(/^[a-z0-9_]+\./i, '')
+      .replace(/\s*\(SUCCEEDED\)/i, ' completed')
+      .replace(/\s*\(FAILED\)/i, ' failed')
+      .replace(/_/g, ' ')
+    return cleaned.charAt(0).toUpperCase() + cleaned.slice(1)
+  }
+  return raw
+}
+
 export const OfficerCommandCenterContent: React.FC = () => {
-  const { formatDateTime, t, tDynamic } = useLocale()
+  const { t, tDynamic } = useLocale()
   const staffScope = useContext(StaffScopeContext)
   const isAdmin = Boolean(staffScope?.isAdmin) || getCachedOfficerIsAdmin()
 
@@ -393,12 +441,12 @@ export const OfficerCommandCenterContent: React.FC = () => {
               )}
             </section>
 
-            {/* Pending Actions & Recent Activity (capped to ~4-5 visible items with scroll) */}
+            {/* Pending Actions & Recent Activity */}
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               <section className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs space-y-3">
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
-                    {t('officerCommandCenter.pendingActionsTitle')}
+                    Needs Attention
                   </h2>
                   {data && data.pending_actions.length > 0 ? (
                     <span className="rounded-full bg-[var(--ls-surface-subtle)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--ls-muted)]">
@@ -413,16 +461,10 @@ export const OfficerCommandCenterContent: React.FC = () => {
                 ) : (
                   <ul className="max-h-[340px] divide-y divide-slate-100 overflow-y-auto rounded border border-slate-200">
                     {(data?.pending_actions ?? []).map((pa) => (
-                      <li key={pa.action_id} className="flex items-center justify-between gap-2 p-3 text-xs">
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span translate="no" className="notranslate font-mono font-semibold text-[#24586D]">
-                              {pa.tracking_ref}
-                            </span>
-                            <StatusBadge label={pa.action_kind.replace(/_/g, ' ')} tone={actionTone(pa.action_kind)} />
-                          </div>
-                          <p className="mt-0.5 truncate font-medium text-slate-900">{pa.title}</p>
-                          <p className="text-[11px] text-slate-500">{pa.action_label}</p>
+                      <li key={pa.action_id} className="flex items-center justify-between gap-3 p-3 text-xs">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <StatusBadge label={toTitleCase(pa.action_kind)} tone={actionTone(pa.action_kind)} />
+                          <p className="truncate text-sm font-medium text-slate-900">{pa.title}</p>
                         </div>
                         <button
                           type="button"
@@ -440,7 +482,7 @@ export const OfficerCommandCenterContent: React.FC = () => {
               <section className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs space-y-3">
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
-                    {t('officerCommandCenter.recentActivityTitle')}
+                    Recent Activity
                   </h2>
                   {data && data.recent_activity.length > 0 ? (
                     <span className="rounded-full bg-[var(--ls-surface-subtle)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--ls-muted)]">
@@ -456,22 +498,18 @@ export const OfficerCommandCenterContent: React.FC = () => {
                   <ul className="max-h-[340px] divide-y divide-slate-100 overflow-y-auto rounded border border-slate-200">
                     {(data?.recent_activity ?? []).map((act) => (
                       <li key={act.event_id} className="p-3 text-xs">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <button
-                            type="button"
-                            onClick={() => navigateSpa(`/officer/grievances/${encodeURIComponent(act.tracking_ref)}`)}
-                            className="font-mono font-semibold text-[#24586D] hover:underline"
-                          >
-                            {act.tracking_ref}
-                          </button>
-                          <span className="font-mono text-[10px] text-slate-500">
-                            {formatDateTime(act.occurred_at)}
+                        <button
+                          type="button"
+                          onClick={() => navigateSpa(`/officer/grievances/${encodeURIComponent(act.tracking_ref)}`)}
+                          className="flex w-full items-center justify-between gap-3 text-left hover:opacity-80"
+                        >
+                          <span className="min-w-0 truncate text-sm text-slate-800">
+                            {formatActivitySummary(act.summary, act.event_type)}
                           </span>
-                        </div>
-                        <p className="mt-0.5 text-slate-800">{act.summary}</p>
-                        <p className="text-[11px] text-slate-500">
-                          {act.event_type} · {act.actor_kind}
-                        </p>
+                          <span className="shrink-0 whitespace-nowrap text-[11px] text-slate-500 tabular-nums">
+                            {formatCompactActivityTime(act.occurred_at)}
+                          </span>
+                        </button>
                       </li>
                     ))}
                   </ul>

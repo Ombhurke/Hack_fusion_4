@@ -190,6 +190,10 @@ html[data-text-size="large"] {
   font-size: 18px;
 }
 
+html {
+  overscroll-behavior-x: none;
+}
+
 body {
   margin: 0;
   min-height: 100vh;
@@ -199,6 +203,7 @@ body {
   font-family: var(--ls-font-sans);
   top: 0 !important;
   overflow-x: clip;
+  overscroll-behavior-x: none;
 }
 
 /* Case pages are read for long stretches, so no text in them is smaller than 14px at the normal size. */
@@ -234,6 +239,12 @@ body {
   outline: none !important;
   outline-offset: 0 !important;
   box-shadow: none !important;
+}
+
+/* Remove browser rectangular bounding-box outline around clicked Leaflet SVG polygons. */
+.leaflet-container path.leaflet-interactive:focus,
+.leaflet-container path.leaflet-interactive:focus-visible {
+  outline: none !important;
 }
 
 :where(h1, h2, h3, [id], button, input, select, textarea, a) {

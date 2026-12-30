@@ -108,6 +108,33 @@ function eventState(ev: SharedDomainEvent, id: StationId): StationState {
   return 'processing'
 }
 
+/** Track confirmed completions across overlapping polls, including status updates to an existing event. */
+export function trackWorkflowCompletions() {
+  let activeCase: string | null = null
+  let inReplay = false
+  const seen = new Set<string>()
+
+  return (caseId: string | null, events: readonly SharedDomainEvent[], replaying: boolean): StationId[] => {
+    const baseline = caseId !== activeCase || replaying || inReplay
+    if (caseId !== activeCase) seen.clear()
+    activeCase = caseId
+    inReplay = replaying
+    if (!caseId) return []
+
+    const completed = new Set<StationId>()
+    for (const event of events) {
+      if (event.grievance_id !== caseId) continue
+      const stage = workflowStage(event)
+      if (!stage || eventState(event, stage) !== 'completed') continue
+      const key = JSON.stringify([stage, event.event_type, event.event_id])
+      if (seen.has(key)) continue
+      seen.add(key)
+      if (!baseline) completed.add(stage)
+    }
+    return [...completed]
+  }
+}
+
 export function hasRejectionOrReassignment(events: SharedDomainEvent[]): boolean {
   for (const ev of [...events].reverse()) {
     const stage = workflowStage(ev)

@@ -20,7 +20,7 @@ export const AdminSettingsPage: React.FC = () => {
       navAriaLabel="Administration navigation"
       navItems={getAdminNavItems('/admin/settings')}
       title="Administrator Settings"
-      subtitle="Platform session scope and sign-out controls. Appearance and language controls are in the top header."
+      subtitle="Platform session scope and sign-out controls."
       userLabel={auth.email}
       onSignOut={() => void auth.signOutToLogin()}
       showEmergencyCall={false}

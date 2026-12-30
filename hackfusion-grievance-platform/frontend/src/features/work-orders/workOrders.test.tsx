@@ -233,11 +233,11 @@ describe('Group 4 WorkOrdersManagementPage', () => {
       expect(createSpy).toHaveBeenCalledTimes(1)
     })
 
-    // Switch to Contractor Directory & Performance tabs
-    fireEvent.click(screen.getByRole('tab', { name: /Contractor Directory/i }))
-    expect(screen.getByText(/Active Workload: 1\/5/i)).toBeInTheDocument()
+    // Switch to Contractors & Performance tabs
+    fireEvent.click(screen.getByRole('tab', { name: /^Contractors$/i }))
+    expect(screen.getByText(/Load 1\/5/i)).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('tab', { name: /Performance & Monitoring/i }))
+    fireEvent.click(screen.getByRole('tab', { name: /^Performance$/i }))
     expect(screen.getByText('100/100')).toBeInTheDocument()
 
     const results = await axe.run(container)
@@ -365,8 +365,8 @@ describe('Group 4 WorkOrdersManagementPage', () => {
     expect(await screen.findByText('contractor.assignment.created')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /^Close$/i }))
 
-    // Discovery & Map tab with coordinates
-    fireEvent.click(screen.getByRole('tab', { name: /Discovery & Map/i }))
+    // Map tab with coordinates
+    fireEvent.click(screen.getByRole('tab', { name: /^Map$/i }))
     fireEvent.click(screen.getByRole('button', { name: /Run Discovery/i }))
     expect(await screen.findByTestId('discovery-leaflet-map')).toBeInTheDocument()
     expect(screen.getAllByText(/0\.65 km/).length).toBeGreaterThanOrEqual(1)
@@ -375,9 +375,9 @@ describe('Group 4 WorkOrdersManagementPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /Run Discovery/i }))
     expect(await screen.findByText(/Map Unavailable:/i)).toBeInTheDocument()
 
-    // Contractor Profile & History drawer
-    fireEvent.click(screen.getByRole('tab', { name: /Contractor Directory/i }))
-    fireEvent.click(screen.getByRole('button', { name: /Profile & History/i }))
+    // Contractor Profile drawer
+    fireEvent.click(screen.getByRole('tab', { name: /^Contractors$/i }))
+    fireEvent.click(screen.getByRole('button', { name: /^Profile$/i }))
     expect(await screen.findByText(/Insufficient historical outcomes/i)).toBeInTheDocument()
   })
 })

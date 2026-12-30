@@ -2,7 +2,7 @@
 
 Design guarantees:
 - Existing deterministic SLA calculator/risk (`features/sla/risk.py`) remains authoritative.
-- Experimental ML model artifact (`sla_breach_demo_v1`) is SHA-256 verified before loading.
+- Experimental ML model artifact (`sla_breach_demo_v2`) is SHA-256 verified before loading.
   If missing, corrupted, or disabled, inference fails closed to deterministic SLA fallback.
 - `SYNTHETIC_DEMO` data (mock_grievance_history.csv) and `LIVE_OPERATIONAL` DB records are
   NEVER blended into one unlabeled metric.

@@ -163,9 +163,7 @@ describe('Phase 3 Officer & Supervisor Workspace Redesign', () => {
     expect(screen.queryByText('LOKSUNO / OFFICER / INBOX')).not.toBeInTheDocument()
     expect(screen.queryByText('LOW_CONFIDENCE')).not.toBeInTheDocument()
     expect(
-      screen.getByText(
-        'Everything needing your decision—triage, alerts, and replies—in one calm queue.',
-      ),
+      screen.getByText('Cases waiting for your review or action.'),
     ).toBeInTheDocument()
     expect(screen.getByRole('list', { name: 'Unified actionable officer inbox cards' })).toBeInTheDocument()
 
@@ -206,9 +204,11 @@ describe('Phase 3 Officer & Supervisor Workspace Redesign', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getByRole('option', { name: 'SLA Escalations' })).toBeInTheDocument()
+      expect(screen.getByRole('tab', { name: 'Urgent' })).toBeInTheDocument()
     })
-    expect(screen.getByRole('option', { name: 'Corrections' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Corrections' })).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'Department Mail' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'Job Recovery' })).not.toBeInTheDocument()
     expect(screen.queryByRole('option', { name: 'Closure & AI Approvals' })).not.toBeInTheDocument()
     expect(screen.queryByRole('option', { name: 'Citizen Disputes' })).not.toBeInTheDocument()
   })
