@@ -54,6 +54,9 @@ from app.features.officer_dashboard.router import router as officer_dashboard_ro
 from app.features.officer_scheduling.router import router as officer_scheduling_router
 from app.features.open311.router import router as open311_router
 from app.features.operations_intelligence.router import operations_router
+from app.features.predictive_intelligence.router import (
+    router as predictive_intelligence_router,
+)
 from app.features.priority_intelligence.router import router as priority_intelligence_router
 from app.features.public_info.router import router as public_info_router
 from app.features.reassignment.router import router as reassignment_router
@@ -204,6 +207,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(whatsapp_router, prefix="/api/v1")
     application.include_router(voice_bridge_router, prefix="/api/v1")
     application.include_router(operations_router, prefix="/api/v1")
+    application.include_router(predictive_intelligence_router, prefix="/api/v1")
     register_v4_integrated_routes(application)
 
     return application

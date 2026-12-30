@@ -21,6 +21,7 @@ import {
   resumeOfficerAiRun,
   sendOfficerAiMessage,
 } from './api'
+import { AssistantMarkdown } from './components/AssistantMarkdown'
 import { DepartmentEmailIntakePanel } from './components/DepartmentEmailIntakePanel'
 import { DepartmentWorkItemsPanel } from './components/DepartmentWorkItemsPanel'
 import { OfficerKnowledgeCitationsPanel } from './components/OfficerKnowledgeCitationsPanel'
@@ -40,10 +41,10 @@ type InspectorTab = 'activity' | 'queue' | 'approvals' | 'scope'
 
 const STARTER_PROMPTS = [
   'Summarize open cases and SLA risks in my department',
+  'What are the hotspots and what can ML models predict?',
   'Which grievances have pending approvals or waits?',
+  'Check preventive inspection candidates and demand status',
   'Check active policy & precedents for the linked case',
-  'Draft a contact follow-up proposal for officer review',
-  'Summarize evidence and citizen feedback status',
 ]
 
 function formatHealthStatus(
@@ -56,7 +57,7 @@ function formatHealthStatus(
   if (status === 'degraded') return { label: 'Degraded', tone: 'danger' }
   if (status === 'unverified') {
     return {
-      label: source === 'unverified_configuration' ? 'Configured (Unverified)' : 'Unverified',
+      label: 'Unverified',
       tone: 'warning',
     }
   }
@@ -486,7 +487,7 @@ export function OfficerAiCapabilitiesPage() {
         ) : (
           <div
             data-testid="officer-ai-employee-shell"
-            className="flex h-[calc(100vh-196px)] min-h-[580px] overflow-hidden rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)]"
+            className="flex h-[calc(100vh-148px)] min-h-[580px] overflow-hidden rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)]"
           >
             {/* LEFT: Collapsible Saved Chats & View Switcher */}
             {historyOpen && (
@@ -563,29 +564,35 @@ export function OfficerAiCapabilitiesPage() {
 
             {/* CENTRE: Spacious Conversational Workspace + Sticky Composer */}
             <div className="flex min-w-0 flex-1 flex-col bg-[var(--ls-surface)]">
-              <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[var(--ls-divider)] px-4">
-                <div className="flex min-w-0 items-center gap-2.5">
+              <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--ls-divider)] px-4">
+                <div className="flex min-w-0 flex-1 items-center gap-2">
                   <button
                     type="button"
                     aria-label={historyOpen ? 'Hide chat history' : 'Show chat history'}
                     onClick={() => setHistoryOpen((v) => !v)}
-                    className="flex h-8 w-8 items-center justify-center rounded-md border border-[var(--ls-divider)] text-xs text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-surface-subtle)]"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[var(--ls-divider)] text-xs text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-surface-subtle)]"
                   >
                     ☰
                   </button>
-                  <span className="truncate text-sm font-semibold text-[var(--ls-ink)]">
+                  <span className="min-w-0 truncate text-sm font-semibold text-[var(--ls-ink)]">
                     {activeDepartmentView.employee_name}
                   </span>
-                  <StatusBadge
-                    label={`v${activeDepartmentView.published_revision_number}`}
-                    tone="success"
-                  />
-                  <span className="font-mono text-[11px] text-[var(--ls-muted)]">
+                  <span className="shrink-0">
+                    <StatusBadge
+                      label={`v${activeDepartmentView.published_revision_number}`}
+                      tone="success"
+                    />
+                  </span>
+                  <span className="shrink-0 font-mono text-[11px] text-[var(--ls-muted)]">
                     {activeDepartmentView.source_department_id}
                   </span>
-                  {healthBadge && <StatusBadge label={healthBadge.label} tone={healthBadge.tone} />}
+                  {healthBadge && (
+                    <span className="shrink-0">
+                      <StatusBadge label={healthBadge.label} tone={healthBadge.tone} />
+                    </span>
+                  )}
                   {grievanceRefInput.trim() && (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-2.5 py-0.5 text-[11px] text-[var(--ls-ink)]">
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-2.5 py-0.5 text-[11px] text-[var(--ls-ink)]">
                       <button
                         type="button"
                         onClick={() => openGrievance(grievanceRefInput.trim())}
@@ -605,7 +612,7 @@ export function OfficerAiCapabilitiesPage() {
                   )}
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex shrink-0 items-center gap-2">
                   {/* Only show department picker if officer has multiple authorized assignments */}
                   {data && data.staff_departments.length > 1 && (
                     <select
@@ -625,7 +632,7 @@ export function OfficerAiCapabilitiesPage() {
                   <button
                     type="button"
                     onClick={() => setInspectorOpen((v) => !v)}
-                    className="h-8 rounded-md border border-[var(--ls-divider)] px-2.5 text-xs font-medium text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-surface-subtle)]"
+                    className="h-8 shrink-0 whitespace-nowrap rounded-md border border-[var(--ls-divider)] px-2.5 text-xs font-medium text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-surface-subtle)]"
                   >
                     {inspectorOpen
                       ? 'Hide panel'
@@ -675,8 +682,11 @@ export function OfficerAiCapabilitiesPage() {
                           </div>
                         </div>
                       ) : (
-                        <article key={msg.id} className="space-y-2.5 text-[15px] leading-7 text-[var(--ls-ink)]">
-                          <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--ls-muted)]">
+                        <article
+                          key={msg.id}
+                          className="space-y-2.5 rounded-2xl border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)]/40 px-4 py-3.5 text-[13.5px] leading-relaxed text-[var(--ls-ink)]"
+                        >
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--ls-muted)]">
                             <span className="font-semibold text-[var(--ls-ink)]">
                               {activeDepartmentView.employee_name}
                             </span>
@@ -690,18 +700,18 @@ export function OfficerAiCapabilitiesPage() {
                                     [msg.id]: !prev[msg.id],
                                   }))
                                 }
-                                className="rounded-full border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-2.5 py-0.5 text-[11px] text-[var(--ls-ink-secondary)] hover:bg-white"
+                                className="rounded-full border border-[var(--ls-divider)] bg-white px-2 py-0.5 text-[10.5px] font-medium text-[var(--ls-ink-secondary)] hover:text-[var(--ls-ink)]"
                               >
-                                {toolsExpanded ? 'Hide tools' : `${toolCount} tool receipt(s)`}
+                                {toolsExpanded ? 'Hide tools' : `${toolCount} tool${toolCount === 1 ? '' : 's'}`}
                               </button>
                             )}
                           </div>
                           {toolsExpanded && toolCount > 0 && (
-                            <div className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] p-3">
+                            <div className="rounded-lg border border-[var(--ls-divider)] bg-white p-2.5">
                               <ToolActivityList items={msg.tool_calls_summary} />
                             </div>
                           )}
-                          <div className="whitespace-pre-wrap">{msg.content}</div>
+                          <AssistantMarkdown content={msg.content} />
                         </article>
                       )
                     })
@@ -713,7 +723,7 @@ export function OfficerAiCapabilitiesPage() {
                       <p className="mt-2 max-w-md text-sm text-[var(--ls-muted)]">
                         Strictly scoped to your authorized department and talukas. Status changes, assignments, and external outreach require approval.
                       </p>
-                      <div className="mt-5 flex max-w-xl flex-wrap justify-center gap-2">
+                      <div className="mt-4 flex max-w-xl flex-wrap justify-center gap-2">
                         {STARTER_PROMPTS.map((prompt) => (
                           <button
                             key={prompt}
@@ -732,12 +742,12 @@ export function OfficerAiCapabilitiesPage() {
               </div>
 
               {/* Sticky bottom composer */}
-              <div className="shrink-0 border-t border-[var(--ls-divider)] bg-[var(--ls-surface)] px-4 py-3">
+              <div className="shrink-0 border-t border-[var(--ls-divider)] bg-[var(--ls-surface)] px-4 py-2.5">
                 <form
                   onSubmit={(e) => void handleSendMessage(e)}
-                  className="mx-auto max-w-3xl space-y-2"
+                  className="mx-auto max-w-3xl space-y-1.5"
                 >
-                  <div className="flex items-end gap-2 rounded-2xl border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-3.5 py-2 focus-within:border-[var(--ls-ink-secondary)]">
+                  <div className="flex items-center gap-2 rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-3 py-1.5 focus-within:border-[var(--ls-ink-secondary)]">
                     <textarea
                       aria-label="Ask department AI employee"
                       rows={1}
@@ -751,10 +761,10 @@ export function OfficerAiCapabilitiesPage() {
                       }}
                       placeholder={
                         grievanceRefInput.trim()
-                          ? `Ask about ${grievanceRefInput.trim()} or request an approval-gated draft…`
-                          : 'Ask about cases, SLA risks, policies, precedents, or contact drafts…'
+                          ? `Ask about ${grievanceRefInput.trim()}…`
+                          : 'Ask about cases, hotspots, SLA risks, or policies…'
                       }
-                      className="max-h-32 min-h-[28px] flex-1 resize-none bg-transparent text-[15px] leading-6 text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:outline-none"
+                      className="max-h-28 min-h-[34px] flex-1 resize-none overflow-y-auto bg-transparent py-1.5 text-[13.5px] leading-5 text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:outline-none"
                     />
                     <Button
                       type="submit"
@@ -767,18 +777,16 @@ export function OfficerAiCapabilitiesPage() {
                     </Button>
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-[var(--ls-muted)]">
-                    <span>
-                      Human approval required for assignment, status transitions, and external sends.
-                    </span>
+                    <span>Read-only AI · Approvals required for actions</span>
                     {!grievanceRefInput.trim() && (
                       <input
                         id="officer-grievance-ref"
                         type="text"
                         aria-label="Grievance Ref (optional)"
-                        placeholder="Optional case ref (LS-…)"
+                        placeholder="Case ref (optional)"
                         value={grievanceRefInput}
                         onChange={(e) => setGrievanceRefInput(e.target.value)}
-                        className="w-44 rounded border border-[var(--ls-divider)] bg-white px-2 py-0.5 font-mono text-[11px] text-[var(--ls-ink)]"
+                        className="w-36 rounded border border-[var(--ls-divider)] bg-white px-2 py-0.5 font-mono text-[11px] text-[var(--ls-ink)]"
                       />
                     )}
                   </div>
@@ -828,7 +836,7 @@ export function OfficerAiCapabilitiesPage() {
                   </button>
                 </div>
 
-                <div className="flex-1 overflow-y-auto p-3 space-y-3 text-xs">
+                <div className="flex-1 overflow-y-auto overflow-x-hidden p-3 space-y-3 text-xs">
                   {inspectorTab === 'activity' && (
                     <RunActivityPanel
                       runs={threadDetail?.runs ?? []}

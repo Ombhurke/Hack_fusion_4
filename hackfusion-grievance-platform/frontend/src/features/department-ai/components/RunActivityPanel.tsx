@@ -26,30 +26,22 @@ export function RunActivityPanel({
   const orderedRuns = [...runs].reverse()
 
   return (
-    <section
-      className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4"
-      aria-label="Run Activity Panel"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
-            Run Status &amp; Tool Activity ({runs.length})
-          </h3>
-          <p className="text-xs text-[var(--ls-muted)]">
-            Every model turn, tool authorization check, and persisted outcome recorded for this thread.
-          </p>
-        </div>
+    <section className="space-y-2.5" aria-label="Run Activity Panel">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-xs font-semibold text-[var(--ls-ink)]">
+          Activity ({runs.length})
+        </h3>
         <button
           type="button"
           onClick={onRefresh}
           disabled={refreshing}
-          className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[#14213d] hover:bg-[#f8fafc] disabled:opacity-50"
+          className="shrink-0 rounded-md border border-[var(--ls-divider)] bg-white px-2.5 py-1 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)] disabled:opacity-50"
         >
-          {refreshing ? 'Refreshing…' : 'Refresh Run State'}
+          {refreshing ? 'Refreshing…' : 'Refresh'}
         </button>
       </div>
 
-      <div className="mt-3 space-y-2.5">
+      <div className="space-y-2">
         {orderedRuns.length > 0 ? (
           orderedRuns.map((run) => (
             <ActivityRunCard
@@ -61,8 +53,8 @@ export function RunActivityPanel({
             />
           ))
         ) : (
-          <div className="rounded border border-dashed border-[var(--ls-border)] bg-white p-4 text-xs text-[var(--ls-muted)]">
-            No runs executed in this thread yet. Send a question to start a model run.
+          <div className="rounded-lg border border-dashed border-[var(--ls-divider)] bg-white p-3 text-xs text-[var(--ls-muted)]">
+            No runs yet.
           </div>
         )}
       </div>

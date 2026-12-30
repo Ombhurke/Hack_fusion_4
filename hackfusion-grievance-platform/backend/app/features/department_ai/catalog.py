@@ -346,4 +346,69 @@ TOOL_CATALOG: dict[str, ToolCatalogEntry] = {
         ),
         is_read_only=False,
     ),
+    "predictive.case_risk": ToolCatalogEntry(
+        tool_name="predictive.case_risk",
+        display_name="Predict Case SLA Breach Risk",
+        category="read",
+        risk_tier="low",
+        requires_human_approval=False,
+        supports_scope_patterns=True,
+        description=(
+            "Return authoritative deterministic SLA clock plus optional SYNTHETIC_DEMO "
+            "ML SLA-breach probability, reasons, and policy-gate status (read-only)."
+        ),
+        is_read_only=True,
+    ),
+    "predictive.hotspots": ToolCatalogEntry(
+        tool_name="predictive.hotspots",
+        display_name="Inspect Recurring Hotspots",
+        category="read",
+        risk_tier="low",
+        requires_human_approval=False,
+        supports_scope_patterns=True,
+        description=(
+            "Return k-suppressed, sensitive-excluded hotspot locality/category clusters "
+            "strictly separated by SYNTHETIC_DEMO vs LIVE_OPERATIONAL source (read-only)."
+        ),
+        is_read_only=True,
+    ),
+    "predictive.department_demand": ToolCatalogEntry(
+        tool_name="predictive.department_demand",
+        display_name="Check Department Demand Forecast",
+        category="read",
+        risk_tier="low",
+        requires_human_approval=False,
+        supports_scope_patterns=True,
+        description=(
+            "Return weekly complaint demand trend or explicit INSUFFICIENT_DATA status "
+            "when history volume cannot support forecasting (read-only)."
+        ),
+        is_read_only=True,
+    ),
+    "predictive.preventive_recommendations": ToolCatalogEntry(
+        tool_name="predictive.preventive_recommendations",
+        display_name="Preventive Inspection Candidates",
+        category="read",
+        risk_tier="low",
+        requires_human_approval=False,
+        supports_scope_patterns=True,
+        description=(
+            "Return read-only candidate preventive inspection recommendations citing "
+            "supporting case references and uncertainty notes (never dispatches)."
+        ),
+        is_read_only=True,
+    ),
+    "predictive.model_health": ToolCatalogEntry(
+        tool_name="predictive.model_health",
+        display_name="Inspect Predictive Model Health",
+        category="read",
+        risk_tier="low",
+        requires_human_approval=False,
+        supports_scope_patterns=False,
+        description=(
+            "Return active predictive models, checksum verification, SYNTHETIC_DEMO vs "
+            "LIVE status, evaluation metrics, baselines, and deferred ML list (read-only)."
+        ),
+        is_read_only=True,
+    ),
 }
