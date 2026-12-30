@@ -1452,15 +1452,18 @@ def register_default_v4_a04_a05_plan_handler(
                 ),
             )
 
-            # A05: Resolve verified scoped coordination contacts from canonical app.field_contacts.
-            # Separate empty v4_contractor_providers / v4_contractor_contracts tables were retired.
-            from app.features.work_orders.service import eligible_coordination_contacts_in_tx
+            # A05: Verify active unexpired contractor providers + contracts (never invent matches).
+            from app.features.work_orders.service import (
+                eligible_coordination_contacts_in_tx,
+                verified_contract_providers_in_tx,
+            )
 
+            c_rows = verified_contract_providers_in_tx(conn, department_code=dept_code)
             coordination_contacts = eligible_coordination_contacts_in_tx(
                 conn, department_id=dept_uuid, jurisdiction_id=jur_uuid, category_id=cat_id
             )
             exclusions: list[str] = []
-            eligible_ids: list[str] = []
+            eligible_ids = [str(r[0]) for r in c_rows]
             if not eligible_ids:
                 exclusions.append(
                     "NO_VERIFIED_CONTRACT_AUTHORITY"
@@ -2107,7 +2110,7 @@ def register_default_v4_a07_dispatch_prep_handler(
                 wo_rev = int(wo_row[4]) if (wo_row and wo_row[4] is not None) else None
 
                 ptr, _ = load_active_policy_pointer_safely(conn)
-                policy_ver = str(ptr.policy_version) if ptr is not None else ""
+                policy_ver = str(ptr.version_tag) if ptr is not None else ""
                 email_ready = mb_status == "connected" and (
                     str(getattr(settings, "email_delivery_mode", "disabled") or "disabled").strip().lower()
                     in {"sandbox", "live"}

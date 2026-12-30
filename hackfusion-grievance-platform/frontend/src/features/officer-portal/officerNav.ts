@@ -40,10 +40,6 @@ export function getOfficerNavItems(
 
   const isAgentOps = activePath.startsWith('/officer/ai/operations')
 
-  const isAi =
-    !isAgentOps &&
-    (activePath === '/officer/ai' || activePath.startsWith('/officer/ai-capabilities'))
-
   const isInsights =
     activePath.startsWith('/officer/insights') ||
     activePath === '/officer/analytics' ||
@@ -57,7 +53,6 @@ export function getOfficerNavItems(
   const isInbox =
     !isGrievances &&
     !isAgentOps &&
-    !isAi &&
     !isInsights &&
     !activePath.startsWith('/officer/work-orders') &&
     (activePath.startsWith('/officer/inbox') ||
@@ -67,7 +62,6 @@ export function getOfficerNavItems(
   const isCommandCenter =
     !isGrievances &&
     !isAgentOps &&
-    !isAi &&
     !isInsights &&
     !isInbox &&
     !activePath.startsWith('/officer/work-orders') &&
@@ -110,13 +104,6 @@ export function getOfficerNavItems(
       icon: React.createElement(NavIconActivity),
     },
     {
-      id: 'ai',
-      label: defaultLabel(tr, 'officerNav.aiCompanion', 'AI Companion'),
-      href: '/officer/ai',
-      active: isAi,
-      icon: React.createElement(NavIconScorecard),
-    },
-    {
       id: 'insights',
       label: defaultLabel(tr, 'officerNav.insights', 'Insights'),
       href: '/officer/insights',
@@ -144,12 +131,15 @@ export function getAgenticNavItems(
 ): WorkspaceNavItem[] {
   const tr = options.t
   const isGrievances = activePath.startsWith('/officer/grievances')
+  const isAi =
+    !activePath.startsWith('/officer/ai/operations') &&
+    (activePath === '/officer/ai' || activePath.startsWith('/officer/ai-capabilities'))
   return [
     {
       id: 'agentic_city',
       label: defaultLabel(tr, 'officerNav.cityOperations', 'City operations'),
       href: '/officer/agentic',
-      active: !isGrievances,
+      active: !isGrievances && !isAi,
       icon: React.createElement(NavIconHome),
     },
     {
@@ -158,6 +148,13 @@ export function getAgenticNavItems(
       href: '/officer/grievances?mode=agentic',
       active: isGrievances,
       icon: React.createElement(NavIconPriority),
+    },
+    {
+      id: 'ai',
+      label: defaultLabel(tr, 'officerNav.aiCompanion', 'AI Companion'),
+      href: '/officer/ai?mode=agentic',
+      active: isAi,
+      icon: React.createElement(NavIconScorecard),
     },
   ]
 }

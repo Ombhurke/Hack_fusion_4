@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { LanguageSelector } from '../../components/LanguageSelector'
 import { Button, InlineNotice } from '../../components/ui'
 import { getCurrentAccessToken, getCurrentCitizenSession, subscribeCitizenAuthState } from '../../services/authService'
 import { CitizenLoginPage } from '../public/AuthPages'
@@ -52,6 +53,9 @@ export const ExtensionConnectPage: React.FC = () => {
   if (!signedIn) return <CitizenLoginPage returnTo="/extension/connect" />
   return (
     <main className="flex min-h-screen items-center justify-center bg-[var(--ls-canvas)] p-4">
+      <div className="fixed right-4 top-4 z-20">
+        <LanguageSelector compact />
+      </div>
       <section className="w-full max-w-md space-y-4 rounded-[var(--ls-radius-dialog)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-6">
         <h1 className="text-xl font-semibold text-[var(--ls-ink)]">Connect the LokSuno extension</h1>
         {state === 'done' ? (

@@ -347,11 +347,14 @@ class _InMemoryO15Store(_InMemoryO7Store):
             },
         ]
 
-    def _cat_name(self, category_id: str) -> str:
+    def _cat_meta(self, category_id: str) -> tuple[str, str]:
         for cat in self.categories:
             if cat["category_id"] == category_id:
-                return str(cat["category_name"])
-        return category_id
+                return str(cat["category_name"]), str(cat.get("subcategory") or "")
+        return category_id, ""
+
+    def _cat_name(self, category_id: str) -> str:
+        return self._cat_meta(category_id)[0]
 
     def _filter_perf_rows(self, sql: str, params: tuple[object, ...]) -> list[dict[str, object]]:
         norm = " ".join(sql.split())
@@ -529,16 +532,16 @@ class _InMemoryO15Store(_InMemoryO7Store):
             out.sort(key=lambda r: str(r[2]))
             return _FakePerfCursor(out)
 
-        if "GROUP BY g.department_id, cm.category_id, cm.category_name" in norm:
+        if "GROUP BY g.department_id, cm.category_id, cm.category_name, cm.subcategory" in norm:
             rows = self._filter_perf_rows(sql, params)
-            counts: dict[tuple[uuid.UUID, str, str], int] = {}
+            counts: dict[tuple[uuid.UUID, str, str, str], int] = {}
             for g in rows:
                 cid = str(g["category_id"])
-                cname = self._cat_name(cid)
-                key = (g["department_id"], cid, cname)  # type: ignore[arg-type]
+                cname, subcat = self._cat_meta(cid)
+                key = (g["department_id"], cid, cname, subcat)  # type: ignore[arg-type]
                 counts[key] = counts.get(key, 0) + 1
-            out = [(k[0], k[1], k[2], v) for k, v in counts.items()]
-            out.sort(key=lambda r: (-r[3], r[2]))
+            out = [(k[0], k[1], k[2], k[3], v) for k, v in counts.items()]
+            out.sort(key=lambda r: (-r[4], r[2], r[3]))
             return _FakePerfCursor(out)
 
         if "GROUP BY g.department_id, g.jurisdiction_id, j.name" in norm:
@@ -729,7 +732,9 @@ def test_o15_supervisor_comparison_metrics_suppression_and_provenance() -> None:
         # C003 has 5 cases -> NOT suppressed; C004 has 4 cases -> suppressed!
         cats = {c["key"]: c for c in water["category_distribution"]}
         assert cats["C003"]["count"] == 5 and cats["C003"]["suppressed"] is False
+        assert cats["C003"]["label"] == "Water Supply — Pipeline leakage"
         assert cats["C004"]["count"] is None and cats["C004"]["suppressed"] is True
+        assert cats["C004"]["label"] == "Water Supply — Contaminated water"
 
         # Roads: 2 intake (R1 active, R2 resolved 12h; P90 suppressed because sample < 5)
         assert roads["total_intake"] == 2

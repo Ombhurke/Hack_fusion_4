@@ -1,0 +1,81 @@
+{
+  "model_name": "category_department_classifier",
+  "model_version": "category-dept-tfidf-demo-v1",
+  "selected_candidate": "tfidf_word_logreg",
+  "source_kind": "SYNTHETIC_DEMO",
+  "label_version": "v1_v2_v3_v4_category_master",
+  "feature_schema_version": "1",
+  "allowed_features": [
+    "complaint_text"
+  ],
+  "is_calibrated": false,
+  "dataset_row_counts": {
+    "V1_history": 800,
+    "V2_policy_cases": 8000,
+    "V3_policy_cases": 8000,
+    "V4_policy_cases": 8000
+  },
+  "total_rows_used": 24800,
+  "unique_categories": 60,
+  "unique_departments": 27,
+  "group_overlap_count": 0,
+  "sample_size_train": 14889,
+  "sample_size_validation": 4946,
+  "sample_size_test": 4965,
+  "trained_at": "2026-12-30T17:15:39.426245+00:00",
+  "artifact_file": "model.joblib",
+  "artifact_sha256": "f5280c42590ad2050c8b87e6cef3b06a5b30d1ad6b552848510f696be4fe9f33",
+  "metrics_summary": {
+    "top1_accuracy": 1.0,
+    "top3_accuracy": 1.0,
+    "macro_f1": 1.0,
+    "weighted_f1": 1.0,
+    "derived_department_accuracy": 0.9333
+  },
+  "validation_benchmarks": {
+    "tfidf_word_logreg": {
+      "top1_accuracy": 1.0,
+      "macro_f1": 1.0,
+      "weighted_f1": 1.0
+    },
+    "tfidf_complement_nb": {
+      "top1_accuracy": 1.0,
+      "macro_f1": 1.0,
+      "weighted_f1": 1.0
+    },
+    "tfidf_char_word_logreg": {
+      "top1_accuracy": 1.0,
+      "macro_f1": 1.0,
+      "weighted_f1": 1.0
+    }
+  },
+  "test_benchmarks": {
+    "tfidf_word_logreg": {
+      "top1_accuracy": 1.0,
+      "top3_accuracy": 1.0,
+      "macro_f1": 1.0,
+      "weighted_f1": 1.0,
+      "derived_department_accuracy": 0.9333
+    },
+    "tfidf_complement_nb": {
+      "top1_accuracy": 1.0,
+      "top3_accuracy": 1.0,
+      "macro_f1": 1.0,
+      "weighted_f1": 1.0,
+      "derived_department_accuracy": 0.9333
+    },
+    "tfidf_char_word_logreg": {
+      "top1_accuracy": 1.0,
+      "top3_accuracy": 1.0,
+      "macro_f1": 1.0,
+      "weighted_f1": 1.0,
+      "derived_department_accuracy": 0.9333
+    }
+  },
+  "enabled_in_demo": true,
+  "enabled_for_production": false,
+  "limitations": [
+    "SYNTHETIC_DEMO ONLY \u2014 trained on ALL 24,800 synthetic V1+V2+V3+V4 complaint texts (grouped split, zero text overlap).",
+    "Advisory category suggestion only; deterministic Category Master + local_rules.csv always govern final routing, SLA, and sensitivity."
+  ]
+}

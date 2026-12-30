@@ -304,16 +304,16 @@ export const CivicCity: React.FC<Props> = ({
         </div>
       )}
 
-      <div className="absolute left-3 top-3 z-[25] flex max-w-[calc(100%-1.5rem)] flex-wrap items-start gap-1.5">
+      <div className="absolute left-3 top-3 z-[25] flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-1 rounded-lg border border-white/70 bg-white/80 p-1 shadow-xs backdrop-blur-sm">
         <SmallButton pressed={layersOpen} aria-expanded={layersOpen} onClick={() => setLayersOpen((v) => !v)}>Layers</SmallButton>
         <SmallButton pressed={layers.routes} disabled={mode === '2d'} onClick={() => setLayers((l) => ({ ...l, routes: !l.routes }))}>Routes</SmallButton>
         <SmallButton pressed={layers.communications} disabled={mode === '2d'} onClick={() => setLayers((l) => ({ ...l, communications: !l.communications }))}>Communications</SmallButton>
         <SmallButton disabled={!(group?.length || selectedId) || mode === '2d'} onClick={() => engine.current?.focus((group ?? [selectedId ?? '']).flatMap((id) => byId.get(id) ?? []))}>Focus</SmallButton>
-        {onGroup ? <SmallButton pressed={Boolean(group)} title="Or hold Shift or Ctrl while you choose" onClick={() => onGroup(group ? null : selectedId ? [selectedId] : [])}>Select several</SmallButton> : null}
-        <SmallButton onClick={reset}>City view</SmallButton>
+        {onGroup ? <SmallButton pressed={Boolean(group)} title="Hold Shift or Ctrl while clicking pins" onClick={() => onGroup(group ? null : selectedId ? [selectedId] : [])}>Select several</SmallButton> : null}
+        <SmallButton onClick={reset}>Reset view</SmallButton>
         <SmallButton pressed={motion} onClick={() => onMotionChange(!motion)}>Motion</SmallButton>
         <SmallButton disabled={!webgl} title={webgl ? undefined : '3D is not available in this browser'} onClick={() => setMode((m) => (m === '3d' ? '2d' : '3d'))}>{mode === '3d' ? '2D view' : '3D view'}</SmallButton>
-        <SmallButton onClick={onToggleFullscreen}>{fullscreen ? 'Exit fullscreen' : 'Fullscreen'}</SmallButton>
+        <SmallButton onClick={onToggleFullscreen}>{fullscreen ? 'Exit' : 'Fullscreen'}</SmallButton>
       </div>
 
       {layersOpen ? (
@@ -356,18 +356,20 @@ export const CivicCity: React.FC<Props> = ({
       {banner ? (
         <p className="absolute left-1/2 top-14 z-20 -translate-x-1/2 rounded-full border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-3 py-1 text-xs font-semibold text-[var(--ls-state-warning-fg)]">{banner}</p>
       ) : null}
-      <div className="pointer-events-none absolute bottom-3 left-3 z-[25] max-w-[min(70%,32rem)] space-y-1.5">
-        <p role="status" className={shown ? 'inline-block rounded-md bg-white/95 px-2.5 py-1 text-xs font-semibold text-[#12263a] shadow-sm' : 'sr-only'}>{shown ? `${replayed ? 'Replayed event' : 'Latest event'}. ${shown}` : ''}</p>
-        <p className="pointer-events-auto rounded-md bg-white/90 px-2.5 py-1 text-[11px] leading-snug text-[#2e4a66]">
-          {everyCase.length > placed.length ? `${everyCase.length - placed.length} hidden by layers. ` : ''}Real map of {area.name}. Each pin stands on the exact place that the citizen confirmed. Colours, trees, vehicles and routes are illustrative, and departments stand beside the map.{' '}
-          <a href={`${import.meta.env.BASE_URL}city/${area.id}-CREDITS.txt`} target="_blank" rel="noreferrer" className="underline">Map data © OpenStreetMap contributors, Overture Maps. Model by Mini Skyline.</a>
+      <div className="pointer-events-none absolute bottom-3 left-3 z-[25] max-w-[min(65%,36rem)] space-y-1.5">
+        <p role="status" className={shown ? 'inline-block rounded-md bg-white/95 px-2.5 py-1 text-xs font-semibold text-[#12263a] shadow-sm' : 'sr-only'}>{shown ? `${replayed ? 'Replayed' : 'Live'}: ${shown}` : ''}</p>
+        <p className="pointer-events-auto truncate rounded-md border border-white/70 bg-white/85 px-2.5 py-1 text-[11px] text-[#2e4a66] backdrop-blur-sm">
+          {everyCase.length > placed.length ? `${everyCase.length - placed.length} hidden by layers · ` : ''}{area.name} · Pin = exact place that the citizen confirmed (scenery illustrative) ·{' '}
+          <a href={`${import.meta.env.BASE_URL}city/${area.id}-CREDITS.txt`} target="_blank" rel="noreferrer" className="underline">
+            © OpenStreetMap, Overture Maps · Mini Skyline
+          </a>
         </p>
       </div>
-      <ul aria-label="Marker icons" className="pointer-events-none absolute bottom-14 right-3 z-[25] hidden gap-2.5 rounded-md bg-white/85 px-2.5 py-1.5 text-[11px] text-[#2e4a66] 2xl:flex">
+      <ul aria-label="Marker icons" className="pointer-events-none absolute bottom-3 right-3 z-[25] hidden items-center gap-2.5 rounded-md border border-white/70 bg-white/85 px-2.5 py-1 text-[11px] text-[#2e4a66] backdrop-blur-sm 2xl:flex">
         {(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'] as const).map((level) => (
           <li key={level} className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full" style={{ background: PRIORITY_COLORS[level] }} />{level.charAt(0) + level.slice(1).toLowerCase()}</li>
         ))}
-        <li className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-[#7a2e8e]" />Confirmed incident</li>
+        <li className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-[#7a2e8e]" />Incident</li>
       </ul>
     </div>
   )

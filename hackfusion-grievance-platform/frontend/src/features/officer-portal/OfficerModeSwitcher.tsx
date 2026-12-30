@@ -26,8 +26,11 @@ export const OfficerModeSwitcher: React.FC<OfficerModeSwitcherProps> = ({
   const path = currentPath ?? (typeof window !== 'undefined' ? window.location.pathname : '/officer')
   const search = typeof window !== 'undefined' ? window.location.search : ''
   const isAgenticQuery = new URLSearchParams(search).get('mode') === 'agentic'
+  const isAiCompanion =
+    !path.startsWith('/officer/ai/operations') &&
+    (path === '/officer/ai' || path.startsWith('/officer/ai-capabilities'))
   const activeMode: OfficerExecutionMode =
-    path.startsWith('/officer/agentic') || isAgenticQuery ? 'agentic' : 'manual'
+    path.startsWith('/officer/agentic') || isAiCompanion || isAgenticQuery ? 'agentic' : 'manual'
   const [pendingMode, setPendingMode] = useState<OfficerExecutionMode | null>(null)
 
   const transitionCopy = useMemo(() => {

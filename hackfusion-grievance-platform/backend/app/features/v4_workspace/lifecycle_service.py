@@ -2710,7 +2710,9 @@ class PostgresV4LifecycleCoordinator:
             )
 
         with open_backend_service_transaction(self._settings) as conn:
-            authoritative_policy_ver, pol_err = verify_policy_version_against_active_pointer(conn)
+            authoritative_policy_ver, pol_err = verify_policy_version_against_active_pointer(
+                conn, expected_policy_version=None
+            )
             if pol_err is not None or not authoritative_policy_ver:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,

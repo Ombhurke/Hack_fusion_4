@@ -92,7 +92,7 @@ export function deriveOfficerWorkflowStage(params: {
         blocker: !snap.workOrderOwningOfficerId
           ? 'No officer assigned.'
           : 'Work order awaiting approval.',
-        nextAction: 'Review status in Work Orders & Timeline.',
+        nextAction: snap.workOrderOwningOfficerId ? 'Approve the work order in Final Review.' : 'Assign an officer, then approve the work order in Final Review.',
         source: 'v4',
       }
     }

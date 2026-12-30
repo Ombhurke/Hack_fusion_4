@@ -475,7 +475,11 @@ class _Phase4ApprovalRepoMixin:
                             "= %s FOR UPDATE",
                             (str(grievance_id),),
                         ).fetchone()
-                        assert g_cur is not None
+                        if g_cur is None:
+                            raise HTTPException(
+                                status_code=status.HTTP_403_FORBIDDEN,
+                                detail="This grievance is outside your department or jurisdiction.",
+                            )
                         cur_status, cur_ver, g_jur_id = str(g_cur[0]), int(g_cur[1]), g_cur[2]
                         if cur_status in {"CLOSED", "REJECTED", "WITHDRAWN"}:
                             raise HTTPException(
@@ -484,7 +488,7 @@ class _Phase4ApprovalRepoMixin:
                             )
                         elig = validate_target_officer_in_tx(
                             conn,
-                            target_officer_id=target_officer_uuid,
+                            target_user_id=target_officer_uuid,
                             department_id=dept_id,
                             jurisdiction_id=g_jur_id,
                         )

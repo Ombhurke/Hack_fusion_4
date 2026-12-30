@@ -552,10 +552,11 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
                 {windowRange.end_date} ({data?.data_availability.timezone ?? 'Asia/Kolkata'})
               </p>
 
-              <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-950">
-                {data?.data_availability.sla_unavailable_reason ??
-                  t('officerCalendar.slaUnavailableNotice')}
-              </div>
+              {data && data.summary.missing_sla_count > 0 && data.data_availability.sla_unavailable_reason ? (
+                <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-950">
+                  {data.data_availability.sla_unavailable_reason}
+                </div>
+              ) : null}
             </section>
 
             <CalendarFilters

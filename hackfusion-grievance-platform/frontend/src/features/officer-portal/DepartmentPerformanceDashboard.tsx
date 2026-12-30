@@ -19,7 +19,6 @@ import type {
   DepartmentPerformanceFilters,
   DepartmentPerformanceMetrics,
   DepartmentPerformanceResponse,
-  PerformanceMetricId,
   PerformanceSortOption,
 } from '../../types/officer'
 
@@ -76,18 +75,6 @@ const INITIAL_FORM: FilterFormState = {
   date_to: '',
 }
 
-const COMPARISON_METRIC_OPTIONS: PerformanceMetricId[] = [
-  'total_intake',
-  'active_backlog',
-  'unassigned_backlog',
-  'resolved_or_closed_count',
-  'resolution_rate_pct',
-  'median_resolution_hours',
-  'avg_resolution_hours',
-  'p90_resolution_hours',
-  'sla_compliance_rate_pct',
-]
-
 export interface DepartmentPerformanceSectionProps {
   authReady?: boolean
   userId?: string | null
@@ -101,7 +88,6 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
   const baseId = useId()
 
   const [formFilters, setFormFilters] = useState<FilterFormState>(INITIAL_FORM)
-  const [selectedMetric, setSelectedMetric] = useState<PerformanceMetricId>('resolution_rate_pct')
   const [sortBy, setSortBy] = useState<PerformanceSortOption>('department_name')
   const [filtersOpen, setFiltersOpen] = useState<boolean>(false)
 
@@ -167,18 +153,6 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
     return items
   }, [departments, sortBy])
 
-  const maxChartScale = useMemo(() => {
-    if (!sortedDepartments.length) {
-      return { intake: 1, backlog: 1, resolved: 1, medianHours: 1 }
-    }
-    return {
-      intake: Math.max(1, ...sortedDepartments.map((d) => d.total_intake)),
-      backlog: Math.max(1, ...sortedDepartments.map((d) => d.active_backlog)),
-      resolved: Math.max(1, ...sortedDepartments.map((d) => d.resolved_or_closed_count)),
-      medianHours: Math.max(1, ...sortedDepartments.map((d) => d.median_resolution_hours ?? 0)),
-    }
-  }, [sortedDepartments])
-
   const uniqueDepartments = Array.from(
     new Map(
       (data?.filter_options.departments ?? []).map((dept) => [dept.department_id, dept]),
@@ -189,13 +163,21 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
     new Set((data?.filter_options.categories ?? []).map((c) => c.category_name)),
   )
 
+  const activeFilterCount = [
+    formFilters.department_id,
+    formFilters.category,
+    formFilters.jurisdiction_id,
+    formFilters.date_from,
+    formFilters.date_to,
+  ].filter(Boolean).length
+
   const resetFilters = () => {
     setFormFilters(INITIAL_FORM)
     setSortBy('department_name')
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {accessDenied ? (
         <section
           role="alert"
@@ -208,80 +190,31 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
         </section>
       ) : (
         <>
-            <section className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div>
-                  <h2 className="text-lg font-semibold text-[var(--ls-ink)]">
-                    {t('officerPerformance.heading')}
-                  </h2>
-                  <p className="mt-1 text-xs text-[var(--ls-muted)]">
-                    {t('officerPerformance.subheading')}
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-[var(--ls-brand-800)]">
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
-                    {t('officerPerformance.provenanceLiveBadge')}
-                  </span>
-                  <span className="rounded-full border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-2.5 py-1 text-xs text-[var(--ls-ink)]">
-                    {data?.can_compare_departments
-                      ? t('officerPerformance.multiDeptScopeBadge')
-                      : t('officerPerformance.singleDeptScopeBadge')}
-                  </span>
-                </div>
-              </div>
-
-              <div className="mt-4 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-4 py-3 text-xs text-[var(--ls-ink)]">
-                <p>{t('officerPerformance.attributionNotice')}</p>
-              </div>
-            </section>
-
-            {/* Filter & Metric Controls (collapsed into contextual toggle) */}
-            <section
-              aria-label={t('officerPerformance.filtersHeading')}
-              className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    aria-expanded={filtersOpen}
-                    onClick={() => setFiltersOpen((prev) => !prev)}
-                    className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
-                  >
-                    {filtersOpen ? 'Hide filters' : 'Filters'}
-                    {[
-                      formFilters.department_id,
-                      formFilters.category,
-                      formFilters.jurisdiction_id,
-                      formFilters.date_from,
-                      formFilters.date_to,
-                    ].filter(Boolean).length > 0
-                      ? ` (${
-                          [
-                            formFilters.department_id,
-                            formFilters.category,
-                            formFilters.jurisdiction_id,
-                            formFilters.date_from,
-                            formFilters.date_to,
-                          ].filter(Boolean).length
-                        })`
-                      : ''}
-                  </button>
-                  <span className="text-xs text-[var(--ls-muted)]">
-                    Metric: {t(`officerPerformance.metrics.${selectedMetric}`)}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={resetFilters}
-                  className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
-                >
-                  {t('officerQueue.resetFilters')}
-                </button>
-              </div>
-              {filtersOpen ? (
-                <div className="mt-4 grid grid-cols-1 gap-4 border-t border-[var(--ls-border)] pt-4 sm:grid-cols-2 lg:grid-cols-4">
+          {/* Compact Filter Controls */}
+          <section
+            aria-label={t('officerPerformance.filtersHeading')}
+            className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3 shadow-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                aria-expanded={filtersOpen}
+                onClick={() => setFiltersOpen((prev) => !prev)}
+                className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+              >
+                {filtersOpen ? 'Hide filters' : 'Filters'}
+                {activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+              </button>
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+              >
+                {t('officerQueue.resetFilters')}
+              </button>
+            </div>
+            {filtersOpen ? (
+              <div className="mt-3 grid grid-cols-1 gap-3 border-t border-[var(--ls-border)] pt-3 sm:grid-cols-2 lg:grid-cols-3">
                 <div>
                   <label
                     htmlFor={`${baseId}-dept`}
@@ -360,27 +293,6 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
 
                 <div>
                   <label
-                    htmlFor={`${baseId}-metric`}
-                    className="block text-xs font-medium text-[var(--ls-ink)]"
-                  >
-                    {t('officerPerformance.metricSelectorLabel')}
-                  </label>
-                  <select
-                    id={`${baseId}-metric`}
-                    value={selectedMetric}
-                    onChange={(e) => setSelectedMetric(e.target.value as PerformanceMetricId)}
-                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
-                  >
-                    {COMPARISON_METRIC_OPTIONS.map((metricId) => (
-                      <option key={metricId} value={metricId}>
-                        {t(`officerPerformance.metrics.${metricId}`)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label
                     htmlFor={`${baseId}-date-from`}
                     className="block text-xs font-medium text-[var(--ls-ink)]"
                   >
@@ -445,371 +357,259 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
                     </option>
                   </select>
                 </div>
-                </div>
-              ) : null}
-            </section>
-
-            {loadError ? (
-              <section
-                role="alert"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800"
-              >
-                <span>{loadError}</span>
-                <button
-                  type="button"
-                  onClick={() => void loadPerformance()}
-                  className="rounded-md border border-red-300 bg-white px-3 py-1 text-xs font-medium text-red-800 hover:bg-red-100"
-                >
-                  {t('officerPerformance.retry')}
-                </button>
-              </section>
+              </div>
             ) : null}
+          </section>
 
-            {isLoading && !data ? (
-              <OfficerContentSkeleton label={t('officerPerformance.loading')} />
-            ) : data ? (
-              <>
-                {/* Summary Cards */}
-                <section aria-label={t('officerPerformance.summaryHeading')}>
-                  <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
-                    <div className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs">
-                      <p className="text-xs text-[var(--ls-muted)]">
-                        {t('officerPerformance.cards.totalIntake')}
-                      </p>
-                      <p className="mt-1.5 text-2xl font-semibold tabular-nums text-[var(--ls-ink)]">
-                        {data.summary.total_intake}
-                      </p>
-                    </div>
-                    <div className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs">
-                      <p className="text-xs text-[var(--ls-muted)]">
-                        {t('officerPerformance.cards.activeBacklog')}
-                      </p>
-                      <p className="mt-1.5 text-2xl font-semibold tabular-nums text-[var(--ls-ink)]">
-                        {data.summary.active_backlog}
-                      </p>
-                    </div>
-                    <div className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs">
-                      <p className="text-xs text-[var(--ls-muted)]">
-                        {t('officerPerformance.cards.resolvedTotal')}
-                      </p>
-                      <p className="mt-1.5 text-2xl font-semibold tabular-nums text-[var(--ls-brand-800)]">
-                        {data.summary.resolved_or_closed_count}
-                      </p>
-                      <p className="mt-0.5 text-[11px] tabular-nums text-[var(--ls-muted)]">
-                        {data.summary.resolved_only_count} {t('officerPerformance.resolvedLabel')} /{' '}
-                        {data.summary.closed_count} {t('officerPerformance.closedLabel')}
-                      </p>
-                    </div>
-                    <div className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs">
-                      <p className="text-xs text-[var(--ls-muted)]">
-                        {t('officerPerformance.cards.resolutionRate')}
-                      </p>
-                      <p className="mt-1.5 text-2xl font-semibold tabular-nums text-[var(--ls-ink)]">
-                        {data.summary.resolution_rate_pct !== null
-                          ? `${data.summary.resolution_rate_pct}%`
-                          : t('officerPerformance.notAvailableShort')}
-                      </p>
-                    </div>
-                    <div className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs">
-                      <p className="text-xs text-[var(--ls-muted)]">
-                        {t('officerPerformance.cards.medianDuration')}
-                      </p>
-                      <p className="mt-1.5 text-2xl font-semibold tabular-nums text-[var(--ls-ink)]">
-                        {formatDurationHours(
-                          data.summary.median_resolution_hours,
-                          t('officerPerformance.notAvailableShort'),
-                        )}
-                      </p>
-                    </div>
-                    <div className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs">
-                      <p className="text-xs text-[var(--ls-muted)]">
-                        {t('officerPerformance.cards.unassignedBacklog')}
-                      </p>
-                      <p className="mt-1.5 text-2xl font-semibold tabular-nums text-amber-700">
-                        {data.summary.unassigned_backlog}
-                      </p>
-                    </div>
-                  </div>
-                </section>
+          {loadError ? (
+            <section
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800"
+            >
+              <span>{loadError}</span>
+              <button
+                type="button"
+                onClick={() => void loadPerformance()}
+                className="rounded-md border border-red-300 bg-white px-3 py-1 text-xs font-medium text-red-800 hover:bg-red-100"
+              >
+                {t('officerPerformance.retry')}
+              </button>
+            </section>
+          ) : null}
 
-                {/* Unavailable SLA Metrics Banner (only shown when metrics are actually unavailable) */}
-                {(data.unavailable_metrics?.length ?? 0) > 0 ? (
-                  <section
-                    aria-label={t('officerPerformance.slaHeading')}
-                    className="rounded-lg border border-amber-200 bg-amber-50 p-5 shadow-xs"
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div>
-                        <h2 className="text-sm font-semibold text-amber-950">
-                          {t('officerPerformance.slaHeading')}
-                        </h2>
-                        <p className="mt-1 text-xs text-amber-900">
-                          {data.unavailable_metrics[0].reason}
-                        </p>
-                      </div>
-                      <span className="rounded-full border border-amber-300 bg-white px-2.5 py-0.5 text-xs font-medium text-amber-900">
-                        {t('officerPerformance.unavailableBadge')}
-                      </span>
-                    </div>
-                  </section>
-                ) : null}
-
-                {/* Empty State or Comparison Charts & Table */}
-                {data.is_empty ? (
-                  <section className="rounded-lg border border-[var(--ls-border)] bg-white p-8 text-center shadow-xs">
-                    <h2 className="text-base font-semibold text-[var(--ls-ink)]">
-                      {t('officerPerformance.emptyHeading')}
-                    </h2>
-                    <p className="mt-1 text-sm text-[var(--ls-muted)]">
-                      {t('officerPerformance.emptyBody')}
+          {isLoading && !data ? (
+            <OfficerContentSkeleton label={t('officerPerformance.loading')} />
+          ) : data ? (
+            <>
+              {/* Live Summary KPIs */}
+              <section aria-label={t('officerPerformance.summaryHeading')}>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+                  <div className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3 shadow-xs">
+                    <p className="text-xs text-[var(--ls-muted)]">
+                      {t('officerPerformance.cards.totalIntake')}
                     </p>
-                  </section>
-                ) : (
-                  <>
-                    {/* Visual Comparison Charts */}
-                    <section
-                      aria-label={t('officerPerformance.chartsHeading')}
-                      className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs"
-                    >
-                      <h2 className="text-base font-semibold text-[var(--ls-ink)]">
-                        {t('officerPerformance.chartsHeading')}
-                      </h2>
-                      <p className="mt-1 text-xs text-[var(--ls-muted)]">
-                        {t('officerPerformance.chartsSubheading')}
-                      </p>
+                    <p className="mt-1 text-2xl font-semibold tabular-nums text-[var(--ls-ink)]">
+                      {data.summary.total_intake}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3 shadow-xs">
+                    <p className="text-xs text-[var(--ls-muted)]">
+                      {t('officerPerformance.cards.activeBacklog')}
+                    </p>
+                    <p className="mt-1 text-2xl font-semibold tabular-nums text-[var(--ls-ink)]">
+                      {data.summary.active_backlog}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3 shadow-xs">
+                    <p className="text-xs text-[var(--ls-muted)]">
+                      {t('officerPerformance.cards.resolvedTotal')}
+                    </p>
+                    <p className="mt-1 text-2xl font-semibold tabular-nums text-[var(--ls-brand-800)]">
+                      {data.summary.resolved_or_closed_count}
+                    </p>
+                    <p className="mt-0.5 text-[11px] tabular-nums text-[var(--ls-muted)]">
+                      {data.summary.resolved_only_count} {t('officerPerformance.resolvedLabel')} /{' '}
+                      {data.summary.closed_count} {t('officerPerformance.closedLabel')}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3 shadow-xs">
+                    <p className="text-xs text-[var(--ls-muted)]">
+                      {t('officerPerformance.cards.resolutionRate')}
+                    </p>
+                    <p className="mt-1 text-2xl font-semibold tabular-nums text-[var(--ls-ink)]">
+                      {data.summary.resolution_rate_pct !== null
+                        ? `${data.summary.resolution_rate_pct}%`
+                        : t('officerPerformance.notAvailableShort')}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3 shadow-xs">
+                    <p className="text-xs text-[var(--ls-muted)]">
+                      {t('officerPerformance.cards.medianDuration')}
+                    </p>
+                    <p className="mt-1 text-2xl font-semibold tabular-nums text-[var(--ls-ink)]">
+                      {formatDurationHours(
+                        data.summary.median_resolution_hours,
+                        t('officerPerformance.notAvailableShort'),
+                      )}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3 shadow-xs">
+                    <p className="text-xs text-[var(--ls-muted)]">
+                      {t('officerPerformance.cards.unassignedBacklog')}
+                    </p>
+                    <p className="mt-1 text-2xl font-semibold tabular-nums text-amber-700">
+                      {data.summary.unassigned_backlog}
+                    </p>
+                  </div>
+                </div>
+              </section>
 
-                      <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-2">
-                        {/* Intake & Backlog Comparison */}
-                        <div className="rounded-lg border border-[var(--ls-border)] p-4">
-                          <h3 className="text-sm font-medium text-[var(--ls-ink)]">
-                            {t('officerPerformance.chartIntakeBacklog')}
-                          </h3>
-                          <div className="mt-3 space-y-3">
-                            {sortedDepartments.map((dept) => (
-                              <div key={`${dept.department_id}-intake`} className="space-y-1">
-                                <div className="flex items-center justify-between text-xs">
-                                  <span className="font-medium text-[var(--ls-ink)]">
-                                    {dept.department_name}
-                                  </span>
-                                  <span className="tabular-nums text-[var(--ls-muted)]">
-                                    {dept.total_intake} / {dept.active_backlog}
-                                  </span>
-                                </div>
-                                <div className="space-y-1">
-                                  <div className="h-2 w-full overflow-hidden rounded bg-slate-100">
-                                    <div
-                                      className="h-2 rounded bg-slate-800"
-                                      style={{
-                                        width: `${Math.round((dept.total_intake / maxChartScale.intake) * 100)}%`,
-                                      }}
-                                    />
-                                  </div>
-                                  <div className="h-2 w-full overflow-hidden rounded bg-slate-100">
-                                    <div
-                                      className="h-2 rounded bg-amber-500"
-                                      style={{
-                                        width: `${Math.round((dept.active_backlog / maxChartScale.backlog) * 100)}%`,
-                                      }}
-                                    />
-                                  </div>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-
-                        {/* Resolution Rate & Duration Comparison */}
-                        <div className="rounded-lg border border-[var(--ls-border)] p-4">
-                          <h3 className="text-sm font-medium text-[var(--ls-ink)]">
-                            {t('officerPerformance.chartResolution')}
-                          </h3>
-                          <div className="mt-3 space-y-3">
-                            {sortedDepartments.map((dept) => (
-                              <div key={`${dept.department_id}-res`} className="space-y-1">
-                                <div className="flex items-center justify-between text-xs">
-                                  <span className="font-medium text-[var(--ls-ink)]">
-                                    {dept.department_name}
-                                  </span>
-                                  <span className="tabular-nums text-[var(--ls-muted)]">
-                                    {dept.resolution_rate_pct !== null
-                                      ? `${dept.resolution_rate_pct}%`
-                                      : t('officerPerformance.notAvailableShort')}{' '}
-                                    ·{' '}
-                                    {formatDurationHours(
-                                      dept.median_resolution_hours,
-                                      t('officerPerformance.notAvailableShort'),
-                                    )}
-                                  </span>
-                                </div>
-                                <div className="h-2 w-full overflow-hidden rounded bg-slate-100">
-                                  <div
-                                    className="h-2 rounded bg-emerald-600"
-                                    style={{
-                                      width: `${Math.round(dept.resolution_rate_pct ?? 0)}%`,
-                                    }}
-                                  />
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      </div>
-                    </section>
-
-                    {/* Side-by-Side Department Comparison Table */}
-                    <section className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs">
-                      <h2 className="text-base font-semibold text-[var(--ls-ink)]">
-                        {t('officerPerformance.comparisonTableHeading')}
-                      </h2>
-                      <div className="mt-4 overflow-x-auto">
-                        <table className="min-w-full divide-y divide-[var(--ls-border)] text-left text-xs">
-                          <thead className="bg-[var(--ls-surface-paper)] text-[var(--ls-muted)]">
-                            <tr>
-                              <th scope="col" className="px-3 py-2.5 font-medium">
-                                {t('officerPerformance.columns.department')}
-                              </th>
-                              <th scope="col" className="px-3 py-2.5 text-right font-medium">
-                                {t('officerPerformance.columns.intake')}
-                              </th>
-                              <th scope="col" className="px-3 py-2.5 text-right font-medium">
-                                {t('officerPerformance.columns.activeBacklog')}
-                              </th>
-                              <th scope="col" className="px-3 py-2.5 text-right font-medium">
-                                {t('officerPerformance.columns.unassigned')}
-                              </th>
-                              <th scope="col" className="px-3 py-2.5 text-right font-medium">
-                                {t('officerPerformance.columns.resolvedClosed')}
-                              </th>
-                              <th scope="col" className="px-3 py-2.5 text-right font-medium">
-                                {t('officerPerformance.columns.resolutionRate')}
-                              </th>
-                              <th scope="col" className="px-3 py-2.5 text-right font-medium">
-                                {t('officerPerformance.columns.medianDuration')}
-                              </th>
-                              <th scope="col" className="px-3 py-2.5 text-right font-medium">
-                                {t('officerPerformance.columns.prioritySplit')}
-                              </th>
-                              <th scope="col" className="px-3 py-2.5 text-right font-medium">
-                                {t('officerPerformance.columns.drillIn')}
-                              </th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-[var(--ls-border)] bg-white">
-                            {sortedDepartments.map((dept) => (
-                              <tr key={dept.department_id} className="hover:bg-[var(--ls-surface-paper)]">
-                                <td className="px-3 py-3 font-medium text-[var(--ls-ink)]">
-                                  <div>{dept.department_name}</div>
-                                  <div className="text-[11px] font-normal text-[var(--ls-muted)]">
-                                    {dept.department_code}
-                                  </div>
-                                </td>
-                                <td className="px-3 py-3 text-right tabular-nums">
-                                  {dept.total_intake}
-                                </td>
-                                <td className="px-3 py-3 text-right tabular-nums">
-                                  {dept.active_backlog}
-                                </td>
-                                <td className="px-3 py-3 text-right tabular-nums text-amber-700">
-                                  {dept.unassigned_backlog}
-                                </td>
-                                <td className="px-3 py-3 text-right tabular-nums">
-                                  <span>{dept.resolved_or_closed_count}</span>
-                                  <span className="block text-[11px] text-[var(--ls-muted)]">
-                                    {dept.resolved_only_count} / {dept.closed_count}
-                                  </span>
-                                </td>
-                                <td className="px-3 py-3 text-right tabular-nums font-medium">
-                                  {dept.resolution_rate_pct !== null
-                                    ? `${dept.resolution_rate_pct}%`
-                                    : t('officerPerformance.notAvailableShort')}
-                                </td>
-                                <td className="px-3 py-3 text-right tabular-nums">
-                                  {formatDurationHours(
-                                    dept.median_resolution_hours,
-                                    t('officerPerformance.notAvailableShort'),
-                                  )}
-                                </td>
-                                <td className="px-3 py-3 text-right tabular-nums text-[var(--ls-muted)]">
-                                  C:{dept.priority_backlog.critical} H:{dept.priority_backlog.high}{' '}
-                                  M:{dept.priority_backlog.medium} L:{dept.priority_backlog.low}
-                                </td>
-                                <td className="px-3 py-3 text-right">
-                                  <a
-                                    href={buildDrillInUrl(dept.department_id, formFilters)}
-                                    className="inline-flex items-center rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
-                                  >
-                                    {t('officerPerformance.openQueueLink')}
-                                  </a>
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-
-                      {/* Subgroup Breakdowns with Small-Count Suppression */}
-                      <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-2">
+              {/* Empty State or Department Breakdown Table */}
+              {data.is_empty ? (
+                <section className="rounded-lg border border-[var(--ls-border)] bg-white p-8 text-center shadow-xs">
+                  <h2 className="text-base font-semibold text-[var(--ls-ink)]">
+                    {t('officerPerformance.emptyHeading')}
+                  </h2>
+                  <p className="mt-1 text-sm text-[var(--ls-muted)]">
+                    {t('officerPerformance.emptyBody')}
+                  </p>
+                </section>
+              ) : (
+                <section className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs">
+                  <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
+                    {t('officerPerformance.comparisonTableHeading')}
+                  </h2>
+                  <div className="mt-3 overflow-x-auto">
+                    <table className="min-w-full divide-y divide-[var(--ls-border)] text-left text-xs">
+                      <thead className="bg-[var(--ls-surface-paper)] text-[var(--ls-muted)]">
+                        <tr>
+                          <th scope="col" className="px-3 py-2 font-medium">
+                            {t('officerPerformance.columns.department')}
+                          </th>
+                          <th scope="col" className="px-3 py-2 text-right font-medium">
+                            {t('officerPerformance.columns.intake')}
+                          </th>
+                          <th scope="col" className="px-3 py-2 text-right font-medium">
+                            {t('officerPerformance.columns.activeBacklog')}
+                          </th>
+                          <th scope="col" className="px-3 py-2 text-right font-medium">
+                            {t('officerPerformance.columns.unassigned')}
+                          </th>
+                          <th scope="col" className="px-3 py-2 text-right font-medium">
+                            {t('officerPerformance.columns.resolvedClosed')}
+                          </th>
+                          <th scope="col" className="px-3 py-2 text-right font-medium">
+                            {t('officerPerformance.columns.resolutionRate')}
+                          </th>
+                          <th scope="col" className="px-3 py-2 text-right font-medium">
+                            {t('officerPerformance.columns.medianDuration')}
+                          </th>
+                          <th scope="col" className="px-3 py-2 text-right font-medium">
+                            {t('officerPerformance.columns.prioritySplit')}
+                          </th>
+                          <th scope="col" className="px-3 py-2 text-right font-medium">
+                            {t('officerPerformance.columns.drillIn')}
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--ls-border)] bg-white">
                         {sortedDepartments.map((dept) => (
+                          <tr
+                            key={dept.department_id}
+                            className="hover:bg-[var(--ls-surface-paper)]"
+                          >
+                            <td className="px-3 py-2.5 font-medium text-[var(--ls-ink)]">
+                              <div>{dept.department_name}</div>
+                              <div className="text-[11px] font-normal text-[var(--ls-muted)]">
+                                {dept.department_code}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2.5 text-right tabular-nums">
+                              {dept.total_intake}
+                            </td>
+                            <td className="px-3 py-2.5 text-right tabular-nums">
+                              {dept.active_backlog}
+                            </td>
+                            <td className="px-3 py-2.5 text-right tabular-nums text-amber-700">
+                              {dept.unassigned_backlog}
+                            </td>
+                            <td className="px-3 py-2.5 text-right tabular-nums">
+                              <span>{dept.resolved_or_closed_count}</span>
+                              <span className="block text-[11px] text-[var(--ls-muted)]">
+                                {dept.resolved_only_count} / {dept.closed_count}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2.5 text-right tabular-nums font-medium">
+                              {dept.resolution_rate_pct !== null
+                                ? `${dept.resolution_rate_pct}%`
+                                : t('officerPerformance.notAvailableShort')}
+                            </td>
+                            <td className="px-3 py-2.5 text-right tabular-nums">
+                              {formatDurationHours(
+                                dept.median_resolution_hours,
+                                t('officerPerformance.notAvailableShort'),
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5 text-right tabular-nums text-[var(--ls-muted)]">
+                              C:{dept.priority_backlog.critical} H:{dept.priority_backlog.high}{' '}
+                              M:{dept.priority_backlog.medium} L:{dept.priority_backlog.low}
+                            </td>
+                            <td className="px-3 py-2.5 text-right">
+                              <a
+                                href={buildDrillInUrl(dept.department_id, formFilters)}
+                                className="inline-flex items-center rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                              >
+                                {t('officerPerformance.openQueueLink')}
+                              </a>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Category Breakdown (with privacy suppression for counts < 5) */}
+                  {sortedDepartments.some(
+                    (dept) => (dept.category_distribution?.length ?? 0) > 0,
+                  ) ? (
+                    <div className="mt-4 grid grid-cols-1 gap-3 border-t border-[var(--ls-border)] pt-4 md:grid-cols-2">
+                      {sortedDepartments
+                        .filter((dept) => (dept.category_distribution?.length ?? 0) > 0)
+                        .map((dept) => (
                           <div
                             key={`${dept.department_id}-cats`}
-                            className="rounded-lg border border-[var(--ls-border)] p-4"
+                            className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-3.5 py-3"
                           >
                             <h3 className="text-xs font-semibold text-[var(--ls-ink)]">
                               {dept.department_name} — {t('officerPerformance.categoryBreakdown')}
                             </h3>
-                            {(dept.category_distribution?.length ?? 0) === 0 ? (
-                              <p className="mt-2 text-xs text-[var(--ls-muted)]">
-                                {t('officerPerformance.noBreakdownData')}
-                              </p>
-                            ) : (
-                              <ul className="mt-2 space-y-1.5 text-xs">
-                                {(dept.category_distribution ?? []).map((bucket) => (
-                                  <li
-                                    key={bucket.key}
-                                    className="flex items-center justify-between gap-2"
-                                  >
-                                    <span className="text-[var(--ls-ink)]">{bucket.label}</span>
-                                    {bucket.suppressed ? (
-                                      <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] text-[var(--ls-muted)]">
-                                        {t('officerPerformance.suppressedCell')}
-                                      </span>
-                                    ) : (
-                                      <span className="font-medium tabular-nums text-[var(--ls-ink)]">
-                                        {bucket.count}
-                                      </span>
-                                    )}
-                                  </li>
-                                ))}
-                              </ul>
-                            )}
+                            <ul className="mt-2 space-y-1 text-xs">
+                              {(dept.category_distribution ?? []).map((bucket) => (
+                                <li
+                                  key={bucket.key}
+                                  className="flex items-center justify-between gap-2"
+                                >
+                                  <span className="text-[var(--ls-ink)]">{bucket.label}</span>
+                                  {bucket.suppressed ? (
+                                    <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] text-[var(--ls-muted)]">
+                                      {t('officerPerformance.suppressedCell')}
+                                    </span>
+                                  ) : (
+                                    <span className="font-medium tabular-nums text-[var(--ls-ink)]">
+                                      {bucket.count}
+                                    </span>
+                                  )}
+                                </li>
+                              ))}
+                            </ul>
                           </div>
                         ))}
-                      </div>
-                    </section>
-                  </>
-                )}
+                    </div>
+                  ) : null}
+                </section>
+              )}
 
-                {/* Data Quality & Metric Dictionary */}
-                {(data.data_quality_warnings?.length ?? 0) > 0 ? (
-                  <section
-                    aria-label={t('officerPerformance.dataQualityHeading')}
-                    className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs"
-                  >
-                    <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
-                      {t('officerPerformance.dataQualityHeading')}
-                    </h2>
-                    <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-[var(--ls-ink)]">
-                      {data.data_quality_warnings.map((warning) => (
-                        <li key={warning}>{warning}</li>
-                      ))}
-                    </ul>
-                  </section>
-                ) : null}
-              </>
-            ) : null}
-          </>
-        )}
-      </div>
+              {/* Data Quality Warnings (only shown when non-empty) */}
+              {(data.data_quality_warnings?.length ?? 0) > 0 ? (
+                <section
+                  aria-label={t('officerPerformance.dataQualityHeading')}
+                  className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3 shadow-xs"
+                >
+                  <h2 className="text-xs font-semibold text-[var(--ls-ink)]">
+                    {t('officerPerformance.dataQualityHeading')}
+                  </h2>
+                  <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-xs text-[var(--ls-muted)]">
+                    {data.data_quality_warnings.map((warning) => (
+                      <li key={warning}>{warning}</li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
+            </>
+          ) : null}
+        </>
+      )}
+    </div>
   )
 }
 

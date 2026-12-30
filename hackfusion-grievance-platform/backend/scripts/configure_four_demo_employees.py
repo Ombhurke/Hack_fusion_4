@@ -119,6 +119,36 @@ STANDARD_TOOL_GRANTS: list[dict[str, Any]] = [
         "constraints": {},
     },
     {
+        "tool_name": "predictive.case_risk",
+        "permission_mode": "allow",
+        "scope_patterns": [],
+        "constraints": {},
+    },
+    {
+        "tool_name": "predictive.hotspots",
+        "permission_mode": "allow",
+        "scope_patterns": [],
+        "constraints": {},
+    },
+    {
+        "tool_name": "predictive.department_demand",
+        "permission_mode": "allow",
+        "scope_patterns": [],
+        "constraints": {},
+    },
+    {
+        "tool_name": "predictive.preventive_recommendations",
+        "permission_mode": "allow",
+        "scope_patterns": [],
+        "constraints": {},
+    },
+    {
+        "tool_name": "predictive.model_health",
+        "permission_mode": "allow",
+        "scope_patterns": [],
+        "constraints": {},
+    },
+    {
         "tool_name": "assignment.propose",
         "permission_mode": "require_approval",
         "scope_patterns": [],

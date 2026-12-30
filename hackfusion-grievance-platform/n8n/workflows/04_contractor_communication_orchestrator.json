@@ -1,0 +1,553 @@
+{
+  "id": "yP3wkUHeHR6lwTst",
+  "name": "LokSuno - Contractor Communication Orchestrator",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false,
+    "availableInMCP": true
+  },
+  "nodes": [
+    {
+      "id": "7c8868f5-f114-4ac4-ba01-acf838f4e4ab",
+      "name": "Execute Workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        128
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "b796d356-09a1-4ebc-9157-9d56f1a8b0f4",
+      "name": "Channel 1: Worker Assignment Email",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        224,
+        128
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "n0ZAOhJREo2ZKOa8",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "6373c356-67be-4a17-ab37-36563c7cdff2",
+      "name": "Check State After Email",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        448,
+        128
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://REPLACE_WITH_PUBLIC_API_BASE_URL/internal/assignments/' + encodeURIComponent(($('Execute Workflow Trigger').item.json.event || $('Execute Workflow Trigger').item.json).assignment_id || 'none') + '/communication-state' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "QCs0ddl5yoTKsHI2",
+          "name": "LokSuno Backend API"
+        }
+      }
+    },
+    {
+      "id": "58633469-67a9-48f2-8b5f-33899f9f60f9",
+      "name": "Should Escalate To WhatsApp?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        672,
+        128
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.should_stop_escalation }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              },
+              "rightValue": false
+            },
+            {
+              "leftValue": "={{ $json.can_send_whatsapp }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              },
+              "rightValue": true
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "a419aaf0-3af9-4900-b87f-9646bfbd493a",
+      "name": "Resolve WhatsApp Dispatch",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        896,
+        48
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://REPLACE_WITH_PUBLIC_API_BASE_URL/internal/communications/resolve-dispatch",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ audience: 'contractor', channel: 'whatsapp', contractor_assignment_id: ($('Execute Workflow Trigger').item.json.event || $('Execute Workflow Trigger').item.json).assignment_id, event_kind: 'operational' }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "QCs0ddl5yoTKsHI2",
+          "name": "LokSuno Backend API"
+        }
+      }
+    },
+    {
+      "id": "d48399e9-11b1-44af-8454-0796395d53ec",
+      "name": "Channel 2: WhatsApp Delivery",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1120,
+        48
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "dAZCcC4FkHL4fjeF",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "c700850c-cf89-46c3-bc65-68b0ba1b2d19",
+      "name": "Check State After WhatsApp",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1344,
+        48
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://REPLACE_WITH_PUBLIC_API_BASE_URL/internal/assignments/' + encodeURIComponent(($('Execute Workflow Trigger').item.json.event || $('Execute Workflow Trigger').item.json).assignment_id || 'none') + '/communication-state' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "QCs0ddl5yoTKsHI2",
+          "name": "LokSuno Backend API"
+        }
+      }
+    },
+    {
+      "id": "f17e07f7-6533-451b-8385-c836c6ead95f",
+      "name": "Should Escalate To AI Voice?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1568,
+        48
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.should_stop_escalation }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              },
+              "rightValue": false
+            },
+            {
+              "leftValue": "={{ $json.can_initiate_voice_call }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              },
+              "rightValue": true
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "a2c14542-0f0d-4c45-901b-cd3cfdf51393",
+      "name": "Resolve Voice Call Dispatch",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1792,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://REPLACE_WITH_PUBLIC_API_BASE_URL/internal/communications/resolve-dispatch",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ audience: 'contractor', channel: 'voice_call', contractor_assignment_id: ($('Execute Workflow Trigger').item.json.event || $('Execute Workflow Trigger').item.json).assignment_id, event_kind: 'operational' }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "QCs0ddl5yoTKsHI2",
+          "name": "LokSuno Backend API"
+        }
+      }
+    },
+    {
+      "id": "a1eb41f2-e243-478e-aea2-76861d792b93",
+      "name": "Channel 3: AI Voice Delivery",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        2016,
+        0
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "NtKJKYk8BwwpcFmr",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "7472f30a-74a5-4261-9153-e2efac2b0f5c",
+      "name": "Escalate Unanswered Assignment",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2240,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://REPLACE_WITH_PUBLIC_API_BASE_URL/internal/communications/escalation",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ idempotency_key: 'escalate:' + (($('Execute Workflow Trigger').item.json.event || $('Execute Workflow Trigger').item.json).assignment_id || 'na') + ':no-ack', assignment_id: ($('Execute Workflow Trigger').item.json.event || $('Execute Workflow Trigger').item.json).assignment_id || 'na', reason: 'No explicit acknowledgement after multi-channel outreach. Manual officer review required.', correlation_id: ($('Execute Workflow Trigger').item.json.event || $('Execute Workflow Trigger').item.json).correlation_id || null }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "QCs0ddl5yoTKsHI2",
+          "name": "LokSuno Backend API"
+        }
+      }
+    },
+    {
+      "id": "61a32570-e904-4306-b1b8-da93992f7a3a",
+      "name": "Record Escalation Stopped",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1792,
+        224
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { status: 'stopped_or_suppressed', channel: 'contractor_orchestrator' } }];"
+      }
+    },
+    {
+      "id": "6aa4de4c-672a-48e2-9a38-a05afe4b85dd",
+      "name": "Wait Post-Call Window",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2200,
+        120
+      ],
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 10,
+        "unit": "minutes"
+      },
+      "webhookId": "d8c3804f-a165-4ec4-9c22-634415ff6ac9"
+    },
+    {
+      "id": "f509f898-dd2c-42a3-b559-43b880154064",
+      "name": "Check State After Call",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2420,
+        120
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://REPLACE_WITH_PUBLIC_API_BASE_URL/internal/assignments/' + encodeURIComponent(($('Execute Workflow Trigger').item.json.event || $('Execute Workflow Trigger').item.json).assignment_id || 'none') + '/communication-state' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "QCs0ddl5yoTKsHI2",
+          "name": "LokSuno Backend API"
+        }
+      }
+    },
+    {
+      "id": "f0077fbf-746f-473c-9471-dd00214f35b7",
+      "name": "Still Unacknowledged?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2640,
+        120
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.should_stop_escalation }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Execute Workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Channel 1: Worker Assignment Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Channel 1: Worker Assignment Email": {
+      "main": [
+        [
+          {
+            "node": "Check State After Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check State After Email": {
+      "main": [
+        [
+          {
+            "node": "Should Escalate To WhatsApp?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should Escalate To WhatsApp?": {
+      "main": [
+        [
+          {
+            "node": "Resolve WhatsApp Dispatch",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record Escalation Stopped",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve WhatsApp Dispatch": {
+      "main": [
+        [
+          {
+            "node": "Channel 2: WhatsApp Delivery",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Channel 2: WhatsApp Delivery": {
+      "main": [
+        [
+          {
+            "node": "Check State After WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check State After WhatsApp": {
+      "main": [
+        [
+          {
+            "node": "Should Escalate To AI Voice?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should Escalate To AI Voice?": {
+      "main": [
+        [
+          {
+            "node": "Resolve Voice Call Dispatch",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record Escalation Stopped",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve Voice Call Dispatch": {
+      "main": [
+        [
+          {
+            "node": "Channel 3: AI Voice Delivery",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Channel 3: AI Voice Delivery": {
+      "main": [
+        [
+          {
+            "node": "Wait Post-Call Window",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait Post-Call Window": {
+      "main": [
+        [
+          {
+            "node": "Check State After Call",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check State After Call": {
+      "main": [
+        [
+          {
+            "node": "Still Unacknowledged?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Still Unacknowledged?": {
+      "main": [
+        [
+          {
+            "node": "Escalate Unanswered Assignment",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record Escalation Stopped",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "tags": [],
+  "pinData": {}
+}

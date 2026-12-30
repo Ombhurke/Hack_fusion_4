@@ -1,0 +1,176 @@
+{
+  "id": "dAZCcC4FkHL4fjeF",
+  "name": "LokSuno - WhatsApp Delivery",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false,
+    "availableInMCP": true
+  },
+  "nodes": [
+    {
+      "id": "098e8463-da00-4496-b584-17f5f0cfca90",
+      "name": "When Called by Another Workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        96
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "8decfc5f-7cc1-47d9-9871-d812047a0fd0",
+      "name": "Validate Consent & Sandbox Gate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        96
+      ],
+      "parameters": {
+        "jsCode": "const input = $input.first().json || {};\nconst mode = String(input.delivery_mode || 'sandbox').toLowerCase();\nconst allowed = Boolean(input.allowed);\nconst channel = String(input.channel || 'whatsapp').toLowerCase();\nconst explicitOptOut = input.whatsapp_opt_in === false;\nconst phone = String(input.recipient_phone_e164 || '').trim();\nconst validE164 = /^\\+[1-9]\\d{7,14}$/.test(phone);\nif (!allowed || channel !== 'whatsapp' || explicitOptOut) {\n  return [{ json: { status: 'blocked_policy', reason: explicitOptOut ? 'whatsapp_opt_out' : (!allowed ? 'backend_denied' : 'invalid_channel'), event_id: input.event_id || null } }];\n}\nif (!validE164) {\n  return [{ json: { status: 'skipped', reason: 'invalid_e164_phone', event_id: input.event_id || null } }];\n}\nif (mode !== 'live') {\n  return [{ json: { status: 'sandbox_suppressed', provider: 'twilio_whatsapp', reason: 'sandbox_mode_active', event_id: input.event_id || null, correlation_id: input.correlation_id || null } }];\n}\nif (!input.from_whatsapp) {\n  return [{ json: { status: 'blocked_config', provider: 'twilio_whatsapp', reason: 'missing_whatsapp_sender', event_id: input.event_id || null } }];\n}\nreturn [{ json: { status: 'ready', to: 'whatsapp:' + phone, from: String(input.from_whatsapp), message: String(input.message || '').slice(0, 1000), event_id: input.event_id || null, correlation_id: input.correlation_id || null } }];"
+      }
+    },
+    {
+      "id": "60c8cdf9-c905-45af-a181-da938fd4a996",
+      "name": "Is Live & Approved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        448,
+        96
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.status }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "ready"
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "4007fc08-026d-4afb-aa81-2b7c3451ba97",
+      "name": "Send Twilio WhatsApp",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        672,
+        0
+      ],
+      "parameters": {
+        "resource": "sms",
+        "operation": "send",
+        "from": "={{ $json.from }}",
+        "to": "={{ $json.to }}",
+        "toWhatsapp": true,
+        "message": "={{ $json.message }}"
+      },
+      "credentials": {
+        "twilioApi": {
+          "id": "VA4mu8akW4zSPgMt",
+          "name": "LokSuno Twilio"
+        }
+      }
+    },
+    {
+      "id": "f2612fe8-0516-4583-9a9f-278142d87267",
+      "name": "Redact WhatsApp Receipt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const res = $input.first().json || {};\nconst g = $('Validate Consent & Sandbox Gate').first().json || {};\nreturn [{ json: { status: res.sid ? 'sent' : 'failed', provider: 'twilio_whatsapp', provider_message_id: res.sid || null, event_id: g.event_id || null, correlation_id: g.correlation_id || null } }];"
+      }
+    },
+    {
+      "id": "b5b25568-8103-4976-8354-04e698f54c85",
+      "name": "Return Suppressed Receipt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        192
+      ],
+      "parameters": {
+        "jsCode": "const p = $input.first().json || {};\nreturn [{ json: { status: p.status || 'skipped', provider: 'twilio_whatsapp', reason: p.reason || 'suppressed', event_id: p.event_id || null, correlation_id: p.correlation_id || null } }];"
+      }
+    }
+  ],
+  "connections": {
+    "When Called by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Validate Consent & Sandbox Gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Consent & Sandbox Gate": {
+      "main": [
+        [
+          {
+            "node": "Is Live & Approved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Live & Approved?": {
+      "main": [
+        [
+          {
+            "node": "Send Twilio WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Suppressed Receipt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Twilio WhatsApp": {
+      "main": [
+        [
+          {
+            "node": "Redact WhatsApp Receipt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "tags": [],
+  "pinData": {}
+}

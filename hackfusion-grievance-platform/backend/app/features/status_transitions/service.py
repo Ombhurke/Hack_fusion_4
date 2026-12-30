@@ -19,6 +19,7 @@ from app.features.audit.service import (
     record_audit_event,
     staff_actor_kind,
 )
+from app.features.communications.outbox_publisher import try_emit_domain_event_in_tx
 from app.features.status_transitions.schemas import (
     ALLOWED_TRANSITIONS,
     REASON_REQUIRED_TARGETS,
@@ -697,6 +698,38 @@ def apply_status_transition_in_tx(
                 },
             ),
             allow_unprovisioned_fallback=False,
+        )
+        _evt_type = (
+            "grievance.resolved"
+            if payload.to_status == "RESOLVED"
+            else (
+                "sla.escalated"
+                if payload.to_status == "ESCALATED"
+                else (
+                    "grievance.disputed"
+                    if payload.to_status == "REOPENED"
+                    else "grievance.status_changed"
+                )
+            )
+        )
+        try_emit_domain_event_in_tx(
+            conn,
+            aggregate_type="grievance",
+            aggregate_id=grievance_id,
+            event_type=_evt_type,
+            correlation_id=uuid.uuid5(
+                uuid.NAMESPACE_URL, f"loksuno-status:{grievance_id}:{next_version}"
+            ),
+            actor_kind=resolved_actor_kind,
+            actor_id=str(actor_user_id or "system"),
+            idempotency_key=f"{_evt_type}:{grievance_id}:v{next_version}",
+            safe_payload={
+                "grievance_id": str(grievance_id),
+                "from_status": from_status,
+                "to_status": payload.to_status,
+                "version": int(next_version),
+                "audience": "citizen",
+            },
         )
 
         # Optional milestone WhatsApp outbox row (savepoint-isolated so WhatsApp never

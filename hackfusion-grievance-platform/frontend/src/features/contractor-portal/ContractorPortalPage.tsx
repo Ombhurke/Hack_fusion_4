@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react'
+import { LanguageSelector } from '../../components/LanguageSelector'
 import { StatusBadge } from '../../components/ui'
 import {
   fetchContractorPortalAssignment,
@@ -6,6 +7,14 @@ import {
   uploadEvidenceViaContractorPortal,
   type ContractorPortalAssignmentView,
 } from './contractorApi'
+
+function formatStatusLabel(status: string): string {
+  return status
+    .toLowerCase()
+    .split('_')
+    .map((part) => (part ? part[0].toUpperCase() + part.slice(1) : ''))
+    .join(' ')
+}
 
 export const ContractorPortalPage: React.FC = () => {
   const params =
@@ -33,21 +42,37 @@ export const ContractorPortalPage: React.FC = () => {
 
   const loadAssignment = useCallback(async () => {
     if (!assignmentId || !token) return
-    setLoading(true)
-    setError(null)
     try {
       const data = await fetchContractorPortalAssignment(assignmentId, token)
       setAssignment(data)
+      setError(null)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load contractor assignment.')
+      setError(err instanceof Error ? err.message : 'Unable to load this task link.')
     } finally {
       setLoading(false)
     }
   }, [assignmentId, token])
 
   useEffect(() => {
-    void loadAssignment()
-  }, [loadAssignment])
+    if (!assignmentId || !token) return
+    let active = true
+    void fetchContractorPortalAssignment(assignmentId, token)
+      .then((data) => {
+        if (!active) return
+        setAssignment(data)
+        setError(null)
+      })
+      .catch((err) => {
+        if (!active) return
+        setError(err instanceof Error ? err.message : 'Unable to load this task link.')
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [assignmentId, token])
 
   useEffect(() => {
     return () => {
@@ -96,11 +121,17 @@ export const ContractorPortalPage: React.FC = () => {
         note: decisionNote.trim(),
         token,
       })
-      setNotice(`Recorded response: ${decision}.`)
+      setNotice(
+        decision === 'ACCEPT'
+          ? 'Task accepted.'
+          : decision === 'REJECT'
+            ? 'Task declined. The department has been notified.'
+            : 'Work marked in progress.',
+      )
       setDecisionNote('')
       await loadAssignment()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to submit confirmation response.')
+      setError(err instanceof Error ? err.message : 'Unable to submit response.')
     } finally {
       setBusy(false)
     }
@@ -140,41 +171,66 @@ export const ContractorPortalPage: React.FC = () => {
       setNotice('Completion photo submitted for officer verification.')
       await loadAssignment()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to upload completion evidence.')
+      setError(err instanceof Error ? err.message : 'Unable to upload proof photo.')
     } finally {
       setBusy(false)
     }
   }
 
+  const statusTone =
+    assignment?.assignment_status === 'COMPLETED'
+      ? 'success'
+      : assignment?.assignment_status === 'REJECTED'
+        ? 'danger'
+        : assignment?.assignment_status === 'PENDING_CONFIRMATION'
+          ? 'warning'
+          : 'info'
+
   return (
     <main className="min-h-screen bg-[var(--ls-canvas)] px-4 py-8 text-[var(--ls-ink)]">
-      <div className="mx-auto max-w-2xl space-y-6 rounded-2xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-6 shadow-sm">
-        <header className="border-b border-[var(--ls-divider)] pb-4">
-          <p className="text-sm font-medium text-[var(--ls-brand)]">
-            LokSuno field contractor portal
-          </p>
-          <h1 className="mt-1 text-2xl font-semibold text-[var(--ls-ink)]">
-            Assignment confirmation and completion proof
-          </h1>
+      <div className="mx-auto max-w-xl space-y-5 rounded-2xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-5 shadow-xs sm:p-6">
+        <header className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--ls-divider)] pb-4">
+          <div>
+            <p className="text-sm font-medium text-[var(--ls-brand)]">
+              LokSuno field task
+            </p>
+            <h1 className="mt-1 text-xl font-semibold text-[var(--ls-ink)]">
+              Task response and completion proof
+            </h1>
+          </div>
+          <LanguageSelector compact />
         </header>
 
         {!assignmentId || !token ? (
-          <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
-            Open the signed assignment link sent to your registered email or WhatsApp.
-          </p>
+          <div className="space-y-2 rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-canvas)] p-4 text-sm text-[var(--ls-ink-secondary)]">
+            <p className="font-medium text-[var(--ls-ink)]">
+              Open this form from your WhatsApp or email link.
+            </p>
+            <p className="text-xs leading-relaxed text-[var(--ls-muted)]">
+              To accept or reject a task quickly, reply <strong className="text-[var(--ls-ink)]">ACCEPT</strong> or{' '}
+              <strong className="text-[var(--ls-ink)]">REJECT</strong> directly on WhatsApp. Use the signed link in
+              that message to upload your completion photo and GPS proof.
+            </p>
+          </div>
         ) : loading ? (
           <p className="py-8 text-sm text-[var(--ls-muted)]">Loading assignment details…</p>
-        ) : error ? (
-          <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-900">
+        ) : error && !assignment ? (
+          <p
+            role="alert"
+            className="rounded-xl border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-4 text-sm text-[var(--ls-state-danger-fg)]"
+          >
             {error}
           </p>
         ) : assignment ? (
-          <div className="space-y-6 text-sm">
+          <div className="space-y-4 text-sm">
             {notice ? (
-              <div role="status" className="space-y-1 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-950">
+              <div
+                role="status"
+                className="space-y-1 rounded-xl border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] px-3.5 py-2.5 text-xs text-[var(--ls-state-success-fg)]"
+              >
                 <p className="font-medium">{notice}</p>
                 {lastUploadCheck?.gpsStatus ? (
-                  <p className="text-xs tabular-nums text-emerald-900">
+                  <p className="tabular-nums">
                     GPS check: {lastUploadCheck.gpsStatus}
                     {typeof lastUploadCheck.distanceMeters === 'number'
                       ? ` (${Math.round(lastUploadCheck.distanceMeters)} m from case location)`
@@ -182,57 +238,85 @@ export const ContractorPortalPage: React.FC = () => {
                   </p>
                 ) : null}
                 {lastUploadCheck?.duplicateWarning ? (
-                  <p className="text-xs font-medium text-amber-900">
+                  <p className="font-medium text-amber-900">
                     Flagged for officer review: {lastUploadCheck.duplicateWarning}
                   </p>
                 ) : null}
               </div>
             ) : null}
 
-            <section className="space-y-3 rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-canvas)] p-4">
+            {error ? (
+              <p
+                role="alert"
+                className="rounded-xl border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-3.5 py-2.5 text-xs text-[var(--ls-state-danger-fg)]"
+              >
+                {error}
+              </p>
+            ) : null}
+
+            {/* Task Summary */}
+            <section className="space-y-3 rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-canvas)] p-4 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-mono text-sm font-medium text-[var(--ls-brand)]">
                   {assignment.tracking_ref}
                 </span>
-                <StatusBadge label={assignment.assignment_status} tone="info" />
+                <StatusBadge
+                  size="sm"
+                  label={formatStatusLabel(assignment.assignment_status)}
+                  tone={statusTone}
+                />
               </div>
-              <h2 className="text-base font-semibold text-[var(--ls-ink)]">{assignment.grievance_title}</h2>
-              <p className="text-sm text-[var(--ls-muted)]">{assignment.grievance_summary}</p>
-              <dl className="grid grid-cols-1 gap-3 pt-2 text-sm sm:grid-cols-2">
+              <div>
+                <h2 className="text-base font-semibold text-[var(--ls-ink)]">
+                  {assignment.grievance_title}
+                </h2>
+                {assignment.grievance_summary ? (
+                  <p className="mt-1 text-[var(--ls-ink-secondary)]">{assignment.grievance_summary}</p>
+                ) : null}
+              </div>
+              <dl className="grid grid-cols-1 gap-2.5 border-t border-[var(--ls-divider)] pt-3 sm:grid-cols-2">
                 <div>
-                  <dt className="text-xs text-[var(--ls-muted)]">Department</dt>
-                  <dd className="font-medium text-[var(--ls-ink)]">{assignment.department_name}</dd>
+                  <dt className="text-[var(--ls-muted)]">Department</dt>
+                  <dd className="mt-0.5 font-medium text-[var(--ls-ink)]">{assignment.department_name}</dd>
                 </div>
                 <div>
-                  <dt className="text-xs text-[var(--ls-muted)]">Location</dt>
-                  <dd className="font-medium text-[var(--ls-ink)]">{assignment.location_label}</dd>
+                  <dt className="text-[var(--ls-muted)]">Location</dt>
+                  <dd className="mt-0.5 font-medium text-[var(--ls-ink)]">{assignment.location_label}</dd>
                 </div>
                 <div>
-                  <dt className="text-xs text-[var(--ls-muted)]">Scheduled visit</dt>
-                  <dd className="font-mono tabular-nums text-[var(--ls-ink)]">
+                  <dt className="text-[var(--ls-muted)]">Scheduled visit</dt>
+                  <dd className="mt-0.5 font-mono tabular-nums text-[var(--ls-ink)]">
                     {assignment.visit_date} ({assignment.visit_window_start.slice(0, 5)}–{assignment.visit_window_end.slice(0, 5)})
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-xs text-[var(--ls-muted)]">Resolution deadline</dt>
-                  <dd className="font-mono tabular-nums text-[var(--ls-ink)]">{assignment.resolution_deadline}</dd>
+                  <dt className="text-[var(--ls-muted)]">Resolution deadline</dt>
+                  <dd className="mt-0.5 font-mono tabular-nums text-[var(--ls-ink)]">{assignment.resolution_deadline}</dd>
                 </div>
               </dl>
-              <div className="border-t border-[var(--ls-divider)] pt-3">
-                <span className="font-medium text-[var(--ls-ink)]">Work instructions: </span>
-                <span className="text-[var(--ls-muted)]">{assignment.work_instructions}</span>
-              </div>
+              {assignment.work_instructions ? (
+                <div className="border-t border-[var(--ls-divider)] pt-2.5">
+                  <span className="font-medium text-[var(--ls-ink)]">Work instructions: </span>
+                  <span className="text-[var(--ls-ink-secondary)]">{assignment.work_instructions}</span>
+                </div>
+              ) : null}
             </section>
 
+            {/* Step 1: Respond */}
             {assignment.assignment_status === 'PENDING_CONFIRMATION' ? (
-              <section className="space-y-3 rounded-xl border border-[var(--ls-divider)] p-4">
-                <p className="font-medium text-[var(--ls-ink)]">Respond before deadline</p>
+              <section className="space-y-3 rounded-xl border border-[var(--ls-divider)] p-4 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <p className="text-sm font-medium text-[var(--ls-ink)]">1. Confirm this task</p>
+                  <span className="text-[11px] text-[var(--ls-muted)]">
+                    Or reply ACCEPT / REJECT on WhatsApp
+                  </span>
+                </div>
                 <textarea
                   rows={2}
                   value={decisionNote}
                   onChange={(e) => setDecisionNote(e.target.value)}
                   placeholder="Optional ETA or reason for rejection"
-                  className="w-full rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-3 text-sm"
+                  className="w-full rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-canvas)] p-2.5 text-sm text-[var(--ls-ink)]"
                 />
                 <div className="flex flex-wrap gap-2">
                   <button
@@ -255,25 +339,30 @@ export const ContractorPortalPage: React.FC = () => {
               </section>
             ) : null}
 
+            {/* Step 2: Start Work */}
             {assignment.assignment_status === 'ACCEPTED' ? (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void handleDecision('START_WORK')}
-                className="min-h-[44px] rounded-lg bg-[var(--ls-brand)] px-4 text-sm font-medium text-[var(--ls-on-brand)] transition-opacity hover:opacity-90 disabled:opacity-50"
-              >
-                Mark work in progress
-              </button>
+              <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--ls-divider)] p-4 text-xs">
+                <p className="text-sm font-medium text-[var(--ls-ink)]">2. Start field work</p>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleDecision('START_WORK')}
+                  className="min-h-[44px] rounded-lg bg-[var(--ls-brand)] px-4 text-sm font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] disabled:opacity-50"
+                >
+                  Mark work in progress
+                </button>
+              </section>
             ) : null}
 
+            {/* Step 3: Submit Completion Proof */}
             {['ACCEPTED', 'IN_PROGRESS', 'COMPLETED'].includes(assignment.assignment_status) ? (
               <form
                 onSubmit={(e) => void handleUploadEvidence(e)}
-                className="space-y-4 rounded-xl border border-[var(--ls-divider)] p-4"
+                className="space-y-4 rounded-xl border border-[var(--ls-divider)] p-4 text-xs"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <p className="font-medium text-[var(--ls-ink)]">Live camera completion proof</p>
+                    <p className="text-sm font-medium text-[var(--ls-ink)]">Live camera completion proof</p>
                     <p className="text-xs text-[var(--ls-muted)]">
                       Use the rear camera at the site so GPS distance and server timestamp can be checked
                     </p>
@@ -330,16 +419,40 @@ export const ContractorPortalPage: React.FC = () => {
                   value={completionNotes}
                   onChange={(e) => setCompletionNotes(e.target.value)}
                   placeholder="Describe the completed work and site condition"
-                  className="w-full rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-3 text-sm"
+                  className="w-full rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-canvas)] p-3 text-sm text-[var(--ls-ink)]"
                 />
                 <button
                   type="submit"
                   disabled={busy || !photoFile}
-                  className="min-h-[44px] w-full rounded-lg bg-[var(--ls-brand)] px-4 text-sm font-medium text-[var(--ls-on-brand)] transition-opacity hover:opacity-90 disabled:opacity-45"
+                  className="min-h-[44px] w-full rounded-lg bg-[var(--ls-brand)] px-4 text-sm font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] disabled:opacity-45"
                 >
                   {busy ? 'Uploading proof…' : 'Submit proof for officer verification'}
                 </button>
               </form>
+            ) : null}
+
+            {/* Submitted Proofs */}
+            {assignment.evidence && assignment.evidence.length > 0 ? (
+              <section className="space-y-2 rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-canvas)] p-4 text-xs">
+                <p className="font-medium text-[var(--ls-ink)]">
+                  Submitted proofs ({assignment.evidence.length})
+                </p>
+                <ul className="space-y-1.5">
+                  {assignment.evidence.map((ev, idx) => (
+                    <li
+                      key={ev.id ?? idx}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 py-2"
+                    >
+                      <span className="truncate font-medium text-[var(--ls-ink)]">
+                        {ev.original_filename || `Proof ${idx + 1}`}
+                      </span>
+                      <span className="font-mono text-[11px] text-[var(--ls-muted)]">
+                        {formatStatusLabel(ev.verification_status || 'PENDING')}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
             ) : null}
           </div>
         ) : null}

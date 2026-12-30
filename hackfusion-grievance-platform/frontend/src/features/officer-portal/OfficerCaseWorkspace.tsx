@@ -39,6 +39,7 @@ import {
   type V4CoordinationSnapshotDto,
 } from '../v4-portals/v4ApiClient'
 import { V4CoordinationPanel } from '../v4-portals/V4CoordinationPanel'
+import { AiProposalsCard } from './AiProposalsCard'
 import { AuditComparisonSection } from './AuditComparisonPanel'
 import { isOverdue } from './caseDates'
 import { type B6OperationalEvent } from './b6OperationalEvents'
@@ -68,6 +69,7 @@ import { PriorityIntelligenceCard } from './PriorityIntelligenceCard'
 import { SupportGroupSummaryCard } from './SupportGroupSummaryCard'
 import { fetchGrievanceEscalationHistory, type EscalationHistoryItem } from './group2Api'
 import { useCaseAiActivity } from './useCaseAiActivity'
+import { awaitsWorkOrderDecision, WorkOrderDecisionCard } from './WorkOrderDecisionCard'
 
 export interface OfficerCaseWorkspaceProps {
   item: OfficerQueueCaseCardItem
@@ -976,6 +978,12 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
               </div>
             ) : null}
 
+            {awaitsWorkOrderDecision(v4Snapshot) ? (
+              <button type="button" onClick={() => setActiveTab('final_review')} className="text-sm font-semibold text-[var(--ls-brand)] underline">
+                This work order waits for your decision. Open Final Review
+              </button>
+            ) : null}
+
             {combinedWorkTimeline.length === 0 ? (
               <p className="rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-canvas)] px-4 py-6 text-center text-sm text-[var(--ls-muted)]">
                 No work timeline entries yet.
@@ -1296,6 +1304,18 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
 
         {activeTab === 'final_review' && (
           <div className="space-y-4">
+            {v4Auth && v4Snapshot ? (
+              <WorkOrderDecisionCard
+                key={item.id}
+                caseId={item.id}
+                role={v4Role}
+                authToken={v4Auth.token}
+                snapshot={v4Snapshot}
+                hasOfficer={Boolean(item.assigned_officer_id)}
+                onDecided={handleMutated}
+              />
+            ) : null}
+            <AiProposalsCard key={`proposals-${item.id}`} grievanceId={item.id} refreshToken={v4RefreshTick} onDecided={handleMutated} />
             {v4Auth ? (
               <V4CoordinationPanel
                 caseId={item.id}
