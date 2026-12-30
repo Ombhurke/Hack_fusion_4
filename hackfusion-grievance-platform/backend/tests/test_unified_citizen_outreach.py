@@ -327,11 +327,95 @@ def test_unified_outreach_api_requires_fresh_consent_and_enforces_scope(tmp_path
     )
     assert no_consent.status_code == 400
 
-    # Arming WITH fresh consent succeeds without live sends/calls!
+    # Arming WITH fresh consent succeeds without live sends/calls & queues voice intent!
     ok = client.post(
         f"/api/v1/voice/officer/outreach/{rid}/approve",
         json={"fresh_call_consent_confirmed": True},
     )
     assert ok.status_code == 200
     assert ok.json()["live_send_executed"] is False
+    assert ok.json()["whatsapp_dispatch_status"] == "GATED_SEND_DISABLED"
+    assert ok.json()["voice_dispatch_status"] == "GATED_PSTN_DISABLED"
+    assert ok.json()["voice_intent_id"]
     assert ok.json()["request"]["status"] == "AWAITING_RESPONSE"
+
+    # Real voice verification inbound handler atomically satisfies the shared outreach request
+    # and cancels pending WhatsApp reminder!
+    from app.features.voice_bridge.contracts import VoiceVerificationResultInput
+
+    v_res = svc.ingest_verification_result(
+        settings,
+        VoiceVerificationResultInput(
+            submission_id="sub_real_hook",
+            conversation_id="conv_real_hook",
+            case_ref="LS-2026-D002A",
+            case_version=2,
+            cycle_id="cyc_api_1",
+            source="browser_voice",
+            outcome="resolved",
+            explicitly_confirmed=True,
+            recorded_at=datetime.now(tz=UTC),
+        ),
+    )
+    assert v_res["auto_closed"] is False
+    assert len(v_res["unified_outreach_updates"]) == 1
+    assert v_res["unified_outreach_updates"][0]["classification"] == "ACCEPTED_SATISFIED"
+    assert v_res["unified_outreach_updates"][0]["whatsapp_reminder_state"] == "CANCELLED_SATISFIED"
+    assert v_res["unified_outreach_updates"][0]["request_status"] == "SATISFIED"
+
+    # Canonical phone mismatch & stale version checks reject approval 409!
+    from app.features.voice_bridge.unified_outreach import notify_unified_outreach_for_inbound
+
+    stale_prev = client.post(
+        "/api/v1/voice/officer/cases/LS-2026-D002A/outreach/preview",
+        json={
+            "objective_type": "clarification",
+            "channel": "whatsapp",
+            "recipient_e164": "+919999999999",
+            "whatsapp_opt_in": True,
+            "idempotency_key": "ik-mismatch-001",
+        },
+    )
+    rid_mm = stale_prev.json()["request"]["request_id"]
+    # Simulate canonical phone on snapshot differing from preview recipient
+    orig_get = svc.case_reader.get_case_snapshot  # type: ignore[union-attr]
+    svc.case_reader.get_case_snapshot = lambda ref: {  # type: ignore[method-assign,union-attr]
+        **(orig_get(ref) or {}),
+        "citizen_phone_e164": "+919876543210",
+    }
+    mm = client.post(
+        f"/api/v1/voice/officer/outreach/{rid_mm}/approve",
+        json={"fresh_call_consent_confirmed": False},
+    )
+    assert mm.status_code == 409
+    assert "RECIPIENT_PHONE_MISMATCH" in mm.json()["detail"]
+
+    # Simulate stale version
+    svc.case_reader.get_case_snapshot = lambda ref: {  # type: ignore[method-assign,union-attr]
+        **(orig_get(ref) or {}),
+        "version": 99,
+    }
+    st = client.post(
+        f"/api/v1/voice/officer/outreach/{rid_mm}/approve",
+        json={"fresh_call_consent_confirmed": False},
+    )
+    assert st.status_code == 409
+    assert "STALE_OUTREACH_CASE_VERSION" in st.json()["detail"]
+
+    # WhatsApp post-commit helper triggers CONTRADICTION_REVIEW when contradicting earlier voice reply!
+    wa_contra = notify_unified_outreach_for_inbound(
+        db_path=db_file,
+        channel="whatsapp",
+        provider_id="wamid_postcommit_contra",
+        sender_e164="+919876543210",
+        case_ref="LS-2026-D002A",
+        case_version=2,
+        cycle_id="cyc_api_1",
+        raw_text="not_resolved",
+        explicitly_confirmed=True,
+    )
+    assert len(wa_contra) == 1
+    assert wa_contra[0]["classification"] == "CONTRADICTION_FLAGGED"
+    assert wa_contra[0]["request_status"] == "CONTRADICTION_REVIEW"
+    assert wa_contra[0]["accepted_outcome"] == "resolved"
+    assert wa_contra[0]["auto_closed"] is False

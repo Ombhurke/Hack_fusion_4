@@ -1531,6 +1531,7 @@ def process_inbound_whatsapp_job(
 
     wa_transport = transport or build_whatsapp_transport(settings)
     post_commit_consultation_args: dict[str, Any] | None = None
+    post_commit_outreach_args: dict[str, Any] | None = None
     result: dict[str, Any] = {"message_sid": message_sid}
 
     with open_backend_service_transaction(settings) as conn:
@@ -1771,6 +1772,30 @@ def process_inbound_whatsapp_job(
                             "is_late": is_late,
                             "note": body_text[:300],
                         }
+                        # Capture canonical tracking_ref & version for shared WhatsApp+voice outreach store.
+                        try:
+                            conn.execute("SAVEPOINT wa_outreach_meta_sp;")
+                            gr_meta = conn.execute(
+                                "SELECT tracking_ref, version FROM app.grievances WHERE id = %s::uuid LIMIT 1",
+                                (cyc.grievance_id,),
+                            ).fetchone()
+                            if gr_meta is not None and gr_meta[0]:
+                                post_commit_outreach_args = {
+                                    "provider_id": str(message_sid),
+                                    "sender_e164": str(from_e164),
+                                    "case_ref": str(gr_meta[0]),
+                                    "case_version": int(gr_meta[1] or 1),
+                                    "cycle_id": str(cyc.cycle_id),
+                                    "raw_text": (
+                                        "resolved"
+                                        if parsed.canonical_feedback == "resolved"
+                                        else "not_resolved"
+                                    ),
+                                    "received_at": received_at,
+                                }
+                            conn.execute("RELEASE SAVEPOINT wa_outreach_meta_sp;")
+                        except Exception:
+                            conn.execute("ROLLBACK TO SAVEPOINT wa_outreach_meta_sp;")
                     result.update(
                         {
                             "outcome": (
@@ -2329,6 +2354,23 @@ def process_inbound_whatsapp_job(
             settings=settings,
         )
         result["consultation_wake"] = wake_res
+
+    if post_commit_outreach_args is not None:
+        try:
+            from app.features.voice_bridge.store import DEFAULT_VOICE_BRIDGE_DB
+            from app.features.voice_bridge.unified_outreach import (
+                notify_unified_outreach_for_inbound,
+            )
+
+            outreach_db = settings.voice_bridge_db_path or DEFAULT_VOICE_BRIDGE_DB
+            result["unified_outreach_updates"] = notify_unified_outreach_for_inbound(
+                db_path=outreach_db,
+                channel="whatsapp",
+                explicitly_confirmed=True,
+                **post_commit_outreach_args,
+            )
+        except Exception:
+            result["unified_outreach_updates"] = []
 
     return result
 

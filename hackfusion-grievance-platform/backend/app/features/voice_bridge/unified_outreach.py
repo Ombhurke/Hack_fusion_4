@@ -786,3 +786,53 @@ class UnifiedCitizenOutreachStore:
             return out
         finally:
             conn.close()
+
+
+def notify_unified_outreach_for_inbound(
+    *,
+    db_path: str | Path,
+    channel: Literal["whatsapp", "voice"],
+    provider_id: str,
+    sender_e164: str | None,
+    case_ref: str,
+    case_version: int,
+    cycle_id: str | None = None,
+    raw_text: str,
+    explicitly_confirmed: bool = True,
+    received_at: datetime | None = None,
+) -> list[dict[str, Any]]:
+    """Correlate a verified real inbound WhatsApp or voice response to matching shared outreach requests.
+
+    Only updates requests matching `(case_ref, case_version)` (and `cycle_id` / `sender_e164` inside
+    `record_outreach_response`). Safe no-op when no unified request exists for the case.
+    """
+    path = Path(db_path)
+    if not path.exists() or not case_ref:
+        return []
+    store = UnifiedCitizenOutreachStore(path)
+    matches = store.list_requests_for_case(case_ref)
+    if not matches:
+        return []
+    updates: list[dict[str, Any]] = []
+    for req in matches:
+        if req.get("status") not in ("AWAITING_RESPONSE", "SATISFIED", "CONTRADICTION_REVIEW"):
+            continue
+        if int(req.get("case_version") or 0) != int(case_version):
+            continue
+        if req.get("cycle_id") and cycle_id and str(req["cycle_id"]) != str(cycle_id):
+            continue
+        updates.append(
+            store.record_outreach_response(
+                request_id=str(req["request_id"]),
+                channel=channel,
+                provider_id=provider_id,
+                sender_e164=sender_e164,
+                case_ref=case_ref,
+                case_version=case_version,
+                cycle_id=cycle_id,
+                raw_text=raw_text,
+                explicitly_confirmed=explicitly_confirmed,
+                received_at=received_at,
+            )
+        )
+    return updates

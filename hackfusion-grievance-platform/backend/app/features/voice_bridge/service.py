@@ -46,6 +46,7 @@ from app.features.voice_bridge.follow_up_decision import (
     evaluate_voice_follow_up_need,
     resolve_officer_voice_command,
 )
+from app.features.voice_bridge.unified_outreach import notify_unified_outreach_for_inbound
 from app.features.voice_bridge.store import (
     DEFAULT_VOICE_BRIDGE_DB,
     SqliteVoiceBridgeStore,
@@ -858,6 +859,23 @@ class VoiceIntegrationService:
                 "v4_resume": v4_res.model_dump(mode="json"),
             },
         )
+        outreach_updates: list[dict[str, Any]] = []
+        store_db = getattr(self.store, "db_path", None)
+        if store_db is not None and inp.confirmed_answers:
+            try:
+                outreach_updates = notify_unified_outreach_for_inbound(
+                    db_path=store_db,
+                    channel="voice",
+                    provider_id=f"{inp.conversation_id}:{inp.submission_id}",
+                    sender_e164=None,
+                    case_ref=inp.case_ref,
+                    case_version=inp.case_version,
+                    raw_text="; ".join(f"{k}: {v}" for k, v in inp.confirmed_answers.items()),
+                    explicitly_confirmed=inp.explicitly_confirmed,
+                    received_at=inp.recorded_at,
+                )
+            except Exception:
+                outreach_updates = []
         self._record_event(
             case_ref=inp.case_ref,
             department_id=snap.get("department_id"),
@@ -874,6 +892,7 @@ class VoiceIntegrationService:
             "review_packet_id": review_out.get("packet_id"),
             "canonical_mutated": False,
             "v4_resume": v4_res.model_dump(mode="json"),
+            "unified_outreach_updates": outreach_updates,
         }
 
     def _enqueue_employee_review(
@@ -1006,6 +1025,24 @@ class VoiceIntegrationService:
                 "v4_resume": v4_res.model_dump(mode="json"),
             },
         )
+        outreach_updates: list[dict[str, Any]] = []
+        store_db = getattr(self.store, "db_path", None)
+        if store_db is not None:
+            try:
+                outreach_updates = notify_unified_outreach_for_inbound(
+                    db_path=store_db,
+                    channel="voice",
+                    provider_id=f"{inp.conversation_id}:{inp.submission_id}",
+                    sender_e164=None,
+                    case_ref=inp.case_ref,
+                    case_version=inp.case_version,
+                    cycle_id=inp.cycle_id,
+                    raw_text=inp.outcome,
+                    explicitly_confirmed=inp.explicitly_confirmed,
+                    received_at=inp.recorded_at,
+                )
+            except Exception:
+                outreach_updates = []
         self._record_event(
             case_ref=inp.case_ref,
             department_id=snap.get("department_id"),
@@ -1023,6 +1060,7 @@ class VoiceIntegrationService:
             "disagreement_detected": disagreement,
             "auto_closed": False,
             "v4_resume": v4_res.model_dump(mode="json"),
+            "unified_outreach_updates": outreach_updates,
         }
 
     def record_external_channel_feedback(self, case_ref: str, *, channel: str, outcome: str) -> None:

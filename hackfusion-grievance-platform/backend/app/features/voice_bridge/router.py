@@ -318,10 +318,8 @@ def create_unified_citizen_outreach_preview(
     cycle_id = payload.cycle_id or snap.get("cycle_id")
     if payload.objective_type == "resolution_feedback" and not cycle_id:
         raise HTTPException(status_code=409, detail="Active verification cycle required for resolution feedback.")
-    # Server enforces consent from canonical consent_records OR explicit preview verification only —
-    # never bypasses opt-out.
+    # Server enforces canonical consent from app.consent_records (NEVER lets UI checkbox forge consent!).
     db_voice_consent = bool(snap.get("voice_consent_active", False))
-    effective_voice_consent = db_voice_consent and bool(payload.voice_consent_confirmed or db_voice_consent)
     plan = decide_citizen_outreach_plan(
         case_ref=case_ref,
         case_version=int(snap.get("version") or snap.get("case_version") or 1),
@@ -329,7 +327,7 @@ def create_unified_citizen_outreach_preview(
         requested_channel=payload.channel,
         recipient_e164=payload.recipient_e164,
         whatsapp_opt_in=bool(payload.whatsapp_opt_in),
-        voice_consent_active=effective_voice_consent,
+        voice_consent_active=db_voice_consent,
         voice_opted_out=bool(snap.get("voice_opted_out", False)),
         meaningful_update=payload.meaningful_update,
         citizen_requested_voice=payload.citizen_requested_voice,
@@ -370,7 +368,52 @@ def approve_unified_citizen_outreach(
         raise HTTPException(status_code=403, detail="Cross-department access denied.")
     if verified_dept and item_dept and verified_dept != item_dept:
         raise HTTPException(status_code=403, detail="Cross-department access denied.")
-    # Live external sends/calls stay strictly gated by server flags!
+    # Re-verify canonical live case_version, cycle_id, opt-out, consent & phone BEFORE arming/dispatch!
+    snap = svc.case_reader.get_case_snapshot(str(existing["case_ref"])) if svc.case_reader else None
+    if snap is None:
+        raise HTTPException(status_code=404, detail="Case not found.")
+    live_ver = int(snap.get("version") or snap.get("case_version") or 1)
+    if int(existing["case_version"]) != live_ver:
+        raise HTTPException(
+            status_code=409,
+            detail=f"STALE_OUTREACH_CASE_VERSION: preview is v{existing['case_version']}, live case is v{live_ver}.",
+        )
+    if existing.get("cycle_id") and str(existing["cycle_id"]) != str(snap.get("cycle_id") or ""):
+        raise HTTPException(status_code=409, detail="STALE_VERIFICATION_CYCLE: active cycle changed.")
+    canonical_phone = snap.get("citizen_phone_e164") or snap.get("verified_phone_e164")
+    if canonical_phone and existing.get("recipient_e164") and str(canonical_phone) != str(existing["recipient_e164"]):
+        raise HTTPException(status_code=409, detail="RECIPIENT_PHONE_MISMATCH: phone does not match verified citizen record.")
+
+    selected = list(existing.get("selected_channels") or [])
+    if "voice" in selected:
+        if bool(snap.get("voice_opted_out", False)):
+            raise HTTPException(status_code=409, detail="CITIZEN_OPTED_OUT: voice outreach revoked.")
+        if not bool(snap.get("voice_consent_active", False)):
+            raise HTTPException(status_code=409, detail="VOICE_CONSENT_MISSING: canonical voice consent required.")
+
+    # Queue voice intent inside the authoritative CallPlannerStore ledger (never dials directly!).
+    voice_intent_id: str | None = None
+    if "voice" in selected and payload.fresh_call_consent_confirmed and hasattr(svc.store, "enqueue_and_optionally_approve_intent"):
+        ev_kind = "resolution_verification" if existing["objective_type"] == "resolution_feedback" else "missing_essential_info"
+        planned = svc.store.enqueue_and_optionally_approve_intent(  # type: ignore[attr-defined]
+            case_ref=str(existing["case_ref"]),
+            case_version=live_ver,
+            event_kind=ev_kind,
+            cycle_id=existing.get("cycle_id"),
+            authorized_phone=existing.get("recipient_e164"),
+            consent_active=bool(snap.get("voice_consent_active", False)),
+            opted_out=bool(snap.get("voice_opted_out", False)),
+            declined_before=bool(snap.get("voice_declined", False)),
+            already_answered=bool(snap.get("verification_answered", False)),
+            case_status="active" if snap.get("status") not in ("CLOSED", "RESOLVED", "REJECTED") else "closed",
+            deadline_epoch=snap.get("deadline_epoch"),
+            high_risk_or_sensitive=bool(snap.get("sensitive") or snap.get("identity_hiding")),
+            summary=str(snap.get("summary") or ""),
+            approve=True,
+        )
+        voice_intent_id = str(planned.get("intent_id") or "")
+
+    # Never claim SENT_LIVE / PLACED_LIVE unless an actual provider acceptance receipt is returned!
     updated = store.approve_and_arm_request(
         request_id,
         approved_by_user_id=str(officer.user_id),
@@ -378,10 +421,15 @@ def approve_unified_citizen_outreach(
         live_whatsapp_allowed=False,
         live_voice_allowed=False,
     )
+    wa_gated = "whatsapp" in selected and not bool(settings.whatsapp_send_enabled)
+    voice_gated = "voice" in selected and not bool(settings.voice_live_calls_enabled)
     return {
         "request": updated,
+        "voice_intent_id": voice_intent_id,
         "live_send_executed": False,
-        "notice": "Shared durable wait armed. No real WhatsApp message or paid call dispatched until explicitly authorized.",
+        "whatsapp_dispatch_status": "GATED_SEND_DISABLED" if wa_gated else ("QUEUED_NO_RECEIPT" if "whatsapp" in selected else "NOT_SELECTED"),
+        "voice_dispatch_status": "GATED_PSTN_DISABLED" if voice_gated else ("INTENT_QUEUED_NO_CALL" if "voice" in selected else "NOT_SELECTED"),
+        "notice": "Shared durable wait armed with canonical version/consent checks. No live message or paid call dispatched (live flags remain disabled or awaiting provider receipt).",
     }
 
 
