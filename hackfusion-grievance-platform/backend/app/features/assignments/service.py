@@ -807,7 +807,28 @@ def assign_grievance(
                 expected_version=payload.expected_version,
                 payload=response.model_dump(mode="json"),
             )
-        return response
+
+    from app.features.communications.live_local_dispatch import (
+        schedule_citizen_lifecycle_notification,
+        schedule_department_worker_dispatch,
+    )
+
+    schedule_citizen_lifecycle_notification(
+        settings,
+        grievance_id=grievance_id,
+        status_label=str(next_status),
+        event_type="grievance.assigned",
+        note=f"Assigned for processing ({reason}).",
+        dedupe_key=f"cit:assign:{grievance_id}:{assignment_id}",
+    )
+    schedule_department_worker_dispatch(
+        settings,
+        grievance_id=grievance_id,
+        officer_user_id=payload.assigned_officer_id,
+        note=reason,
+        dedupe_key=f"wrk:assign:{grievance_id}:{assignment_id}",
+    )
+    return response
 
 
 def assign_to_safe_queue(

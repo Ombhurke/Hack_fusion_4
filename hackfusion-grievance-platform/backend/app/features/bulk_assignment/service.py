@@ -623,6 +623,29 @@ def execute_bulk_assignment(
     assigned_count = sum(1 for item in items if item.outcome == "assigned")
     skipped_count = sum(1 for item in items if item.outcome == "skipped")
     failed_count = sum(1 for item in items if item.outcome == "failed")
+    if assigned_ids:
+        from app.features.communications.live_local_dispatch import (
+            schedule_citizen_lifecycle_notification,
+            schedule_department_worker_dispatch,
+        )
+
+        for item in items:
+            if item.outcome == "assigned" and item.grievance_id is not None:
+                schedule_citizen_lifecycle_notification(
+                    settings,
+                    grievance_id=item.grievance_id,
+                    status_label="ASSIGNED",
+                    event_type="grievance.assigned",
+                    note=f"Assigned for processing ({payload.assignment_reason}).",
+                    dedupe_key=f"cit:bulk_assign:{item.grievance_id}:{item.assignment_id}",
+                )
+                schedule_department_worker_dispatch(
+                    settings,
+                    grievance_id=item.grievance_id,
+                    officer_user_id=payload.assigned_officer_id,
+                    note=payload.assignment_reason,
+                    dedupe_key=f"wrk:bulk_assign:{item.grievance_id}:{item.assignment_id}",
+                )
     return BulkExecuteResponse(
         assigned_officer_id=payload.assigned_officer_id,
         total_requested=len(items),

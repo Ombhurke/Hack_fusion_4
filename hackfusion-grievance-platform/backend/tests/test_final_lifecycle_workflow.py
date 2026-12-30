@@ -1315,9 +1315,13 @@ def test_worker_accepted_confirmation_dispatches_email_and_wa_with_verify_link()
     assert "VERIFY WORK &amp; UPLOAD PROOF" in em_in["html"]
     assert f"assignment={aid}" in em_in["html"]
     assert "step=verify#verify-work" in em_in["html"]
-    assert "*LOKSUNO | WORK ASSIGNMENT CONFIRMED*" in wa_in["text"]
-    assert "Status: ACCEPTED" in wa_in["text"]
-    assert "https://www.google.com/maps?q=19.138300,77.321000" in wa_in["text"]
-    assert "*VERIFY WORK & UPLOAD PROOF*" in wa_in["text"]
-    assert "step=verify#verify-work" in wa_in["text"]
-    assert "150-metre EXIF GPS" in wa_in["text"]
+    assert wa_in["allowed"] is True
+    assert wa_in["channel"] == "whatsapp"
+    assert wa_in["whatsapp_opt_in"] is True
+    assert wa_in["recipient_phone_e164"] == "+919022434807"
+    assert "*LOKSUNO | WORK ASSIGNMENT CONFIRMED*" in wa_in["text_body"]
+    assert "Status: ACCEPTED" in wa_in["text_body"]
+    assert "https://www.google.com/maps?q=19.138300,77.321000" in wa_in["text_body"]
+    assert "*VERIFY WORK & UPLOAD PROOF*" in wa_in["text_body"]
+    assert "step=verify#verify-work" in wa_in["text_body"]
+    assert "150-metre EXIF GPS" in wa_in["text_body"]

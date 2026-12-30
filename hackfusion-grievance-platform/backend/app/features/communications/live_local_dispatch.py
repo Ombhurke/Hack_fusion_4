@@ -23,6 +23,7 @@ import os
 import re
 import subprocess
 import threading
+import time
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -45,6 +46,146 @@ _SENT_KEYS: dict[str, None] = {}
 _MAX_SENT_KEYS = 2000
 _NODE_BIN_CHECKED = False
 _NODE_AVAILABLE = False
+_META_TPL_CACHE_LOCK = threading.Lock()
+_META_TPL_CACHE: dict[tuple[str, str], tuple[bool, float]] = {}
+_META_TPL_CACHE_TTL_SECONDS = 300.0
+
+
+def _get_meta_template_approved_cached(
+    settings: Settings, template_name: str, template_language: str
+) -> bool:
+    """Check Meta template approval status with a 5-min in-memory cache (never throws)."""
+    name = (template_name or "").strip()
+    lang = (template_language or "en").strip()
+    if not name or (settings.app_env or "").strip().lower() == "test":
+        return False
+    now_mono = time.monotonic()
+    key = (name, lang)
+    with _META_TPL_CACHE_LOCK:
+        cached = _META_TPL_CACHE.get(key)
+        if cached is not None and cached[1] > now_mono:
+            return cached[0]
+    approved = False
+    try:
+        from app.features.communications.service import _check_meta_template_approved
+
+        approved = bool(_check_meta_template_approved(settings, name, lang))
+    except Exception:
+        approved = False
+    with _META_TPL_CACHE_LOCK:
+        _META_TPL_CACHE[key] = (approved, now_mono + _META_TPL_CACHE_TTL_SECONDS)
+    return approved
+
+
+def _lookup_wa_service_window(conn: Any, phone_e164: str) -> tuple[bool, bool]:
+    """Return `(has_open_24h_window, explicitly_opted_out)` from `app.whatsapp_service_windows`."""
+    if not phone_e164:
+        return False, False
+    try:
+        conn.execute("SAVEPOINT sp_lld_wa_win")
+        row = conn.execute(
+            """
+            SELECT expires_at > now(), COALESCE(opt_out_status, 'active')
+            FROM app.whatsapp_service_windows
+            WHERE recipient_address = %s
+            ORDER BY expires_at DESC
+            LIMIT 1
+            """,
+            (phone_e164,),
+        ).fetchone()
+        conn.execute("RELEASE SAVEPOINT sp_lld_wa_win")
+        if row is None:
+            return False, False
+        is_open = bool(row[0])
+        opt_out = str(row[1] or "").lower() == "opted_out"
+        return (is_open and not opt_out), opt_out
+    except Exception:
+        try:
+            conn.execute("ROLLBACK TO SAVEPOINT sp_lld_wa_win")
+        except Exception:
+            pass
+        return False, False
+
+
+def _try_advisory_lock(conn: Any, lock_key: str) -> bool:
+    """Best-effort Postgres advisory transaction lock to prevent cross-process duplicate sends."""
+    try:
+        conn.execute("SAVEPOINT sp_lld_adv_lock")
+        row = conn.execute(
+            "SELECT pg_try_advisory_xact_lock(hashtext(%s))",
+            (lock_key,),
+        ).fetchone()
+        conn.execute("RELEASE SAVEPOINT sp_lld_adv_lock")
+        return True if row is None else bool(row[0])
+    except Exception:
+        try:
+            conn.execute("ROLLBACK TO SAVEPOINT sp_lld_adv_lock")
+        except Exception:
+            pass
+        return True
+
+
+def _channel_already_dispatched(
+    conn: Any,
+    *,
+    assignment_id: uuid.UUID,
+    channel: str,
+) -> bool:
+    """Return True if an ASSIGNMENT_DISPATCH row already exists in a live/queued state."""
+    try:
+        conn.execute("SAVEPOINT sp_lld_chan_chk")
+        row = conn.execute(
+            """
+            SELECT 1 FROM app.contractor_communication_logs
+            WHERE assignment_id = %s
+              AND event_stage = 'ASSIGNMENT_DISPATCH'
+              AND channel = %s
+              AND delivery_status IN ('QUEUED', 'SENT', 'DELIVERED')
+            LIMIT 1
+            """,
+            (assignment_id, channel),
+        ).fetchone()
+        conn.execute("RELEASE SAVEPOINT sp_lld_chan_chk")
+        return row is not None
+    except Exception:
+        try:
+            conn.execute("ROLLBACK TO SAVEPOINT sp_lld_chan_chk")
+        except Exception:
+            pass
+        return False
+
+
+def _update_comm_log_result(
+    settings: Settings,
+    *,
+    idempotency_key: str,
+    delivery_status: str,
+    provider_message_sid: str | None = None,
+    error_code: str | None = None,
+    error_detail: str | None = None,
+) -> None:
+    """Update a claimed `app.contractor_communication_logs` row with actual dispatch outcome."""
+    try:
+        with open_backend_service_transaction(settings) as conn:
+            conn.execute(
+                """
+                UPDATE app.contractor_communication_logs
+                SET delivery_status = %s,
+                    provider_message_sid = COALESCE(%s, provider_message_sid),
+                    error_code = %s,
+                    error_detail = %s
+                WHERE idempotency_key = %s
+                """,
+                (
+                    delivery_status,
+                    provider_message_sid,
+                    error_code[:64] if error_code else None,
+                    error_detail[:500] if error_detail else None,
+                    idempotency_key,
+                ),
+            )
+    except Exception as exc:
+        logger.warning("live_local_comm_log_update_failed err=%s", type(exc).__name__)
 
 _BLOCKED_EMAIL_DOMAINS = (
     "example.com",
@@ -478,6 +619,10 @@ def _dispatch_citizen_sync(
                 pass
 
         effective_phone = "" if wa_opted_out else (_norm_phone(pref_phone or citizen_phone) or "")
+        cit_wa_open, cit_wa_db_opt_out = _lookup_wa_service_window(conn, effective_phone)
+        if cit_wa_db_opt_out:
+            wa_opted_out = True
+            effective_phone = ""
 
         citizen_email = _fetch_citizen_email_sanctioned(
             settings,
@@ -488,6 +633,14 @@ def _dispatch_citizen_sync(
         email_suppressed = (
             _is_email_suppressed(conn, citizen_email) if citizen_email else False
         )
+
+    cit_tpl_name = str(
+        getattr(settings, "meta_whatsapp_template_status_name", "loksuno_case_update")
+        or "loksuno_case_update"
+    )
+    cit_tpl_lang = str(getattr(settings, "meta_whatsapp_template_language", "en") or "en")
+    cit_tpl_approved = _get_meta_template_approved_cached(settings, cit_tpl_name, cit_tpl_lang)
+    cit_within_24h = cit_wa_open or (_is_local_dev_env(settings) and not cit_tpl_approved)
 
     eff_status = str(status_label or cur_status or "REPORTED").upper()
     if eff_status == "SUBMITTED":
@@ -563,15 +716,10 @@ def _dispatch_citizen_sync(
         "progress_update": safe_summary,
         "track_url": track_url,
         "receipt_url": receipt_url,
-        "template_name": str(
-            getattr(settings, "meta_whatsapp_template_status_name", "loksuno_case_update")
-            or "loksuno_case_update"
-        ),
-        "template_language": str(
-            getattr(settings, "meta_whatsapp_template_language", "en") or "en"
-        ),
-        "template_approved": False,
-        "within_24h_window": True,
+        "template_name": cit_tpl_name,
+        "template_language": cit_tpl_lang,
+        "template_approved": cit_tpl_approved,
+        "within_24h_window": cit_within_24h,
     }
 
     runner = _N8nMcpRunner(url, auth)
@@ -632,9 +780,9 @@ def _dispatch_citizen_sync(
             common_input,
             {"event": {**trig["event"], "delivery_mode": "live"}},
         )
-        if wa_payload.get("text"):
-            wa_payload["text"] = _ensure_citizen_wa_links_local(
-                str(wa_payload["text"]),
+        if wa_payload.get("text_body"):
+            wa_payload["text_body"] = _ensure_citizen_wa_links_local(
+                str(wa_payload["text_body"]),
                 is_local_dev=_is_local_dev_env(settings),
                 is_resolved=is_resolved,
                 track_url=track_url,
@@ -684,6 +832,9 @@ def _dispatch_worker_sync(
     )
 
     with open_backend_service_transaction(settings) as conn:
+        if not _try_advisory_lock(conn, f"loksuno-wrk-disp:{grievance_id}"):
+            return {"skipped": "dispatch_in_progress"}
+
         g_row = conn.execute(
             """
             SELECT g.tracking_ref, g.title, g.public_summary, g.department_id,
@@ -765,6 +916,34 @@ def _dispatch_worker_sync(
             (w for w in workers if w["id"] == assigned_worker_id), primary_worker
         )
         workers_to_notify = [matched_worker]
+        email_already_sent = _channel_already_dispatched(
+            conn, assignment_id=assignment_id, channel="EMAIL"
+        )
+        wa_already_sent = _channel_already_dispatched(
+            conn, assignment_id=assignment_id, channel="WHATSAPP"
+        )
+        matched_phone = _norm_phone(matched_worker.get("whatsapp_phone")) or ""
+        wrk_wa_open, wrk_wa_db_opt_out = _lookup_wa_service_window(conn, matched_phone)
+
+    wrk_tpl_name = str(
+        getattr(
+            settings,
+            "meta_whatsapp_template_contractor_name",
+            "loksuno_contracter_task",
+        )
+        or "loksuno_contracter_task"
+    )
+    wrk_tpl_lang = str(getattr(settings, "meta_whatsapp_template_language", "en") or "en")
+    wrk_tpl_approved = _get_meta_template_approved_cached(settings, wrk_tpl_name, wrk_tpl_lang)
+    is_local_dev = _is_local_dev_env(settings)
+    wrk_within_24h = wrk_wa_open or (is_local_dev and not wrk_tpl_approved)
+    if not wrk_wa_open and not wrk_tpl_approved and matched_phone and not wrk_wa_db_opt_out:
+        logger.warning(
+            "live_local_wa_window_unconfirmed ref=%s assignment_id=%s local_attempt=%s",
+            tracking_ref,
+            assignment_id,
+            is_local_dev,
+        )
 
     runner = _N8nMcpRunner(url, auth)
     email_allow = _email_allowlist(settings)
@@ -820,19 +999,10 @@ def _dispatch_worker_sync(
                 if (is_sens or hide_id)
                 else (str(note or "").strip() or str(public_summary or title or ""))[:320]
             ),
-            "template_name": str(
-                getattr(
-                    settings,
-                    "meta_whatsapp_template_contractor_name",
-                    "loksuno_contracter_task",
-                )
-                or "loksuno_contracter_task"
-            ),
-            "template_language": str(
-                getattr(settings, "meta_whatsapp_template_language", "en") or "en"
-            ),
-            "template_approved": False,
-            "within_24h_window": True,
+            "template_name": wrk_tpl_name,
+            "template_language": wrk_tpl_lang,
+            "template_approved": wrk_tpl_approved,
+            "within_24h_window": wrk_within_24h,
         }
         trig = {
             "event": {
@@ -850,7 +1020,64 @@ def _dispatch_worker_sync(
         }
         email_eid: str | None = None
         wa_eid: str | None = None
-        if not w_email or not worker.get("email_valid"):
+        em_claim_key = f"auto-assign:{assign_id}:email"
+        wa_claim_key = f"auto-assign:{assign_id}:wa"
+
+        def _claim_channel_row(
+            channel: str,
+            claim_key: str,
+            recipient_masked: str,
+            subject_val: str | None,
+            provider_name: str,
+            err_code: str | None = None,
+            err_detail: str | None = None,
+        ) -> bool:
+            try:
+                with open_backend_service_transaction(settings) as cl_conn:
+                    if _channel_already_dispatched(
+                        cl_conn, assignment_id=assignment_id, channel=channel
+                    ):
+                        return False
+                    cl_conn.execute("SAVEPOINT sp_lld_claim")
+                    try:
+                        row = cl_conn.execute(
+                            """
+                            INSERT INTO app.contractor_communication_logs (
+                                assignment_id, grievance_id, audience, channel, event_stage,
+                                recipient_masked, subject, body_preview, delivery_status,
+                                provider_name, error_code, error_detail, idempotency_key
+                            )
+                            VALUES (
+                                %s, %s, 'CONTRACTOR', %s, 'ASSIGNMENT_DISPATCH',
+                                %s, %s, %s, 'QUEUED', %s, %s, %s, %s
+                            )
+                            ON CONFLICT (idempotency_key) DO NOTHING
+                            RETURNING id
+                            """,
+                            (
+                                assignment_id,
+                                grievance_id,
+                                channel,
+                                recipient_masked,
+                                subject_val,
+                                f"Starting n8n dispatch for {tracking_ref}",
+                                provider_name,
+                                err_code,
+                                err_detail,
+                                claim_key,
+                            ),
+                        ).fetchone()
+                        cl_conn.execute("RELEASE SAVEPOINT sp_lld_claim")
+                        return row is not None
+                    except Exception:
+                        cl_conn.execute("ROLLBACK TO SAVEPOINT sp_lld_claim")
+                        return True
+            except Exception:
+                return True
+
+        if email_already_sent:
+            entry["email_skipped"] = "already_dispatched"
+        elif not w_email or not worker.get("email_valid"):
             entry["email_skipped"] = "invalid_or_missing_email"
         elif em_mode == "disabled":
             entry["email_skipped"] = "email_delivery_disabled"
@@ -860,25 +1087,69 @@ def _dispatch_worker_sync(
             entry["email_skipped"] = "placeholder_domain"
         elif em_mode == "sandbox" and w_email not in email_allow:
             entry["email_skipped"] = "outside_sandbox_allowlist"
+        elif not _claim_channel_row(
+            "EMAIL",
+            em_claim_key,
+            mask_email_for_display(w_email),
+            f"LokSuno Work Assignment – {wo_num}",
+            "gmail_oauth2",
+        ):
+            entry["email_skipped"] = "already_dispatched"
         else:
-            em_payload = _render_n8n_js_node(
-                "03_worker_assignment_email.json", "Compose Assignment Email", inp, trig
+            try:
+                em_payload = _render_n8n_js_node(
+                    "03_worker_assignment_email.json", "Compose Assignment Email", inp, trig
+                )
+                email_eid = runner.execute_subworkflow(
+                    GMAIL_WF_ID,
+                    {
+                        "to": em_payload["to"],
+                        "subject": em_payload["subject"],
+                        "html": em_payload["html"],
+                        "text": em_payload["text"],
+                        "delivery_mode": "live" if em_mode == "live" else "sandbox",
+                        "sandbox_allowlist": email_allow,
+                        "event_id": em_payload["event_id"],
+                        "correlation_id": em_payload["correlation_id"],
+                    },
+                )
+                entry["email_execution_id"] = email_eid
+                _update_comm_log_result(
+                    settings,
+                    idempotency_key=em_claim_key,
+                    delivery_status="QUEUED",
+                    provider_message_sid=f"n8n-exec:{email_eid}" if email_eid else None,
+                )
+            except Exception as exc:
+                entry["email_error"] = type(exc).__name__
+                _update_comm_log_result(
+                    settings,
+                    idempotency_key=em_claim_key,
+                    delivery_status="FAILED",
+                    error_code=type(exc).__name__,
+                    error_detail=f"n8n Gmail dispatch failed: {type(exc).__name__}",
+                )
+                logger.warning(
+                    "live_local_worker_email_failed ref=%s err=%s",
+                    tracking_ref,
+                    type(exc).__name__,
+                    exc_info=True,
+                )
+
+        wa_err_code: str | None = None
+        wa_err_detail: str | None = None
+        if not wrk_wa_open and not wrk_tpl_approved:
+            wa_err_code = "WA_24H_WINDOW_UNCONFIRMED"
+            wa_err_detail = (
+                "No active 24h inbound window in DB and template still pending; "
+                "Meta may drop free-form message until worker messages sandbox number."
             )
-            email_eid = runner.execute_subworkflow(
-                GMAIL_WF_ID,
-                {
-                    "to": em_payload["to"],
-                    "subject": em_payload["subject"],
-                    "html": em_payload["html"],
-                    "text": em_payload["text"],
-                    "delivery_mode": "live" if em_mode == "live" else "sandbox",
-                    "sandbox_allowlist": email_allow,
-                    "event_id": em_payload["event_id"],
-                    "correlation_id": em_payload["correlation_id"],
-                },
-            )
-            entry["email_execution_id"] = email_eid
-        if not (
+
+        if wa_already_sent:
+            entry["whatsapp_skipped"] = "already_dispatched"
+        elif wrk_wa_db_opt_out:
+            entry["whatsapp_skipped"] = "opted_out"
+        elif not (
             getattr(settings, "whatsapp_enabled", False)
             and getattr(settings, "whatsapp_send_enabled", False)
         ):
@@ -889,108 +1160,100 @@ def _dispatch_worker_sync(
             entry["whatsapp_skipped"] = "not_opted_in"
         elif wa_allowed_nums and w_phone.lower() not in wa_allowed_nums:
             entry["whatsapp_skipped"] = "outside_wa_allowlist"
+        elif not wrk_tpl_approved and not wrk_within_24h:
+            entry["whatsapp_skipped"] = "outside_24h_window_template_pending"
+        elif not _claim_channel_row(
+            "WHATSAPP",
+            wa_claim_key,
+            mask_phone_for_display(w_phone),
+            None,
+            "meta_cloud_whatsapp",
+            err_code=wa_err_code,
+            err_detail=wa_err_detail,
+        ):
+            entry["whatsapp_skipped"] = "already_dispatched"
         else:
-            wa_payload = _render_n8n_js_node(
-                "04_contractor_communication_orchestrator.json",
-                "Shape Contractor WhatsApp Payload",
-                inp,
-                {"event": {**trig["event"], "delivery_mode": "live"}},
-            )
-            if wa_payload.get("text"):
-                wa_payload["text"] = _ensure_contractor_wa_links_local(
-                    str(wa_payload["text"]),
-                    is_local_dev=_is_local_dev_env(settings),
-                    portal_url=portal_url,
-                    verify_url=_format_verify_url(portal_url),
+            try:
+                wa_payload = _render_n8n_js_node(
+                    "04_contractor_communication_orchestrator.json",
+                    "Shape Contractor WhatsApp Payload",
+                    inp,
+                    {"event": {**trig["event"], "delivery_mode": "live"}},
                 )
-            wa_eid = runner.execute_subworkflow(META_WA_WF_ID, wa_payload)
-            entry["whatsapp_execution_id"] = wa_eid
+                if wa_payload.get("text_body"):
+                    wa_payload["text_body"] = _ensure_contractor_wa_links_local(
+                        str(wa_payload["text_body"]),
+                        is_local_dev=is_local_dev,
+                        portal_url=portal_url,
+                        verify_url=_format_verify_url(portal_url),
+                    )
+                wa_eid = runner.execute_subworkflow(META_WA_WF_ID, wa_payload)
+                entry["whatsapp_execution_id"] = wa_eid
+                if wa_err_code:
+                    entry["whatsapp_warning"] = wa_err_code
+                _update_comm_log_result(
+                    settings,
+                    idempotency_key=wa_claim_key,
+                    delivery_status="QUEUED",
+                    provider_message_sid=f"n8n-exec:{wa_eid}" if wa_eid else None,
+                    error_code=wa_err_code,
+                    error_detail=wa_err_detail,
+                )
+            except Exception as exc:
+                entry["whatsapp_error"] = type(exc).__name__
+                _update_comm_log_result(
+                    settings,
+                    idempotency_key=wa_claim_key,
+                    delivery_status="FAILED",
+                    error_code=type(exc).__name__,
+                    error_detail=f"n8n WhatsApp dispatch failed: {type(exc).__name__}",
+                )
+                logger.warning(
+                    "live_local_worker_wa_failed ref=%s err=%s",
+                    tracking_ref,
+                    type(exc).__name__,
+                    exc_info=True,
+                )
 
-        # Persist delivery logs & whatsapp_dispatches correlation row for Meta inbound ACCEPT.
-        if email_eid or wa_eid:
+        # Persist whatsapp_dispatches correlation row for Meta inbound ACCEPT.
+        if wa_eid:
             try:
                 with open_backend_service_transaction(settings) as log_conn:
-                    if email_eid:
-                        log_conn.execute("SAVEPOINT sp_lld_em_log")
-                        try:
-                            _record_comm_log(
-                                log_conn,
-                                assignment_id=assignment_id,
-                                grievance_id=grievance_id,
-                                audience="CONTRACTOR",
-                                channel="EMAIL",
-                                event_stage="ASSIGNMENT_DISPATCH",
-                                recipient_masked=mask_email_for_display(w_email),
-                                subject=f"LokSuno Work Assignment – {wo_num}",
-                                body_preview=f"Dispatched via n8n Gmail OAuth2 (exec {email_eid})",
-                                outcome=DeliveryOutcome(
-                                    delivery_status="SENT",
-                                    provider_name="gmail_oauth2",
-                                    provider_message_sid=f"n8n-exec:{email_eid}",
-                                ),
-                                idempotency_key=f"auto-assign:{assign_id}:email:{email_eid}",
+                    log_conn.execute("SAVEPOINT sp_lld_wa_disp")
+                    try:
+                        from_num_id = str(
+                            getattr(settings, "meta_whatsapp_phone_number_id", "") or "meta"
+                        )
+                        log_conn.execute(
+                            """
+                            INSERT INTO app.whatsapp_dispatches (
+                                dispatch_idempotency_key, grievance_id, department_id,
+                                contact_id, work_order_id, from_address, recipient_address,
+                                body_text, status, provider, flow_kind, tracking_ref,
+                                provider_message_sid, sent_at
                             )
-                            log_conn.execute("RELEASE SAVEPOINT sp_lld_em_log")
-                        except Exception:
-                            log_conn.execute("ROLLBACK TO SAVEPOINT sp_lld_em_log")
-                    if wa_eid:
-                        log_conn.execute("SAVEPOINT sp_lld_wa_log")
-                        try:
-                            _record_comm_log(
-                                log_conn,
-                                assignment_id=assignment_id,
-                                grievance_id=grievance_id,
-                                audience="CONTRACTOR",
-                                channel="WHATSAPP",
-                                event_stage="ASSIGNMENT_DISPATCH",
-                                recipient_masked=mask_phone_for_display(w_phone),
-                                subject=None,
-                                body_preview=f"Dispatched via n8n Meta WhatsApp (exec {wa_eid})",
-                                outcome=DeliveryOutcome(
-                                    delivery_status="SENT",
-                                    provider_name="meta_cloud_whatsapp",
-                                    provider_message_sid=f"n8n-exec:{wa_eid}",
-                                ),
-                                idempotency_key=f"auto-assign:{assign_id}:wa:{wa_eid}",
+                            VALUES (
+                                %s, %s, %s, %s, %s, %s, %s, %s,
+                                'QUEUED', 'meta_cloud', 'contractor_coordination', %s, %s, now()
                             )
-                            log_conn.execute("RELEASE SAVEPOINT sp_lld_wa_log")
-                        except Exception:
-                            log_conn.execute("ROLLBACK TO SAVEPOINT sp_lld_wa_log")
-                        log_conn.execute("SAVEPOINT sp_lld_wa_disp")
-                        try:
-                            from_num_id = str(
-                                getattr(settings, "meta_whatsapp_phone_number_id", "") or "meta"
-                            )
-                            log_conn.execute(
-                                """
-                                INSERT INTO app.whatsapp_dispatches (
-                                    dispatch_idempotency_key, grievance_id, department_id,
-                                    contact_id, work_order_id, from_address, recipient_address,
-                                    body_text, status, provider, flow_kind, tracking_ref,
-                                    provider_message_sid, sent_at
-                                )
-                                VALUES (
-                                    %s, %s, %s, %s, %s, %s, %s, %s,
-                                    'SENT', 'meta_cloud', 'contractor_coordination', %s, %s, now()
-                                )
-                                ON CONFLICT (dispatch_idempotency_key) DO NOTHING;
-                                """,
-                                (
-                                    f"n8n-auto-wa:{assign_id}:{wa_eid}",
-                                    grievance_id,
-                                    dept_id,
-                                    worker["id"],
-                                    assign_id,
-                                    from_num_id,
-                                    w_phone,
-                                    f"LokSuno assignment {tracking_ref}",
-                                    str(tracking_ref),
-                                    f"n8n-exec:{wa_eid}",
-                                ),
-                            )
-                            log_conn.execute("RELEASE SAVEPOINT sp_lld_wa_disp")
-                        except Exception:
-                            log_conn.execute("ROLLBACK TO SAVEPOINT sp_lld_wa_disp")
+                            ON CONFLICT (dispatch_idempotency_key) DO NOTHING;
+                            """,
+                            (
+                                f"n8n-auto-wa:{assign_id}:{wa_eid}",
+                                grievance_id,
+                                dept_id,
+                                worker["id"],
+                                assign_id,
+                                from_num_id,
+                                w_phone,
+                                f"LokSuno assignment {tracking_ref}",
+                                str(tracking_ref),
+                                f"n8n-exec:{wa_eid}",
+                            ),
+                        )
+                        log_conn.execute("RELEASE SAVEPOINT sp_lld_wa_disp")
+                    except Exception:
+                        log_conn.execute("ROLLBACK TO SAVEPOINT sp_lld_wa_disp")
             except Exception as exc:
                 logger.warning("live_local_worker_log_failed err=%s", type(exc).__name__)
         dispatched.append(entry)
@@ -1027,9 +1290,77 @@ def schedule_citizen_lifecycle_notification(
                 known_citizen_email=known_citizen_email,
             )
         except Exception as exc:
-            logger.warning("live_local_citizen_dispatch_failed err=%s", type(exc).__name__)
+            logger.warning(
+                "live_local_citizen_dispatch_failed gid=%s err=%s",
+                grievance_id,
+                type(exc).__name__,
+                exc_info=True,
+            )
 
     threading.Thread(target=_run, daemon=True, name="loksuno-cit-dispatch").start()
+
+
+def sweep_missing_worker_dispatches(
+    settings: Settings | None,
+    *,
+    since_utc: datetime,
+    limit: int = 10,
+) -> int:
+    """Durable reconciliation sweep catching any newly approved grievance missed by a thread/node.
+
+    Strictly scoped to status transitions recorded at/after `since_utc` (zero historical spam),
+    idempotent across all workers/processes via advisory lock + `contractor_communication_logs`.
+    """
+    if settings is None or not _should_run_bridge(settings):
+        return 0
+    handled = 0
+    with open_backend_service_transaction(settings) as conn:
+        candidates = conn.execute(
+            """
+            SELECT DISTINCT ON (g.id)
+                   g.id,
+                   COALESCE(g.assigned_officer_id, h.changed_by_user_id) AS officer_id,
+                   h.safe_note
+            FROM app.grievance_status_history h
+            JOIN app.grievances g ON g.id = h.grievance_id
+            WHERE h.to_status IN ('ASSIGNED', 'IN_PROGRESS')
+              AND h.reason_code IN (
+                  'OFFICER_ACCEPTED_FOR_PROCESSING',
+                  'OFFICER_ASSIGNED',
+                  'BULK_ASSIGNED'
+              )
+              AND h.created_at >= %s
+              AND g.status IN ('ASSIGNED', 'IN_PROGRESS')
+              AND COALESCE(g.assigned_officer_id, h.changed_by_user_id) IS NOT NULL
+              AND NOT EXISTS (
+                  SELECT 1 FROM app.contractor_communication_logs l
+                  WHERE l.grievance_id = g.id
+                    AND l.event_stage = 'ASSIGNMENT_DISPATCH'
+                    AND l.delivery_status IN ('QUEUED', 'SENT', 'DELIVERED')
+              )
+            ORDER BY g.id, h.created_at DESC
+            LIMIT %s
+            """,
+            (since_utc, max(1, min(int(limit), 25))),
+        ).fetchall()
+    for gid, oid, note in candidates:
+        try:
+            res = _dispatch_worker_sync(
+                settings,
+                grievance_id=gid,
+                officer_user_id=oid,
+                note=str(note) if note else None,
+            )
+            if res.get("dispatched"):
+                handled += 1
+        except Exception as exc:
+            logger.warning(
+                "worker_dispatch_reconcile_failed gid=%s err=%s",
+                gid,
+                type(exc).__name__,
+                exc_info=True,
+            )
+    return handled
 
 
 def schedule_department_worker_dispatch(
@@ -1040,12 +1371,57 @@ def schedule_department_worker_dispatch(
     note: str | None = None,
     dedupe_key: str | None = None,
 ) -> None:
-    """Fire-and-forget post-commit dynamic department worker Email + WhatsApp via n8n Cloud."""
+    """Persist real assignment synchronously, then dispatch Email + WhatsApp via n8n Cloud."""
     if settings is None or not _should_run_bridge(settings):
         return
     key = dedupe_key or f"wrk:assign:{grievance_id}"
     if not _claim_once(key):
         return
+
+    # Persist `app.contractor_assignments` synchronously so reload/restart never loses it.
+    try:
+        from app.features.contractor_automation.service import (
+            ensure_department_worker_assignment_in_tx,
+            resolve_department_workers,
+        )
+
+        with open_backend_service_transaction(settings) as conn:
+            g_row = conn.execute(
+                """
+                SELECT g.tracking_ref, g.title, g.public_summary,
+                       g.department_id, g.jurisdiction_id, g.sla_due_at
+                FROM app.grievances g
+                WHERE g.id = %s
+                LIMIT 1
+                """,
+                (grievance_id,),
+            ).fetchone()
+            if g_row is not None:
+                tref, title, summary, dept_id, jur_id, sla_due = g_row
+                workers = resolve_department_workers(
+                    conn, department_id=dept_id, jurisdiction_id=jur_id
+                )
+                if workers:
+                    ensure_department_worker_assignment_in_tx(
+                        conn,
+                        settings=settings,
+                        grievance_id=grievance_id,
+                        department_id=dept_id,
+                        worker_id=workers[0]["id"],
+                        officer_user_id=officer_user_id,
+                        work_instructions=(
+                            str(note or "").strip()
+                            or str(summary or title or f"Inspect and resolve {tref}.")
+                        )[:600],
+                        sla_due_at=sla_due if isinstance(sla_due, datetime) else None,
+                    )
+    except Exception as exc:
+        logger.warning(
+            "live_local_worker_assign_persist_failed gid=%s err=%s",
+            grievance_id,
+            type(exc).__name__,
+            exc_info=True,
+        )
 
     def _run() -> None:
         try:
@@ -1056,7 +1432,12 @@ def schedule_department_worker_dispatch(
                 note=note,
             )
         except Exception as exc:
-            logger.warning("live_local_worker_dispatch_failed err=%s", type(exc).__name__)
+            logger.warning(
+                "live_local_worker_dispatch_failed gid=%s err=%s",
+                grievance_id,
+                type(exc).__name__,
+                exc_info=True,
+            )
 
     threading.Thread(target=_run, daemon=True, name="loksuno-wrk-dispatch").start()
 
@@ -1364,26 +1745,29 @@ def _dispatch_worker_accepted_sync(
     elif wa_allowed_nums and w_phone.lower() not in wa_allowed_nums:
         out["whatsapp_skipped"] = "outside_wa_allowlist"
     else:
+        tpl_name = str(
+            getattr(
+                settings,
+                "meta_whatsapp_template_contractor_name",
+                "loksuno_contracter_task",
+            )
+            or "loksuno_contracter_task"
+        )
+        tpl_lang = str(getattr(settings, "meta_whatsapp_template_language", "en") or "en")
         wa_eid = runner.execute_subworkflow(
             META_WA_WF_ID,
             {
-                "to": w_phone,
-                "phone_number_id": str(getattr(settings, "meta_whatsapp_phone_number_id", "") or ""),
-                "text": wa_text,
-                "template_name": str(
-                    getattr(
-                        settings,
-                        "meta_whatsapp_template_contractor_name",
-                        "loksuno_contracter_task",
-                    )
-                    or "loksuno_contracter_task"
-                ),
-                "template_language": str(
-                    getattr(settings, "meta_whatsapp_template_language", "en") or "en"
-                ),
-                "template_approved": False,
-                "within_24h_window": True,
                 "delivery_mode": "live",
+                "allowed": True,
+                "channel": "whatsapp",
+                "whatsapp_opt_in": True,
+                "recipient_phone_e164": w_phone,
+                "phone_number_id": str(getattr(settings, "meta_whatsapp_phone_number_id", "") or ""),
+                "template": f"{tpl_name}|{tpl_lang}",
+                "template_approved": False,
+                "template_body_params": [],
+                "within_24h_window": True,
+                "text_body": wa_text,
                 "event_id": f"local-worker-accepted:{assign_id}",
                 "correlation_id": str(
                     uuid.uuid5(uuid.NAMESPACE_URL, f"loksuno-accepted:{assign_id}")
@@ -1407,7 +1791,7 @@ def _dispatch_worker_accepted_sync(
                         subject=subject,
                         body_preview=f"Confirmed assignment email with verify link (exec {email_eid})",
                         outcome=DeliveryOutcome(
-                            delivery_status="SENT",
+                            delivery_status="QUEUED",
                             provider_name="gmail_oauth2",
                             provider_message_sid=f"n8n-exec:{email_eid}",
                         ),
@@ -1425,7 +1809,7 @@ def _dispatch_worker_accepted_sync(
                         subject=None,
                         body_preview=f"Confirmed assignment WA with verify link (exec {wa_eid})",
                         outcome=DeliveryOutcome(
-                            delivery_status="SENT",
+                            delivery_status="QUEUED",
                             provider_name="meta_cloud_whatsapp",
                             provider_message_sid=f"n8n-exec:{wa_eid}",
                         ),

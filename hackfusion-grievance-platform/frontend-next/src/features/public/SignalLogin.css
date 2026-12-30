@@ -1,0 +1,911 @@
+/* Pixel-calibrated full-page login UI for LokSuno (/login) */
+
+:root {
+  --W: 1464;
+  --H: 949;
+  --photoW: 836;
+  --paneW: 628;
+  --cardW: 613;
+  --cardH: 922;
+
+  --badge-fs: 13.60px;
+  --badge-fw: 400;
+  --badge-ls: -0.163px;
+  --badge-gap: 10px;
+  --badge-dy: 0px;
+  --badge-ws: 0px;
+  --badge-left: 34px;
+  --badge-top: 684px;
+
+  --hl-lh: 1;
+  --hl-wght: 578;
+  --hl1-fs: 69.14px;
+  --hl1-ls: -1.936px;
+  --hl1-ws: 0px;
+  --hl1-left: 33.00px;
+  --hl1-top: 750.02px;
+  --hl2-fs: 68.95px;
+  --hl2-ls: -1.931px;
+  --hl2-left: 32.00px;
+  --hl2-top: 831.01px;
+
+  --h1-top: 65.00px;
+  --h1-fs: 42.55px;
+  --h1-ls: -2.553px;
+  --h1-ws: 1.300px;
+  --h1-wght: 584;
+
+  --sub-top: 120.00px;
+  --sub-fs: 20.41px;
+  --sub-ls: -0.245px;
+  --sub-ws: -1.000px;
+  --sub-fw: 400;
+  --sub-fwb: 700;
+
+  --fieldpad: 19px;
+  --eph-fs: 15.68px;
+  --eph-ls: -0.188px;
+  --eph-left: 17.0px;
+  --eph-fw: 400;
+  --eph-ws: 0px;
+  --pph-fs: 17.29px;
+  --pph-ls: -0.698px;
+  --pph-left: 18px;
+  --pph-fw: 400;
+
+  --login-fs: 16.38px;
+  --login-fw: 400;
+  --login-ls: 0.200px;
+  --login-gap: 10px;
+  --login-dy: 0.00px;
+  --login-padl: -12.00px;
+  --arrow-w: 13.2px;
+
+  --div-top: 477px;
+  --or-fs: 11.5px;
+  --or-fw: 700;
+  --or-ls: 0.8px;
+  --or-dy: 2.00px;
+  --or-dx: 0.00px;
+  --or-line-l: 205px;
+  --or-line-r: 204px;
+
+  --g-gap: 17px;
+  --g-icon: 18.5px;
+  --gt-fs: 18.10px;
+  --gt-fw: 400;
+  --gt-ls: -0.217px;
+  --gt-ws: -0.500px;
+  --gt-dy: 1.00px;
+
+  --bt-top: 611.00px;
+  --bt-fs: 16.37px;
+  --bt-fw: 400;
+  --bt-ls: -0.196px;
+  --bt-ws: -1.000px;
+  --bt-fwb: 700;
+  --bt-uo: 3px;
+
+  --card-shadow: 1px 10px 14px rgba(10, 14, 20, 0.14), 0 1px 3px rgba(10, 14, 20, 0.05);
+  --cs: 1;
+
+  --ls-login-ink: #000000;
+  --h1-color: #2c3343;
+  --sub-grey: #797979;
+  --badge-bg: #2f2a27;
+  --ph: #606060;
+  --or: #5a5a5b;
+  --gtext: #232424;
+  --bottom: #0a0a0a;
+  --btn1: #283139;
+  --btn2: #293340;
+  --inputFill: #fafafa;
+  --inputBorder: #acacae;
+  --pwFill: #f9f9f9;
+  --gBorder: #c8c8ca;
+  --divider: #b1b1b2;
+  --page: #fefefe;
+
+  --ls-font-ui: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  --ls-font-display: "Plus Jakarta Sans", "Inter", ui-sans-serif, system-ui, sans-serif;
+}
+
+.ls-login-stage {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: var(--page);
+  font-family: var(--ls-font-ui);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: geometricPrecision;
+  z-index: 20;
+}
+
+.ls-login-stage .photo {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 100%;
+  width: 57.1038%;
+  overflow: hidden;
+  background: #14181e;
+}
+
+.ls-login-stage .photo-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 100% 50%;
+  display: block;
+  -webkit-user-drag: none;
+  user-select: none;
+}
+
+.ls-login-stage .photo-img--wide {
+  display: none;
+}
+
+.ls-login-stage .scrim {
+  display: none;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    rgba(7, 10, 13, 0.02) 18%,
+    rgba(7, 10, 13, 0.12) 48%,
+    rgba(7, 10, 13, 0.78) 100%
+  );
+}
+
+.ls-login-stage .hero {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 836px;
+  height: 949px;
+  transform-origin: left bottom;
+  pointer-events: none;
+}
+
+.ls-login-stage .hero > * {
+  pointer-events: auto;
+}
+
+.ls-login-stage .badge {
+  position: absolute;
+  left: var(--badge-left);
+  top: var(--badge-top);
+  display: inline-flex;
+  align-items: center;
+  height: 37px;
+  padding: 0 16px 0 19px;
+  gap: var(--badge-gap);
+  border-radius: 999px;
+  background: var(--badge-bg);
+  backdrop-filter: blur(7px) saturate(120%);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18), 0 6px 18px rgba(0, 0, 0, 0.14);
+  color: #ffffff;
+  font-size: var(--badge-fs);
+  font-weight: var(--badge-fw);
+  letter-spacing: var(--badge-ls);
+  white-space: nowrap;
+}
+
+.ls-login-stage .badge svg {
+  width: 17px;
+  height: 16.27px;
+  position: relative;
+  top: -1px;
+  flex-shrink: 0;
+}
+
+.ls-login-stage .hl {
+  position: absolute;
+  font-family: var(--ls-font-display);
+  font-variation-settings: "wght" var(--hl-wght);
+  font-weight: 600;
+  line-height: var(--hl-lh);
+  color: var(--ls-login-ink);
+  white-space: nowrap;
+}
+
+.ls-login-stage #hl1 {
+  left: var(--hl1-left);
+  top: var(--hl1-top);
+  font-size: var(--hl1-fs);
+  letter-spacing: var(--hl1-ls);
+  word-spacing: var(--hl1-ws);
+}
+
+.ls-login-stage #hl2 {
+  left: var(--hl2-left);
+  top: var(--hl2-top);
+  font-size: var(--hl2-fs);
+  letter-spacing: var(--hl2-ls);
+}
+
+.ls-login-stage .pane {
+  position: absolute;
+  left: 57.1038%;
+  right: 0;
+  top: 0;
+  bottom: 0;
+}
+
+.ls-login-stage .card {
+  position: absolute;
+  left: 1px;
+  top: 14px;
+  width: 613px;
+  height: 922px;
+  border-radius: 26px;
+  overflow: hidden;
+  background: rgba(254, 254, 254, 0.90);
+  backdrop-filter: blur(28px) saturate(160%);
+  border: 1px solid rgba(0, 0, 0, 0.036);
+  box-shadow: var(--card-shadow);
+}
+
+.ls-login-stage .card-in {
+  position: relative;
+  width: 613px;
+  height: 922px;
+  transform-origin: left top;
+}
+
+.ls-login-stage .col {
+  position: absolute;
+  left: 62px;
+  width: 488px;
+}
+
+.ls-login-stage .center {
+  text-align: center;
+}
+
+.ls-login-stage #h1 {
+  top: var(--h1-top);
+  font-family: var(--ls-font-display);
+  font-variation-settings: "wght" var(--h1-wght);
+  font-weight: 600;
+  font-size: var(--h1-fs);
+  letter-spacing: var(--h1-ls);
+  word-spacing: var(--h1-ws);
+  color: var(--h1-color);
+  margin: 0;
+  line-height: 1.1;
+}
+
+.ls-login-stage #sub {
+  top: var(--sub-top);
+  font-size: var(--sub-fs);
+  letter-spacing: var(--sub-ls);
+  word-spacing: var(--sub-ws);
+  font-weight: var(--sub-fw);
+  color: var(--sub-grey);
+  margin: 0;
+}
+
+.ls-login-stage #sub b {
+  font-weight: var(--sub-fwb);
+  color: #3f434a;
+}
+
+.ls-login-stage .auth-alert {
+  position: absolute;
+  left: 62px;
+  top: 152px;
+  width: 489px;
+  border-radius: 10px;
+  padding: 8px 12px;
+  font-size: 12px;
+  line-height: 1.35;
+  z-index: 4;
+}
+
+.ls-login-stage .auth-alert--error {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+}
+
+.ls-login-stage .auth-alert--info {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e40af;
+}
+
+.ls-login-stage .field {
+  position: absolute;
+  left: 62px;
+  width: 489px;
+  display: flex;
+  align-items: center;
+  border-radius: 12px;
+}
+
+.ls-login-stage #email {
+  top: 203px;
+  height: 61px;
+  background: var(--inputFill);
+  border: 1.5px solid var(--inputBorder);
+  padding: 0 var(--fieldpad);
+}
+
+.ls-login-stage #email input {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  outline: none;
+  font-size: var(--eph-fs);
+  letter-spacing: var(--eph-ls);
+  font-weight: var(--eph-fw);
+  color: var(--ls-login-ink);
+}
+
+.ls-login-stage #email input::placeholder {
+  color: var(--ph);
+}
+
+.ls-login-stage #pw {
+  top: 273.5px;
+  height: 59px;
+  background: var(--pwFill);
+  border: 0;
+  padding: 0 var(--fieldpad);
+  gap: 8px;
+}
+
+.ls-login-stage #pw input {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  outline: none;
+  font-size: var(--pph-fs);
+  letter-spacing: var(--pph-ls);
+  font-weight: var(--pph-fw);
+  color: var(--ls-login-ink);
+}
+
+.ls-login-stage #pw input::placeholder {
+  color: var(--ph);
+}
+
+.ls-login-stage .pw-toggle {
+  border: 0;
+  background: transparent;
+  color: var(--sub-grey);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 4px 6px;
+  flex-shrink: 0;
+}
+
+.ls-login-stage .pw-forgot {
+  position: absolute;
+  right: 62px;
+  top: 337px;
+  font-size: 12px;
+  color: var(--sub-grey);
+  text-decoration: none;
+}
+
+.ls-login-stage .pw-forgot:hover {
+  color: var(--ls-login-ink);
+  text-decoration: underline;
+}
+
+.ls-login-stage #loginBtn {
+  position: absolute;
+  left: 62px;
+  top: 366px;
+  width: 489px;
+  height: 65.5px;
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(180deg, var(--btn1) 0%, var(--btn2) 100%);
+  color: #ffffff;
+  font-size: var(--login-fs);
+  font-weight: var(--login-fw);
+  letter-spacing: var(--login-ls);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--login-gap);
+  padding-left: var(--login-padl);
+  padding-right: 4px;
+  cursor: pointer;
+  box-shadow: 0 8px 20px rgba(18, 26, 34, 0.16), 0 2px 5px rgba(18, 26, 34, 0.10);
+  transition: transform 0.18s cubic-bezier(0.2, 0.7, 0.3, 1), box-shadow 0.18s ease, filter 0.18s ease;
+}
+
+.ls-login-stage #loginBtn:hover:not(:disabled) {
+  filter: brightness(1.12);
+}
+
+.ls-login-stage #loginBtn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.ls-login-stage #loginBtn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.ls-login-stage #loginBtn svg {
+  width: var(--arrow-w);
+  height: var(--arrow-w);
+}
+
+.ls-login-stage .divider {
+  position: absolute;
+  left: 63px;
+  top: var(--div-top);
+  width: 487px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ls-login-stage .divider i {
+  display: block;
+  height: 1.5px;
+  background: var(--divider);
+}
+
+.ls-login-stage .divider i:first-child {
+  flex: 0 0 205px;
+}
+
+.ls-login-stage .divider i:last-child {
+  flex: 0 0 204px;
+}
+
+.ls-login-stage .divider b {
+  flex: 1 1 auto;
+  text-align: center;
+  font-size: var(--or-fs);
+  font-weight: var(--or-fw);
+  letter-spacing: var(--or-ls);
+  color: var(--or);
+}
+
+.ls-login-stage #gBtn {
+  position: absolute;
+  left: 62px;
+  top: 535px;
+  width: 489px;
+  height: 59.5px;
+  border: 1.5px solid var(--gBorder);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--gtext);
+  font-size: var(--gt-fs);
+  font-weight: var(--gt-fw);
+  letter-spacing: var(--gt-ls);
+  word-spacing: var(--gt-ws);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--g-gap);
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+  transition: background 0.18s ease, box-shadow 0.18s ease, transform 0.18s cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+
+.ls-login-stage #gBtn:hover:not(:disabled) {
+  background: #ffffff;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.07);
+}
+
+.ls-login-stage #gBtn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.ls-login-stage #gBtn svg {
+  width: var(--g-icon);
+  height: var(--g-icon);
+}
+
+.ls-login-stage #bottom {
+  position: absolute;
+  left: 62px;
+  width: 489px;
+  top: var(--bt-top);
+  text-align: center;
+  font-size: var(--bt-fs);
+  font-weight: var(--bt-fw);
+  letter-spacing: var(--bt-ls);
+  word-spacing: var(--bt-ws);
+  color: var(--bottom);
+  margin: 0;
+}
+
+.ls-login-stage #bottom button,
+.ls-login-stage #bottom a {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: #000000;
+  font-weight: var(--bt-fwb);
+  text-decoration: underline;
+  text-underline-offset: var(--bt-uo);
+  text-decoration-thickness: 2px;
+  cursor: pointer;
+  font-size: inherit;
+}
+
+.ls-login-stage .admin-link-row {
+  position: absolute;
+  left: 62px;
+  width: 489px;
+  top: 660px;
+  text-align: center;
+  font-size: 12.5px;
+}
+
+.ls-login-stage .admin-link-row a {
+  color: var(--sub-grey);
+  text-decoration: none;
+}
+
+.ls-login-stage .admin-link-row a:hover {
+  color: var(--ls-login-ink);
+  text-decoration: underline;
+}
+
+.ls-login-stage :focus-visible {
+  outline: 2px solid #2b6cb0;
+  outline-offset: 2px;
+}
+
+/* Mode B — Tablet Portrait */
+body.tabport .ls-login-stage .photo {
+  width: 100%;
+  height: var(--band-h, 42vh);
+}
+
+body.tabport .ls-login-stage .photo-img--tall {
+  display: none;
+}
+
+body.tabport .ls-login-stage .photo-img--wide {
+  display: block;
+  object-position: 50% 50%;
+}
+
+body.tabport .ls-login-stage .hero {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 0 var(--tp-hero-side, 36px) var(--tp-hero-bot, 24px);
+}
+
+body.tabport .ls-login-stage .badge {
+  position: static;
+  align-self: flex-start;
+  transform: scale(var(--badge-k, 1));
+  transform-origin: left bottom;
+  margin-bottom: 14px;
+}
+
+body.tabport .ls-login-stage .hl-wrap {
+  width: var(--tp-hl-w, auto);
+}
+
+body.tabport .ls-login-stage .hl {
+  position: static;
+  display: inline;
+  white-space: normal;
+  font-size: var(--tp-hero-fs, 48px);
+  line-height: var(--tp-hero-lh, 1.05);
+}
+
+body.tabport .ls-login-stage #hl1::after {
+  content: " ";
+}
+
+body.tabport .ls-login-stage .pane {
+  left: 0;
+  top: var(--band-h, 42vh);
+}
+
+body.tabport .ls-login-stage .card-in {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  height: auto;
+  transform: none;
+  padding: 28px var(--tp-pad, 48px);
+}
+
+/* Mode C — Phone (<700px) */
+body.stacked {
+  height: auto;
+  min-height: 100%;
+  overflow-y: auto;
+  background: #ffffff;
+}
+
+body.stacked .ls-login-stage {
+  position: relative;
+  inset: auto;
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  overflow: visible;
+  --mobile-hero-h: clamp(244px, 34svh, 304px);
+}
+
+body.stacked .ls-login-stage .photo {
+  position: relative;
+  width: 100%;
+  height: var(--mobile-hero-h);
+}
+
+body.stacked .ls-login-stage .photo-img--tall {
+  display: none;
+}
+
+body.stacked .ls-login-stage .photo-img--wide {
+  display: block;
+  object-position: 64% 48%;
+  transform: scale(1.015);
+}
+
+body.stacked .ls-login-stage .scrim {
+  display: block;
+}
+
+body.stacked .ls-login-stage .hero {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 42px;
+  width: auto;
+  height: auto;
+  padding: 0 22px;
+  transform: none;
+}
+
+body.stacked .ls-login-stage .badge {
+  position: static;
+  height: 31px;
+  padding: 0 12px;
+  background: rgba(24, 27, 30, 0.82);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  font-size: 11px;
+  margin-bottom: 10px;
+}
+
+body.stacked .ls-login-stage .hl {
+  position: static;
+  display: block;
+  color: #ffffff;
+  font-size: clamp(30px, 8.8vw, 38px);
+  letter-spacing: -0.035em;
+  line-height: 0.96;
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.32);
+}
+
+body.stacked .ls-login-stage .pane {
+  position: relative;
+  left: auto;
+  right: auto;
+  top: auto;
+  bottom: auto;
+  flex: 1;
+}
+
+body.stacked .ls-login-stage .card {
+  position: relative;
+  left: auto;
+  top: auto;
+  width: 100%;
+  height: auto;
+  margin: -28px 0 0;
+  border-radius: 28px 28px 0 0;
+  background: #ffffff;
+  border: 0;
+  box-shadow: 0 -10px 28px rgba(20, 28, 36, 0.10);
+  min-height: calc(100svh - var(--mobile-hero-h) + 28px);
+}
+
+body.stacked .ls-login-stage .card-in {
+  width: 100%;
+  height: auto;
+  max-width: 500px;
+  margin: 0 auto;
+  padding: 36px clamp(24px, 7vw, 38px) max(30px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 14px;
+  transform: none;
+}
+
+body.stacked .ls-login-stage .col,
+body.stacked .ls-login-stage .field,
+body.stacked .ls-login-stage .auth-alert,
+body.stacked .ls-login-stage #loginBtn,
+body.stacked .ls-login-stage .divider,
+body.stacked .ls-login-stage #gBtn,
+body.stacked .ls-login-stage #bottom,
+body.stacked .ls-login-stage .admin-link-row,
+body.stacked .ls-login-stage .pw-forgot {
+  position: static;
+  width: 100%;
+}
+
+body.stacked .ls-login-stage .pw-forgot {
+  text-align: right;
+  margin-top: -6px;
+}
+
+body.stacked .ls-login-stage #h1 {
+  font-size: clamp(31px, 8.8vw, 38px);
+}
+
+body.stacked .ls-login-stage #sub {
+  font-size: 15px;
+}
+
+body.stacked .ls-login-stage #email,
+body.stacked .ls-login-stage #pw,
+body.stacked .ls-login-stage #gBtn {
+  height: 56px;
+}
+
+body.stacked .ls-login-stage #loginBtn {
+  height: 58px;
+}
+
+body.stacked .ls-login-stage #email input,
+body.stacked .ls-login-stage #pw input {
+  font-size: 16px;
+}
+
+body.stacked .ls-login-stage .divider i:first-child,
+body.stacked .ls-login-stage .divider i:last-child {
+  flex: 1 1 0;
+}
+
+body.stacked .ls-login-stage #bottom {
+  font-size: 14px;
+}
+
+@media (max-width: 370px) {
+  body.stacked .ls-login-stage {
+    --mobile-hero-h: 232px;
+  }
+  body.stacked .ls-login-stage .hl {
+    font-size: 30px;
+  }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  body.stacked .ls-login-stage {
+    --mobile-hero-h: 208px;
+  }
+  body.stacked .ls-login-stage .card-in {
+    justify-content: flex-start;
+  }
+}
+
+/* Pre-paint entrance animation guard */
+html.entry-pending .ls-login-stage .card {
+  opacity: 0;
+  transform: translateY(12px) scale(0.988);
+  will-change: transform, opacity;
+}
+
+html.entry-pending .ls-login-stage .badge {
+  opacity: 0;
+  transform: translateY(8px);
+  will-change: transform, opacity;
+}
+
+html.entry-pending .ls-login-stage #hl1,
+html.entry-pending .ls-login-stage #hl2 {
+  opacity: 0;
+  transform: translateY(16px);
+  clip-path: inset(100% 0 0 0);
+  will-change: transform, opacity, clip-path;
+}
+
+html.entry-pending .ls-login-stage #h1,
+html.entry-pending .ls-login-stage #sub {
+  opacity: 0;
+  transform: translateY(10px);
+  will-change: transform, opacity;
+}
+
+html.entry-pending .ls-login-stage #email,
+html.entry-pending .ls-login-stage #pw,
+html.entry-pending .ls-login-stage #loginBtn,
+html.entry-pending .ls-login-stage .divider,
+html.entry-pending .ls-login-stage #gBtn,
+html.entry-pending .ls-login-stage #bottom {
+  opacity: 0;
+  transform: translateY(8px);
+  will-change: transform, opacity;
+}
+
+@media (max-width: 699px) {
+  html.entry-pending .ls-login-stage .card {
+    transform: translateY(14px);
+  }
+  html.entry-pending .ls-login-stage #hl1,
+  html.entry-pending .ls-login-stage #hl2 {
+    transform: translateY(12px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ls-login-stage * {
+    transition: none !important;
+    animation: none !important;
+  }
+  html.entry-pending .ls-login-stage .card,
+  html.entry-pending .ls-login-stage .badge,
+  html.entry-pending .ls-login-stage #hl1,
+  html.entry-pending .ls-login-stage #hl2,
+  html.entry-pending .ls-login-stage #h1,
+  html.entry-pending .ls-login-stage #sub,
+  html.entry-pending .ls-login-stage #email,
+  html.entry-pending .ls-login-stage #pw,
+  html.entry-pending .ls-login-stage #loginBtn,
+  html.entry-pending .ls-login-stage .divider,
+  html.entry-pending .ls-login-stage #gBtn,
+  html.entry-pending .ls-login-stage #bottom {
+    opacity: 1 !important;
+    transform: none !important;
+    clip-path: none !important;
+    will-change: auto !important;
+  }
+}
+
+.ls-login-back {
+  position: fixed;
+  top: 18px;
+  left: 18px;
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(18, 38, 58, 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #f0f8ff;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  box-shadow: 0 6px 18px rgba(10, 14, 20, 0.22);
+  transition: background 0.18s ease, transform 0.18s ease;
+}
+
+.ls-login-back svg {
+  width: 16px;
+  height: 16px;
+}
+
+.ls-login-back:hover {
+  background: rgba(18, 38, 58, 0.9);
+  transform: translateX(-2px);
+}
+
+.ls-login-back:focus-visible {
+  outline: 2px solid #f0f8ff;
+  outline-offset: 2px;
+}

@@ -1,0 +1,209 @@
+[
+  {
+    "route": "/",
+    "vite": {
+      "title": "LokSuno — Citizen Grievance Portal",
+      "h1": "Report it. Follow it.",
+      "bodyBg": "rgb(240, 248, 255)",
+      "bodyColor": "rgb(18, 38, 58)",
+      "fontFamily": "Inter, \"Inter Tight\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Nirmala UI\", \"Noto Sans Devanagari\", \"Kohinoor Devanagari\", sans-serif",
+      "overflow": false,
+      "headerHeight": 65,
+      "linkCount": 40
+    },
+    "next": {
+      "title": "LokSuno — Agentic Grievance Redressal Platform",
+      "h1": "Report it. Follow it.",
+      "bodyBg": "rgb(240, 248, 255)",
+      "bodyColor": "rgb(18, 38, 58)",
+      "fontFamily": "Inter, \"Inter Tight\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Nirmala UI\", \"Noto Sans Devanagari\", \"Kohinoor Devanagari\", sans-serif",
+      "overflow": false,
+      "headerHeight": 65,
+      "linkCount": 40
+    }
+  },
+  {
+    "route": "/services",
+    "vite": {
+      "title": "LokSuno — Citizen Grievance Portal",
+      "h1": "Services & Departments",
+      "bodyBg": "rgb(240, 248, 255)",
+      "bodyColor": "rgb(18, 38, 58)",
+      "fontFamily": "Inter, \"Inter Tight\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Nirmala UI\", \"Noto Sans Devanagari\", \"Kohinoor Devanagari\", sans-serif",
+      "overflow": false,
+      "headerHeight": 65,
+      "linkCount": 18
+    },
+    "next": {
+      "title": "Civic Services Directory — LokSuno",
+      "h1": "Services & Departments",
+      "bodyBg": "rgb(240, 248, 255)",
+      "bodyColor": "rgb(18, 38, 58)",
+      "fontFamily": "Inter, \"Inter Tight\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Nirmala UI\", \"Noto Sans Devanagari\", \"Kohinoor Devanagari\", sans-serif",
+      "overflow": false,
+      "headerHeight": 65,
+      "linkCount": 18
+    }
+  },
+  {
+    "route": "/services/water-supply",
+    "vite": {
+      "title": "LokSuno — Citizen Grievance Portal",
+      "h1": "Water supply",
+      "bodyBg": "rgb(240, 248, 255)",
+      "bodyColor": "rgb(18, 38, 58)",
+      "fontFamily": "Inter, \"Inter Tight\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Nirmala UI\", \"Noto Sans Devanagari\", \"Kohinoor Devanagari\", sans-serif",
+      "overflow": false,
+      "headerHeight": 65,
+      "linkCount": 16
+    },
+    "next": {
+      "title": "LokSuno — Agentic Grievance Redressal Platform",
+      "h1": "Water supply",
+      "bodyBg": "rgb(240, 248, 255)",
+      "bodyColor": "rgb(18, 38, 58)",
+      "fontFamily": "Inter, \"Inter Tight\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Nirmala UI\", \"Noto Sans Devanagari\", \"Kohinoor Devanagari\", sans-serif",
+      "overflow": false,
+      "headerHeight": 65,
+      "linkCount": 16
+    }
+  },
+  {
+    "route": "/track",
+    "vite": {
+      "title": "LokSuno — Citizen Grievance Portal",
+      "h1": "Track a Grievance",
+      "bodyBg": "rgb(240, 248, 255)",
+      "bodyColor": "rgb(18, 38, 58)",
+      "fontFamily": "Inter, \"Inter Tight\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Nirmala UI\", \"Noto Sans Devanagari\", \"Kohinoor Devanagari\", sans-serif",
+      "overflow": false,
+      "headerHeight": 65,
+      "linkCount": 13
+    },
+    "next": {
+      "title": "Track Grievance — LokSuno",
+      "h1": "Track a Grievance",
+      "bodyBg": "rgb(240, 248, 255)",
+      "bodyColor": "rgb(18, 38, 58)",
+      "fontFamily": "Inter, \"Inter Tight\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Nirmala UI\", \"Noto Sans Devanagari\", \"Kohinoor Devanagari\", sans-serif",
+      "overflow": false,
+      "headerHeight": 65,
+      "linkCount": 13
+    }
+  },
+  {
+    "route": "/help",
+    "vite": {
+      "title": "LokSuno — Citizen Grievance Portal",
+      "h1": "Help, FAQ & Human Support",
+      "bodyBg": "rgb(240, 248, 255)",
+      "bodyColor": "rgb(18, 38, 58)",
+      "fontFamily": "Inter, \"Inter Tight\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Nirmala UI\", \"Noto Sans Devanagari\", \"Kohinoor Devanagari\", sans-serif",
+      "overflow": false,
+      "headerHeight": 65,
+      "linkCount": 19
+    },
+    "next": {
+      "title": "Help & Support — LokSuno",
+      "h1": "Help, FAQ & Human Support",
+      "bodyBg": "rgb(240, 248, 255)",
+      "bodyColor": "rgb(18, 38, 58)",
+      "fontFamily": "Inter, \"Inter Tight\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Nirmala UI\", \"Noto Sans Devanagari\", \"Kohinoor Devanagari\", sans-serif",
+      "overflow": false,
+      "headerHeight": 65,
+      "linkCount": 19
+    }
+  },
+  {
+    "route": "/login",
+    "vite": {
+      "title": "LokSuno — Citizen Grievance Portal",
+      "h1": "Welcome Back!",
+      "bodyBg": "rgb(240, 248, 255)",
+      "bodyColor": "rgb(18, 38, 58)",
+      "fontFamily": "Inter, \"Inter Tight\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Nirmala UI\", \"Noto Sans Devanagari\", \"Kohinoor Devanagari\", sans-serif",
+      "overflow": false,
+      "headerHeight": 0,
+      "linkCount": 4
+    },
+    "next": {
+      "title": "Sign In — LokSuno",
+      "h1": "Welcome Back!",
+      "bodyBg": "rgb(240, 248, 255)",
+      "bodyColor": "rgb(18, 38, 58)",
+      "fontFamily": "Inter, \"Inter Tight\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Nirmala UI\", \"Noto Sans Devanagari\", \"Kohinoor Devanagari\", sans-serif",
+      "overflow": false,
+      "headerHeight": 0,
+      "linkCount": 4
+    }
+  },
+  {
+    "route": "/register",
+    "vite": {
+      "title": "LokSuno — Citizen Grievance Portal",
+      "h1": "Create Citizen Account",
+      "bodyBg": "rgb(240, 248, 255)",
+      "bodyColor": "rgb(18, 38, 58)",
+      "fontFamily": "Inter, \"Inter Tight\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Nirmala UI\", \"Noto Sans Devanagari\", \"Kohinoor Devanagari\", sans-serif",
+      "overflow": false,
+      "headerHeight": 65,
+      "linkCount": 9
+    },
+    "next": {
+      "title": "Create Account — LokSuno",
+      "h1": "Create Citizen Account",
+      "bodyBg": "rgb(240, 248, 255)",
+      "bodyColor": "rgb(18, 38, 58)",
+      "fontFamily": "Inter, \"Inter Tight\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Nirmala UI\", \"Noto Sans Devanagari\", \"Kohinoor Devanagari\", sans-serif",
+      "overflow": false,
+      "headerHeight": 65,
+      "linkCount": 9
+    }
+  },
+  {
+    "route": "/policies/privacy",
+    "vite": {
+      "title": "LokSuno — Citizen Grievance Portal",
+      "h1": "Privacy Policy",
+      "bodyBg": "rgb(240, 248, 255)",
+      "bodyColor": "rgb(18, 38, 58)",
+      "fontFamily": "Inter, \"Inter Tight\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Nirmala UI\", \"Noto Sans Devanagari\", \"Kohinoor Devanagari\", sans-serif",
+      "overflow": false,
+      "headerHeight": 65,
+      "linkCount": 14
+    },
+    "next": {
+      "title": "Privacy & DPDP Policy — LokSuno",
+      "h1": "Privacy Policy",
+      "bodyBg": "rgb(240, 248, 255)",
+      "bodyColor": "rgb(18, 38, 58)",
+      "fontFamily": "Inter, \"Inter Tight\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Nirmala UI\", \"Noto Sans Devanagari\", \"Kohinoor Devanagari\", sans-serif",
+      "overflow": false,
+      "headerHeight": 65,
+      "linkCount": 14
+    }
+  },
+  {
+    "route": "/admin/login",
+    "vite": {
+      "title": "LokSuno — Citizen Grievance Portal",
+      "h1": "Admin Login",
+      "bodyBg": "rgb(240, 248, 255)",
+      "bodyColor": "rgb(18, 38, 58)",
+      "fontFamily": "Inter, \"Inter Tight\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Nirmala UI\", \"Noto Sans Devanagari\", \"Kohinoor Devanagari\", sans-serif",
+      "overflow": false,
+      "headerHeight": 65,
+      "linkCount": 10
+    },
+    "next": {
+      "title": "LokSuno — Agentic Grievance Redressal Platform",
+      "h1": "Admin Login",
+      "bodyBg": "rgb(240, 248, 255)",
+      "bodyColor": "rgb(18, 38, 58)",
+      "fontFamily": "Inter, \"Inter Tight\", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Nirmala UI\", \"Noto Sans Devanagari\", \"Kohinoor Devanagari\", sans-serif",
+      "overflow": false,
+      "headerHeight": 65,
+      "linkCount": 10
+    }
+  }
+]

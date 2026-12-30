@@ -19,7 +19,7 @@ import time
 import traceback
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -192,6 +192,8 @@ class PostgresWorkflowWorker:
         self._last_proactive_monotonic: float | None = None
         self._last_mailbox_poll_monotonic: float | None = None
         self._last_manager_check_monotonic: float | None = None
+        self._last_worker_dispatch_sweep_monotonic: float | None = None
+        self._worker_dispatch_since = datetime.now(UTC) - timedelta(minutes=2)
         # The configured value, or a lower one while a Manager control is active.
         self._concurrency_limit = self._max_concurrency
         self._mailbox_poll_backoff_until: dict[str, float] = {}
@@ -1899,6 +1901,25 @@ class PostgresWorkflowWorker:
             except Exception as exc:  # pragma: no cover - non-fatal background sweep
                 logger.debug("Skipping work order overdue sweep: %s", exc)
             self.run_whatsapp_outbox_cycle()
+            now_wd = time.monotonic()
+            if (
+                self._last_worker_dispatch_sweep_monotonic is None
+                or (now_wd - self._last_worker_dispatch_sweep_monotonic) >= 30.0
+            ):
+                self._last_worker_dispatch_sweep_monotonic = now_wd
+                try:
+                    from app.features.communications.live_local_dispatch import (
+                        sweep_missing_worker_dispatches,
+                    )
+
+                    reconciled = sweep_missing_worker_dispatches(
+                        self._settings,
+                        since_utc=self._worker_dispatch_since,
+                    )
+                    if reconciled:
+                        logger.info("Reconciled %d missed worker dispatch(es).", reconciled)
+                except Exception as exc:  # pragma: no cover - non-fatal background sweep
+                    logger.debug("Skipping worker dispatch reconciliation sweep: %s", exc)
             self.run_manager_check()
 
         processed = 0
