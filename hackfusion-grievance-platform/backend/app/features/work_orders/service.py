@@ -746,6 +746,48 @@ def _hydrate_contractors(
     return out
 
 
+def eligible_coordination_contacts_in_tx(
+    conn: Connection[Any],
+    *,
+    department_id: str,
+    jurisdiction_id: str | None,
+    category_id: str,
+) -> list[ContractorDirectoryRecord]:
+    """Verified Group 4 contacts for inspection coordination, not contract authority.
+
+    Require exact category and jurisdiction; unknown scope fails closed. Reuse the
+    canonical live workload calculation instead of duplicating capacity state.
+    """
+    if not department_id or not jurisdiction_id or not category_id:
+        return []
+    raw_rows = conn.execute(
+        f"""
+        {_CONTRACTOR_SELECT_SQL}
+        WHERE fc.department_id = %s::uuid
+          AND fc.jurisdiction_id = %s::uuid
+          AND fc.is_active = true
+          AND fc.verification_status = 'VERIFIED'
+          AND fc.availability_status = 'AVAILABLE'
+          AND %s = ANY(fc.service_categories)
+        ORDER BY fc.id
+        """,
+        (department_id, jurisdiction_id, category_id),
+    ).fetchall()
+    records = [
+        c
+        for c in _hydrate_contractors(conn, raw_rows)
+        if c.is_eligible_for_assignment and c.availability_status == "AVAILABLE"
+    ]
+    return sorted(
+        records,
+        key=lambda c: (
+            c.capacity_utilization_pct,
+            len(c.service_categories),
+            str(c.id),
+        ),
+    )
+
+
 def list_contractor_directory(
     actor: AuthenticatedCitizen,
     settings: Settings,

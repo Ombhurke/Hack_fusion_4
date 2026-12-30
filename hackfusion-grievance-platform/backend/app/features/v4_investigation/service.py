@@ -1471,10 +1471,19 @@ def register_default_v4_a04_a05_plan_handler(
                 (dept_code,),
             ).fetchall()
 
+            from app.features.work_orders.service import eligible_coordination_contacts_in_tx
+
+            coordination_contacts = eligible_coordination_contacts_in_tx(
+                conn, department_id=dept_uuid, jurisdiction_id=jur_uuid, category_id=cat_id
+            )
             exclusions: list[str] = []
             eligible_ids = [str(r[0]) for r in c_rows]
             if not eligible_ids:
-                exclusions.append("NO_VERIFIED_CONTRACTORS_IN_DIRECTORY")
+                exclusions.append(
+                    "NO_VERIFIED_CONTRACT_AUTHORITY"
+                    if coordination_contacts
+                    else "NO_VERIFIED_CONTRACTORS_IN_DIRECTORY"
+                )
             if assigned_officer_id is None:
                 exclusions.append("UNASSIGNED_OFFICER")
             att_cnt = conn.execute(
@@ -1548,7 +1557,7 @@ def register_default_v4_a04_a05_plan_handler(
                 area_id=area_key,
                 roster=roster_candidates,
             )
-            officer_assignment_decision: dict[str, Any] = {
+            officer_assignment_decision: dict[str, object] = {
                 "outcome": (
                     "ALREADY_ASSIGNED"
                     if assigned_officer_id
@@ -1775,7 +1784,7 @@ def register_default_v4_a04_a05_plan_handler(
                             cat_id,
                             f"Internal inspection & routing: {title[:120]}",
                             lead_owner,
-                            str(c_rows[0][0]) if c_rows else None,
+                            str(coordination_contacts[0].id) if coordination_contacts else None,
                             f"rubric:{dept_code.lower()}:v1",
                             asset_or_zone,
                             sla_due_at,
@@ -1830,7 +1839,13 @@ def register_default_v4_a04_a05_plan_handler(
                     "official_sla_due_at": (
                         sla_due_at.isoformat() if sla_due_at is not None else None
                     ),
-                    "external_dispatch_allowed": bool(eligible_ids),
+                    "external_dispatch_allowed": bool(
+                        eligible_ids
+                        and assigned_officer_id
+                        and not is_sensitive
+                        and not identity_hiding
+                    ),
+                    "verified_coordination_contact_count": len(coordination_contacts),
                     "acknowledgement_due_at": None,
                     "committed_completion_at": None,
                     "citizen_response_due_at": None,
@@ -2013,7 +2028,8 @@ def register_default_v4_a07_dispatch_prep_handler(
                 g_row = conn.execute(
                     """
                     SELECT g.id::text, g.department_id::text, g.jurisdiction_id::text,
-                           g.tracking_ref, g.version, g.title, g.is_sensitive, g.identity_hiding
+                           g.tracking_ref, g.version, g.title, g.is_sensitive,
+                           g.identity_hiding, g.category_id
                     FROM app.grievances g
                     WHERE g.id::text = %s OR g.tracking_ref = %s
                     LIMIT 1
@@ -2067,9 +2083,23 @@ def register_default_v4_a07_dispatch_prep_handler(
                     if str(getattr(settings, "whatsapp_provider", "") or "").strip().lower() == "meta_cloud"
                     else (getattr(settings, "twilio_whatsapp_template_contractor_sid", "") or "").strip()
                 )
+                from app.features.work_orders.service import eligible_coordination_contacts_in_tx
+
+                approved_coordination = eligible_coordination_contacts_in_tx(
+                    conn,
+                    department_id=str(dept_uuid or ""),
+                    jurisdiction_id=jur_uuid,
+                    category_id=str(g_row[8] or "") if g_row else "",
+                )
+                approved_ids = {str(c.id) for c in approved_coordination}
                 contacts = []
                 wa_window_open = False
-                if dept_uuid:
+                if (
+                    dept_uuid
+                    and approved_ids
+                    and wo_row
+                    and str(wo_row[2]) == "APPROVED_FOR_DISPATCH"
+                ):
                     try:
                         conn.execute("SAVEPOINT v4_a07_fc_sp;")
                         fc_rows = conn.execute(
@@ -2080,9 +2110,10 @@ def register_default_v4_a07_dispatch_prep_handler(
                                    allowed_channels, preferred_channel, voice_opt_in_status
                             FROM app.field_contacts
                             WHERE department_id = %s::uuid AND is_active = true
-                            ORDER BY id ASC LIMIT 20
+                              AND id = ANY(%s::uuid[])
+                            ORDER BY id ASC
                             """,
-                            (dept_uuid,),
+                            (dept_uuid, sorted(approved_ids)),
                         ).fetchall()
                         conn.execute("RELEASE SAVEPOINT v4_a07_fc_sp;")
                     except Exception:
@@ -2095,11 +2126,14 @@ def register_default_v4_a07_dispatch_prep_handler(
                                    allowed_channels, preferred_channel, 'unknown'::text
                             FROM app.field_contacts
                             WHERE department_id = %s::uuid AND is_active = true
-                            ORDER BY id ASC LIMIT 20
+                              AND id = ANY(%s::uuid[])
+                            ORDER BY id ASC
                             """,
-                            (dept_uuid,),
+                            (dept_uuid, sorted(approved_ids)),
                         ).fetchall()
                     for r in fc_rows:
+                        if str(r[0]) not in approved_ids:
+                            continue
                         raw_ch = r[11]
                         ch_tup = (
                             tuple(str(x).strip().lower() for x in _json.loads(raw_ch))
@@ -2123,6 +2157,14 @@ def register_default_v4_a07_dispatch_prep_handler(
                                 voice_consent_confirmed=(str(r[13] or "unknown").lower() == "opted_in"),
                             )
                         )
+                # If the officer-approved internal work order has no explicit
+                # recipient, retain canonical workload/specialization ranking.
+                if not wo_responsible and contacts:
+                    available_ids = {c.contact_id for c in contacts}
+                    wo_responsible = next(
+                        (str(c.id) for c in approved_coordination if str(c.id) in available_ids),
+                        None,
+                    )
                 req_channels = ("whatsapp", "email") if email_ready else ("whatsapp",)
 
             delivery_notice = describe_email_delivery_mode(settings)  # type: ignore[arg-type]
@@ -2131,7 +2173,16 @@ def register_default_v4_a07_dispatch_prep_handler(
             # Optional scripted/model-driven channel selection inside the V4 worker step.
             chosen_contact_id = wo_responsible
             chosen_subject = f"Work order dispatch: {tracking_ref}"
-            chosen_body = f"Please inspect and address {case_title} ({tracking_ref})."
+            chosen_body = (
+                f"LOKSUNO | FIELD INSPECTION REQUEST\n"
+                f"Reference: {tracking_ref}\n"
+                f"Reported issue: {case_title}\n\n"
+                "Required action: Inspect the reported issue and identify the cause. "
+                "Please acknowledge receipt, provide an estimated inspection time, "
+                "and report your findings and proposed corrective action. "
+                "Provide relevant supporting evidence when work is completed. "
+                "This request does not establish that the issue has been resolved."
+            )
             if model_transport is not None:
                 from app.features.department_ai.model_client import ModelTurnMessage
 
@@ -2155,12 +2206,17 @@ def register_default_v4_a07_dispatch_prep_handler(
                 )
                 for tc in m_resp.tool_calls or []:
                     if tc.tool_name == "communication.propose":
-                        chosen_contact_id = str(tc.arguments.get("contact_id") or chosen_contact_id or "") or None
-                        req_channels = tuple(
-                            str(c).strip().lower()
-                            for c in (tc.arguments.get("requested_channels") or req_channels)
-                            if str(c).strip().lower() in {"email", "whatsapp", "voice"}
-                        ) or req_channels
+                        chosen_contact_id = (
+                            str(tc.arguments.get("contact_id") or chosen_contact_id or "") or None
+                        )
+                        req_channels = (
+                            tuple(
+                                str(c).strip().lower()
+                                for c in (tc.arguments.get("requested_channels") or req_channels)
+                                if str(c).strip().lower() in {"email", "whatsapp", "voice"}
+                            )
+                            or req_channels
+                        )
                         chosen_subject = str(tc.arguments.get("subject") or chosen_subject)[:220]
                         chosen_body = str(tc.arguments.get("body_text") or chosen_body)[:4000]
 
