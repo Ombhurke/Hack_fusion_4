@@ -3,6 +3,7 @@ import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import { StatusBadge, type BadgeTone } from '../../components/ui'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
+import { useAutoRefresh } from '../../hooks/useAutoRefresh'
 import { useLocale } from '../../i18n/localeContextState'
 import {
   processAuthCallbackAndRestoreSession,
@@ -199,9 +200,11 @@ export const WorkOrdersManagementContent: React.FC = () => {
     }
   }, [])
 
-  const loadAll = useCallback(async () => {
-    setLoading(true)
-    setError(null)
+  const loadAll = useCallback(async (silent = false) => {
+    if (!silent) {
+      setLoading(true)
+      setError(null)
+    }
     try {
       const [ws, dir, perf] = await Promise.all([
         fetchWorkOrdersWorkspace({
@@ -230,9 +233,13 @@ export const WorkOrdersManagementContent: React.FC = () => {
         if (firstEligible) setWoGrievanceRef(firstEligible.tracking_ref)
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load Work Orders workspace.')
+      if (!silent) {
+        setError(err instanceof Error ? err.message : 'Unable to load Work Orders workspace.')
+      }
     } finally {
-      setLoading(false)
+      if (!silent) {
+        setLoading(false)
+      }
     }
   }, [
     selectedDeptId,
@@ -249,13 +256,58 @@ export const WorkOrdersManagementContent: React.FC = () => {
 
   useEffect(() => {
     if (!authSession?.isAuthenticated) return
-    void loadAll()
+    void loadAll(false)
   }, [authSession?.isAuthenticated, loadAll])
+
+  useAutoRefresh(
+    () => loadAll(true),
+    Boolean(authSession?.isAuthenticated && !busy && !showCreateWo && !showAddContractor && !editContractor),
+    4000,
+  )
 
   const selectedGrievanceObj = useMemo(
     () => woData?.eligible_grievances.find((g) => g.tracking_ref === woGrievanceRef) ?? null,
     [woData?.eligible_grievances, woGrievanceRef],
   )
+
+  const k = woData?.kpis
+  const v4Tasks = useMemo(() => woData?.v4_tasks ?? [], [woData?.v4_tasks])
+  const filteredV4Tasks = useMemo(() => {
+    const q = woSearch.trim().toLowerCase()
+    return v4Tasks.filter((t) => {
+      if (woStatusFilter && t.status !== woStatusFilter) return false
+      if (woPriorityFilter && t.priority !== woPriorityFilter) return false
+      if (woOverdueOnly && !t.is_overdue) return false
+      if (
+        q &&
+        !t.title.toLowerCase().includes(q) &&
+        !t.task_id.toLowerCase().includes(q) &&
+        !(t.tracking_ref ?? '').toLowerCase().includes(q) &&
+        !(t.responsible_label ?? '').toLowerCase().includes(q)
+      ) {
+        return false
+      }
+      return true
+    })
+  }, [v4Tasks, woSearch, woStatusFilter, woPriorityFilter, woOverdueOnly])
+
+  const liveKpis = useMemo(() => {
+    if (!k) return null
+    const v4Planned = v4Tasks.filter((t) => t.status === 'PLANNED').length
+    const v4Dispatched = v4Tasks.filter((t) => t.status === 'DISPATCHED').length
+    const v4Active = v4Tasks.filter((t) =>
+      ['ACKNOWLEDGED', 'ACCEPTED', 'IN_PROGRESS'].includes(t.status),
+    ).length
+    const v4Overdue = v4Tasks.filter((t) => t.is_overdue).length
+    return {
+      total: k.total_work_orders + v4Tasks.length,
+      draftOrReady: k.draft_or_ready + v4Planned,
+      awaiting: k.assigned_or_awaiting + v4Dispatched,
+      inProgress: k.accepted_or_in_progress + v4Active,
+      overdue: k.overdue + v4Overdue,
+      activeContractors: k.active_contractors,
+    }
+  }, [k, v4Tasks])
 
   const handleEvaluateSuitability = async (
     deptId: string,
@@ -544,33 +596,29 @@ export const WorkOrdersManagementContent: React.FC = () => {
     )
   }
 
-  const k = woData?.kpis
-
   return (
     <WorkspaceShell
       workspaceLabel="OFFICER WORKSPACE"
-      title="Work Orders & Contractor Management"
-      subtitle="Turn approved grievances into field work orders and keep contractors on track."
+      title="Work Orders"
+      subtitle="Live field orders and contractor availability."
       navItems={getOfficerNavItems('/officer/work-orders', { isAdmin })}
       userMenuItems={getOfficerUserMenuItems()}
       userLabel={authSession.email}
       onSignOut={() => void signOutAndRedirectToLogin('/officer/work-orders')}
       showEmergencyCall={false}
     >
-      <div className="space-y-5">
+      <div className="space-y-4">
         {/* Controls & Tab Bar */}
-        <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs">
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--ls-border)] bg-white px-4 py-2.5 shadow-xs">
           <div className="flex flex-wrap items-center gap-2">
-            <label htmlFor="wo-dept-scope" className="text-xs font-medium text-[var(--ls-ink)]">
-              Department:
-            </label>
             <select
               id="wo-dept-scope"
+              aria-label="Department"
               value={selectedDeptId}
               onChange={(e) => setSelectedDeptId(e.target.value)}
               className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
             >
-              <option value="">All Authorized Departments</option>
+              <option value="">All departments</option>
               {(dirData?.departments ?? []).map((d) => (
                 <option key={d.department_id} value={d.department_id}>
                   {d.department_name}
@@ -579,11 +627,15 @@ export const WorkOrdersManagementContent: React.FC = () => {
             </select>
             <button
               type="button"
-              onClick={() => void loadAll()}
+              onClick={() => void loadAll(false)}
               className="rounded border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
             >
               Refresh
             </button>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
+              Live
+            </span>
           </div>
 
           <div
@@ -594,9 +646,9 @@ export const WorkOrdersManagementContent: React.FC = () => {
             {(
               [
                 ['work_orders', 'Work Orders'],
-                ['discovery', 'Discovery & Map'],
-                ['contractors', 'Contractor Directory'],
-                ['performance', 'Performance & Monitoring'],
+                ['discovery', 'Map'],
+                ['contractors', 'Contractors'],
+                ['performance', 'Performance'],
               ] as Array<[WorkspaceTab, string]>
             ).map(([tabKey, label]) => (
               <button
@@ -647,36 +699,28 @@ export const WorkOrdersManagementContent: React.FC = () => {
         ) : null}
 
         {/* KPI Bar */}
-        {k ? (
+        {liveKpis ? (
           <section
             aria-label="Work Order KPIs"
             className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6"
           >
             {[
-              { label: 'Total Work Orders', value: k.total_work_orders, tone: 'text-slate-900' },
-              { label: 'Draft / Ready', value: k.draft_or_ready, tone: 'text-slate-700' },
-              {
-                label: 'Awaiting Confirmation',
-                value: k.assigned_or_awaiting,
-                tone: 'text-amber-800',
-              },
-              {
-                label: 'Accepted / In Progress',
-                value: k.accepted_or_in_progress,
-                tone: 'text-[#24586D]',
-              },
-              { label: 'Overdue Orders', value: k.overdue, tone: 'text-red-700' },
-              { label: 'Active Contractors', value: k.active_contractors, tone: 'text-emerald-700' },
+              { label: 'Total', value: liveKpis.total, tone: 'text-slate-900' },
+              { label: 'Planned / Ready', value: liveKpis.draftOrReady, tone: 'text-slate-700' },
+              { label: 'Dispatched', value: liveKpis.awaiting, tone: 'text-amber-800' },
+              { label: 'Active', value: liveKpis.inProgress, tone: 'text-[#24586D]' },
+              { label: 'Overdue', value: liveKpis.overdue, tone: 'text-red-700' },
+              { label: 'Contractors', value: liveKpis.activeContractors, tone: 'text-emerald-700' },
             ].map((card) => (
               <div
                 key={card.label}
-                className="rounded-lg border border-[var(--ls-border)] bg-white p-3.5 shadow-xs"
+                className="rounded-lg border border-[var(--ls-border)] bg-white px-3.5 py-2.5 shadow-xs"
               >
                 <span className="block text-[11px] font-medium text-[var(--ls-muted)]">
                   {card.label}
                 </span>
                 <span
-                  className={`mt-1 block font-mono text-xl font-semibold tabular-nums ${card.tone}`}
+                  className={`mt-0.5 block font-mono text-xl font-semibold tabular-nums ${card.tone}`}
                 >
                   {card.value}
                 </span>
@@ -1124,14 +1168,61 @@ export const WorkOrdersManagementContent: React.FC = () => {
               </form>
             ) : null}
 
-            {/* Work Orders List */}
-            {woData.work_orders.length === 0 ? (
-              <div className="rounded-lg border border-[var(--ls-border)] bg-white p-8 text-center text-xs text-[var(--ls-muted)]">
-                No work orders match your current filters. Generate a work order from an
-                officer-approved grievance above.
+            {/* Work Orders List (manual + live automated V4 tasks) */}
+            {woData.work_orders.length === 0 && filteredV4Tasks.length === 0 ? (
+              <div className="rounded-lg border border-[var(--ls-border)] bg-white p-6 text-center text-xs text-[var(--ls-muted)]">
+                No work orders match your filters.
               </div>
             ) : (
               <div className="space-y-3">
+                {filteredV4Tasks.map((vt) => (
+                  <article
+                    key={vt.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3 shadow-xs"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {vt.tracking_ref ? (
+                          <span className="font-mono text-xs font-semibold text-[#24586D]">
+                            {vt.tracking_ref}
+                          </span>
+                        ) : null}
+                        <StatusBadge
+                          label={vt.is_overdue ? `${vt.status} (OVERDUE)` : vt.status}
+                          tone={workOrderTone(
+                            vt.status === 'DISPATCHED' ? 'AWAITING_CONFIRMATION' : vt.status,
+                            vt.is_overdue,
+                          )}
+                        />
+                        {vt.priority ? (
+                          <StatusBadge
+                            label={vt.priority}
+                            tone={
+                              vt.priority === 'CRITICAL' || vt.priority === 'HIGH'
+                                ? 'danger'
+                                : 'info'
+                            }
+                          />
+                        ) : null}
+                      </div>
+                      <h3 className="truncate text-sm font-medium text-[var(--ls-ink)]">
+                        {vt.title.replace(/^Internal inspection & routing:\s*/i, '')}
+                      </h3>
+                      <p className="text-[11px] text-[var(--ls-muted)]">
+                        {vt.department_name ?? 'Department'}
+                        {vt.due_at ? ` · Due ${formatDateTime(vt.due_at)}` : ''}
+                      </p>
+                    </div>
+                    {vt.tracking_ref ? (
+                      <a
+                        href={`/officer/grievances/${encodeURIComponent(vt.tracking_ref)}`}
+                        className="shrink-0 rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                      >
+                        Open case
+                      </a>
+                    ) : null}
+                  </article>
+                ))}
                 {woData.work_orders.map((wo) => (
                   <article
                     key={wo.id}
@@ -1609,41 +1700,36 @@ export const WorkOrdersManagementContent: React.FC = () => {
               {dirData.contractors.map((c) => (
                 <article
                   key={c.id}
-                  className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs space-y-2.5"
+                  className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3 shadow-xs space-y-2"
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <h3 className="text-sm font-semibold text-[var(--ls-ink)]">{c.full_name}</h3>
-                      <p className="text-xs text-[var(--ls-muted)]">
-                        {c.department_name}
-                        {c.field_team ? ` · ${c.field_team}` : ''}
+                    <div className="min-w-0">
+                      <h3 className="truncate text-sm font-semibold text-[var(--ls-ink)]">
+                        {c.full_name}
+                      </h3>
+                      <p className="truncate text-xs text-[var(--ls-muted)]">
+                        {c.field_team || c.department_name}
                         {c.zone_or_ward ? ` · ${c.zone_or_ward}` : ''}
                       </p>
                     </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      <StatusBadge
-                        label={c.verification_status ?? 'VERIFIED'}
-                        tone={c.verification_status === 'VERIFIED' ? 'success' : 'warning'}
-                      />
-                      <StatusBadge
-                        label={c.is_active ? c.availability_status : 'INACTIVE'}
-                        tone={availabilityTone(c.availability_status, c.is_active)}
-                      />
-                    </div>
+                    <StatusBadge
+                      label={c.is_active ? c.availability_status : 'INACTIVE'}
+                      tone={availabilityTone(c.availability_status, c.is_active)}
+                    />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2 text-xs text-slate-700">
-                    <div>Email: {c.email ?? '—'}</div>
-                    <div>Phone: {c.whatsapp_phone ?? '—'}</div>
+                  <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-slate-600">
+                    <span className="truncate">{c.email ?? '—'}</span>
+                    <span className="font-mono text-[11px]">{c.whatsapp_phone ?? '—'}</span>
                   </div>
 
-                  <div className="text-xs">
-                    <div className="flex justify-between text-slate-700">
+                  <div className="text-[11px]">
+                    <div className="flex justify-between text-slate-600">
                       <span>
-                        Active Workload: {c.active_work_orders_count + c.active_assignments_count}
-                        /{c.max_concurrent_work_orders}
+                        Load {c.active_work_orders_count + c.active_assignments_count}/
+                        {c.max_concurrent_work_orders}
                       </span>
-                      <span className="font-mono">{c.capacity_utilization_pct}% capacity</span>
+                      <span className="font-mono">{c.capacity_utilization_pct}%</span>
                     </div>
                     <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
                       <div
@@ -1657,7 +1743,7 @@ export const WorkOrdersManagementContent: React.FC = () => {
 
                   {c.skills.length > 0 ? (
                     <div className="flex flex-wrap gap-1">
-                      {c.skills.map((sk) => (
+                      {c.skills.slice(0, 3).map((sk) => (
                         <span
                           key={sk}
                           className="rounded bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700"
@@ -1665,13 +1751,12 @@ export const WorkOrdersManagementContent: React.FC = () => {
                           {sk}
                         </span>
                       ))}
+                      {c.skills.length > 3 ? (
+                        <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] text-slate-500">
+                          +{c.skills.length - 3}
+                        </span>
+                      ) : null}
                     </div>
-                  ) : null}
-
-                  {c.eligibility_blockers.length > 0 ? (
-                    <p className="text-[11px] text-red-700">
-                      Assignment blocked: {c.eligibility_blockers.join('; ')}
-                    </p>
                   ) : null}
 
                   <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-2 text-xs">
@@ -1680,7 +1765,7 @@ export const WorkOrdersManagementContent: React.FC = () => {
                       onClick={() => setDetailContractorId(c.id)}
                       className="rounded border border-sky-300 bg-sky-50 px-2.5 py-1 font-medium text-sky-900 hover:bg-sky-100"
                     >
-                      Profile &amp; History
+                      Profile
                     </button>
                     <button
                       type="button"
@@ -1720,18 +1805,9 @@ export const WorkOrdersManagementContent: React.FC = () => {
         {/* TAB 3: PERFORMANCE & MONITORING */}
         {activeTab === 'performance' ? (
           <section className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs overflow-x-auto">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
-                  Contractor Performance &amp; Reliability Monitoring
-                </h2>
-                <p className="text-xs text-[var(--ls-muted)]">
-                  Computed strictly from persisted PostgreSQL work order execution &amp; completion
-                  records. Contractors without completed/decided outcomes report{' '}
-                  <code>Insufficient history</code> rather than fabricated scores.
-                </p>
-              </div>
-            </div>
+            <h2 className="mb-3 text-sm font-semibold text-[var(--ls-ink)]">
+              Contractor performance
+            </h2>
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-200 text-[11px] text-slate-600">

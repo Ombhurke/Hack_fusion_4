@@ -20,6 +20,7 @@ import {
   createAnimationGate, crewOnSite, currentStage, filterCases, isWorking, mapOf, NO_FILTERS, placeCases, type CityFilters,
 } from './operations/cityModel'
 import { CivicCity, type CityHandle } from './operations/CivicCity'
+import { NandedTalukaMap } from './operations/NandedTalukaMap'
 import { EventRow } from './operations/ExecutionExplorer'
 import { CaseList, GrievanceInspector, ElsewherePanel, GroupInspector, LifecycleBar, ObjectInspector } from './operations/Inspectors'
 import { fetchExecution, OperationsApiError, type Execution, type OperationsEvent } from './operations/operationsApi'
@@ -74,8 +75,9 @@ export const AgenticCommandCenterContent: React.FC = () => {
   }, [cases, filters, selected])
 
   // A selected case opens its own map. Otherwise the user's choice counts, then the busiest map.
+  const isTalukaMap = chosenMap === 'full-taluka'
   const onMap = useMemo(() => MAPS.map((m) => visible.filter((c) => mapOf(c) === m).length), [visible])
-  const map = (selected && mapOf(selected)) ?? MAPS.find((m) => m.id === chosenMap) ?? MAPS[onMap.indexOf(Math.max(...onMap))]
+  const map = (selected && !isTalukaMap && mapOf(selected)) || MAPS.find((m) => m.id === chosenMap) || MAPS[onMap.indexOf(Math.max(...onMap))]
 
   // Full history of the selected grievance.
   const reference = selected?.tracking_ref ?? null
@@ -226,9 +228,8 @@ export const AgenticCommandCenterContent: React.FC = () => {
               <div
                 key={m.key}
                 title={`${m.label} — Source: ${m.source} (${m.status})`}
-                className={`flex items-baseline gap-1.5 px-3 ${
-                  idx > 0 ? 'border-l border-[var(--ls-divider)]' : ''
-                }`}
+                className={`flex items-baseline gap-1.5 px-3 ${idx > 0 ? 'border-l border-[var(--ls-divider)]' : ''
+                  }`}
               >
                 <dt className="whitespace-nowrap text-[11px] text-[var(--ls-muted)]">
                   {shortMetricLabel(m.label)}
@@ -273,18 +274,29 @@ export const AgenticCommandCenterContent: React.FC = () => {
           <section className="space-y-2.5 rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3.5 py-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div role="group" aria-label="Map" className="inline-flex flex-wrap gap-1 rounded-lg bg-[var(--ls-surface-subtle)] p-1">
+                <button
+                  type="button"
+                  aria-pressed={isTalukaMap}
+                  title="Nanded Taluka Street & Satellite Map (Leaflet)"
+                  onClick={() => { setChosenMap('full-taluka') }}
+                  className={`min-h-8 rounded-md px-3 text-xs font-semibold transition-colors ${isTalukaMap
+                    ? 'bg-[var(--ls-brand)] text-[var(--ls-on-brand)] shadow-xs'
+                    : 'text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)]'
+                    }`}
+                >
+                  Nanded Map <span className="ml-1 font-normal opacity-80">({visible.length})</span>
+                </button>
                 {MAPS.map((m, i) => (
                   <button
                     key={m.id}
                     type="button"
-                    aria-pressed={m === map}
+                    aria-pressed={!isTalukaMap && m === map}
                     title={m.name}
-                    onClick={() => { if (m !== map) clear(); setChosenMap(m.id) }}
-                    className={`min-h-8 rounded-md px-3 text-xs font-semibold transition-colors ${
-                      m === map
-                        ? 'bg-[var(--ls-brand)] text-[var(--ls-on-brand)] shadow-xs'
-                        : 'text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)]'
-                    }`}
+                    onClick={() => { if (isTalukaMap || m !== map) clear(); setChosenMap(m.id) }}
+                    className={`min-h-8 rounded-md px-3 text-xs font-semibold transition-colors ${!isTalukaMap && m === map
+                      ? 'bg-[var(--ls-brand)] text-[var(--ls-on-brand)] shadow-xs'
+                      : 'text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)]'
+                      }`}
                   >
                     {m.name.split(',')[0]} <span className="ml-1 font-normal opacity-80">({onMap[i]})</span>
                   </button>
@@ -309,24 +321,34 @@ export const AgenticCommandCenterContent: React.FC = () => {
                     : 'h-[min(74vh,700px)] min-h-[440px]'
                 }
               >
-                <CivicCity
-                  key={map.id}
-                  ref={city}
-                  map={map}
-                  cases={visible}
-                  all={cases}
-                  crews={crews}
-                  selectedId={selectedId}
-                  motion={motion}
-                  onMotionChange={setMotion}
-                  fullscreen={fullscreen}
-                  onToggleFullscreen={toggleFullscreen}
-                  group={group}
-                  onGroup={select}
-                  onPick={pick}
-                  onClearSelection={clear}
-                  banner={replaying ? 'Replay mode · not live' : null}
-                />
+                {isTalukaMap ? (
+                  <NandedTalukaMap
+                    cases={visible}
+                    selectedId={selectedId}
+                    fullscreen={fullscreen}
+                    onToggleFullscreen={toggleFullscreen}
+                    onSelectCase={(id) => pick({ kind: 'grievance', id })}
+                  />
+                ) : (
+                  <CivicCity
+                    key={map.id}
+                    ref={city}
+                    map={map}
+                    cases={visible}
+                    all={cases}
+                    crews={crews}
+                    selectedId={selectedId}
+                    motion={motion}
+                    onMotionChange={setMotion}
+                    fullscreen={fullscreen}
+                    onToggleFullscreen={toggleFullscreen}
+                    group={group}
+                    onGroup={select}
+                    onPick={pick}
+                    onClearSelection={clear}
+                    banner={replaying ? 'Replay mode · not live' : null}
+                  />
+                )}
               </div>
               <Panel title={selected ? `Lifecycle · ${selected.tracking_ref}` : 'Lifecycle & replay'} note={selected ? undefined : 'Select a grievance for its 9 stages.'}>
                 {selected ? <LifecycleBar states={states} selected={stage ?? liveStage} onSelect={pickStage} /> : null}

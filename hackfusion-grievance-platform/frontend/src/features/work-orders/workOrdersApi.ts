@@ -196,9 +196,27 @@ export interface WorkOrderSummaryKPIs {
   active_contractors: number
 }
 
+export interface V4ActiveWorkOrderSummary {
+  id: string
+  task_id: string
+  case_id: string
+  tracking_ref: string | null
+  title: string
+  department_id: string | null
+  department_name: string | null
+  priority: string | null
+  status: string
+  responsible_label: string | null
+  task_revision: number
+  due_at: string | null
+  is_overdue: boolean
+  updated_at: string | null
+}
+
 export interface WorkOrderWorkspaceResponse {
   kpis: WorkOrderSummaryKPIs
   work_orders: WorkOrderItem[]
+  v4_tasks?: V4ActiveWorkOrderSummary[]
   eligible_grievances: EligibleGrievanceForWorkOrder[]
   contractors: ContractorDirectoryRecord[]
 }
