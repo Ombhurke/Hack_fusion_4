@@ -49,6 +49,8 @@ class CatalogueCategoryEntry(BaseModel):
     policy_note: str = ""
     required_fields: list[str] = Field(default_factory=list)
     evidence_mode: str | None = None
+    escalation_supervisor_hours: int = 24
+    escalation_senior_hours: int = 12
     policy_version: str = "V1"
 
 
@@ -174,7 +176,11 @@ class ClassificationCatalogue(BaseModel):
                 and not lr.require_review
             )
             local_applied = True
+            local_require_review = bool(lr.require_review)
             p_ver = lr.policy_version or self.policy_version
+            reasons = ["MASTER_CATEGORY_MATCHED", "LOCAL_RULE_OVERRIDE"]
+            if local_require_review:
+                reasons.append("LOCAL_RULE_REQUIRES_REVIEW")
         else:
             eff_dept_id = self.resolve_department_id(cid, jurisdiction_id, taluka_name=taluka_name) or cat.responsible_department_id
             d_entry = self.department_by_id().get(eff_dept_id)
@@ -183,20 +189,34 @@ class ClassificationCatalogue(BaseModel):
             eff_sla = cat.sla_days
             eff_auto = cat.auto_resolution_allowed and not cat.sensitive and not cat.identity_hiding
             local_applied = False
+            local_require_review = False
             p_ver = cat.policy_version or self.policy_version
+            reasons = ["MASTER_CATEGORY_MATCHED"]
+        if cat.sensitive:
+            reasons.append("SENSITIVE_PROTECTION")
+        if cat.identity_hiding:
+            reasons.append("IDENTITY_HIDING_ENABLED")
+        if not cat.auto_resolution_allowed:
+            reasons.append("MASTER_REQUIRES_HUMAN_REVIEW")
         return {
             "category_id": cat.category_id,
             "department_id": eff_dept_id,
             "source_department_id": eff_dept_code,
             "department_name": eff_dept_name,
             "sla_days": eff_sla,
+            "default_priority": cat.default_priority,
+            "policy_note": cat.policy_note,
             "sensitive": cat.sensitive,
             "identity_hiding": cat.identity_hiding,
             "auto_resolution_allowed": eff_auto,
             "requires_human_review": not eff_auto,
+            "local_rule_require_review": local_require_review,
             "required_fields": list(cat.required_fields),
             "evidence_mode": cat.evidence_mode,
+            "escalation_supervisor_hours": cat.escalation_supervisor_hours,
+            "escalation_senior_hours": cat.escalation_senior_hours,
             "local_rule_applied": local_applied,
+            "reason_codes": reasons,
             "policy_version": p_ver,
         }
 

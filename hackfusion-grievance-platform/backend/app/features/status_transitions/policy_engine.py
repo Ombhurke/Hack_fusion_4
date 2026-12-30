@@ -82,6 +82,10 @@ class CategoryPolicySnapshot:
     auto_resolution_allowed: bool
     policy_note: str | None = None
     is_active: bool = True
+    local_rule_applied: bool = False
+    local_rule_require_review: bool = False
+    required_fields: tuple[str, ...] = ()
+    evidence_mode: str | None = None
 
 
 @dataclass(frozen=True)
@@ -720,7 +724,13 @@ def evaluate_operational_eligibility(
     )
 
 
-def _load_category_policy(conn: Connection[Any], category_id: str) -> CategoryPolicySnapshot | None:
+def _load_category_policy(
+    conn: Connection[Any],
+    category_id: str,
+    *,
+    jurisdiction_id: uuid.UUID | None = None,
+    taluka_name: str | None = None,
+) -> CategoryPolicySnapshot | None:
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -743,17 +753,84 @@ def _load_category_policy(conn: Connection[Any], category_id: str) -> CategoryPo
         row = cur.fetchone()
     if row is None:
         return None
+    eff_dept_id = row[2] if isinstance(row[2], uuid.UUID) else None
+    eff_sla_days = int(row[3] or 1)
+    sensitive = bool(row[4])
+    identity_hiding = bool(row[5])
+    master_auto = bool(row[7])
+    eff_auto = master_auto and not sensitive and not identity_hiding
+    local_applied = False
+    local_require_review = False
+    req_fields: tuple[str, ...] = ()
+    ev_mode: str | None = None
+
+    if jurisdiction_id is not None or (taluka_name and taluka_name.strip()):
+        try:
+            conn.execute("SAVEPOINT sp_d3_local_policy")
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT required_fields, evidence_mode
+                    FROM app.category_master
+                    WHERE category_id = %s
+                    LIMIT 1
+                    """,
+                    (category_id,),
+                )
+                ext_row = cur.fetchone()
+                if ext_row and len(ext_row) >= 2:
+                    req_fields = tuple(str(x) for x in (ext_row[0] or []) if str(x).strip())
+                    ev_mode = str(ext_row[1]) if ext_row[1] else None
+                cur.execute(
+                    """
+                    SELECT department_id, sla_days, require_review
+                    FROM app.policy_local_rules
+                    WHERE category_id = %s
+                      AND (
+                          (%s::uuid IS NOT NULL AND jurisdiction_id = %s::uuid)
+                          OR (%s::text IS NOT NULL AND LOWER(taluka_name) = LOWER(%s::text))
+                      )
+                    ORDER BY (jurisdiction_id IS NOT NULL) DESC
+                    LIMIT 1
+                    """,
+                    (
+                        category_id,
+                        str(jurisdiction_id) if jurisdiction_id else None,
+                        str(jurisdiction_id) if jurisdiction_id else None,
+                        taluka_name.strip() if taluka_name else None,
+                        taluka_name.strip() if taluka_name else None,
+                    ),
+                )
+                lr_row = cur.fetchone()
+                if lr_row and len(lr_row) >= 3:
+                    eff_dept_id = lr_row[0] if isinstance(lr_row[0], uuid.UUID) else eff_dept_id
+                    eff_sla_days = int(lr_row[1] or eff_sla_days)
+                    local_require_review = bool(lr_row[2])
+                    # Local require_review=True adds review; False NEVER removes master protections.
+                    eff_auto = eff_auto and not local_require_review
+                    local_applied = True
+            conn.execute("RELEASE SAVEPOINT sp_d3_local_policy")
+        except Exception:
+            try:
+                conn.execute("ROLLBACK TO SAVEPOINT sp_d3_local_policy")
+            except Exception:
+                pass
+
     return CategoryPolicySnapshot(
         category_id=str(row[0]),
         category_name=str(row[1]),
-        responsible_department_id=row[2] if isinstance(row[2], uuid.UUID) else None,
-        sla_days=int(row[3] or 1),
-        sensitive=bool(row[4]),
-        identity_hiding=bool(row[5]),
+        responsible_department_id=eff_dept_id,
+        sla_days=eff_sla_days,
+        sensitive=sensitive,
+        identity_hiding=identity_hiding,
         default_priority=str(row[6] or "MEDIUM"),
-        auto_resolution_allowed=bool(row[7]),
+        auto_resolution_allowed=eff_auto,
         policy_note=str(row[8]) if len(row) > 8 and row[8] is not None else None,
         is_active=True,
+        local_rule_applied=local_applied,
+        local_rule_require_review=local_require_review,
+        required_fields=req_fields,
+        evidence_mode=ev_mode,
     )
 
 
@@ -935,9 +1012,9 @@ def evaluate_eligibility_for_grievance(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Grievance not found or outside your operational scope.",
             )
-        cat_policy = _load_category_policy(conn, str(row[2]))
         case_dept = row[3] if isinstance(row[3], uuid.UUID) else None
         case_jur = row[4] if isinstance(row[4], uuid.UUID) else None
+        cat_policy = _load_category_policy(conn, str(row[2]), jurisdiction_id=case_jur)
         effective_actor_kind: PolicyActorKind = payload.actor_kind or (
             _select_role_for_case(assignments, department_id=case_dept, jurisdiction_id=case_jur)  # type: ignore[assignment]
         )
@@ -1134,7 +1211,7 @@ def execute_proposed_operational_action(
                 detail="Action digest mismatch: proposed payload does not match signed digest.",
             )
 
-        cat_policy = _load_category_policy(conn, category_id)
+        cat_policy = _load_category_policy(conn, category_id, jurisdiction_id=case_jur)
         decision = evaluate_operational_eligibility(
             OperationalEligibilityRequest(
                 grievance_id=grievance_id,

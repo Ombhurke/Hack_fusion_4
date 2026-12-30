@@ -862,6 +862,7 @@ def submit_draft_with_explicit_confirmation(
             category_id=chosen_cat,
             subcategory=confirmation.subcategory,
             jurisdiction_id=confirmation.jurisdiction_id,
+            strict_hackfusion_profile=settings.hackfusion_strict_profile,
         )
 
         jurisdiction_id: uuid.UUID | None = None

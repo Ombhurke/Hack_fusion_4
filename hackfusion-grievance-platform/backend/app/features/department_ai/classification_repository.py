@@ -289,6 +289,40 @@ def _load_catalogue_in_conn(
         ).fetchone()
         if snap_row and snap_row[0]:
             policy_version = str(snap_row[0])
+        ext_rows = conn.execute(
+            """
+            SELECT
+                category_id,
+                required_fields,
+                evidence_mode,
+                escalation_supervisor_hours,
+                escalation_senior_hours
+            FROM app.category_master
+            """
+        ).fetchall()
+        ext_by_cat = {
+            str(er[0]): (
+                [str(x) for x in (er[1] or []) if str(x).strip()],
+                str(er[2]) if er[2] else None,
+                int(er[3]) if er[3] else 24,
+                int(er[4]) if er[4] else 12,
+            )
+            for er in ext_rows
+        }
+        categories = [
+            c.model_copy(
+                update={
+                    "required_fields": ext_by_cat[c.category_id][0],
+                    "evidence_mode": ext_by_cat[c.category_id][1],
+                    "escalation_supervisor_hours": ext_by_cat[c.category_id][2],
+                    "escalation_senior_hours": ext_by_cat[c.category_id][3],
+                    "policy_version": policy_version,
+                }
+            )
+            if c.category_id in ext_by_cat
+            else c
+            for c in categories
+        ]
         lr_rows = conn.execute(
             """
             SELECT

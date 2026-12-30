@@ -659,6 +659,101 @@ def _proposal_fingerprint(payload: dict[str, Any]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:24]
 
 
+def _build_override_category_summaries(
+    override_rules: list[LocalRuleRef],
+    category_details_by_id: dict[str, CategoryRichDetail],
+) -> list[dict[str, Any]]:
+    """Group local taluka overrides by category and inherit ALL master category conditions."""
+    grouped: dict[str, list[LocalRuleRef]] = {}
+    for lr in override_rules:
+        grouped.setdefault(lr.category_id, []).append(lr)
+
+    summaries: list[dict[str, Any]] = []
+    for cid in sorted(grouped):
+        rules = sorted(grouped[cid], key=lambda r: r.taluka_name)
+        cd = category_details_by_id.get(cid)
+        sla_values = sorted({r.sla_days for r in rules})
+        review_talukas = sorted(r.taluka_name for r in rules if r.require_review)
+        if cd is not None:
+            eff_requires_review = (
+                cd.sensitive
+                or cd.identity_hiding
+                or not cd.auto_resolution_allowed
+                or bool(review_talukas)
+            )
+            summaries.append(
+                {
+                    **cd.to_dict(),
+                    "ownership": "local_override",
+                    "master_sla_days": cd.sla_days,
+                    "override_sla_days": sla_values,
+                    "override_talukas": [r.taluka_name for r in rules],
+                    "review_required_talukas": review_talukas,
+                    "effective_requires_human_review": eff_requires_review,
+                    "master_manual_review_only": not cd.auto_resolution_allowed,
+                    "taluka_rules": [
+                        {
+                            "taluka_name": r.taluka_name,
+                            "sla_days": r.sla_days,
+                            "require_review": r.require_review,
+                        }
+                        for r in rules
+                    ],
+                }
+            )
+        else:
+            summaries.append(
+                {
+                    "category_id": cid,
+                    "category_name": cid,
+                    "subcategory": "",
+                    "ownership": "local_override",
+                    "master_sla_days": None,
+                    "override_sla_days": sla_values,
+                    "override_talukas": [r.taluka_name for r in rules],
+                    "review_required_talukas": review_talukas,
+                    "effective_requires_human_review": bool(review_talukas),
+                    "master_manual_review_only": False,
+                    "sensitive": False,
+                    "identity_hiding": False,
+                    "auto_resolution_allowed": not bool(review_talukas),
+                    "default_priority": "MEDIUM",
+                    "policy_note": "",
+                    "required_fields": [],
+                    "evidence_mode": "officer_note",
+                    "escalation_supervisor_hours": None,
+                    "escalation_senior_hours": None,
+                    "taluka_rules": [
+                        {
+                            "taluka_name": r.taluka_name,
+                            "sla_days": r.sla_days,
+                            "require_review": r.require_review,
+                        }
+                        for r in rules
+                    ],
+                }
+            )
+    return summaries
+
+
+def _format_escalation_clock_line(
+    category_id: str,
+    sup_hours: int | None,
+    sen_hours: int | None,
+    *,
+    via_override: bool = False,
+) -> str:
+    tag = " (local override — inherits master clock)" if via_override else ""
+    sup = sup_hours if sup_hours is not None else 24
+    sen = sen_hours if sen_hours is not None else 12
+    return (
+        f"  - {category_id}{tag}: post-trigger escalation clocks = "
+        f"{sup}h supervisor / {sen}h senior after a dispute or missed deadline "
+        "(starts a new timer on level advance; NEVER resets original submission date, "
+        "overall case age, or prior deadlines)."
+    )
+
+
 def _build_tailored_instructions(
     *,
     dept: DepartmentReferenceOption,
@@ -672,18 +767,25 @@ def _build_tailored_instructions(
     review_required_rules: list[str],
     readiness: DepartmentBindingReadiness,
     sla_days_by_category: dict[str, int],
+    category_details_by_id: dict[str, CategoryRichDetail] | None = None,
     authorized_taluka_names: list[str] | None = None,
     ai_addendum: _AiTailoringAddendum | None = None,
 ) -> tuple[str, str]:
     """Build genuinely tailored department instructions and explicit rationale.
 
     Deterministic policy rules ALWAYS remain authoritative and explicitly stated;
-    optional AI guidance is appended in its own clearly labeled advisory section.
+    local taluka overrides ALWAYS inherit every master category condition
+    (required_fields, evidence_mode, priority, sensitive, identity_hiding,
+    auto_resolution_allowed, policy_note, and post-trigger escalation_hours).
+    Optional AI guidance is appended in its own clearly labeled advisory section.
     """
     detail_lines: list[str] = []
     evidence_lines: list[str] = []
     escalation_lines: list[str] = []
     req_fields_union: list[str] = []
+    seen_ev_cats: set[str] = set()
+    seen_esc_cats: set[str] = set()
+    manual_review_only_cats: list[str] = []
 
     if category_details:
         for cd in category_details:
@@ -695,6 +797,8 @@ def _build_tailored_instructions(
                 flags.append("IDENTITY_HIDING")
             if not cd.auto_resolution_allowed:
                 flags.append("MANUAL_REVIEW_ONLY")
+                if cd.category_id not in manual_review_only_cats:
+                    manual_review_only_cats.append(cd.category_id)
             flag_str = f" [{', '.join(flags)}]" if flags else ""
             req_str = ", ".join(cd.required_fields) if cd.required_fields else "standard details"
             detail_lines.append(
@@ -707,12 +811,13 @@ def _build_tailored_instructions(
                 f"  - {cd.category_id}: require '{cd.evidence_mode}' proof before proposing "
                 "resolution via verify_resolution (never fabricate or accept claims without proof)."
             )
-            if cd.escalation_supervisor_hours or cd.escalation_senior_hours:
-                escalation_lines.append(
-                    f"  - {cd.category_id}: supervisor alert at "
-                    f"{cd.escalation_supervisor_hours or 'default'}h, senior escalation at "
-                    f"{cd.escalation_senior_hours or 'default'}h before SLA breach."
+            seen_ev_cats.add(cd.category_id)
+            escalation_lines.append(
+                _format_escalation_clock_line(
+                    cd.category_id, cd.escalation_supervisor_hours, cd.escalation_senior_hours
                 )
+            )
+            seen_esc_cats.add(cd.category_id)
             for f_name in cd.required_fields:
                 if f_name not in req_fields_union:
                     req_fields_union.append(f_name)
@@ -726,14 +831,75 @@ def _build_tailored_instructions(
     else:
         detail_lines.append("  - Local-rule overrides only (no base default category owned).")
 
-    override_lines = [
-        f"  - {r.category_id}@{r.taluka_name}: SLA {r.sla_days}d"
-        + (" [REVIEW_REQUIRED]" if r.require_review else "")
-        for r in override_rules[:16]
-    ]
-    if len(override_rules) > 16:
-        override_lines.append(f"  - (+{len(override_rules) - 16} additional local taluka rules)")
-    if not override_lines:
+    details_lookup = category_details_by_id or {cd.category_id: cd for cd in category_details}
+    grouped_overrides: dict[str, list[LocalRuleRef]] = {}
+    for lr in override_rules:
+        grouped_overrides.setdefault(lr.category_id, []).append(lr)
+
+    override_lines: list[str] = []
+    if grouped_overrides:
+        override_lines.append(
+            "  Policy rule: Each local override replaces ONLY department and SLA days and may "
+            "add require_review=True; it ALWAYS inherits master required_fields, evidence_mode, "
+            "priority, sensitive, identity_hiding, auto_resolution_allowed=False, policy_note, "
+            "and post-trigger escalation_hours (local require_review=False NEVER removes master "
+            "protections)."
+        )
+        for cid in sorted(grouped_overrides):
+            rules = sorted(grouped_overrides[cid], key=lambda r: r.taluka_name)
+            cd = details_lookup.get(cid)
+            taluka_items = [
+                f"{r.category_id}@{r.taluka_name} (SLA {r.sla_days}d"
+                + (", REVIEW_REQUIRED" if r.require_review else "")
+                + ")"
+                for r in rules
+            ]
+            if cd is not None:
+                sub = f" — {cd.subcategory}" if cd.subcategory else ""
+                flags: list[str] = []
+                if cd.sensitive:
+                    flags.append("SENSITIVE")
+                if cd.identity_hiding:
+                    flags.append("IDENTITY_HIDING")
+                if not cd.auto_resolution_allowed:
+                    flags.append("MANUAL_REVIEW_ONLY")
+                    if cid not in manual_review_only_cats:
+                        manual_review_only_cats.append(cid)
+                flag_str = f" [{', '.join(flags)}]" if flags else ""
+                req_str = ", ".join(cd.required_fields) if cd.required_fields else "standard details"
+                sup_h = cd.escalation_supervisor_hours if cd.escalation_supervisor_hours is not None else 24
+                sen_h = cd.escalation_senior_hours if cd.escalation_senior_hours is not None else 12
+                override_lines.append(
+                    f"  - {cid}: {cd.category_name}{sub} | inherited master: "
+                    f"priority {cd.default_priority} | evidence={cd.evidence_mode} | "
+                    f"required_fields=({req_str}) | post_trigger_escalation={sup_h}h/{sen_h}h"
+                    f"{flag_str}"
+                    + (f" | note: {cd.policy_note}" if cd.policy_note else "")
+                )
+                override_lines.append("    talukas: " + "; ".join(taluka_items))
+                if cid not in seen_ev_cats:
+                    evidence_lines.append(
+                        f"  - {cid} (local override): require '{cd.evidence_mode}' proof before "
+                        "proposing resolution via verify_resolution (never fabricate or accept "
+                        "claims without proof)."
+                    )
+                    seen_ev_cats.add(cid)
+                if cid not in seen_esc_cats:
+                    escalation_lines.append(
+                        _format_escalation_clock_line(
+                            cid,
+                            cd.escalation_supervisor_hours,
+                            cd.escalation_senior_hours,
+                            via_override=True,
+                        )
+                    )
+                    seen_esc_cats.add(cid)
+                for f_name in cd.required_fields:
+                    if f_name not in req_fields_union:
+                        req_fields_union.append(f_name)
+            else:
+                override_lines.append(f"  - {cid}: " + "; ".join(taluka_items))
+    else:
         override_lines.append("  - None configured in active snapshot.")
 
     kb_line = (
@@ -786,7 +952,8 @@ def _build_tailored_instructions(
         "- Use history.search strictly as advisory precedent (never override active policy).\n"
         "- Use detect_related_incidents and incident.propose_link for possible shared incidents; "
         "never auto-merge ambiguous cases.\n"
-        "- Use evaluate_sla_followup to flag pre-breach risk early.",
+        "- Use evaluate_sla_followup for proactive pre-breach alerts only (separate from "
+        "post-trigger escalation_hours clocks).",
         "EVIDENCE & VERIFICATION RULES\n"
         + ("\n".join(evidence_lines) if evidence_lines else "  - Require documented officer evidence matching canonical category policy.")
         + "\n- Contractor claims alone are never verified proof. Use analyse_evidence on permitted attachments only.",
@@ -801,11 +968,19 @@ def _build_tailored_instructions(
         f"- Department memory ledger: {mem_line}\n"
         "- Never treat unapproved pending_review memory entries as authoritative policy.",
         "ESCALATION, SENSITIVE & SAFETY LOCKS\n"
-        + ("\n".join(escalation_lines) if escalation_lines else "  - Follow default department SLA escalation thresholds.")
+        "- Proactive pre-breach alerts (evaluate_sla_followup / SLA risk monitor) warn BEFORE "
+        "the deadline and are separate from V4 escalation_hours.\n"
+        "- Post-trigger escalation_hours (supervisor|senior, default 24|12) are separate clocks "
+        "started ONLY AFTER a dispute or missed deadline to advance one level (supervisor -> "
+        "senior). At the top level flag overdue cases for human intervention. Count each trigger "
+        "once, NEVER reset original submission date, overall case age, or prior deadlines, and "
+        "use only existing Citizen, Officer, and Admin roles (no extra portal/role).\n"
+        + ("\n".join(escalation_lines) if escalation_lines else "  - Default post-trigger escalation clocks: 24h supervisor / 12h senior after dispute or missed deadline.")
         + f"\n- Sensitive categories (mandatory human review): {', '.join(sensitive_cats) or 'none'}."
         + f"\n- Identity-hiding categories (strict PII/identity redaction): {', '.join(identity_hiding_cats) or 'none'}."
-        + f"\n- Local rules requiring human review: {', '.join(review_required_rules[:12]) or 'none'}."
-        + "\n- Hard locks: Never auto-close sensitive cases, never auto-reject grievances, never bypass human approval on status.propose, assignment.propose, copilot_draft_reply, or verify_resolution.",
+        + f"\n- Manual-review-only categories (auto_resolution_allowed=False, even when local require_review=False): {', '.join(sorted(manual_review_only_cats)) or 'none'}."
+        + f"\n- Local rules adding require_review=True: {', '.join(review_required_rules) or 'none'}."
+        + "\n- Hard locks: Never auto-close sensitive/identity-hiding/manual-review-only cases, never auto-reject grievances (missing details require follow-up, never auto-rejection), never bypass human approval on status.propose, assignment.propose, copilot_draft_reply, or verify_resolution.",
     ]
 
     if ai_addendum is not None:
@@ -957,11 +1132,38 @@ def build_onboarding_preview_from_bundle(
             (r for r in bundle.local_rules if r.department_id == dept.id),
             key=lambda r: (r.category_id, r.taluka_name),
         )
-        sensitive_cats = sorted(c.category_id for c in base_cats if c.sensitive)
+        override_cat_ids = {r.category_id for r in override_rules}
+        all_dept_cat_ids = {c.category_id for c in base_cats} | override_cat_ids
+        all_cats_by_id = {c.category_id: c for c in bundle.categories}
+        sensitive_cats = sorted(
+            cid
+            for cid in all_dept_cat_ids
+            if (
+                cid in bundle.category_details_by_id
+                and bundle.category_details_by_id[cid].sensitive
+            )
+            or (cid in all_cats_by_id and all_cats_by_id[cid].sensitive)
+        )
         identity_hiding_cats = sorted(
-            c.category_id
-            for c in base_cats
-            if c.category_id in bundle.identity_hiding_category_ids
+            cid
+            for cid in all_dept_cat_ids
+            if cid in bundle.identity_hiding_category_ids
+            or (
+                cid in bundle.category_details_by_id
+                and bundle.category_details_by_id[cid].identity_hiding
+            )
+        )
+        manual_review_only_cats = sorted(
+            cid
+            for cid in all_dept_cat_ids
+            if (
+                cid in bundle.category_details_by_id
+                and not bundle.category_details_by_id[cid].auto_resolution_allowed
+            )
+            or (cid in all_cats_by_id and not all_cats_by_id[cid].auto_resolution_allowed)
+        )
+        local_override_category_details = _build_override_category_summaries(
+            override_rules, bundle.category_details_by_id
         )
         review_required_rules = sorted(
             f"{r.category_id}@{r.taluka_name}" for r in override_rules if r.require_review
@@ -1030,6 +1232,7 @@ def build_onboarding_preview_from_bundle(
             review_required_rules=review_required_rules,
             readiness=readiness,
             sla_days_by_category=bundle.sla_days_by_category,
+            category_details_by_id=bundle.category_details_by_id,
             authorized_taluka_names=authorized_taluka_names,
             ai_addendum=ai_addendum,
         )
@@ -1112,6 +1315,8 @@ def build_onboarding_preview_from_bundle(
                     for r in override_rules
                 ],
                 "review_required_local_rules": review_required_rules,
+                "local_override_category_details": local_override_category_details,
+                "manual_review_only_categories": manual_review_only_cats,
                 "sensitive_categories": sensitive_cats,
                 "identity_hiding_categories": identity_hiding_cats,
                 "taluka_scope_count": len(authorized_jurs),
@@ -1316,6 +1521,9 @@ def _enrich_proposal_detail(
         (r for r in bundle.local_rules if r.department_id == dept_id),
         key=lambda r: (r.category_id, r.taluka_name),
     )
+    local_override_category_details = _build_override_category_summaries(
+        override_rules, bundle.category_details_by_id
+    )
     readiness = bundle.bindings_by_dept.get(
         dept_id,
         DepartmentBindingReadiness(
@@ -1388,6 +1596,7 @@ def _enrich_proposal_detail(
             }
             for r in override_rules
         ],
+        "local_override_category_details": local_override_category_details,
         "taluka_scope_count": len(authorized_jurs),
         "authorized_talukas": authorized_taluka_dicts,
         "knowledge_memory": readiness.to_knowledge_memory_dict(),

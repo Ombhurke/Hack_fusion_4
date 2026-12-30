@@ -20,10 +20,13 @@ from app.features.department_ai.classification_schemas import (
     CatalogueJurisdictionEntry,
     CatalogueLocalRuleEntry,
     ClassificationCatalogue,
+    ClassifierModelOutput,
     GrievanceClassificationInput,
 )
 from app.features.department_ai.classification_service import (
+    build_classifier_messages,
     try_deterministic_intake_classification,
+    validate_classifier_output,
 )
 from app.features.versioned_policy.evaluator import (
     evaluate_effective_policy,
@@ -169,21 +172,63 @@ def test_p0_c001_degloor_kandhar_mudkhed_identical_across_dev_a_classifier_sahay
         assert eff_cls["sla_days"] == 2
         assert eff_cls["local_rule_applied"] is True
 
-        # 2. Deterministic intake fast-path
-        intake_out = try_deterministic_intake_classification(
-            GrievanceClassificationInput(
-                grievance_id=uuid.uuid4(),
-                tracking_ref=f"LS-2026-{t.upper()}",
-                title="Deep pothole on main road",
-                description="Severe road pothole causing traffic hazard near bus stand.",
-                submitted_category_id="C001",
-                submitted_jurisdiction_id=jur_uuids[t],
-                broad_taluka=t,
-            ),
-            catalogue,
+        # 2. Deterministic intake fast-path & subsequent review path
+        g_in = GrievanceClassificationInput(
+            grievance_id=uuid.uuid4(),
+            tracking_ref=f"LS-2026-{t.upper()}",
+            title="Deep pothole on main road",
+            description="Severe road pothole causing traffic hazard near bus stand.",
+            submitted_category_id="C001",
+            submitted_jurisdiction_id=jur_uuids[t],
+            broad_taluka=t,
         )
-        assert intake_out is not None
-        assert intake_out.recommended_department_code == "D001"
+        intake_out = try_deterministic_intake_classification(g_in, catalogue)
+        if v4.local_rules[("C001", t.lower())].require_review:
+            # C001@Mudkhed has require_review=True -> fast-path MUST abstain!
+            assert intake_out is None, f"Fast-path must abstain for review-required C001@{t}"
+            # Subsequent classifier prompt MUST expose the local override to the LLM.
+            msgs = build_classifier_messages(g_in, catalogue)
+            assert '"department_code": "D001"' in msgs[1].content
+            assert '"require_review": true' in msgs[1].content
+            # If the model tries base D021, validator MUST reject the mapping.
+            bad_val = validate_classifier_output(
+                model_output=ClassifierModelOutput(
+                    recommended_category_id="C001",
+                    recommended_subcategory=base_cat.subcategory,
+                    recommended_department_code=base_dept_code,
+                    recommended_jurisdiction_code=f"TALUKA-{t.upper()}",
+                    recommended_priority="HIGH",
+                    rationale="Test base fallback rejection",
+                    confidence=0.95,
+                ),
+                grievance=g_in,
+                catalogue=catalogue,
+            )
+            assert bad_val.classification_status == "NEEDS_REVIEW"
+            assert bad_val.eligible_for_dispatch is False
+            assert "INVALID_DEPARTMENT_MAPPING" in bad_val.review_reasons
+            # When the model proposes local override D001, it routes to D001 under human review.
+            good_val = validate_classifier_output(
+                model_output=ClassifierModelOutput(
+                    recommended_category_id="C001",
+                    recommended_subcategory=base_cat.subcategory,
+                    recommended_department_code="D001",
+                    recommended_jurisdiction_code=f"TALUKA-{t.upper()}",
+                    recommended_priority="HIGH",
+                    rationale="Routed per V4 local override with mandatory human review.",
+                    confidence=0.95,
+                ),
+                grievance=g_in,
+                catalogue=catalogue,
+            )
+            assert good_val.recommended_department_code == "D001"
+            assert good_val.classification_status == "NEEDS_REVIEW"
+            assert good_val.requires_human_review is True
+            assert good_val.eligible_for_dispatch is False
+            assert "LOCAL_POLICY_REVIEW_REQUIRED" in good_val.review_reasons
+        else:
+            assert intake_out is not None
+            assert intake_out.recommended_department_code == "D001"
 
         # 3. Sahayak effective-policy lookup & prompt context
         eff_sah = cg.resolve_effective_catalog_policy(sahayak_snap, "C001", taluka_name=t)

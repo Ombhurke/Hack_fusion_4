@@ -30,6 +30,17 @@ export interface CategoryRichDetail {
   escalation_senior_hours: number | null
 }
 
+export interface LocalOverrideCategoryDetail extends CategoryRichDetail {
+  ownership?: 'local_override'
+  master_sla_days?: number | null
+  override_sla_days?: number[]
+  override_talukas?: string[]
+  review_required_talukas?: string[]
+  effective_requires_human_review?: boolean
+  master_manual_review_only?: boolean
+  taluka_rules?: Array<{ taluka_name: string; sla_days: number; require_review: boolean }>
+}
+
 export interface LocalRuleDetail {
   category_id: string
   taluka_name: string
@@ -62,6 +73,7 @@ export interface OnboardingProposalDetail {
   category_details: CategoryRichDetail[]
   local_rule_override_count: number
   local_rules_detail: LocalRuleDetail[]
+  local_override_category_details?: LocalOverrideCategoryDetail[]
   sensitive_categories: string[]
   identity_hiding_categories: string[]
   taluka_scope_count: number
@@ -710,11 +722,12 @@ export const ManagerProposalDrawer: React.FC<ManagerProposalDrawerProps> = ({
                         <span className="font-medium text-[var(--ls-ink)]">{cd.category_name}{cd.subcategory ? ` — ${cd.subcategory}` : ''}</span>
                         <StatusBadge label={`SLA ${cd.sla_days}d`} tone="neutral" />
                         <StatusBadge label={`Evidence: ${cd.evidence_mode}`} tone="info" />
+                        {!cd.auto_resolution_allowed && <StatusBadge label="Manual Review Only" tone="warning" />}
                         {cd.sensitive && <StatusBadge label="Sensitive" tone="warning" />}
                         {cd.identity_hiding && <StatusBadge label="Identity Hiding" tone="warning" />}
                       </div>
                       <div className="mt-1 text-[11px] text-[var(--ls-muted)]">
-                        Priority: {cd.default_priority} · Required fields: {cd.required_fields.join(', ') || 'none'} · Escalation: supervisor {cd.escalation_supervisor_hours ?? 'default'}h / senior {cd.escalation_senior_hours ?? 'default'}h
+                        Priority: {cd.default_priority} · Required fields: {cd.required_fields.join(', ') || 'none'} · Post-trigger escalation: supervisor {cd.escalation_supervisor_hours ?? 24}h / senior {cd.escalation_senior_hours ?? 12}h (after dispute or missed deadline)
                       </div>
                       {cd.policy_note && <div className="mt-0.5 text-[11px] text-[var(--ls-ink-secondary)]">Policy note: {cd.policy_note}</div>}
                     </div>
@@ -726,7 +739,39 @@ export const ManagerProposalDrawer: React.FC<ManagerProposalDrawerProps> = ({
                 <h3 className="font-semibold text-[var(--ls-ink)]">
                   Local Taluka Override Rules ({detail.local_rules_detail.length})
                 </h3>
-                {detail.local_rules_detail.length === 0 ? (
+                <p className="mt-1 text-[11px] text-[var(--ls-muted)]">
+                  Overrides replace only department and SLA days (and may add review). All master conditions are inherited.
+                </p>
+                {detail.local_override_category_details && detail.local_override_category_details.length > 0 ? (
+                  <div className="mt-2 space-y-2">
+                    {detail.local_override_category_details.map((oc) => (
+                      <div key={oc.category_id} className="rounded border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] p-2.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <code className="font-mono font-semibold text-[var(--ls-ink)]">{oc.category_id}</code>
+                          <span className="font-medium text-[var(--ls-ink)]">{oc.category_name}{oc.subcategory ? ` — ${oc.subcategory}` : ''}</span>
+                          <StatusBadge label={`Evidence: ${oc.evidence_mode}`} tone="info" />
+                          {!oc.auto_resolution_allowed && <StatusBadge label="Manual Review Only (Master)" tone="warning" />}
+                          {oc.sensitive && <StatusBadge label="Sensitive (Master)" tone="warning" />}
+                          {oc.identity_hiding && <StatusBadge label="Identity Hiding (Master)" tone="warning" />}
+                        </div>
+                        <div className="mt-1 text-[11px] text-[var(--ls-muted)]">
+                          Priority: {oc.default_priority} · Required fields: {oc.required_fields.join(', ') || 'none'} · Post-trigger escalation: supervisor {oc.escalation_supervisor_hours ?? 24}h / senior {oc.escalation_senior_hours ?? 12}h
+                        </div>
+                        {oc.policy_note && <div className="mt-0.5 text-[11px] text-[var(--ls-ink-secondary)]">Policy note: {oc.policy_note}</div>}
+                        <div className="mt-1.5 flex flex-wrap gap-1.5">
+                          {(oc.taluka_rules ?? []).map((tr) => (
+                            <span
+                              key={`${oc.category_id}-${tr.taluka_name}`}
+                              className="rounded border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2 py-0.5 text-[10px] text-[var(--ls-ink-secondary)]"
+                            >
+                              {tr.taluka_name}: SLA {tr.sla_days}d{tr.require_review ? ' · review required' : ''}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : detail.local_rules_detail.length === 0 ? (
                   <p className="mt-1 text-[11px] text-[var(--ls-muted)]">No local taluka overrides routed to this department.</p>
                 ) : (
                   <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
