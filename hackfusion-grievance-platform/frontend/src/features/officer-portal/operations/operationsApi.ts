@@ -233,6 +233,9 @@ export interface Execution {
   unavailable_sources: string[]
 }
 
+/** The exact place that the citizen confirmed. Never sent for a sensitive or identity-hidden case. */
+export interface CityPosition { latitude: number; longitude: number; accuracy_metres: number | null }
+
 export interface CityCase {
   grievance_id: string
   tracking_ref: string
@@ -249,7 +252,8 @@ export interface CityCase {
   policy_version: string | null
   /** Set only for a link that a person confirmed. */
   shared_incident_id: string | null
-  location_basis: 'assignment_location' | 'area_only' | 'unavailable'
+  location_basis: 'confirmed_point' | 'assignment_location' | 'area_only' | 'unavailable'
+  position: CityPosition | null
   sla_due_at: string | null
   created_at: string
   updated_at: string

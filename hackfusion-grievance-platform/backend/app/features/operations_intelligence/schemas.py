@@ -479,6 +479,12 @@ class CityEvidence(_Model):
     last_submitted_at: datetime | None = None
 
 
+class CityPosition(_Model):
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+    accuracy_metres: float | None = None
+
+
 class CityGrievance(_Model):
     grievance_id: str
     tracking_ref: str
@@ -496,7 +502,12 @@ class CityGrievance(_Model):
     shared_incident_id: str | None = Field(
         default=None, description="Set only for a link that a person confirmed."
     )
-    location_basis: Literal["assignment_location", "area_only", "unavailable"]
+    location_basis: Literal["confirmed_point", "assignment_location", "area_only", "unavailable"]
+    position: CityPosition | None = Field(
+        default=None,
+        description="Only a point that the citizen confirmed. Never for a sensitive or "
+        "identity-hidden case.",
+    )
     sla_due_at: datetime | None
     created_at: datetime
     updated_at: datetime

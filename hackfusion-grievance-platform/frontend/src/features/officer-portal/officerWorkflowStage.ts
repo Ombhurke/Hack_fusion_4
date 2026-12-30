@@ -90,9 +90,9 @@ export function deriveOfficerWorkflowStage(params: {
         tone: 'warning',
         actor: 'Assigned officer',
         blocker: !snap.workOrderOwningOfficerId
-          ? 'No responsible officer assigned.'
+          ? 'No officer assigned.'
           : 'Work order awaiting approval.',
-        nextAction: 'Review and approve the internal work order in Overview.',
+        nextAction: 'Review and approve it in Work Orders.',
         source: 'v4',
       }
     }

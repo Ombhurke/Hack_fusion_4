@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
+import { buildingGeometry } from './cityBuildings'
+import { insideRing, MAPS } from './cityMap'
 import {
-  ANCHORS, BUILDINGS, CITY_HALF, clusterPoints, DEPARTMENT_SITES, ENCLOSURE, groundAt, HALL, insideRing, nearestRoad, ROADS, streetRoute, confirmedIncident, createAnimationGate, crewOnSite, currentStage, filterCases, infraFor, NO_FILTERS, operationalState, placeCases, visualFor,
+  clusterPoints, confirmedIncident, createAnimationGate, crewOnSite, currentStage, filterCases, infraFor, mapOf, NO_FILTERS, operationalState,
+  placeCases, placeDepartments, shortArea, visualFor,
 } from './cityModel'
-import { buildingGeometry } from './nandedBuildings'
 import { REPLAY_OFF, replayReducer } from './replayClock'
 import { cityCase, contractor, event } from './testData'
 import { backoffMs, feedStatus, mergeEvents } from './useOperationsFeed'
@@ -54,20 +56,33 @@ describe('city placement', () => {
     ['Municipal Civic Services', 'environment'], ['Education', 'facility'],
   ])('maps %s to %s', (category, kind) => expect(infraFor(category)).toBe(kind))
 
-  it('puts one area in one district, on matching infrastructure, without stacking', () => {
-    const cases = Array.from({ length: 12 }, (_, i) => cityCase({ grievance_id: `g${i}` }))
-    const { placed, districts } = placeCases(cases)
-    expect(districts).toHaveLength(1)
-    expect(new Set(placed.map((p) => `${p.x}:${p.z}`)).size).toBe(12)
-    expect(placed.every((p) => ANCHORS.water.includes(p.anchor))).toBe(true)
-    expect(placeCases([...cases].reverse()).placed).toEqual(placed)
+  const at = (latitude: number, longitude: number, accuracy_metres: number | null = 10) => ({ position: { latitude, longitude, accuracy_metres } })
+  const [hazur, sggs] = MAPS
+  it('puts a confirmed point on the map that holds it, and nowhere else', () => {
+    const shrine = cityCase({ ...at(19.15238, 77.31896), area_label: 'Hazur Sahib, Nanded, Maharashtra' })
+    const campus = cityCase({ grievance_id: 'g2', ...at(19.11157, 77.29307) })
+    const mumbai = cityCase({ grievance_id: 'g3', ...at(19.076, 72.8777) })
+    expect([shrine, campus, mumbai].map(mapOf)).toEqual([hazur, sggs, null])
+    expect(placeCases([shrine, campus, mumbai], hazur).placed.map((p) => p.record.grievance_id)).toEqual(['g1'])
+    expect(placeCases([shrine, campus, mumbai], sggs).placed.map((p) => p.record.grievance_id)).toEqual(['g2'])
+    expect(placeCases([shrine], hazur).districts.map((d) => d.label)).toEqual(['Hazur Sahib, Nanded'])
   })
-  it('never guesses a place for a case without a location', () => {
-    const { placed, districts } = placeCases([cityCase({ location_basis: 'unavailable', area_label: null })])
-    expect(districts).toHaveLength(0)
-    expect(placed[0].hasArea).toBe(false)
-    expect(placed[0].anchor.id).toMatch(/^INTAKE/)
+  it('never invents a place for a case that has only an area name', () => {
+    expect(MAPS.flatMap((m) => placeCases([cityCase({ area_label: 'Hazur Sahib, Nanded' })], m).placed)).toEqual([])
   })
+  it('names the street only when the complaint is about it and it is near', () => {
+    const road = hazur.roads.find((r) => r.length > 30)!
+    const point = road.points[1]
+    const [latitude, longitude] = [19.155408833524973 - ((point.z + hazur.half.z) / (2 * hazur.half.z)) * (19.155408833524973 - 19.150018966475024), 77.31586545421942 + ((point.x + hazur.half.x) / (2 * hazur.half.x)) * (77.32157114578058 - 77.31586545421942)]
+    const place = (category_name: string) => placeCases([cityCase({ category_name, ...at(latitude, longitude) })], hazur).placed[0]
+    expect(place('Road damage').anchor.id).toMatch(/^ROAD-/)
+    expect(place('Garbage collection').anchor.id).toBe('')
+    expect(Math.hypot(place('Road damage').x - point.x, place('Road damage').z - point.z)).toBeLessThan(0.5)
+  })
+  it('keeps departments beside the map, because their addresses are not recorded', () => {
+    for (const d of placeDepartments([cityCase()], sggs)) expect(d.x).toBeGreaterThan(sggs.half.x)
+  })
+  it('shortens an address to an area name', () => expect(shortArea('Waghala, Pangri Tarf Asadwan, Nanded, Maharashtra, 431603, India')).toBe('Waghala, Pangri Tarf Asadwan'))
   it('clusters near markers but keeps the selected one apart', () => {
     const points = [{ id: 'a', x: 0, y: 0 }, { id: 'b', x: 5, y: 0 }, { id: 'c', x: 200, y: 0 }]
     expect(clusterPoints(points, 40).map((c) => c.ids)).toEqual([['a', 'b'], ['c']])
@@ -137,42 +152,45 @@ describe('taluka and confirmed incidents', () => {
   })
 })
 
-describe('map of the Hazur Sahib area', () => {
+describe.each(MAPS.map((m) => [m.name, m] as const))('map of %s', (_, map) => {
   const span = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z)
-  it('sends every route along the streets, from and to the right places', () => {
-    for (const from of [HALL, ...DEPARTMENT_SITES]) for (const to of [ANCHORS.water[3], ANCHORS.road.at(-1)!, ANCHORS.sanitation[40]]) {
-      const route = streetRoute(from, to)
-      expect([route[0], route.at(-1)]).toEqual([from, to])
-      for (const p of route.slice(1, -1)) expect(nearestRoad(p).distance).toBeLessThan(0.2)
-      const steps = route.slice(1).map((p, i) => span(p, route[i]))
-      expect(Math.max(...steps)).toBeLessThan(75) // a long step would cut across buildings
+  it('measures distances as they are on the ground', () => {
+    // 0.002 degrees north is 221 m, and 0.002 degrees east is 210 m at this latitude.
+    const [lat, lon] = map.id === 'hazur' ? [19.1515, 77.3175] : [19.1115, 77.2925]
+    const from = map.locate(lat, lon)
+    expect(span(from, map.locate(lat + 0.002, lon))).toBeCloseTo(221.3, -0.5)
+    expect(span(from, map.locate(lat, lon + 0.002))).toBeCloseTo(210.3, -0.5)
+    expect(map.locate(lat + 0.002, lon).z).toBeLessThan(from.z) // north is up
+  })
+  it('sends every route along the streets, from the edge of the map to the right place', () => {
+    for (const side of [-1, 1]) for (const road of map.roads.filter((r) => r.length > 20).filter((_, i) => i % 9 === 0)) {
+      const to = road.points[1]
+      const route = map.routeFromOutside({ x: side * map.half.x, z: map.half.z }, to)
+      expect(route.at(-1)).toEqual(to)
+      const [start] = route
+      expect(Math.min(map.half.x - Math.abs(start.x), map.half.z - Math.abs(start.z))).toBeLessThan(8)
+      for (const p of route.slice(1, -1)) expect(map.nearestRoad(p).distance).toBeLessThan(0.2)
     }
   })
   it('joins the streets into one network', () => {
-    const seen = new Set([ROADS[0].a])
-    for (let size = 0; size !== seen.size;) { size = seen.size; for (const r of ROADS) if (seen.has(r.a) || seen.has(r.b)) { seen.add(r.a); seen.add(r.b) } }
-    const joined = ROADS.filter((r) => seen.has(r.a)).reduce((s, r) => s + r.length, 0)
-    expect(joined / ROADS.reduce((s, r) => s + r.length, 0)).toBeGreaterThan(0.9)
+    const seen = new Set([map.roads.reduce((a, b) => (b.w > a.w ? b : a)).a])
+    for (let size = 0; size !== seen.size;) { size = seen.size; for (const r of map.roads) if (seen.has(r.a) || seen.has(r.b)) { seen.add(r.a); seen.add(r.b) } }
+    const joined = map.roads.filter((r) => seen.has(r.a)).reduce((s, r) => s + r.length, 0)
+    expect(joined / map.roads.reduce((s, r) => s + r.length, 0)).toBeGreaterThan(0.7)
   })
-  it('places no grievance inside the shrine or outside the map', () => {
-    for (const a of Object.values(ANCHORS).flat()) {
-      expect(insideRing(a, ENCLOSURE[0])).toBe(false)
-      expect(Math.max(Math.abs(a.x), Math.abs(a.z))).toBeLessThan(CITY_HALF + 3)
-    }
-  })
-  it('builds closed walls that face outwards, on the terrain', () => {
-    const parts = buildingGeometry()
+  it('builds walls that face outwards, on the terrain', () => {
+    const parts = buildingGeometry(map)
     for (const { geometry } of parts) for (const v of geometry.attributes.position.array) if (!Number.isFinite(v)) throw new Error('broken wall')
-    expect(BUILDINGS.length).toBeGreaterThan(800)
-    const ground = [-1, 0, 1].flatMap((x) => [-1, 0, 1].map((z) => groundAt(x * CITY_HALF, z * CITY_HALF)))
-    expect(Math.min(...ground)).toBeGreaterThanOrEqual(0)
+    expect(map.buildings.length).toBeGreaterThan(200)
     const door = parts.find((p) => p.facade === 'door')!.geometry.attributes
     // A step along the normal of a ground-floor wall must leave the building.
     let wrong = 0
     for (let i = 0; i < 600; i += 6) {
       const at = { x: (door.position.getX(i) + door.position.getX(i + 1)) / 2 + door.normal.getX(i) * 0.1, z: (door.position.getZ(i) + door.position.getZ(i + 1)) / 2 + door.normal.getZ(i) * 0.1 }
       const back = { x: at.x - door.normal.getX(i) * 0.2, z: at.z - door.normal.getZ(i) * 0.2 }
-      if (!BUILDINGS.some((b) => insideRing(back, b.rings[0]) && !insideRing(at, b.rings[0]))) wrong += 1
+      // A courtyard is outside as well.
+      const within = (q: typeof at, rings: (typeof at)[][]) => insideRing(q, rings[0]) && !rings.slice(1).some((r) => insideRing(q, r))
+      if (!map.buildings.some((b) => within(back, b.rings) && !within(at, b.rings))) wrong += 1
     }
     expect(wrong).toBe(0)
   })

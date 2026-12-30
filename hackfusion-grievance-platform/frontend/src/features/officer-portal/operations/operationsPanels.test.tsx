@@ -1,10 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { MAPS } from './cityMap'
 import { CivicCity } from './CivicCity'
 import { ConfigProposalsPanel } from './ConfigProposalsPanel'
 import { ControlsPanel } from './ControlsPanel'
 import { ExecutionDetail } from './ExecutionExplorer'
-import { GrievanceInspector, GroupInspector } from './Inspectors'
+import { ElsewherePanel, GrievanceInspector, GroupInspector } from './Inspectors'
 import { ManagerAgentPanel } from './ManagerAgentPanel'
 import { MetricsPanel } from './MetricsPanel'
 import { cityCase, contractor, event, incident } from './testData'
@@ -23,6 +24,8 @@ beforeEach(() => { fetchMock.mockReset(); answerWith(() => json({})) })
 afterEach(() => { cleanup(); vi.useRealTimers() })
 
 const noop = () => undefined
+const here = { position: { latitude: 19.1527, longitude: 77.3187, accuracy_metres: 12 } }
+const there = { position: { latitude: 19.1517, longitude: 77.3167, accuracy_metres: 12 } }
 const incidentList = (items = [incident()]) => ({ generated_at: '', total: items.length, items, unavailable_sources: [], scope_truncated: false })
 
 describe('Manager Agent panel', () => {
@@ -164,12 +167,12 @@ describe('usage and cost', () => {
 })
 
 describe('several cases and layers', () => {
-  const base = { crews: new Set<string>(), selectedId: null, motion: false, onMotionChange: noop, fullscreen: false, onToggleFullscreen: noop, onClearSelection: noop }
-  const road = cityCase({ grievance_id: 'g2', tracking_ref: 'LS-SYNTH-2', category_name: 'Road Repair', area_label: 'Area Q' })
+  const base = { map: MAPS[0], crews: new Set<string>(), selectedId: null, motion: false, onMotionChange: noop, fullscreen: false, onToggleFullscreen: noop, onClearSelection: noop }
+  const road = cityCase({ grievance_id: 'g2', tracking_ref: 'LS-SYNTH-2', category_name: 'Road Repair', area_label: 'Area Q', ...there })
   it('adds with Shift, starts from a button and hides one grievance type', () => {
     const onPick = vi.fn()
     const onGroup = vi.fn()
-    render(<CivicCity {...base} cases={[cityCase(), road]} onPick={onPick} onGroup={onGroup} />)
+    render(<CivicCity {...base} cases={[cityCase(here), road]} onPick={onPick} onGroup={onGroup} />)
     fireEvent.keyDown(screen.getByRole('button', { name: /^LS-SYNTH-1/ }), { key: 'Enter', shiftKey: true })
     expect(onPick).toHaveBeenCalledWith({ kind: 'grievance', id: 'g1' }, true)
     fireEvent.click(screen.getByRole('button', { name: 'Select several' }))
@@ -181,7 +184,7 @@ describe('several cases and layers', () => {
     expect(screen.getByText(/1 hidden by layers/)).toBeInTheDocument()
   })
   it('keeps every place when a filter hides other cases', () => {
-    const all = [cityCase({ area_label: 'Area B' }), road, cityCase({ grievance_id: 'g3', tracking_ref: 'LS-SYNTH-3', area_label: 'Area A' })]
+    const all = [cityCase({ area_label: 'Area B', ...here }), road, cityCase({ ...here, grievance_id: 'g3', tracking_ref: 'LS-SYNTH-3', area_label: 'Area A' })]
     const where = () => screen.getByRole('button', { name: /^LS-SYNTH-2/ }).querySelector('circle')?.outerHTML
     const { rerender } = render(<CivicCity {...base} cases={all} all={all} onPick={noop} />)
     const before = where()
@@ -190,8 +193,9 @@ describe('several cases and layers', () => {
     expect(where()).toBe(before)
   })
   it('says one incident only for a confirmed link', () => {
-    const pair = (id: string | null) => [cityCase({ shared_incident_id: id }), cityCase({ grievance_id: 'g2', tracking_ref: 'LS-SYNTH-2', shared_incident_id: id })]
+    const pair = (id: string | null) => [cityCase({ ...here, shared_incident_id: id }), cityCase({ ...here, grievance_id: 'g2', tracking_ref: 'LS-SYNTH-2', shared_incident_id: id })]
     render(<CivicCity {...base} cases={pair(null)} onPick={noop} />)
+    expect(screen.getByRole('button', { name: /^2 grievances close together/ })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /confirmed incident/ })).toBeNull()
     cleanup()
     render(<CivicCity {...base} cases={pair('inc')} onPick={noop} />)
@@ -207,20 +211,32 @@ describe('several cases and layers', () => {
 describe('city without WebGL', () => {
   it('falls back to a working 2D map and labels positions as illustrative', () => {
     const onPick = vi.fn()
-    render(<CivicCity cases={[cityCase()]} crews={new Set()} selectedId={null} motion={false} onMotionChange={noop} fullscreen={false} onToggleFullscreen={noop} onPick={onPick} onClearSelection={noop} />)
+    render(<CivicCity map={MAPS[0]} cases={[cityCase(here)]} crews={new Set()} selectedId={null} motion={false} onMotionChange={noop} fullscreen={false} onToggleFullscreen={noop} onPick={onPick} onClearSelection={noop} />)
     fireEvent.keyDown(screen.getByRole('button', { name: /^LS-SYNTH-1/ }), { key: 'Enter' })
     expect(onPick).toHaveBeenCalledWith({ kind: 'grievance', id: 'g1' }, false)
     expect(screen.getByRole('button', { name: '3D view' })).toBeDisabled()
-    expect(screen.getByText(/not by GPS/)).toBeInTheDocument()
+    expect(screen.getByText(/exact place that the citizen confirmed/)).toBeInTheDocument()
   })
 })
 
 describe('grievance inspector', () => {
   it('says when there is no location and never shows a live position', () => {
     render(<GrievanceInspector record={cityCase({ location_basis: 'unavailable', area_label: null, contractor: contractor() })} execution={null} executionError={null} incidents={[]} onOpenIncident={noop} onClose={noop} />)
-    expect(screen.getByText('Location unavailable')).toBeInTheDocument()
+    expect(screen.getByText('Not given, or hidden to protect the citizen')).toBeInTheDocument()
     expect(screen.getByText('Work in progress', { selector: 'dd' })).toBeInTheDocument()
     expect(screen.queryByText(/en route/i)).toBeNull()
+  })
+})
+
+describe('cases without a pin', () => {
+  it('lists every one with its reason and leaves none out', () => {
+    const cases = [
+      cityCase(here), cityCase({ grievance_id: 'g2', position: { latitude: 19.11157, longitude: 77.29307, accuracy_metres: null } }),
+      cityCase({ grievance_id: 'g3', position: { latitude: 19.3, longitude: 77.3, accuracy_metres: null } }), cityCase({ grievance_id: 'g4' }), cityCase({ grievance_id: 'g5', area_label: null, location_basis: 'unavailable' }),
+    ]
+    render(<ElsewherePanel cases={cases} map={MAPS[0]} onSelect={noop} />)
+    expect(screen.getByRole('region', { name: 'Not on this map (4)' })).toBeInTheDocument()
+    for (const text of [/^On the other map: SGGS.*\(1\)$/, 'Exact place is outside both maps (1)', 'Only an area name was given (1)', 'Place not given or hidden (1)']) expect(screen.getByText(text)).toBeInTheDocument()
   })
 })
 

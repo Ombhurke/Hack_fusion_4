@@ -609,16 +609,56 @@ def test_config_proposal_is_decided_by_a_platform_admin_and_can_be_rolled_back(
 
 
 def test_costs_show_recorded_usage_to_platform_admins_only(world: dict[str, Any]) -> None:
+    provider = f"synthetic-{uuid.uuid4().hex[:8]}"  # a reused database keeps older rows
     with psycopg.connect(DSN) as conn:
         conn.execute(
             "INSERT INTO app.provider_budget_windows(provider_name, window_kind, window_start, "
-            "requests_used, tokens_used, budget_blocked_count) VALUES ('synthetic', 'day', "
+            "requests_used, tokens_used, budget_blocked_count) VALUES (%s, 'day', "
             "date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', 7, 900, 0) "
-            "ON CONFLICT DO NOTHING"
+            "ON CONFLICT DO NOTHING",
+            (provider,),
         )
     assert client(world, "head").get(f"{BASE}/costs").status_code == 403
     view = client(world, "admin").get(f"{BASE}/costs").json()
     lines = {i["key"]: i for i in view["items"]}
-    assert lines["synthetic:requests"]["value"] == 7 and lines["synthetic:tokens"]["value"] == 900
+    assert (
+        lines[f"{provider}:requests"]["value"] == 7 and lines[f"{provider}:tokens"]["value"] == 900
+    )
     assert lines["whatsapp:usd"]["value"] is None
     assert view["unavailable_sources"] == []
+
+
+def test_exact_place_is_sent_only_when_confirmed_and_not_protected(world: dict[str, Any]) -> None:
+    def place() -> tuple[Any, str]:
+        cases = client(world, "officer").get(f"{BASE}/city").json()["grievances"]
+        mine = next((c for c in cases if c["grievance_id"] == str(world["g1"])), None)
+        # A sensitive case may be hidden from this officer altogether.
+        return (mine["position"], mine["location_basis"]) if mine else (None, "hidden")
+
+    def change(sql: str) -> None:
+        with psycopg.connect(DSN) as conn:
+            conn.execute(sql, (world["g1"],))
+
+    change(
+        "INSERT INTO app.grievance_locations(grievance_id, exact_point, location_source, "
+        "accuracy_metres) VALUES (%s, extensions.ST_SetSRID(extensions.ST_MakePoint("
+        "77.29307, 19.11157), 4326)::extensions.geography, 'UNKNOWN', 12)"
+    )
+    assert place()[0] is None  # nobody confirmed this point
+    change(
+        "UPDATE app.grievance_locations SET location_source = 'BROWSER_GPS_CONFIRMED', "
+        "consent_granted_at = now(), confirmed_by_citizen_at = now() WHERE grievance_id = %s"
+    )
+    position, basis = place()
+    assert basis == "confirmed_point"
+    assert position == {
+        "latitude": pytest.approx(19.11157),
+        "longitude": pytest.approx(77.29307),
+        "accuracy_metres": 12,
+    }
+    other = client(world, "head").get(f"{BASE}/city").json()["grievances"]
+    assert str(world["g2"]) not in {c["grievance_id"] for c in other}
+    for column in ("identity_hiding", "is_sensitive"):
+        change(f"UPDATE app.grievances SET {column} = true WHERE id = %s")  # noqa: S608
+        assert place()[0] is None
+        change(f"UPDATE app.grievances SET {column} = false WHERE id = %s")  # noqa: S608

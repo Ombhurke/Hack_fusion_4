@@ -3,16 +3,20 @@ import { InlineNotice, StatusBadge } from '../../../components/ui'
 import { navigateSpa } from '../../ai-support/tourEngine'
 import { STATE_VISUALS, WORKFLOW_STATIONS, type StationId, type StationRuntimeState } from '../agenticEventMapper'
 import type { Pick } from './cityEngine'
-import { confirmedIncident, currentStage, INFRA_LABELS, infraFor, OPERATIONAL_LABELS, operationalState, stageLabel, type PlacedCase } from './cityModel'
+import { MAPS, type CityMap } from './cityMap'
+import { confirmedIncident, currentStage, INFRA_LABELS, infraFor, mapOf, OPERATIONAL_LABELS, operationalState, shortArea, stageLabel, type PlacedCase } from './cityModel'
 import { EvidenceCompare } from './EvidenceCompare'
 import { humanize, SEVERITY_TONE } from './format'
 import type { CityCase, Execution, Incident, OperationsEvent, Overview } from './operationsApi'
 import { Age, Empty, Facts, Panel, SmallButton } from './parts'
 
-const LOCATION: Record<CityCase['location_basis'], (area: string | null) => string> = {
-  assignment_location: (area) => `Assignment location: ${area}`,
-  area_only: (area) => `Area only: ${area}`,
-  unavailable: () => 'Location unavailable',
+/** In words how exact the place is, so nobody takes an area name for an address. */
+function locationText(c: CityCase) {
+  if (c.position) {
+    const accuracy = c.position.accuracy_metres ? `, within about ${Math.round(c.position.accuracy_metres)} m` : ''
+    return `${c.area_label ? `${shortArea(c.area_label)}. ` : ''}Exact place confirmed by the citizen${accuracy}${mapOf(c) ? '' : '. It lies outside both maps'}`
+  }
+  return c.area_label ? `${shortArea(c.area_label)}. Area name only, no exact place was given` : 'Not given, or hidden to protect the citizen'
 }
 
 function visitStatus(c: CityCase) {
@@ -73,7 +77,7 @@ export const GrievanceInspector: React.FC<{
           ['Policy version', c.policy_version],
           ['Confirmed incident', c.shared_incident_id ? `Shared with ${linked.length - 1} other ${linked.length === 2 ? 'case' : 'cases'} here` : 'None'],
           ['Current stage', stageLabel(currentStage(history))],
-          ['Location', LOCATION[c.location_basis](c.area_label)],
+          ['Location', locationText(c)],
           ['Resolution due', <Age at={c.sla_due_at} missing="No deadline recorded" />],
           ['Last update', <Age at={c.updated_at} />],
         ]} />
@@ -166,14 +170,14 @@ export const ObjectInspector: React.FC<{
           ['Reply', humanize(c.contractor.response)],
           ['Work order', c.contractor.work_order_number],
           ['Current workload', load ? `${load.active_work_orders} active, ${load.overdue_work_orders} overdue` : null],
-          ['Location', LOCATION[c.location_basis](c.area_label)],
+          ['Location', locationText(c)],
           ['Latest update', latest ? <>{humanize(latest.event_type)}, <Age at={latest.occurred_at} /></> : null],
         ]} />
         <CaseList cases={[c]} onSelect={onSelectCase} />
       </Panel>
     )
   }
-  const near = pick.infra === 'building' || pick.infra === 'vehicle' ? [] : placed.filter((p) => p.hasArea && p.anchor.id === pick.id).map((p) => p.record)
+  const near = pick.infra === 'building' || pick.infra === 'vehicle' ? [] : placed.filter((p) => p.anchor.id === pick.id).map((p) => p.record)
   const orders = near.flatMap((c) => c.contractor?.work_order_number ?? [])
   return (
     <Panel title={pick.label} note="Illustrative asset. It is not in a municipal asset register." action={close}>
@@ -216,6 +220,40 @@ export const GroupInspector: React.FC<{ cases: CityCase[]; onOpen: (id: string) 
     ) : <Empty>Choose grievances in the city to compare them.</Empty>}
   </Panel>
 )
+
+/** Cases that have no pin on the map in view, with the reason. They are never given a made-up place. */
+export const ElsewherePanel: React.FC<{ cases: CityCase[]; map: CityMap; onSelect: (id: string) => void }> = ({ cases, map, onSelect }) => {
+  const groups: [string, CityCase[]][] = [
+    ...MAPS.filter((m) => m !== map).map((m): [string, CityCase[]] => [`On the other map: ${m.name}`, cases.filter((c) => mapOf(c) === m)]),
+    ['Exact place is outside both maps', cases.filter((c) => c.position && !mapOf(c))],
+    ['Only an area name was given', cases.filter((c) => !c.position && c.area_label)],
+    ['Place not given or hidden', cases.filter((c) => !c.position && !c.area_label)],
+  ]
+  const shown = groups.filter(([, list]) => list.length)
+  const total = shown.reduce((n, [, list]) => n + list.length, 0)
+  if (!total) return null
+  return (
+    <Panel title={`Not on this map (${total})`} note="A pin needs the exact place that the citizen confirmed.">
+      <div className="space-y-2">
+        {shown.map(([label, list]) => (
+          <details key={label} className="rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] px-3 py-2">
+            <summary className="cursor-pointer text-xs font-semibold text-[var(--ls-ink)]">{label} ({list.length})</summary>
+            <ul className="mt-2 max-h-56 divide-y divide-[var(--ls-divider)] overflow-y-auto">
+              {list.slice(0, 60).map((c) => (
+                <li key={c.grievance_id}>
+                  <button type="button" onClick={() => onSelect(c.grievance_id)} className="w-full py-1.5 text-left text-xs hover:bg-[var(--ls-hover)]">
+                    <span className="font-semibold text-[var(--ls-ink)]">{c.tracking_ref}</span>
+                    <span className="block text-[var(--ls-muted)]">{c.area_label ? shortArea(c.area_label) : c.department_name}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </details>
+        ))}
+      </div>
+    </Panel>
+  )
+}
 
 export const CaseList: React.FC<{ cases: CityCase[]; onSelect: (id: string) => void }> = ({ cases, onSelect }) =>
   cases.length ? (

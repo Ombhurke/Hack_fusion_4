@@ -50,14 +50,13 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
   const fromId = useId()
   const toId = useId()
   const grainId = useId()
-  const sourceId = useId()
   const activePeriodId = useId()
   const comparePeriodId = useId()
 
   const [dateFrom, setDateFrom] = useState(effectiveInitialFrom)
   const [dateTo, setDateTo] = useState(effectiveInitialTo)
   const [grain, setGrain] = useState<TimeGrain>(initialGrain)
-  const [dataSource, setDataSource] = useState<TemporalDataSource>(initialDataSource)
+  const dataSource: TemporalDataSource = initialDataSource === 'LIVE_OPERATIONAL' ? 'LIVE_OPERATIONAL' : 'LIVE_OPERATIONAL'
   const [activePeriod, setActivePeriod] = useState<string | null>(null)
   const [comparePeriod, setComparePeriod] = useState<string>('')
 
@@ -220,21 +219,6 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
             <option value="daily">{t('newGrievance.mapLayers.temporalGeo.grainDaily')}</option>
             <option value="weekly">{t('newGrievance.mapLayers.temporalGeo.grainWeekly')}</option>
             <option value="monthly">{t('newGrievance.mapLayers.temporalGeo.grainMonthly')}</option>
-          </select>
-        </div>
-
-        <div className="space-y-1">
-          <label htmlFor={sourceId} className="block font-medium text-[var(--ls-ink)]">
-            {t('newGrievance.mapLayers.temporalGeo.sourceLabel')}
-          </label>
-          <select
-            id={sourceId}
-            value={dataSource}
-            onChange={(e) => setDataSource(e.target.value as TemporalDataSource)}
-            className="w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
-          >
-            <option value="LIVE_OPERATIONAL">{t('newGrievance.mapLayers.temporalGeo.sourceLive')}</option>
-            <option value="SYNTHETIC_DEMO">{t('newGrievance.mapLayers.temporalGeo.sourceSynthetic')}</option>
           </select>
         </div>
 

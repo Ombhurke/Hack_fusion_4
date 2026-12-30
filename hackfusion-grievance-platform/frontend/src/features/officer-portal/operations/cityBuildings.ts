@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { BUILDINGS, CITY_HALF, ENCLOSURE, groundAt, nearestRoad, TREES, type Building, type Point } from './cityModel'
+import type { Building, CityMap, Point } from './cityMap'
 
 /**
  * Turns the real building outlines of the area into walls, roofs and shop fronts. Outlines and
@@ -63,7 +63,7 @@ class Surface {
 
 const pickFrom = <T,>(list: T[], n: number) => list[Math.abs(Math.floor(n)) % list.length]
 
-function addBuilding(b: Building, index: number, out: Record<Facade, Surface>) {
+function addBuilding(b: Building, index: number, { groundAt, nearestRoad }: CityMap, out: Record<Facade, Surface>) {
   const seed = (index * 2654435761) >>> 0
   const small = b.area < 26 || b.h < 3.3
   const style: Facade = b.area > 320 && b.h > 8 ? 'office' : b.h > 10.5 ? 'flats' : 'home'
@@ -85,7 +85,7 @@ function addBuilding(b: Building, index: number, out: Record<Facade, Surface>) {
     const middle = { x: (a.x + c.x) / 2, z: (a.z + c.z) / 2 }
     const road = nearestRoad(middle)
     const faces = (road.x - middle.x) * n[0] + (road.z - middle.z) * n[2] > 0
-    const shop = !small && faces && length > 2.4 && road.distance < road.road.w / 2 + 8
+    const shop = !b.quiet && !small && faces && length > 2.4 && road.distance < road.road.w / 2 + 8
     const lower: Facade = length < 1.8 ? 'plain' : shop ? 'shop' : 'door'
     const v0 = (base - floor) / GROUND_FLOOR
     out[lower].quad([at(a, base), at(c, base), at(c, lowerTop), at(a, lowerTop)], n, shop ? WHITE : wall, [0, v0, bays / 2, (lowerTop - floor) / GROUND_FLOOR])
@@ -145,13 +145,13 @@ function addBuilding(b: Building, index: number, out: Record<Facade, Surface>) {
 }
 
 /** One group of surfaces for each quarter-tile, so tiles outside the view are not drawn. */
-export function buildingGeometry() {
+export function buildingGeometry(map: CityMap) {
   const tiles = new Map<string, Record<Facade, Surface>>()
-  BUILDINGS.forEach((b, i) => {
-    const key = [b.x, b.z].map((v) => Math.min(TILES - 1, Math.max(0, Math.floor(((v + CITY_HALF) / (CITY_HALF * 2)) * TILES)))).join()
+  map.buildings.forEach((b, i) => {
+    const key = [b.x / map.half.x, b.z / map.half.z].map((v) => Math.min(TILES - 1, Math.max(0, Math.floor(((v + 1) / 2) * TILES)))).join()
     const held = tiles.get(key) ?? (Object.fromEntries(FACADES.map((f) => [f, new Surface()])) as Record<Facade, Surface>)
     tiles.set(key, held)
-    addBuilding(b, i, held)
+    addBuilding(b, i, map, held)
   })
   return [...tiles.values()].flatMap((t) => FACADES.flatMap((facade) => (t[facade].position.length ? [{ facade, geometry: t[facade].geometry() }] : [])))
 }
@@ -244,39 +244,63 @@ export function facadeTexture(facade: Facade) {
   return texture
 }
 
-/** The colours of the open ground: dust, paving, marble inside the enclosure, green under trees. */
-export function groundTexture() {
+const LAND = { dry: '#cdb48a', farm: '#d3c26c', shrub: '#a9bd72', forest: '#7fae68' } as const
+
+/** The colours of the open ground: land use from the map, marble inside the enclosure, green under trees. */
+export function groundTexture(map: CityMap) {
   const S = 2048
-  const k = S / (CITY_HALF * 2)
-  const px = (m: number) => (m + CITY_HALF) * k
+  const [w, h] = [map.half.x * 2, map.half.z * 2]
   return canvas(S, (g) => {
-    const trace = (ring: Point[]) => { ring.forEach((p, i) => (i ? g.lineTo(px(p.x), px(p.z)) : g.moveTo(px(p.x), px(p.z)))); g.closePath() }
+    // Everything below is drawn in metres. The picture is stretched to the shape of the map.
+    g.setTransform(S / w, 0, 0, S / h, S / 2, S / 2)
+    const trace = (ring: Point[]) => { ring.forEach((p, i) => (i ? g.lineTo(p.x, p.z) : g.moveTo(p.x, p.z))); g.closePath() }
     g.fillStyle = '#d8ccb2'
-    g.fillRect(0, 0, S, S)
-    for (let i = 0; i < 5200; i += 1) {
-      const [x, y, r] = [(i * 7919) % S, (i * 6101) % S, 4 + (i % 23)]
-      g.fillStyle = ['rgba(190,172,134,0.22)', 'rgba(232,222,198,0.25)', 'rgba(158,172,118,0.16)', 'rgba(170,150,120,0.14)'][i % 4]
-      g.beginPath(); g.ellipse(x, y, r, r * 0.7, i, 0, 7); g.fill()
+    g.fillRect(-w / 2, -h / 2, w, h)
+    // Soft edges look like land. A browser without canvas filters draws plain edges.
+    g.filter = 'blur(5px)'
+    for (const kind of ['dry', 'farm', 'shrub', 'forest'] as const) {
+      g.fillStyle = LAND[kind]
+      g.beginPath()
+      map.land[kind].forEach(trace)
+      g.fill('evenodd')
     }
-    for (const t of TREES) {
-      const shade = g.createRadialGradient(px(t.x), px(t.z), 0, px(t.x), px(t.z), 8 * k)
+    g.filter = 'none'
+    // Furrows on farmland.
+    g.save()
+    g.beginPath()
+    map.land.farm.forEach(trace)
+    g.clip('evenodd')
+    g.strokeStyle = 'rgba(140,120,50,0.35)'
+    g.lineWidth = 0.7
+    for (let m = -w; m < w; m += 2.6) { g.beginPath(); g.moveTo(m, -h / 2); g.lineTo(m + h * 0.35, h / 2); g.stroke() }
+    g.restore()
+    for (let i = 0; i < 5200; i += 1) {
+      const [x, z, r] = [((i * 7919) % 2048) / 2048 * w - w / 2, ((i * 6101) % 2048) / 2048 * h - h / 2, 0.6 + (i % 23) * 0.12]
+      g.fillStyle = ['rgba(190,172,134,0.2)', 'rgba(232,222,198,0.12)', 'rgba(158,172,118,0.16)', 'rgba(150,130,100,0.14)'][i % 4]
+      g.beginPath(); g.ellipse(x, z, r, r * 0.7, i, 0, 7); g.fill()
+    }
+    for (const t of map.trees) {
+      const shade = g.createRadialGradient(t.x, t.z, 0, t.x, t.z, 8)
       shade.addColorStop(0, 'rgba(112,152,78,0.62)'); shade.addColorStop(1, 'rgba(128,160,90,0)')
       g.fillStyle = shade
-      g.fillRect(px(t.x - 8), px(t.z - 8), 16 * k, 16 * k)
+      g.fillRect(t.x - 8, t.z - 8, 16, 16)
     }
-    const [outer, inner] = ENCLOSURE
-    // A paved apron around the enclosure, then marble with joints inside it.
-    g.beginPath(); trace(outer); g.strokeStyle = '#e6ddcb'; g.lineWidth = 16 * k; g.lineJoin = 'round'; g.stroke()
-    g.save()
-    g.beginPath(); trace(inner); g.fillStyle = '#efe9dc'; g.fill(); g.clip()
-    g.strokeStyle = 'rgba(176,160,130,0.4)'; g.lineWidth = 1
-    for (let m = -CITY_HALF; m < CITY_HALF; m += 5) {
-      g.beginPath(); g.moveTo(px(m - 80), px(-CITY_HALF)); g.lineTo(px(m + 80), px(CITY_HALF)); g.moveTo(px(-CITY_HALF), px(m + 80)); g.lineTo(px(CITY_HALF), px(m - 80)); g.stroke()
+    // Green banks along the water.
+    g.strokeStyle = '#86a45e'; g.lineWidth = 7; g.lineJoin = 'round'
+    for (const ring of map.water) { g.beginPath(); trace(ring); g.stroke() }
+    const [outer, inner] = map.enclosure
+    if (outer && inner) {
+      // A paved apron around the enclosure, then marble with joints inside it.
+      g.beginPath(); trace(outer); g.strokeStyle = '#e6ddcb'; g.lineWidth = 16; g.stroke()
+      g.save()
+      g.beginPath(); trace(inner); g.fillStyle = '#efe9dc'; g.fill(); g.clip()
+      g.strokeStyle = 'rgba(176,160,130,0.4)'; g.lineWidth = 0.3
+      for (let m = -w; m < w; m += 5) { g.beginPath(); g.moveTo(m - 80, -h / 2); g.lineTo(m + 80, h / 2); g.moveTo(-w / 2, m + 80); g.lineTo(w / 2, m - 80); g.stroke() }
+      for (const t of map.trees) { g.fillStyle = 'rgba(116,160,84,0.75)'; g.beginPath(); g.arc(t.x, t.z, 3.2, 0, 7); g.fill() }
+      g.restore()
     }
-    for (const t of TREES) { g.fillStyle = 'rgba(116,160,84,0.75)'; g.beginPath(); g.arc(px(t.x), px(t.z), 3.2 * k, 0, 7); g.fill() }
-    g.restore()
     // Soft contact shade around every wall.
     g.shadowColor = 'rgba(70,55,35,0.75)'; g.shadowBlur = 9; g.fillStyle = '#b9a98c'
-    for (const b of BUILDINGS) { g.beginPath(); trace(b.rings[0]); g.fill() }
+    for (const b of map.buildings) { g.beginPath(); trace(b.rings[0]); g.fill() }
   }, false)
 }

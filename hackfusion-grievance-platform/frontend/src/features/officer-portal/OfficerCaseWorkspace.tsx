@@ -57,13 +57,30 @@ import {
 import { V4CoordinationPanel } from '../v4-portals/V4CoordinationPanel'
 import { AuditComparisonSection } from './AuditComparisonPanel'
 import { B6EventFeedPanel } from './B6EventFeedPanel'
-import { isOverdue, useCaseDate } from './caseDates'
-import { CaseSection, CaseSummary } from './CaseSummary'
+import { isOverdue } from './caseDates'
 import { adaptExecutionEventsToB6, type B6OperationalEvent } from './b6OperationalEvents'
 import { deriveOfficerWorkflowStage } from './officerWorkflowStage'
 import { humanize } from './operations/format'
 import { OperationalPolicySummaryCard } from './OperationalPolicySummaryCard'
 import { ContractorAutomationPanel } from '../contractor-portal/ContractorAutomationPanel'
+import {
+  formatCompactLocation,
+  getNextStepKeyFromStage,
+  getPriorityDotClass,
+  getStageBannerHeadline,
+  getWorkflowLabel,
+  humanizePolicyReason,
+  splitCaseDateParts,
+} from './officerQueueHelpers'
+import {
+  IconChevronLeft,
+  IconClipboardCheck,
+  IconClock,
+  IconMapPin,
+  IconSparkles,
+  IconUser,
+  NextStepBadge,
+} from './officerQueueVisuals'
 import { OfficerReviewDecisionBar } from './OfficerReviewDecisionBar'
 import { OfficerSchedulingPanel } from './OfficerSchedulingPanel'
 import { PriorityIntelligenceCard } from './PriorityIntelligenceCard'
@@ -81,14 +98,14 @@ export interface OfficerCaseWorkspaceProps {
   /** Optional D1 run trace stream embedded directly into Activity Timeline tab. */
   aiRuns?: DepartmentAiRunRecord[]
   aiExecutionEvents?: ExecutionEventItem[]
-  /** Optional pre-adapted B6 events (e.g., from parent or isolated fixture test). */
+  /** Optional pre-adapted B6 events from parent. */
   b6Events?: B6OperationalEvent[]
-  b6IsFixturePreview?: boolean
   onRefreshAiRuns?: () => void
 }
 
 interface OfficerCaseDetailMetadata {
   version?: number
+  raw_complaint_text?: string | null
   incident_date?: string | null
   incident_duration?: string | null
   reference_number?: string | null
@@ -120,6 +137,7 @@ type WorkspaceTab =
   | 'overview'
   | 'conversation'
   | 'evidence'
+  | 'work_orders'
   | 'activity'
   | 'final_review'
 
@@ -139,11 +157,9 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
   aiRuns = [],
   aiExecutionEvents = [],
   b6Events,
-  b6IsFixturePreview = false,
   onRefreshAiRuns,
 }) => {
-  const { t, tDynamic, formatDateTime } = useLocale()
-  const caseDate = useCaseDate()
+  const { t, tDynamic, formatDateTime, language } = useLocale()
   const staffScope = useContext(StaffScopeContext)
   const isAdmin = Boolean(staffScope?.isAdmin)
   const v4Role: 'officer' | 'admin' = isAdmin ? 'admin' : 'officer'
@@ -160,6 +176,11 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('overview')
   const [commChannel, setCommChannel] = useState<'email' | 'whatsapp' | 'citizen' | 'internal'>('email')
+  const [showRoutingPanel, setShowRoutingPanel] = useState(false)
+  const [showAssignmentPanel, setShowAssignmentPanel] = useState(false)
+  const [showRelatedPanel, setShowRelatedPanel] = useState(false)
+  const [showFullComplaint, setShowFullComplaint] = useState(false)
+  const [notesCount, setNotesCount] = useState<number | null>(null)
   const [staffOptions, setStaffOptions] = useState<OfficerOption[]>([])
   const [caseDetailMeta, setCaseDetailMeta] = useState<OfficerCaseDetailMetadata | null>(null)
   const [escalationHistory, setEscalationHistory] = useState<EscalationHistoryItem[]>([])
@@ -281,6 +302,12 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
     void fetchGrievanceEscalationHistory(item.tracking_ref)
       .then((res) => {
         if (active) setEscalationHistory(res.items ?? [])
+      })
+      .catch(() => undefined)
+    void featureAuthFetch(`/officer/grievances/${encodeURIComponent(item.tracking_ref)}/notes`)
+      .then(async (r) => (r.ok ? ((await r.json()) as { notes?: unknown[] }) : null))
+      .then((res) => {
+        if (active && res && Array.isArray(res.notes)) setNotesCount(res.notes.length)
       })
       .catch(() => undefined)
     return () => {
@@ -490,9 +517,11 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
     latestRun: effectiveAiRuns[0] ?? null,
     aiLoadError: liveAi.error,
   })
+  const nextStepKey = getNextStepKeyFromStage(stage.key)
 
   const status = v4Snapshot?.officialStatus ?? item.canonical_status
   const overdue = isOverdue({ ...item, canonical_status: status })
+  const dueParts = item.sla_due_at ? splitCaseDateParts(item.sla_due_at, language) : null
 
   const officerLabel = item.is_assigned_to_me
     ? 'Assigned to you'
@@ -502,8 +531,9 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
 
   const tabs: Array<[WorkspaceTab, string]> = [
     ['overview', 'Overview'],
-    ['conversation', 'Conversation'],
+    ['conversation', 'Communication'],
     ['evidence', 'Evidence & Verification'],
+    ['work_orders', 'Work Orders'],
     ['activity', 'Activity Timeline'],
     ['final_review', 'Final Review'],
   ]
@@ -512,328 +542,527 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
     v4Snapshot?.workOrderTaskId &&
     ['PLANNED', 'REWORK_REQUIRED'].includes(v4Snapshot.workOrderStatus ?? '')
 
+  const fullComplaint =
+    caseDetailMeta?.raw_complaint_text?.trim() ||
+    item.public_summary?.trim() ||
+    'No description was given.'
+  const aiSummaryTrimmed = caseDetailMeta?.ai_summary?.trim() || ''
+  const isLongComplaint = Boolean(aiSummaryTrimmed) || fullComplaint.length > 220
+  const locationDisplay = formatCompactLocation(item.locality, item.taluka_name)
+  const readableReviewReason = humanizePolicyReason(caseDetailMeta?.policy_review_reason)
+  const latestAiRun = effectiveAiRuns[0] ?? null
+  const workOrderCard = v4Snapshot?.workOrderTaskId ? (
+    <div className="space-y-2.5 rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
+            {v4Snapshot.workOrderTitle || 'Internal work order'}
+          </h3>
+          <p className="font-mono text-[11px] text-[var(--ls-muted)]">
+            Revision {v4Snapshot.workOrderRevision} ·{' '}
+            {v4Snapshot.workOrderOfficerReviewed ? 'Officer reviewed' : 'Pending review'}
+          </p>
+        </div>
+        <StatusBadge
+          label={v4Snapshot.workOrderStatus ?? 'UNKNOWN'}
+          tone={
+            v4Snapshot.workOrderStatus === 'COMPLETED'
+              ? 'success'
+              : v4Snapshot.workOrderStatus === 'PLANNED' ||
+                  v4Snapshot.workOrderStatus === 'REWORK_REQUIRED'
+                ? 'warning'
+                : 'info'
+          }
+        />
+      </div>
+      {v4Snapshot.workOrderBlockerReasons && v4Snapshot.workOrderBlockerReasons.length > 0 ? (
+        <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-amber-900">
+          {v4Snapshot.workOrderBlockerReasons.map((b, i) => (
+            <li key={i}>{b}</li>
+          ))}
+        </ul>
+      ) : null}
+      {woMessage ? (
+        <p
+          role={woMessage.kind === 'error' ? 'alert' : 'status'}
+          className={`rounded border px-2.5 py-1.5 text-[11px] ${
+            woMessage.kind === 'error'
+              ? 'border-red-200 bg-red-50 text-red-900'
+              : 'border-[var(--ls-divider)] bg-[var(--ls-canvas)] text-[var(--ls-ink)]'
+          }`}
+        >
+          {woMessage.text}
+        </p>
+      ) : null}
+      {canApproveWorkOrder ? (
+        <div className="space-y-2 border-t border-[var(--ls-divider)] pt-2.5">
+          <input
+            type="text"
+            value={woRationale}
+            onChange={(e) => setWoRationale(e.target.value)}
+            disabled={woBusy}
+            placeholder="Optional approval or revision note"
+            className="w-full rounded-md border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)] focus:border-[var(--ls-brand)] focus:outline-none focus:ring-1 focus:ring-[var(--ls-brand)]"
+          />
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={woBusy || !v4Snapshot.workOrderOwningOfficerId}
+              onClick={() => void handleWorkOrderDecision('APPROVE')}
+              className="rounded-md bg-[var(--ls-brand)] px-3 py-1.5 text-xs font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] disabled:opacity-50"
+            >
+              Approve work order
+            </button>
+            <button
+              type="button"
+              disabled={woBusy}
+              onClick={() => void handleWorkOrderDecision('REQUEST_CHANGES')}
+              className="rounded-md border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)] disabled:opacity-50"
+            >
+              Request changes
+            </button>
+            <button
+              type="button"
+              disabled={woBusy}
+              onClick={() => void handleWorkOrderDecision('CANCEL')}
+              className="rounded-md border border-red-200 bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-red-800 hover:bg-red-50 disabled:opacity-50"
+            >
+              Cancel task
+            </button>
+          </div>
+          {!v4Snapshot.workOrderOwningOfficerId ? (
+            <p className="text-[11px] text-amber-900">
+              Assign an officer before approving this work order.
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  ) : null
+
   return (
     <section
       aria-label={t('officerQueue.casePreviewHeading')}
-      className="ls-readable min-w-0 rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)]"
+      className="ls-readable flex min-h-full min-w-0 flex-col rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface)]"
     >
-      <header className="space-y-3 rounded-t-xl bg-[var(--ls-surface)] px-5 pt-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onClick={onClose}
-              className="min-h-10 rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 text-sm font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
-            >
-              {backLabel ?? t('officerQueue.closePreview')}
-            </button>
-            <span translate="no" className="notranslate font-mono text-sm font-semibold text-[var(--ls-brand)]">
-              {item.tracking_ref}
-            </span>
-          </div>
+      {/* Top Header matching img2 */}
+      <header className="space-y-3 px-5 pb-4 pt-5 sm:px-6">
+        <button
+          type="button"
+          onClick={onClose}
+          className="inline-flex items-center gap-1 text-sm font-medium text-[var(--ls-brand)] hover:underline"
+        >
+          <IconChevronLeft className="h-4 w-4" />
+          <span>{backLabel ?? 'Back to grievances'}</span>
+        </button>
+
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <h1
+            translate="no"
+            data-private-content="true"
+            className="notranslate min-w-0 break-words text-[26px] font-bold leading-tight tracking-tight text-[var(--ls-ink)] sm:text-[28px]"
+          >
+            {item.title}
+          </h1>
           <a
             href={`/officer/ai?trackingRef=${encodeURIComponent(item.tracking_ref)}`}
-            className="inline-flex min-h-10 items-center rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 text-sm font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+            className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3.5 py-2 text-sm font-medium text-[var(--ls-ink)] transition-colors hover:bg-[var(--ls-hover)]"
           >
-            Ask AI Companion
+            <IconSparkles className="h-4 w-4 text-[var(--ls-muted)]" />
+            <span>Ask AI Companion</span>
           </a>
         </div>
 
-        <h2 translate="no" data-private-content="true" className="notranslate break-words text-2xl font-semibold leading-tight text-[var(--ls-ink)]">
-          {item.title}
-        </h2>
-
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-base text-[var(--ls-ink)]">
-          <span className="flex flex-wrap items-center gap-2">
-            <StatusBadge size="md" label={translateCanonicalStatus(tDynamic, status, humanize(status))} tone={statusTone(status)} />
-            {item.priority ? (
-              <StatusBadge
-                size="md"
-                label={`${translatePriorityLevel(tDynamic, item.priority)} priority`}
-                tone={item.priority === 'CRITICAL' ? 'danger' : item.priority === 'HIGH' ? 'warning' : 'neutral'}
-              />
-            ) : null}
-            {item.is_sensitive ? <StatusBadge size="md" label="Sensitive: a person must decide" tone="danger" /> : null}
-            {caseDetailMeta?.identity_hiding ? <StatusBadge size="md" label="Citizen identity is hidden" tone="danger" /> : null}
-            {caseDetailMeta?.has_active_dispute ? <StatusBadge size="md" label="Citizen disputes this" tone="warning" /> : null}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-[var(--ls-muted)]">
+          <span translate="no" className="notranslate font-mono font-semibold text-[var(--ls-ink)]">
+            {item.tracking_ref}
           </span>
-          {item.sla_due_at ? (
-            <span className={overdue ? 'font-semibold text-[var(--ls-state-danger-fg)]' : ''}>
-              {overdue ? 'Overdue since' : 'Due'} {caseDate(item.sla_due_at)}
-            </span>
+          <span className="inline-flex items-center gap-1">
+            <IconMapPin className="h-4 w-4 shrink-0" />
+            <span>{locationDisplay.inline}</span>
+          </span>
+          <span className="inline-flex items-center rounded-md border border-[var(--ls-state-info-border)] bg-[var(--ls-selected)]/70 px-2.5 py-0.5 text-xs font-semibold text-[var(--ls-brand)]">
+            {getWorkflowLabel(status, translateCanonicalStatus(tDynamic, status, humanize(status)))}
+          </span>
+          {item.priority ? (
+            <>
+              <span aria-hidden="true" className="text-[var(--ls-divider)]">|</span>
+              <span className="inline-flex items-center gap-1.5 text-[var(--ls-ink-secondary)]">
+                <span aria-hidden="true" className={`h-2 w-2 rounded-full ${getPriorityDotClass(item.priority)}`} />
+                <span>{translatePriorityLevel(tDynamic, item.priority)} priority</span>
+              </span>
+            </>
           ) : null}
-          <span>{officerLabel}</span>
-        </div>
-
-        {/* One workflow stage: it never shows an old AI result while a newer workflow is active. */}
-        <div
-          title={stage.source === 'v4' && v4Snapshot ? `Workflow epoch ${v4Snapshot.epoch}` : undefined}
-          className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg bg-[var(--ls-selected)] px-4 py-2.5 text-base text-[var(--ls-ink)]"
-        >
-          <span className="font-semibold">Next step</span>
-          <StatusBadge label={stage.label} tone={stage.tone} />
-          <span className="min-w-0">
-            {stage.blocker ? <span className="font-semibold">{stage.blocker} </span> : null}
-            {stage.nextAction}
+          <span aria-hidden="true" className="text-[var(--ls-divider)]">|</span>
+          <span className="inline-flex items-center gap-1.5 text-[var(--ls-ink-secondary)]">
+            <IconUser className="h-4 w-4 shrink-0 text-[var(--ls-muted)]" />
+            <span>{officerLabel}</span>
           </span>
+          {dueParts ? (
+            <>
+              <span aria-hidden="true" className="text-[var(--ls-divider)]">|</span>
+              <span className={`inline-flex items-center gap-1.5 tabular-nums ${overdue ? 'font-semibold text-[var(--ls-state-danger-fg)]' : 'text-[var(--ls-ink-secondary)]'}`}>
+                <IconClock className="h-4 w-4 shrink-0" />
+                <span>
+                  {overdue ? 'Overdue since' : 'SLA due'} {dueParts.date} · {dueParts.time}
+                </span>
+              </span>
+            </>
+          ) : null}
+          {item.is_sensitive ? <StatusBadge size="sm" label="Sensitive: human decision required" tone="danger" /> : null}
+          {caseDetailMeta?.identity_hiding ? <StatusBadge size="sm" label="Identity hidden" tone="danger" /> : null}
+          {caseDetailMeta?.has_active_dispute ? <StatusBadge size="sm" label="Citizen dispute active" tone="warning" /> : null}
         </div>
-
       </header>
 
-      {/* Only the tabs stay in view while scrolling, so the case keeps the room. */}
-        <nav
-          role="tablist"
-          aria-label="Case workspace sections"
-          className="sticky top-0 z-20 flex gap-1 overflow-x-auto border-b border-[var(--ls-divider)] bg-[var(--ls-surface)] px-5 py-2"
+      {/* Action Callout Banner matching img2 */}
+      <div className="px-5 pb-4 sm:px-6">
+        <div
+          title={stage.source === 'v4' && v4Snapshot ? `Workflow epoch ${v4Snapshot.epoch}` : undefined}
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--ls-state-info-border)] bg-[var(--ls-canvas)] px-4 py-3.5"
         >
-          {tabs.map(([tabKey, label]) => {
-            const active = activeTab === tabKey
-            return (
-              <button
-                key={tabKey}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setActiveTab(tabKey)}
-                className={`min-h-10 shrink-0 rounded-md px-3.5 text-base font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-[#24586D] ${
-                  active
-                    ? 'bg-[#24586D] text-white'
-                    : 'text-slate-700 hover:bg-slate-100'
-                }`}
-              >
-                {label}
-              </button>
-            )
-          })}
-        </nav>
+          <div className="flex min-w-0 items-start gap-3.5">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[var(--ls-selected)] text-[var(--ls-brand)]">
+              <IconClipboardCheck className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-[var(--ls-ink)]">
+                {getStageBannerHeadline(stage.key, status)}
+              </p>
+              <p className="mt-0.5 text-sm text-[var(--ls-muted)]">
+                {stage.blocker ? <span className="font-medium text-[var(--ls-ink-secondary)]">{stage.blocker} </span> : null}
+                {stage.nextAction}
+              </p>
+            </div>
+          </div>
+          <NextStepBadge stepKey={nextStepKey} />
+        </div>
+      </div>
+
+      {/* Underline Tab Bar matching img2 */}
+      <nav
+        role="tablist"
+        aria-label="Case workspace sections"
+        className="sticky top-0 z-20 flex gap-6 overflow-x-auto border-b border-[var(--ls-divider)] bg-[var(--ls-surface)] px-5 sm:px-6"
+      >
+        {tabs.map(([tabKey, label]) => {
+          const active = activeTab === tabKey
+          return (
+            <button
+              key={tabKey}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setActiveTab(tabKey)}
+              className={`relative shrink-0 whitespace-nowrap py-3 text-sm font-medium transition-colors focus:outline-none ${
+                active
+                  ? 'text-[var(--ls-brand)]'
+                  : 'text-[var(--ls-ink-secondary)] hover:text-[var(--ls-ink)]'
+              }`}
+            >
+              <span>{label}</span>
+              {active ? (
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-x-0 bottom-0 h-[2.5px] rounded-full bg-[var(--ls-brand)]"
+                />
+              ) : null}
+            </button>
+          )
+        })}
+      </nav>
 
       {/* Active Tab Body */}
-      <div className="space-y-4 p-4">
+      <div className="flex-1 px-5 py-6 sm:px-6">
         {activeTab === 'overview' && (
-          <div className="space-y-4">
-            <CaseSummary
-              item={item}
-              aiSummary={caseDetailMeta?.ai_summary}
-              requestedOutcome={caseDetailMeta?.desired_outcome}
-              incidentDate={caseDetailMeta?.incident_date}
-              referenceNumber={caseDetailMeta?.reference_number}
-              reviewReason={caseDetailMeta?.policy_review_reason}
-            />
-
-            <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-              <div className="min-w-0 space-y-4">
-            <OfficerReviewDecisionBar
-              grievanceRefOrId={item.tracking_ref}
-              canonicalStatus={item.canonical_status}
-              departmentId={item.department_id}
-              caseVersion={caseDetailMeta?.version}
-              onDecisionCommitted={handleMutated}
-            />
-
-            {/* Current Work Order (single place — zero duplicate panel) */}
-            {v4Snapshot?.workOrderTaskId ? (
-              <div className="space-y-2.5 rounded-lg border border-slate-200 bg-white p-3.5 text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-xs font-medium text-slate-900">
-                      {v4Snapshot.workOrderTitle || 'Internal work order'}
-                    </h3>
-                    <p className="font-mono text-[11px] text-slate-500">
-                      Revision {v4Snapshot.workOrderRevision} ·{' '}
-                      {v4Snapshot.workOrderOfficerReviewed ? 'Officer reviewed' : 'Pending review'}
-                    </p>
-                  </div>
-                  <StatusBadge
-                    label={v4Snapshot.workOrderStatus ?? 'UNKNOWN'}
-                    tone={
-                      v4Snapshot.workOrderStatus === 'COMPLETED'
-                        ? 'success'
-                        : v4Snapshot.workOrderStatus === 'PLANNED' ||
-                            v4Snapshot.workOrderStatus === 'REWORK_REQUIRED'
-                          ? 'warning'
-                          : 'info'
-                    }
-                  />
-                </div>
-                {v4Snapshot.workOrderBlockerReasons && v4Snapshot.workOrderBlockerReasons.length > 0 ? (
-                  <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-amber-900">
-                    {v4Snapshot.workOrderBlockerReasons.map((b, i) => (
-                      <li key={i}>{b}</li>
-                    ))}
-                  </ul>
-                ) : null}
-                {woMessage ? (
+          <div className="space-y-6">
+            {/* Editorial 2-Column Ruled Layout matching img2 */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 lg:divide-x lg:divide-[var(--ls-divider)]">
+              {/* Left Column */}
+              <div className="divide-y divide-[var(--ls-divider)] lg:pr-8">
+                <section className="pb-5">
+                  <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
+                    Reported issue{aiSummaryTrimmed ? ' (AI summary)' : ''}
+                  </h2>
                   <p
-                    role={woMessage.kind === 'error' ? 'alert' : 'status'}
-                    className={`rounded border px-2.5 py-1.5 text-[11px] ${
-                      woMessage.kind === 'error'
-                        ? 'border-red-200 bg-red-50 text-red-900'
-                        : 'border-slate-200 bg-slate-50 text-slate-800'
-                    }`}
+                    translate="no"
+                    data-private-content="true"
+                    className={`notranslate mt-2 max-w-[68ch] text-sm leading-relaxed text-[var(--ls-ink-secondary)] ${!aiSummaryTrimmed && isLongComplaint && !showFullComplaint ? 'line-clamp-3' : ''}`}
                   >
-                    {woMessage.text}
+                    {aiSummaryTrimmed || fullComplaint}
                   </p>
-                ) : null}
-                {canApproveWorkOrder ? (
-                  <div className="space-y-2 border-t border-slate-100 pt-2.5">
-                    <input
-                      type="text"
-                      value={woRationale}
-                      onChange={(e) => setWoRationale(e.target.value)}
-                      disabled={woBusy}
-                      placeholder="Optional approval or revision note"
-                      className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#24586D] focus:outline-none focus:ring-1 focus:ring-[#24586D]"
+                  {aiSummaryTrimmed && showFullComplaint ? (
+                    <p
+                      translate="no"
+                      data-private-content="true"
+                      className="notranslate mt-3 max-w-[68ch] whitespace-pre-wrap border-l-2 border-[var(--ls-divider)] pl-3 text-sm leading-relaxed text-[var(--ls-ink-secondary)]"
+                    >
+                      {fullComplaint}
+                    </p>
+                  ) : null}
+                  {isLongComplaint ? (
+                    <button
+                      type="button"
+                      aria-expanded={showFullComplaint}
+                      onClick={() => setShowFullComplaint((v) => !v)}
+                      className="mt-2 text-sm font-medium text-[var(--ls-brand)] hover:underline"
+                    >
+                      {showFullComplaint ? 'Show less' : 'Show the full complaint'}
+                    </button>
+                  ) : null}
+                  {caseDetailMeta?.desired_outcome ? (
+                    <p className="mt-2 text-xs text-[var(--ls-muted)]">
+                      <span className="font-semibold text-[var(--ls-ink-secondary)]">Goal:</span>{' '}
+                      {caseDetailMeta.desired_outcome}
+                    </p>
+                  ) : null}
+                  {readableReviewReason ? (
+                    <p className="mt-2.5 rounded-lg border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-3 py-1.5 text-xs text-[var(--ls-state-warning-fg)]">
+                      <span className="font-semibold">Human review:</span> {readableReviewReason}
+                    </p>
+                  ) : null}
+                </section>
+
+                <section className="py-5">
+                  <h2 className="text-sm font-semibold text-[var(--ls-ink)]">Category &amp; routing</h2>
+                  <p className="mt-1.5 text-sm text-[var(--ls-ink-secondary)]">
+                    {[item.category_name, item.department_name].filter(Boolean).join(' · ')}
+                  </p>
+                  {item.subcategory ? (
+                    <p className="mt-0.5 text-xs text-[var(--ls-muted)]">{item.subcategory}</p>
+                  ) : null}
+                  <button
+                    type="button"
+                    aria-expanded={showRoutingPanel}
+                    onClick={() => setShowRoutingPanel((v) => !v)}
+                    className="mt-2.5 text-sm font-medium text-[var(--ls-brand)] hover:underline"
+                  >
+                    {showRoutingPanel ? 'Hide routing and policy' : 'Inspect routing and policy'}
+                  </button>
+                </section>
+
+                <section className="pt-5">
+                  <h2 className="text-sm font-semibold text-[var(--ls-ink)]">Internal notes</h2>
+                  <p className="mt-1.5 text-sm text-[var(--ls-muted)]">
+                    {notesCount === null
+                      ? 'Staff-only notes.'
+                      : notesCount === 0
+                        ? 'No notes yet.'
+                        : `${notesCount} note${notesCount === 1 ? '' : 's'} saved.`}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCommChannel('internal')
+                      setActiveTab('conversation')
+                    }}
+                    className="mt-2.5 text-sm font-medium text-[var(--ls-brand)] hover:underline"
+                  >
+                    Add note
+                  </button>
+                </section>
+              </div>
+
+              {/* Right Column */}
+              <div className="mt-6 divide-y divide-[var(--ls-divider)] border-t border-[var(--ls-divider)] lg:mt-0 lg:border-t-0 lg:pl-8">
+                <section className="pb-5 pt-5 lg:pt-0">
+                  <h2 className="text-sm font-semibold text-[var(--ls-ink)]">Evidence &amp; related reports</h2>
+                  <p className="mt-1.5 text-sm text-[var(--ls-muted)]">
+                    {caseAttachments.length > 0
+                      ? `${caseAttachments.length} attachment${caseAttachments.length === 1 ? '' : 's'} loaded for inspection.`
+                      : 'Open evidence to inspect citizen files and submitted field proofs.'}
+                    {caseDetailMeta?.related_grievances && caseDetailMeta.related_grievances.length > 0
+                      ? ` ${caseDetailMeta.related_grievances.length} related report${caseDetailMeta.related_grievances.length === 1 ? '' : 's'} found.`
+                      : ''}
+                  </p>
+                  <div className="mt-2.5 flex flex-wrap items-center gap-4">
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('evidence')}
+                      className="text-sm font-medium text-[var(--ls-brand)] hover:underline"
+                    >
+                      Inspect evidence
+                    </button>
+                    <button
+                      type="button"
+                      aria-expanded={showRelatedPanel}
+                      onClick={() => setShowRelatedPanel((v) => !v)}
+                      className="text-sm font-medium text-[var(--ls-brand)] hover:underline"
+                    >
+                      {showRelatedPanel ? 'Hide related reports' : 'Related reports'}
+                    </button>
+                  </div>
+                </section>
+
+                <section className="py-5">
+                  <h2 className="text-sm font-semibold text-[var(--ls-ink)]">Responsible officer</h2>
+                  <p className="mt-1.5 text-sm text-[var(--ls-ink-secondary)]">{officerLabel}</p>
+                  <button
+                    type="button"
+                    aria-expanded={showAssignmentPanel}
+                    onClick={() => setShowAssignmentPanel((v) => !v)}
+                    className="mt-2.5 text-sm font-medium text-[var(--ls-brand)] hover:underline"
+                  >
+                    {showAssignmentPanel ? 'Hide assignment controls' : 'Manage assignment'}
+                  </button>
+                </section>
+
+                <section className="pt-5">
+                  <h2 className="text-sm font-semibold text-[var(--ls-ink)]">AI activity</h2>
+                  <p className="mt-1.5 text-sm text-[var(--ls-muted)]">
+                    {latestAiRun
+                      ? `Latest run status: ${humanize(latestAiRun.status)} (model-generated advisory output).`
+                      : aiSummaryTrimmed
+                        ? 'Model-generated summary available on this report.'
+                        : 'No verified recommendation shown yet.'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('activity')}
+                    className="mt-2.5 text-sm font-medium text-[var(--ls-brand)] hover:underline"
+                  >
+                    Open activity timeline
+                  </button>
+                </section>
+              </div>
+            </div>
+
+            {/* Expandable real backend panels triggered cleanly from Overview links */}
+            {showRoutingPanel ? (
+              <div className="space-y-4 border-t border-[var(--ls-divider)] pt-5">
+                <div className="grid items-start gap-4 xl:grid-cols-2">
+                  <div className="space-y-4">
+                    <PriorityIntelligenceCard
+                      grievanceRefOrId={item.tracking_ref}
+                      caseVersion={caseDetailMeta?.version}
+                      onPriorityUpdated={handleMutated}
                     />
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        disabled={woBusy || !v4Snapshot.workOrderOwningOfficerId}
-                        onClick={() => void handleWorkOrderDecision('APPROVE')}
-                        className="rounded bg-[#24586D] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E4B5D] disabled:opacity-50"
-                      >
-                        Approve work order
-                      </button>
-                      <button
-                        type="button"
-                        disabled={woBusy}
-                        onClick={() => void handleWorkOrderDecision('REQUEST_CHANGES')}
-                        className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-50"
-                      >
-                        Request changes
-                      </button>
-                      <button
-                        type="button"
-                        disabled={woBusy}
-                        onClick={() => void handleWorkOrderDecision('CANCEL')}
-                        className="rounded border border-red-200 bg-white px-3 py-1.5 text-xs font-medium text-red-800 hover:bg-red-50 disabled:opacity-50"
-                      >
-                        Cancel task
-                      </button>
-                    </div>
-                    {!v4Snapshot.workOrderOwningOfficerId ? (
-                      <p className="text-[11px] text-amber-900">
-                        Assign an officer below before approving this work order.
-                      </p>
+                    <SlaBreakdownCard grievanceRefOrId={item.tracking_ref} />
+                    <SupportGroupSummaryCard grievanceRefOrId={item.tracking_ref} />
+                  </div>
+                  <div className="space-y-4">
+                    <OperationalPolicySummaryCard
+                      data={{
+                        policyOutcome: caseDetailMeta?.policy_outcome,
+                        policyRuleCode: caseDetailMeta?.policy_rule_code,
+                        policyReviewReason: caseDetailMeta?.policy_review_reason,
+                        accountableQueue: caseDetailMeta?.accountable_queue,
+                        isSensitive: Boolean(item.is_sensitive),
+                        identityHiding: Boolean(caseDetailMeta?.identity_hiding),
+                        assignedOfficerId: item.assigned_officer_id,
+                        slaRiskLevel: caseDetailMeta?.sla_risk_level,
+                        slaRiskBasis: caseDetailMeta?.sla_risk_basis,
+                        slaRiskExplanation: caseDetailMeta?.sla_risk_explanation,
+                        hasActiveDispute: caseDetailMeta?.has_active_dispute,
+                        aiConfidence: caseDetailMeta?.ai_confidence,
+                        aiSentiment: caseDetailMeta?.ai_sentiment,
+                      }}
+                    />
+                    <TriageRoutingReviewCard
+                      grievanceRefOrId={item.tracking_ref}
+                      onRoutingUpdated={handleMutated}
+                    />
+                    {escalationHistory.length > 0 ? (
+                      <section className="rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-canvas)] p-4">
+                        <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
+                          Escalation history ({escalationHistory.length})
+                        </h3>
+                        <ul className="mt-2 space-y-1.5 text-xs">
+                          {escalationHistory.map((eh) => (
+                            <li key={eh.id} className="rounded-lg bg-[var(--ls-surface)] px-3 py-2">
+                              <span className="font-semibold">{eh.escalation_tier}</span> ({eh.trigger_kind})
+                              {eh.escalation_reason ? ` — ${eh.escalation_reason}` : ''} ·{' '}
+                              <span className="font-mono text-[11px] text-[var(--ls-muted)]">
+                                {formatDateTime(eh.created_at)}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </section>
                     ) : null}
                   </div>
-                ) : null}
+                </div>
               </div>
             ) : null}
 
-                <CaseSection title="Assign an officer" hint={officerLabel} defaultOpen={!item.assigned_officer_id}>
-              <AssignmentControlPanel
-                grievanceRefOrId={item.tracking_ref}
-                departmentId={item.department_id}
-                jurisdictionId={item.jurisdiction_id}
-                currentAssigneeId={item.assigned_officer_id}
-                onAssigned={handleMutated}
-              />
-                </CaseSection>
-                <CaseSection title="Change the status" hint={`Now: ${translateCanonicalStatus(tDynamic, status, humanize(status))}`}>
-              <StatusTransitionPanel
-                grievanceRefOrId={item.tracking_ref}
-                onTransitioned={handleMutated}
-                onConflictRefreshed={handleMutated}
-              />
-                </CaseSection>
-                <CaseSection title="Send a contractor" hint="Assign, send messages and check their proof">
-                <ContractorAutomationPanel
-                  departmentId={item.department_id}
-                  grievanceRefOrId={item.tracking_ref}
-                  allowCreate={true}
-                  onMutated={handleMutated}
-                />
-                </CaseSection>
-                <CaseSection title="Schedule a field visit">
-                <OfficerSchedulingPanel
-                  departmentId={item.department_id}
-                  grievanceId={item.id}
-                  defaultTrackingRef={item.tracking_ref}
-                  onScheduleChanged={handleMutated}
-                />
-                </CaseSection>
-                <CaseSection title="Department routing and field tasks">
-                  <div className="space-y-4">
-                <TriageRoutingReviewCard
-                  grievanceRefOrId={item.tracking_ref}
-                  onRoutingUpdated={handleMutated}
-                />
-                <FieldWorkTasksPanel
-                  grievanceId={item.id}
-                  departmentId={item.department_id}
-                  trackingRef={item.tracking_ref}
-                  onCaseUpdated={handleMutated}
-                />
+            {showAssignmentPanel ? (
+              <div className="space-y-4 border-t border-[var(--ls-divider)] pt-5">
+                <div className="grid items-start gap-4 xl:grid-cols-2">
+                  <div className="space-y-4 rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-canvas)] p-4">
+                    <h3 className="text-sm font-semibold text-[var(--ls-ink)]">Assign officer</h3>
+                    <AssignmentControlPanel
+                      grievanceRefOrId={item.tracking_ref}
+                      departmentId={item.department_id}
+                      jurisdictionId={item.jurisdiction_id}
+                      currentAssigneeId={item.assigned_officer_id}
+                      onAssigned={handleMutated}
+                    />
+                    <ReassignmentPanel
+                      grievanceRefOrId={item.tracking_ref}
+                      officerOptions={staffOptions}
+                      onReassigned={handleMutated}
+                    />
                   </div>
-                </CaseSection>
-                <CaseSection title="Move to another officer">
-                <ReassignmentPanel
-                  grievanceRefOrId={item.tracking_ref}
-                  officerOptions={staffOptions}
-                  onReassigned={handleMutated}
-                />
-                </CaseSection>
+                  <div className="space-y-4 rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-canvas)] p-4">
+                    <h3 className="text-sm font-semibold text-[var(--ls-ink)]">Status transition</h3>
+                    <StatusTransitionPanel
+                      grievanceRefOrId={item.tracking_ref}
+                      onTransitioned={handleMutated}
+                      onConflictRefreshed={handleMutated}
+                    />
+                  </div>
+                </div>
               </div>
+            ) : null}
 
-              <div className="min-w-0 space-y-4">
-            <PriorityIntelligenceCard
-              grievanceRefOrId={item.tracking_ref}
-              caseVersion={caseDetailMeta?.version}
-              onPriorityUpdated={handleMutated}
-            />
-
-                <SlaBreakdownCard grievanceRefOrId={item.tracking_ref} />
-                <SupportGroupSummaryCard grievanceRefOrId={item.tracking_ref} />
+            {showRelatedPanel ? (
+              <div className="space-y-3 border-t border-[var(--ls-divider)] pt-5">
+                <h3 className="text-sm font-semibold text-[var(--ls-ink)]">Related reports</h3>
                 {caseDetailMeta?.related_grievances && caseDetailMeta.related_grievances.length > 0 ? (
-                  <CaseSection title={`Related complaints (${caseDetailMeta.related_grievances.length})`}>
-                <ul className="mt-1.5 space-y-1">
-                  {caseDetailMeta.related_grievances.map((rel) => (
-                    <li key={rel.grievance_id} className="flex flex-wrap items-center justify-between gap-2 rounded bg-slate-50 px-2.5 py-1.5">
-                      <span>
-                        <span className="font-mono font-semibold text-[#24586D]">{rel.tracking_ref}</span>{' '}
-                        · {rel.title} ({rel.link_reason})
-                      </span>
-                      <StatusBadge label={rel.canonical_status} tone={statusTone(rel.canonical_status)} />
-                    </li>
-                  ))}
-                </ul>
-                  </CaseSection>
-                ) : null}
-                {escalationHistory.length > 0 ? (
-                  <CaseSection title={`Escalation history (${escalationHistory.length})`} defaultOpen>
-                <ul className="mt-1.5 space-y-1 text-[11px]">
-                  {escalationHistory.map((eh) => (
-                    <li key={eh.id} className="rounded bg-white/80 px-2.5 py-1.5">
-                      <span className="font-semibold">{eh.escalation_tier}</span> ({eh.trigger_kind})
-                      {eh.escalation_reason ? ` — ${eh.escalation_reason}` : ''} ·{' '}
-                      <span className="font-mono text-[10px] text-slate-500">
-                        {formatDateTime(eh.created_at)}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-                  </CaseSection>
-                ) : null}
-                <CaseSection title="Policy and AI checks" hint={caseDetailMeta?.policy_outcome ? humanize(caseDetailMeta.policy_outcome) : 'Not checked yet'}>
-              <OperationalPolicySummaryCard
-                data={{
-                  policyOutcome: caseDetailMeta?.policy_outcome,
-                  policyRuleCode: caseDetailMeta?.policy_rule_code,
-                  policyReviewReason: caseDetailMeta?.policy_review_reason,
-                  accountableQueue: caseDetailMeta?.accountable_queue,
-                  isSensitive: Boolean(item.is_sensitive),
-                  identityHiding: Boolean(caseDetailMeta?.identity_hiding),
-                  assignedOfficerId: item.assigned_officer_id,
-                  slaRiskLevel: caseDetailMeta?.sla_risk_level,
-                  slaRiskBasis: caseDetailMeta?.sla_risk_basis,
-                  slaRiskExplanation: caseDetailMeta?.sla_risk_explanation,
-                  hasActiveDispute: caseDetailMeta?.has_active_dispute,
-                  aiConfidence: caseDetailMeta?.ai_confidence,
-                  aiSentiment: caseDetailMeta?.ai_sentiment,
-                }}
-              />
-                </CaseSection>
+                  <ul className="space-y-2">
+                    {caseDetailMeta.related_grievances.map((rel) => (
+                      <li
+                        key={rel.grievance_id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-canvas)] px-3.5 py-2.5 text-sm"
+                      >
+                        <span>
+                          <span className="font-mono font-semibold text-[var(--ls-brand)]">{rel.tracking_ref}</span>{' '}
+                          · {rel.title} <span className="text-xs text-[var(--ls-muted)]">({rel.link_reason})</span>
+                        </span>
+                        <StatusBadge label={rel.canonical_status} tone={statusTone(rel.canonical_status)} />
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-sm text-[var(--ls-muted)]">No linked related complaints found yet.</p>
+                )}
               </div>
+            ) : null}
+          </div>
+        )}
+
+        {activeTab === 'work_orders' && (
+          <div className="space-y-5">
+            {workOrderCard}
+            <ContractorAutomationPanel
+              departmentId={item.department_id}
+              grievanceRefOrId={item.tracking_ref}
+              allowCreate={true}
+              onMutated={handleMutated}
+            />
+            <div className="grid items-start gap-4 xl:grid-cols-2">
+              <OfficerSchedulingPanel
+                departmentId={item.department_id}
+                grievanceId={item.id}
+                defaultTrackingRef={item.tracking_ref}
+                onScheduleChanged={handleMutated}
+              />
+              <FieldWorkTasksPanel
+                grievanceId={item.id}
+                departmentId={item.department_id}
+                trackingRef={item.tracking_ref}
+                onCaseUpdated={handleMutated}
+              />
             </div>
           </div>
         )}
@@ -1121,7 +1350,6 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
             <B6EventFeedPanel
               events={b6Events ?? adaptExecutionEventsToB6(effectiveAiEvents)}
               canViewRestricted={isAdmin}
-              isFixturePreview={b6IsFixturePreview}
             />
 
             <OfficerVoiceFollowUpPanel
@@ -1192,6 +1420,16 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
           </div>
         )}
       </div>
+
+      {/* Sticky Bottom Decision Bar matching img2 */}
+      <OfficerReviewDecisionBar
+        grievanceRefOrId={item.tracking_ref}
+        canonicalStatus={status}
+        departmentId={item.department_id}
+        caseVersion={caseDetailMeta?.version}
+        variant="footer"
+        onDecisionCommitted={handleMutated}
+      />
     </section>
   )
 }

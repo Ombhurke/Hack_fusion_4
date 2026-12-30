@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { fetchCategoryCatalog } from '../../services/loksunoApi'
 import type { CategoryMasterItem } from '../../types/citizen'
 import { commitStatusTransition } from '../status-transitions/api'
@@ -7,12 +7,14 @@ import {
   forwardGrievanceDepartment,
   rejectInvalidGrievance,
 } from './group2Api'
+import { IconDots, IconMessageSquare } from './officerQueueVisuals'
 
 export interface OfficerReviewDecisionBarProps {
   grievanceRefOrId: string
   canonicalStatus: string
   departmentId: string | null
   caseVersion?: number
+  variant?: 'card' | 'footer'
   onDecisionCommitted?: () => void
 }
 
@@ -29,9 +31,11 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
   canonicalStatus,
   departmentId,
   caseVersion,
+  variant = 'card',
   onDecisionCommitted,
 }) => {
   const [drawer, setDrawer] = useState<ActiveDecisionDrawer>(null)
+  const [moreOpen, setMoreOpen] = useState(false)
   const [reason, setReason] = useState('')
   const [categories, setCategories] = useState<CategoryMasterItem[]>([])
   const [targetDeptId, setTargetDeptId] = useState('')
@@ -41,6 +45,25 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
   )
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<{ kind: 'error' | 'success'; text: string } | null>(null)
+  const moreMenuRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!moreOpen) return
+    const handleOutside = (e: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreOpen(false)
+      }
+    }
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMoreOpen(false)
+    }
+    document.addEventListener('mousedown', handleOutside)
+    document.addEventListener('keydown', handleEsc)
+    return () => {
+      document.removeEventListener('mousedown', handleOutside)
+      document.removeEventListener('keydown', handleEsc)
+    }
+  }, [moreOpen])
 
   const isTerminal = canonicalStatus === 'RESOLVED' || canonicalStatus === 'CLOSED'
   const canAccept =
@@ -212,6 +235,266 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
     }
   }
 
+  const drawerContent = drawer ? (
+    <div className="space-y-2.5 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-canvas)] p-3.5 text-xs">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-semibold text-[var(--ls-ink)]">
+          {drawer === 'accept'
+            ? 'Accept for processing'
+            : drawer === 'request_info'
+              ? 'Request information from citizen'
+              : drawer === 'forward'
+                ? 'Send to another department'
+                : drawer === 'escalate'
+                  ? 'Escalate grievance'
+                  : 'Reject invalid grievance'}
+        </span>
+        <button
+          type="button"
+          onClick={resetDrawer}
+          className="text-xs font-medium text-[var(--ls-muted)] hover:text-[var(--ls-ink)]"
+        >
+          Close
+        </button>
+      </div>
+
+      {drawer === 'forward' ? (
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div>
+            <label className="block font-medium text-[var(--ls-ink)]" htmlFor="forward-dept-sel">
+              Target Department
+            </label>
+            <select
+              id="forward-dept-sel"
+              value={targetDeptId}
+              onChange={(e) => {
+                setTargetDeptId(e.target.value)
+                setTargetCategoryId('')
+              }}
+              className="mt-1 w-full rounded-md border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+            >
+              <option value="">Select department...</option>
+              {uniqueDepts.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block font-medium text-[var(--ls-ink)]" htmlFor="forward-cat-sel">
+              Category (optional)
+            </label>
+            <select
+              id="forward-cat-sel"
+              value={targetCategoryId}
+              onChange={(e) => setTargetCategoryId(e.target.value)}
+              className="mt-1 w-full rounded-md border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+            >
+              <option value="">Department default category</option>
+              {deptCategories.map((c) => (
+                <option key={c.category_id} value={c.category_id}>
+                  {c.category_name} — {c.subcategory}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      ) : null}
+
+      {drawer === 'escalate' ? (
+        <div>
+          <label className="block font-medium text-[var(--ls-ink)]" htmlFor="manual-esc-tier">
+            Escalation Tier
+          </label>
+          <select
+            id="manual-esc-tier"
+            value={escTier}
+            onChange={(e) =>
+              setEscTier(e.target.value as 'L1_WARNING' | 'L2_OVERDUE' | 'L2_CRITICAL_ACK')
+            }
+            className="mt-1 w-full rounded-md border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+          >
+            <option value="L1_WARNING">L1 Warning Escalation</option>
+            <option value="L2_OVERDUE">L2 Overdue / Urgent Escalation</option>
+            <option value="L2_CRITICAL_ACK">L2 Critical Public Safety Escalation</option>
+          </select>
+        </div>
+      ) : null}
+
+      <div>
+        <label className="block font-medium text-[var(--ls-ink)]" htmlFor="decision-reason-box">
+          {drawer === 'accept'
+            ? 'Note (optional)'
+            : drawer === 'reject'
+              ? 'Reason for rejecting (10 characters or more)'
+              : 'Reason (5 characters or more)'}
+        </label>
+        <textarea
+          id="decision-reason-box"
+          rows={2}
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          placeholder="The citizen may see this"
+          className="mt-1 w-full rounded-md border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-2 text-xs text-[var(--ls-ink)]"
+        />
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            if (drawer === 'accept') void handleAccept()
+            else if (drawer === 'request_info') void handleRequestInfo()
+            else if (drawer === 'reject') void handleReject()
+            else if (drawer === 'forward') void handleForward()
+            else if (drawer === 'escalate') void handleEscalate()
+          }}
+          className={`rounded-md px-3.5 py-1.5 text-xs font-semibold text-white disabled:opacity-50 ${
+            drawer === 'reject'
+              ? 'bg-red-700 hover:bg-red-800'
+              : 'bg-[var(--ls-brand)] hover:bg-[var(--ls-brand-hover)]'
+          }`}
+        >
+          {busy ? 'Processing...' : 'Confirm'}
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={resetDrawer}
+          className="rounded-md border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)]"
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+  ) : null
+
+  if (variant === 'footer') {
+    return (
+      <section
+        aria-label="Officer Decision Controls"
+        className="sticky bottom-0 z-20 rounded-b-xl border-t border-[var(--ls-divider)] bg-[var(--ls-surface)]/95 px-5 py-3.5 backdrop-blur-sm sm:px-6"
+      >
+        {(message || drawerContent) ? (
+          <div className="mb-3 space-y-2">
+            {message ? (
+              <p
+                role={message.kind === 'error' ? 'alert' : 'status'}
+                className={`rounded-lg border px-3 py-2 text-xs ${
+                  message.kind === 'error'
+                    ? 'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)]'
+                    : 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]'
+                }`}
+              >
+                {message.text}
+              </p>
+            ) : null}
+            {drawerContent}
+          </div>
+        ) : null}
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold text-[var(--ls-ink)]">Officer decision</h3>
+            <p className="text-xs text-[var(--ls-muted)]">Saved to audit history.</p>
+          </div>
+
+          {!isTerminal ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <div ref={moreMenuRef} className="relative">
+                <button
+                  type="button"
+                  aria-haspopup="menu"
+                  aria-expanded={moreOpen}
+                  onClick={() => setMoreOpen((v) => !v)}
+                  className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3.5 py-2 text-sm font-medium text-[var(--ls-ink)] transition-colors hover:bg-[var(--ls-hover)]"
+                >
+                  <IconDots className="h-4 w-4 text-[var(--ls-muted)]" />
+                  <span>More actions</span>
+                </button>
+                {moreOpen ? (
+                  <div
+                    role="menu"
+                    className="absolute bottom-full right-0 mb-2 w-56 overflow-hidden rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] py-1 shadow-[var(--ls-shadow-popover)]"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreOpen(false)
+                        setDrawer(drawer === 'forward' ? null : 'forward')
+                        setMessage(null)
+                      }}
+                      className="flex w-full items-center px-3.5 py-2 text-left text-sm text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+                    >
+                      Send to another department
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreOpen(false)
+                        setDrawer(drawer === 'escalate' ? null : 'escalate')
+                        setMessage(null)
+                      }}
+                      className="flex w-full items-center px-3.5 py-2 text-left text-sm text-amber-800 hover:bg-[var(--ls-state-warning-bg)]"
+                    >
+                      Escalate
+                    </button>
+                    <div className="my-1 border-t border-[var(--ls-divider)]" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreOpen(false)
+                        setDrawer(drawer === 'reject' ? null : 'reject')
+                        setMessage(null)
+                      }}
+                      className="flex w-full items-center px-3.5 py-2 text-left text-sm font-medium text-[var(--ls-state-danger-fg)] hover:bg-[var(--ls-state-danger-bg)]"
+                    >
+                      Reject
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setDrawer(drawer === 'request_info' ? null : 'request_info')
+                  setMessage(null)
+                }}
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3.5 py-2 text-sm font-medium text-[var(--ls-ink)] transition-colors hover:bg-[var(--ls-hover)]"
+              >
+                <IconMessageSquare className="h-4 w-4 text-[var(--ls-muted)]" />
+                <span>Request information</span>
+              </button>
+
+              {canAccept ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDrawer(drawer === 'accept' ? null : 'accept')
+                    setMessage(null)
+                  }}
+                  className="inline-flex min-h-10 items-center rounded-lg bg-[var(--ls-brand)] px-4 py-2 text-sm font-semibold text-[var(--ls-on-brand)] transition-colors hover:bg-[var(--ls-brand-hover)]"
+                >
+                  Accept for Processing
+                </button>
+              ) : null}
+            </div>
+          ) : (
+            <span className="rounded-full border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] px-3 py-1 text-xs font-medium text-[var(--ls-state-success-fg)]">
+              This case is finished ({canonicalStatus.toLowerCase()})
+            </span>
+          )}
+        </div>
+      </section>
+    )
+  }
+
   return (
     <section
       aria-label="Officer Decision Controls"
@@ -231,7 +514,7 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
                   setDrawer(drawer === 'accept' ? null : 'accept')
                   setMessage(null)
                 }}
-                className="min-h-11 rounded-md bg-[#24586D] px-4 text-base font-semibold text-white hover:bg-[#1E4B5D]"
+                className="min-h-11 rounded-md bg-[var(--ls-brand)] px-4 text-base font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
               >
                 Accept and start
               </button>
@@ -297,118 +580,7 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
         </p>
       ) : null}
 
-      {drawer ? (
-        <div className="space-y-2.5 rounded border border-slate-200 bg-slate-50 p-3 text-xs">
-          {drawer === 'forward' ? (
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <div>
-                <label className="block font-medium text-slate-800" htmlFor="forward-dept-sel">
-                  Target Department
-                </label>
-                <select
-                  id="forward-dept-sel"
-                  value={targetDeptId}
-                  onChange={(e) => {
-                    setTargetDeptId(e.target.value)
-                    setTargetCategoryId('')
-                  }}
-                  className="mt-1 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                >
-                  <option value="">Select department...</option>
-                  {uniqueDepts.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block font-medium text-slate-800" htmlFor="forward-cat-sel">
-                  Category (optional)
-                </label>
-                <select
-                  id="forward-cat-sel"
-                  value={targetCategoryId}
-                  onChange={(e) => setTargetCategoryId(e.target.value)}
-                  className="mt-1 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                >
-                  <option value="">Department default category</option>
-                  {deptCategories.map((c) => (
-                    <option key={c.category_id} value={c.category_id}>
-                      {c.category_name} — {c.subcategory}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-          ) : null}
-
-          {drawer === 'escalate' ? (
-            <div>
-              <label className="block font-medium text-slate-800" htmlFor="manual-esc-tier">
-                Escalation Tier
-              </label>
-              <select
-                id="manual-esc-tier"
-                value={escTier}
-                onChange={(e) =>
-                  setEscTier(e.target.value as 'L1_WARNING' | 'L2_OVERDUE' | 'L2_CRITICAL_ACK')
-                }
-                className="mt-1 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-              >
-                <option value="L1_WARNING">L1 Warning Escalation</option>
-                <option value="L2_OVERDUE">L2 Overdue / Urgent Escalation</option>
-                <option value="L2_CRITICAL_ACK">L2 Critical Public Safety Escalation</option>
-              </select>
-            </div>
-          ) : null}
-
-          <div>
-            <label className="block font-medium text-slate-800" htmlFor="decision-reason-box">
-              {drawer === 'accept'
-                ? 'Note (optional)'
-                : drawer === 'reject'
-                  ? 'Reason for rejecting (10 characters or more)'
-                  : 'Reason (5 characters or more)'}
-            </label>
-            <textarea
-              id="decision-reason-box"
-              rows={2}
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              placeholder="The citizen may see this"
-              className="mt-1 w-full rounded border border-slate-300 bg-white p-2 text-xs"
-            />
-          </div>
-
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => {
-                if (drawer === 'accept') void handleAccept()
-                else if (drawer === 'request_info') void handleRequestInfo()
-                else if (drawer === 'reject') void handleReject()
-                else if (drawer === 'forward') void handleForward()
-                else if (drawer === 'escalate') void handleEscalate()
-              }}
-              className={`rounded px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50 ${
-                drawer === 'reject' ? 'bg-red-700 hover:bg-red-800' : 'bg-[#14213d] hover:bg-[#1e325c]'
-              }`}
-            >
-              {busy ? 'Processing...' : 'Confirm'}
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={resetDrawer}
-              className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700"
-            >
-              Cancel
-            </button>
-          </div>
-        </div>
-      ) : null}
+      {drawerContent}
     </section>
   )
 }

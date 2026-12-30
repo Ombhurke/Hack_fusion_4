@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { CityMap2D } from './CityMap2D'
+import type { CityMap } from './cityMap'
 import type { CityEngine, CityLayers, Pick } from './cityEngine'
 import {
-  clusterPoints, confirmedIncident, INFRA_COLORS, INFRA_LABELS, infraFor, OPERATIONAL_LABELS, operationalState, placeCases, placeDepartments, visualFor,
+  clusterPoints, confirmedIncident, INFRA_COLORS, INFRA_LABELS, infraFor, OPERATIONAL_LABELS, operationalState, placeCases, placeDepartments, shortArea, visualFor,
   type Cluster, type InfraKind, type OperationalState,
 } from './cityModel'
 import { PRIORITY_COLORS } from './format'
@@ -12,6 +13,7 @@ import { SmallButton } from './parts'
 export interface CityHandle { play(event: OperationsEvent): void; focusCase(id: string): void }
 
 interface Props {
+  map: CityMap
   /** The cases to show. */
   cases: CityCase[]
   /** Every loaded case. It decides the places, so a filter never moves an area or a department. */
@@ -63,7 +65,7 @@ function hasWebGL() {
 }
 
 export const CivicCity: React.FC<Props> = ({
-  cases, all = cases, crews, selectedId, motion, onMotionChange, fullscreen, onToggleFullscreen, group = null, onGroup, onPick, onClearSelection, banner, ref,
+  map: area, cases, all = cases, crews, selectedId, motion, onMotionChange, fullscreen, onToggleFullscreen, group = null, onGroup, onPick, onClearSelection, banner, ref,
 }) => {
   const [webgl, setWebgl] = useState(hasWebGL)
   const [mode, setMode] = useState<'3d' | '2d'>(() => (webgl ? '3d' : '2d'))
@@ -82,9 +84,9 @@ export const CivicCity: React.FC<Props> = ({
   const pins = useRef(new Map<string, HTMLElement>())
   const signature = useRef('')
 
-  const map = useMemo(() => ({ ...placeCases(all), departments: placeDepartments(all) }), [all])
+  const map = useMemo(() => ({ ...placeCases(all, area), departments: placeDepartments(all, area) }), [all, area])
   const everyCase = useMemo(() => { const ids = new Set(cases.map((c) => c.grievance_id)); return map.placed.filter((p) => ids.has(p.record.grievance_id)) }, [map, cases])
-  const districts = useMemo(() => { const labels = new Set(cases.map((c) => c.area_label)); return map.districts.filter((d) => labels.has(d.label)) }, [map, cases])
+  const districts = useMemo(() => { const labels = new Set(everyCase.map((p) => p.record.area_label && shortArea(p.record.area_label))); return map.districts.filter((d) => labels.has(d.label)) }, [map, everyCase])
   // Places are fixed before a layer is hidden, so the rest does not move. The selection stays visible.
   const placed = useMemo(
     () => everyCase.filter((p) => !hidden.includes(p.infra) || p.record.grievance_id === selectedId),
@@ -109,6 +111,7 @@ export const CivicCity: React.FC<Props> = ({
     void import('./cityEngine').then(({ createCityEngine }) => {
       if (cancelled) return
       created = createCityEngine(host, {
+        map: area,
         motion: latest.current.motion,
         onPick: (pick) => latest.current.onPick(pick),
         onReady: () => { if (!cancelled) setReady(true) },
@@ -129,8 +132,9 @@ export const CivicCity: React.FC<Props> = ({
             el.style.visibility = at.visible ? 'visible' : 'hidden'
           }
           for (const c of next) move(c.key, { ...c, visible: true })
-          for (const d of now.departments) move(`d:${d.id}`, project(d.x, d.h + 7, d.z))
-          for (const d of now.districts) move(`a:${d.label}`, project(d.x, 1, d.z + 26))
+          for (const d of now.departments) move(`d:${d.id}`, project(d.x, 2, d.z))
+          for (const d of now.districts) move(`a:${d.label}`, project(d.x, 1, d.z + 14))
+          for (const l of area.labels) move(`l:${l.name}`, project(l.x, 16, l.z))
         },
       })
       engine.current = created
@@ -144,7 +148,7 @@ export const CivicCity: React.FC<Props> = ({
       setReady(false)
       setClusters([])
     }
-  }, [mode])
+  }, [mode, area])
 
   useEffect(() => {
     engine.current?.update({ placed, departments, crews, selectedId, layers })
@@ -201,13 +205,17 @@ export const CivicCity: React.FC<Props> = ({
   const pinBase = 'absolute left-0 top-0 will-change-transform'
   return (
     <div
-      className="relative h-full min-h-[420px] w-full overflow-hidden rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[#dcecf8]"
+      className={`relative h-full min-h-[420px] w-full overflow-hidden bg-[#dcecf8] ${
+        fullscreen
+          ? 'rounded-none border-0'
+          : 'rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)]'
+      }`}
       role="region"
       aria-label="Civic operations city"
       onKeyDown={onKey}
     >
       {mode === '2d' ? (
-        <CityMap2D placed={placed} districts={districts} departments={departments} selectedId={selectedId} group={group ?? []} onPick={onPick} />
+        <CityMap2D map={area} placed={placed} districts={districts} departments={departments} selectedId={selectedId} group={group ?? []} onPick={onPick} />
       ) : (
         <div
           ref={mount}
@@ -220,6 +228,11 @@ export const CivicCity: React.FC<Props> = ({
             {layers.labels ? districts.map((d) => (
               <span key={d.label} ref={pin(`a:${d.label}`)} className={pinBase}>
                 <span className="block -translate-x-1/2 whitespace-nowrap rounded bg-white/75 px-1.5 py-0.5 text-[10px] font-medium text-[#2e4a66]">{d.label}</span>
+              </span>
+            )) : null}
+            {layers.labels ? area.labels.map((l) => (
+              <span key={l.name} ref={pin(`l:${l.name}`)} className={pinBase}>
+                <span className="block max-w-44 -translate-x-1/2 -translate-y-full rounded border border-[#d8b866] bg-[#fff8e3]/95 px-1.5 py-0.5 text-center text-[11px] font-semibold leading-tight text-[#5b4408]">{l.name}</span>
               </span>
             )) : null}
             {layers.labels ? departments.map((d) => (
@@ -346,8 +359,8 @@ export const CivicCity: React.FC<Props> = ({
       <div className="pointer-events-none absolute bottom-3 left-3 z-[25] max-w-[min(70%,32rem)] space-y-1.5">
         <p role="status" className={shown ? 'inline-block rounded-md bg-white/95 px-2.5 py-1 text-xs font-semibold text-[#12263a] shadow-sm' : 'sr-only'}>{shown ? `${replayed ? 'Replayed event' : 'Latest event'}. ${shown}` : ''}</p>
         <p className="pointer-events-auto rounded-md bg-white/90 px-2.5 py-1 text-[11px] leading-snug text-[#2e4a66]">
-          {everyCase.length > placed.length ? `${everyCase.length - placed.length} hidden by layers. ` : ''}Real streets around Hazur Sahib, Nanded. Grievances are grouped by recorded area, not by GPS, so their places are illustrative. Colours, trees, vehicles and routes are illustrative too.{' '}
-          <a href={`${import.meta.env.BASE_URL}city/NANDED-CREDITS.txt`} target="_blank" rel="noreferrer" className="underline">Map data © OpenStreetMap contributors, Overture Maps. Model by Mini Skyline.</a>
+          {everyCase.length > placed.length ? `${everyCase.length - placed.length} hidden by layers. ` : ''}Real map of {area.name}. Each pin stands on the exact place that the citizen confirmed. Colours, trees, vehicles and routes are illustrative, and departments stand beside the map.{' '}
+          <a href={`${import.meta.env.BASE_URL}city/${area.id}-CREDITS.txt`} target="_blank" rel="noreferrer" className="underline">Map data © OpenStreetMap contributors, Overture Maps. Model by Mini Skyline.</a>
         </p>
       </div>
       <ul aria-label="Marker icons" className="pointer-events-none absolute bottom-14 right-3 z-[25] hidden gap-2.5 rounded-md bg-white/85 px-2.5 py-1.5 text-[11px] text-[#2e4a66] 2xl:flex">

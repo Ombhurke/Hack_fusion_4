@@ -53,6 +53,8 @@ html[data-theme="staff"] {
   --ls-state-danger-bg: #fcebed;
   --ls-state-danger-border: #edb4ba;
 
+  --ls-external-reply-fg: #5b21b6;
+
   /* Legacy Variable Compatibility Aliases */
   --ls-surface-paper: var(--ls-surface-subtle);
   --ls-border: var(--ls-divider);
@@ -168,6 +170,8 @@ html[data-theme="graphite"] {
   --ls-state-danger-fg: #ffadb4;
   --ls-state-danger-bg: #41282d;
   --ls-state-danger-border: #703d46;
+
+  --ls-external-reply-fg: #c4b5fd;
 
   --ls-shadow-popover: 0 12px 28px -6px rgb(0 0 0 / 0.45), 0 0 0 1px var(--ls-divider);
   --ls-shadow-dialog: 0 24px 52px -8px rgb(0 0 0 / 0.6), 0 0 0 1px var(--ls-divider);

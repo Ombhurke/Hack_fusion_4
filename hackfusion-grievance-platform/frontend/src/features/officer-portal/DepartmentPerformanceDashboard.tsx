@@ -789,58 +789,6 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
                   </>
                 )}
 
-                {/* Synthetic Historical Baseline (Strictly Separate Provenance) */}
-                {data.synthetic_historical.length > 0 ? (
-                  <section
-                    aria-label={t('officerPerformance.syntheticHeading')}
-                    className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <h2 className="text-base font-semibold text-[var(--ls-ink)]">
-                          {t('officerPerformance.syntheticHeading')}
-                        </h2>
-                        <p className="mt-1 text-xs text-[var(--ls-muted)]">
-                          {t('officerPerformance.syntheticSubheading')}
-                        </p>
-                      </div>
-                      <span className="rounded-full border border-[var(--ls-border)] bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-[var(--ls-ink)]">
-                        SYNTHETIC_DEMO
-                      </span>
-                    </div>
-                    <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                      {data.synthetic_historical.map((hist) => (
-                        <div
-                          key={hist.department_id}
-                          className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-4 text-xs"
-                        >
-                          <p className="font-semibold text-[var(--ls-ink)]">{hist.department_name}</p>
-                          <div className="mt-2 space-y-1 text-[var(--ls-ink)]">
-                            <p className="flex justify-between">
-                              <span>{t('officerPerformance.syntheticTotal')}</span>
-                              <span className="font-medium tabular-nums">{hist.total_records}</span>
-                            </p>
-                            <p className="flex justify-between">
-                              <span>{t('officerPerformance.syntheticResolved')}</span>
-                              <span className="font-medium tabular-nums">
-                                {hist.resolved_or_closed_count}
-                              </span>
-                            </p>
-                            <p className="flex justify-between">
-                              <span>{t('officerPerformance.syntheticAvgDays')}</span>
-                              <span className="font-medium tabular-nums">
-                                {hist.avg_resolution_days !== null
-                                  ? `${hist.avg_resolution_days} d`
-                                  : t('officerPerformance.notAvailableShort')}
-                              </span>
-                            </p>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-                ) : null}
-
                 {/* Data Quality & Metric Dictionary */}
                 {(data.data_quality_warnings?.length ?? 0) > 0 ? (
                   <section

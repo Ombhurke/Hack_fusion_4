@@ -1,6 +1,7 @@
-// Turns the Mini Skyline 3MF of the Hazur Sahib area, Nanded, into the data that the city uses.
-// Run: node scripts/build-nanded-city.mjs <path to hazur-sahib.3mf or .3mf.zip>
-// Output is in metres: +X is east, +Z is south, Y is up. Credits: public/city/NANDED-CREDITS.txt
+// Turns a Mini Skyline 3MF of a real place into the data that the city uses.
+// Run: node scripts/build-city-map.mjs <hazur|sggs> <path to the .3mf or .3mf.zip>
+// Output is in metres from the middle of the map: +X is east, +Z is south, Y is up.
+// The model records its own latitude and longitude, so a confirmed point lands on its true place.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import * as THREE from 'three'
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js'
@@ -11,19 +12,41 @@ globalThis.FileReader = class {
   readAsArrayBuffer(blob) { void blob.arrayBuffer().then((b) => { this.result = b; this.onloadend?.() }) }
 }
 const OUT = new URL('../public/city/', import.meta.url)
-const LAYOUT = new URL('../src/features/officer-portal/operations/nandedLayout.json', import.meta.url)
+/** Names are those of OpenStreetMap at that point. */
+const PLACES = {
+  hazur: {
+    name: 'Hazur Sahib, Nanded',
+    labels: [['Takht Sachkhand Sri Hazur Sahib', 19.15238, 77.31896], ['Jija Mata Hospital', 19.15167, 77.31609]],
+  },
+  sggs: {
+    name: 'SGGS Institute, Vishnupuri',
+    labels: [['SGGS Institute, Administrative Building', 19.11157, 77.29307], ['Dr. Shankarrao Chavan Govt. Medical College (blood bank)', 19.11067, 77.29087], ['NH 361 / NH 50', 19.113159, 77.293136]],
+    // South of the highway lies the campus, which has no shop fronts.
+    quiet: (x, z) => z > -70 - x * 0.668,
+  },
+}
+const [, , id, source] = process.argv
+const PLACE = PLACES[id]
+if (!PLACE || !source) throw new Error('Usage: node scripts/build-city-map.mjs <hazur|sggs> <file>')
+const LAYOUT = new URL(`../src/features/officer-portal/operations/maps/${id}.json`, import.meta.url)
+mkdirSync(new URL('.', LAYOUT), { recursive: true })
 mkdirSync(OUT, { recursive: true })
 
-const files = unzipSync(readFileSync(process.argv[2]))
+const files = unzipSync(readFileSync(source))
 const text = (name) => new TextDecoder().decode(files[name])
-const SCALE = 599.33 / 160 // the source records a 599.33 m wide selection printed 160 mm wide
+const record = JSON.parse(text('Metadata/miniskylines_sources.json')).browserGeneration
+const { widthMeters, heightMeters } = record.dataSourceMap.selection
+const SCALE = widthMeters / 160 // every model is printed 160 mm wide
+const [west, south, east, north] = record.sourceProvenance.bbox
 const parts = {}
 for (const [, name, body] of text('3D/3dmodel.model').matchAll(/<object id="\d+"[^>]*? name="([^"]*)"[^>]*>(.*?)<\/object>/gs)) {
   const v = [...body.matchAll(/<vertex x="([^"]+)" y="([^"]+)" z="([^"]+)"/g)].map((m) => [m[1] * SCALE, m[3] * SCALE, -m[2] * SCALE])
   const f = [...body.matchAll(/<triangle v1="(\d+)" v2="(\d+)" v3="(\d+)"/g)].map((m) => [+m[1], +m[2], +m[3]])
   parts[name.replace(/&amp;/g, '&')] = { v, f }
 }
-const HALF = 80 * SCALE
+const HX = widthMeters / 2
+const HZ = heightMeters / 2
+const toMap = (lat, lon) => [((lon - west) / (east - west)) * 2 * HX - HX, ((north - lat) / (north - south)) * 2 * HZ - HZ]
 const normal = ({ v }, [a, b, c]) => {
   const [p, q, r] = [v[a], v[b], v[c]]
   const u = [q[0] - p[0], q[1] - p[1], q[2] - p[2]]
@@ -32,7 +55,7 @@ const normal = ({ v }, [a, b, c]) => {
   const l = Math.hypot(...n) || 1
   return n.map((x) => x / l)
 }
-const tops = (part) => part.f.filter((t) => normal(part, t)[1] > 0.5)
+const tops = (part) => (part?.f ?? []).filter((t) => normal(part, t)[1] > 0.5)
 function components(part) {
   const parent = part.v.map((_, i) => i)
   const find = (i) => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i] } return i }
@@ -44,6 +67,8 @@ function components(part) {
 
 // --- Raster helpers, half a metre per cell ---------------------------------------------------
 const CELL = 0.5
+// A square raster that holds the longer side. The shorter side leaves an empty margin.
+const HALF = Math.max(HX, HZ)
 const N = Math.ceil((HALF * 2) / CELL)
 const cell = (m) => Math.min(N - 1, Math.max(0, Math.floor((m + HALF) / CELL)))
 function paint(grid, p, q, r, each) {
@@ -79,16 +104,20 @@ function distance(grid) {
 // --- Terrain: one height every 4 m, taken from the open ground ---------------------------------
 const roadMask = mask('Roads')
 const height = new Float32Array(N * N).fill(NaN)
-for (const name of ['Urban / Built-up Land', 'Parks & Grass', 'Sidewalks', 'Roads']) {
+const highest = (y, held) => (held === held ? Math.max(y, held) : y)
+for (const name of ['Land', 'Urban / Built-up Land', 'Parks & Grass', 'Terrain Forest', 'Terrain Shrub', 'Terrain Barren Ground', 'Terrain Agriculture', 'Sidewalks']) {
   const part = parts[name]
-  for (const [a, b, c] of tops(part)) paint(height, part.v[a], part.v[b], part.v[c], (y) => y)
+  for (const [a, b, c] of tops(part)) paint(height, part.v[a], part.v[b], part.v[c], highest)
 }
+// The land is hollow under streets and water, so the ground there comes from its edges.
+const hollow = mask('Roads', 'Water')
+for (let k = 0; k < N * N; k += 1) if (hollow[k]) height[k] = NaN
 const G = 151
-const step = (HALF * 2) / (G - 1)
+const [stepX, stepZ] = [(HX * 2) / (G - 1), (HZ * 2) / (G - 1)]
 let field = new Float32Array(G * G)
 for (let j = 0; j < G; j += 1) for (let i = 0; i < G; i += 1) {
   for (let reach = 2; ; reach *= 2) {
-    const [ci, cj] = [cell(i * step - HALF), cell(j * step - HALF)]
+    const [ci, cj] = [cell(i * stepX - HX), cell(j * stepZ - HZ)]
     const seen = []
     for (let y = Math.max(0, cj - reach); y <= Math.min(N - 1, cj + reach); y += 1) for (let x = Math.max(0, ci - reach); x <= Math.min(N - 1, ci + reach); x += 1) {
       const h = height[y * N + x]
@@ -108,7 +137,7 @@ for (let pass = 0; pass < 3; pass += 1) {
 const low = field.reduce((a, b) => Math.min(a, b))
 const quantised = Uint8Array.from(field, (h) => Math.min(255, Math.round((h - low) * 10)))
 const groundAt = (x, z) => {
-  const [u, w] = [x, z].map((m) => Math.min(G - 1.001, Math.max(0, (m + HALF) / step)))
+  const [u, w] = [(x + HX) / stepX, (z + HZ) / stepZ].map((m) => Math.min(G - 1.001, Math.max(0, m)))
   const [i, j] = [Math.floor(u), Math.floor(w)]
   const at = (a, b) => quantised[b * G + a] / 10
   const [s, t] = [u - i, w - j]
@@ -234,13 +263,25 @@ function loops(part, triangles) {
     if (count.has(`${b},${a}`)) count.delete(`${b},${a}`)
     else count.set(`${a},${b}`, [a, b])
   }
-  const next = new Map([...count.values()])
+  // Two outlines can touch at a corner, so one corner may start more than one edge.
+  const next = new Map()
+  for (const [a, b] of count.values()) next.get(a)?.push(b) ?? next.set(a, [b])
   const out = []
   while (next.size) {
-    const [start] = next.keys()
-    const loop = []
-    for (let k = start; next.has(k);) { loop.push(part.v[k]); const n = next.get(k); next.delete(k); k = n }
-    if (loop.length > 2) out.push(loop)
+    const path = [next.keys().next().value]
+    while (path.length) {
+      const k = path[path.length - 1]
+      const ends = next.get(k)
+      if (!ends) { path.pop(); continue }
+      const n = ends.pop()
+      if (!ends.length) next.delete(k)
+      const seen = path.indexOf(n)
+      if (seen < 0) { path.push(n); continue }
+      // Back at a corner: that part is a ring of its own.
+      const ring = path.splice(seen + 1)
+      ring.unshift(n)
+      if (ring.length > 2) out.push(ring.map((v) => part.v[v]))
+    }
   }
   return out
 }
@@ -249,6 +290,7 @@ const straight = (loop) => loop.filter((p, i) => {
   const [a, b] = [loop.at(i - 1), loop[(i + 1) % loop.length]]
   return Math.abs((b[0] - a[0]) * (p[2] - a[2]) - (p[0] - a[0]) * (b[2] - a[2])) > 0.05 * Math.hypot(b[0] - a[0], b[2] - a[2])
 })
+const inRing = (x, z, ring) => ring.reduce((odd, a, i) => { const b = ring[(i + 1) % ring.length]; return (a[2] > z) !== (b[2] > z) && x < ((b[0] - a[0]) * (z - a[2])) / (b[2] - a[2]) + a[0] ? !odd : odd }, false)
 const buildings = []
 {
   const part = parts.Buildings
@@ -258,14 +300,17 @@ const buildings = []
     for (const [y, triangles] of levels) {
       const rings = loops(part, triangles).map(straight).filter((l) => l.length > 2)
       if (!rings.length) continue
-      rings.sort((a, b) => Math.abs(area(b)) - Math.abs(area(a)))
-      const outer = rings[0]
-      const [cx, cz] = [0, 2].map((k) => outer.reduce((s, p) => s + p[k], 0) / outer.length)
-      const h = y - low - groundAt(cx, cz)
       const low2 = Math.min(...group.flat().map((k) => part.v[k][1]))
       // Thin slabs are floor bands of the print. The city draws its own.
-      if (y - low2 < 1.4 || h < 1.8 || Math.abs(area(outer)) < 4) continue
-      buildings.push({ h: dm(h), p: rings.map((l) => l.flatMap((p) => [dm(p[0]), dm(p[2])])) })
+      if (y - low2 < 1.4) continue
+      // Seen from above, an outline and a courtyard run in opposite directions.
+      for (const outer of rings.filter((l) => area(l) < -4)) {
+        const [cx, cz] = [0, 2].map((k) => outer.reduce((s, p) => s + p[k], 0) / outer.length)
+        const h = y - low - groundAt(cx, cz)
+        if (h < 1.8) continue
+        const yards = rings.filter((l) => area(l) > 4 && inRing((l[0][0] + l[1][0] + l[2][0]) / 3, (l[0][2] + l[1][2] + l[2][2]) / 3, outer))
+        buildings.push({ h: dm(h), p: [outer, ...yards].map((l) => l.flatMap((p) => [dm(p[0]), dm(p[2])])) })
+      }
     }
   }
 }
@@ -273,32 +318,39 @@ const buildings = []
 // --- The shrine and its enclosure ---------------------------------------------------------------
 const holy = parts['Landmark - Hazur Sahib']
 const holyMask = mask('Landmark - Hazur Sahib')
-const holyParts = components(holy)
-const plinth = holyParts.map((g) => ({ g, size: Math.abs(loops(holy, g.filter((t) => normal(holy, t)[1] > 0.9)).map(area).sort((a, b) => Math.abs(b) - Math.abs(a))[0] ?? 0) })).sort((a, b) => b.size - a.size)[0].g
-const enclosure = loops(holy, plinth.filter((t) => normal(holy, t)[1] > 0.9)).sort((a, b) => Math.abs(area(b)) - Math.abs(area(a))).map(straight)
+const holyParts = holy ? components(holy) : []
+const plinth = holyParts.map((g) => ({ g, size: Math.abs(loops(holy, g.filter((t) => normal(holy, t)[1] > 0.9)).map(area).sort((a, b) => Math.abs(b) - Math.abs(a))[0] ?? 0) })).sort((a, b) => b.size - a.size)[0]?.g
+const enclosure = !plinth ? [] : loops(holy, plinth.filter((t) => normal(holy, t)[1] > 0.9)).sort((a, b) => Math.abs(area(b)) - Math.abs(area(a))).map(straight)
 
 // --- Places for illustrative trees: open ground away from roads and walls -----------------------
 const built = mask('Buildings')
 const solid = distance(Uint8Array.from(built, (b, i) => (b || holyMask[i] ? 1 : 0)))
-const paved = distance(mask('Roads', 'Sidewalks', 'Paths & Trails'))
+const paved = distance(mask('Roads', 'Sidewalks', 'Paths & Trails', 'Water'))
+const [forest, shrub, open] = [mask('Terrain Forest'), mask('Terrain Shrub'), mask('Terrain Barren Ground', 'Terrain Agriculture')]
 let seed = 7
 const random = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 }
 const trees = []
-const inRing = (x, z, ring) => ring.reduce((odd, a, i) => { const b = ring[(i + 1) % ring.length]; return (a[2] > z) !== (b[2] > z) && x < ((b[0] - a[0]) * (z - a[2])) / (b[2] - a[2]) + a[0] ? !odd : odd }, false)
-for (let z = -HALF + 5; z < HALF - 4; z += 7.5) for (let x = -HALF + 5; x < HALF - 4; x += 7.5) {
+for (let z = -HZ + 5; z < HZ - 4; z += 7.5) for (let x = -HX + 5; x < HX - 4; x += 7.5) {
   const [px, pz] = [x + (random() - 0.5) * 6, z + (random() - 0.5) * 6]
   const k = cell(pz) * N + cell(px)
-  const court = inRing(px, pz, enclosure[1])
-  const chance = court ? (Math.hypot(px - 25, pz - 37) < 32 ? 0 : 0.1) : paved[k] < 5 ? 0.6 : 0.22
+  const court = enclosure[1] && inRing(px, pz, enclosure[1])
+  const chance = forest[k] ? 0.85 : shrub[k] ? 0.35 : open[k] ? 0.05 : court ? (Math.hypot(px - 25, pz - 37) < 32 ? 0 : 0.1) : paved[k] < 5 ? 0.6 : 0.22
   if (solid[k] > 2.6 && paved[k] > 1.1 && random() < chance) trees.push(dm(px), dm(pz))
 }
 
 const ids = new Map()
-const id = (n) => { if (!ids.has(n)) ids.set(n, ids.size); return ids.get(n) }
+const id2 = (n) => { if (!ids.has(n)) ids.set(n, ids.size); return ids.get(n) }
+/** The outlines of a kind of ground, for the painted surface. */
+const outlines = (name) => (parts[name] ? loops(parts[name], tops(parts[name])).map(straight).filter((l) => l.length > 2 && Math.abs(area(l)) > 8).map((l) => simplify([...l, l[0]].map((p) => [p[0], p[2]]), 0.8).slice(0, -1).flatMap(([x, z]) => [dm(x), dm(z)])) : [])
 writeFileSync(LAYOUT, JSON.stringify({
-  half: dm(HALF), ground: { n: G, heights: Buffer.from(quantised).toString('base64') },
-  roads: pieces.map((r) => ({ a: id(r.a), b: id(r.b), w: dm(r.w), p: r.p.flatMap(([x, z]) => [dm(x), dm(z)]) })),
-  buildings, enclosure: enclosure.map((l) => l.flatMap((p) => [dm(p[0]), dm(p[2])])), trees,
+  id, name: PLACE.name, bbox: [west, south, east, north], half: [dm(HX), dm(HZ)],
+  ground: { n: G, heights: Buffer.from(quantised).toString('base64') },
+  roads: pieces.map((r) => ({ a: id2(r.a), b: id2(r.b), w: dm(r.w), p: r.p.flatMap(([x, z]) => [dm(x), dm(z)]) })),
+  buildings: buildings.map((b) => (PLACE.quiet?.(b.p[0][0] / 10, b.p[0][1] / 10) ? { ...b, quiet: true } : b)),
+  enclosure: enclosure.map((l) => l.flatMap((p) => [dm(p[0]), dm(p[2])])), trees,
+  water: outlines('Water'),
+  land: { forest: outlines('Terrain Forest'), shrub: outlines('Terrain Shrub'), dry: outlines('Terrain Barren Ground'), farm: outlines('Terrain Agriculture') },
+  labels: PLACE.labels.map(([name, lat, lon]) => { const [x, z] = toMap(lat, lon); return { name, x: dm(x), z: dm(z) } }),
 }))
 
 // --- GLB: surfaces draped on the terrain, and the coloured shrine --------------------------------
@@ -332,11 +384,12 @@ function fine([p, q, r], limit = 4.5) {
   const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]
   return [...fine([a, m, c], limit), ...fine([m, b, c], limit)]
 }
-const LIFT = { Sidewalks: 0.2, Roads: 0.14, 'Paths & Trails': 0.17, 'Parks & Grass': 0.1 }
-await save('nanded_ground.glb', Object.entries(LIFT).map(([name, lift]) => mesh(
+const LIFT = { Sidewalks: 0.2, Roads: 0.14, 'Paths & Trails': 0.17, 'Parks & Grass': 0.1, Water: 0.08 }
+const layers3d = Object.entries(LIFT).filter(([name]) => tops(parts[name]).length).map(([name, lift]) => mesh(
   name.split(' ')[0].toLowerCase(),
   tops(parts[name]).flatMap((t) => fine(t.map((k) => [parts[name].v[k][0], parts[name].v[k][2]]))).flatMap(([x, z]) => [x, groundAt(x, z) + lift, z]),
-)))
+))
+await save(`${id}_ground.glb`, layers3d)
 
 const MARBLE = [246, 241, 230]
 const CREAM = [233, 205, 158]
@@ -366,8 +419,8 @@ for (const group of holyParts) {
     for (const k of t) { const [x, y, z] = holy.v[k]; p.push(x, lift(y), z); q.push(...linear(c), 255) }
   }
 }
-await save('hazur_sahib.glb', Object.entries(layers).filter(([, [p]]) => p.length).map(([name, [p, c]]) => mesh(name, p, c, name === 'metal' ? 0.75 : 0)))
-writeFileSync(new URL('NANDED-CREDITS.txt', OUT), `Changed by LokSuno: recoloured, terrain resampled, building outlines redrawn with illustrative walls, windows, trees and street objects.\n\n${text('Metadata/miniskylines_attribution.txt')}`)
-writeFileSync(new URL('nanded-sources.json', OUT), JSON.stringify(JSON.parse(text('Metadata/miniskylines_sources.json'))))
+if (holyParts.length) await save('hazur_sahib.glb', Object.entries(layers).filter(([, [p]]) => p.length).map(([name, [p, c]]) => mesh(name, p, c, name === 'metal' ? 0.75 : 0)))
+writeFileSync(new URL(`${id}-CREDITS.txt`, OUT), `Changed by LokSuno: recoloured, terrain resampled, building outlines redrawn with illustrative walls, windows, trees and street objects.\n\n${text('Metadata/miniskylines_attribution.txt')}`)
+writeFileSync(new URL(`${id}-sources.json`, OUT), JSON.stringify(JSON.parse(text('Metadata/miniskylines_sources.json'))))
 console.log({ low, relief: Math.max(...quantised) / 10, roads: pieces.length, buildings: buildings.length, trees: trees.length / 2, enclosure: enclosure.map((l) => [l.length, Math.round(area(l))]) })
 if (process.env.STATS) writeFileSync(process.env.STATS, JSON.stringify(stats))

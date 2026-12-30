@@ -254,14 +254,15 @@ describe('LokSuno O7 Department Work Queue UI', () => {
       expect(screen.getByText('LS-2026-W021')).toBeInTheDocument()
     })
 
-    // Open integrated case workspace cleanly with five focused tabs
+    // Open integrated case workspace cleanly with six focused tabs
     fireEvent.click(screen.getByRole('button', { name: 'Open case' }))
     expect(
       screen.getByRole('region', { name: 'Authorized queue case summary' }),
     ).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Overview' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Conversation' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Communication' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Evidence & Verification' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Work Orders' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Activity Timeline' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Final Review' })).toBeInTheDocument()
 
@@ -328,7 +329,9 @@ describe('LokSuno O7 Department Work Queue UI', () => {
     render(<OfficerWorkQueuePage initialTrackingRef="LS-2026-00042" />)
 
     await waitFor(() => {
-      expect(screen.getByText('Workflow status update')).toBeInTheDocument()
+      expect(
+        screen.getByRole('heading', { name: 'Burst main pipeline near Ward 7' }),
+      ).toBeInTheDocument()
     })
     expect(screen.queryByText('Loading requested grievance case')).not.toBeInTheDocument()
   })
@@ -355,7 +358,7 @@ describe('LokSuno O7 Department Work Queue UI', () => {
     fireEvent.click(more)
     expect(screen.getByRole('button', { name: 'Show less' })).toHaveAttribute('aria-expanded', 'true')
 
-    fireEvent.click(screen.getByRole('button', { name: '← All grievances' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Back to grievances' }))
     expect(await screen.findByRole('table')).toBeInTheDocument()
     expect(window.location.pathname).toBe('/officer/grievances')
 

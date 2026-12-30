@@ -1231,18 +1231,25 @@ def get_city(actor: AuthenticatedCitizen, settings: Settings, limit: int) -> sc.
     events: dict[str, list[sc.OperationsEvent]] = defaultdict(list)
     for row in recent:
         events[str(row["grievance_id"])].append(to_event(row))
+    places = {str(p["grievance_id"]): p for p in loaded.rows["exact_locations"]}
     return sc.CityResponse(
         generated_at=now,
         total_in_scope=total,
         returned=len(cases),
-        grievances=[_city_case(c, by_case[str(c["id"])], events[str(c["id"])]) for c in cases],
+        grievances=[
+            _city_case(c, by_case[str(c["id"])], events[str(c["id"])], places.get(str(c["id"])))
+            for c in cases
+        ],
         unavailable_sources=[*base.unavailable, *loaded.unavailable, *missing],
         scope_truncated=scope.truncated,
     )
 
 
 def _city_case(
-    row: Row, incidents: list[sc.Incident], events: list[sc.OperationsEvent]
+    row: Row,
+    incidents: list[sc.Incident],
+    events: list[sc.OperationsEvent],
+    place: Row | None = None,
 ) -> sc.CityGrievance:
     area = ", ".join(str(p) for p in (row["broad_locality"], row["broad_taluka"]) if p) or None
     contractor = None
@@ -1276,7 +1283,16 @@ def _city_case(
         taluka=None if row["is_sensitive"] else row["broad_taluka"],
         policy_version=_text(row["policy_version"]),
         shared_incident_id=None if row["is_sensitive"] else _text(row["shared_incident_id"]),
-        location_basis="unavailable"
+        position=sc.CityPosition(
+            latitude=place["latitude"],
+            longitude=place["longitude"],
+            accuracy_metres=place["accuracy_metres"],
+        )
+        if place and not row["is_sensitive"]
+        else None,
+        location_basis="confirmed_point"
+        if place and not row["is_sensitive"]
+        else "unavailable"
         if row["is_sensitive"] or not area
         else "assignment_location"
         if row["work_order_id"]

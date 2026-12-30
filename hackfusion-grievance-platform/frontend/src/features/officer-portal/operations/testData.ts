@@ -15,7 +15,7 @@ export function cityCase(over: Partial<CityCase> = {}): CityCase {
   return {
     grievance_id: 'g1', tracking_ref: 'LS-SYNTH-1', title: 'Synthetic leak', category_id: 'C003', category_name: 'Water Supply',
     department_id: 'd1', department_name: 'Water Supply Department', priority: 'HIGH', status: 'IN_PROGRESS', is_sensitive: false,
-    area_label: 'Area A', taluka: null, policy_version: null, shared_incident_id: null, location_basis: 'area_only', sla_due_at: null, created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z',
+    area_label: 'Area A', taluka: null, policy_version: null, shared_incident_id: null, location_basis: 'area_only', position: null, sla_due_at: null, created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z',
     contractor: null, evidence: { citizen_attachments: 0, completion_items: 0, pending_review: 0, approved: 0, rejected: 0, last_submitted_at: null },
     pending_approvals: 0, incident_severity: null, incident_count: 0, next_permitted_action: 'Assign an eligible contractor or field team.', recent_events: [], ...over,
   }

@@ -189,7 +189,7 @@ describe('G10 Time-based Geographic Views', () => {
 
     mockFetchTemporalGeoViews.mockResolvedValueOnce({
       grain: 'daily',
-      data_source: 'SYNTHETIC_DEMO',
+      data_source: 'LIVE_OPERATIONAL',
       date_from: '2026-11-01',
       date_to: '2026-11-05',
       department_id: null,
@@ -202,9 +202,9 @@ describe('G10 Time-based Geographic Views', () => {
       comparison_summary: null,
       legend: [],
       source_provenance: {
-        data_source: 'SYNTHETIC_DEMO',
-        source_label: 'Historical Demo Dataset (app.historical_grievances / SYNTHETIC_DEMO)',
-        is_synthetic: true,
+        data_source: 'LIVE_OPERATIONAL',
+        source_label: 'Live Operational Data',
+        is_synthetic: false,
         timezone: 'Asia/Kolkata',
         aggregation_level: 'jurisdiction',
         k_suppression_threshold: 5,
@@ -213,7 +213,6 @@ describe('G10 Time-based Geographic Views', () => {
     })
 
     fireEvent.change(screen.getByLabelText(/Time granularity/i), { target: { value: 'daily' } })
-    fireEvent.change(screen.getByLabelText(/Data source/i), { target: { value: 'SYNTHETIC_DEMO' } })
     fireEvent.click(screen.getByRole('button', { name: /Apply filters/i }))
 
     await waitFor(() => {

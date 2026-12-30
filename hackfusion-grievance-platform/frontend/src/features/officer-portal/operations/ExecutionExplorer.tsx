@@ -113,7 +113,7 @@ export const ExecutionExplorer: React.FC<{
   version: string
   execution: Execution | null
   onSelectCase: (id: string) => void
-}> = ({ filters, onFilters, departments, version, execution, onSelectCase }) => {
+}> = ({ filters, onFilters, version, execution, onSelectCase }) => {
   const [events, setEvents] = useState<OperationsEvent[]>([])
   const [next, setNext] = useState<string | null>(null)
   const [missing, setMissing] = useState<string[]>([])
@@ -159,17 +159,13 @@ export const ExecutionExplorer: React.FC<{
   return (
     <div className="space-y-4">
       <Panel title="Filters" action={<Button size="sm" variant="ghost" onClick={() => onFilters(NO_EXPLORER_FILTERS)}>Clear</Button>}>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          {text('grievance', 'Grievance reference')}
-          <FormField label="Department">{(p) => <Select {...p} value={filters.department_id} onChange={set('department_id')}><option value="">All</option>{departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</Select>}</FormField>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
           <FormField label="Kind">{(p) => <Select {...p} value={filters.category} onChange={set('category')}><option value="">All</option>{EVENT_CATEGORIES.map((c) => <option key={c} value={c}>{humanize(c)}</option>)}</Select>}</FormField>
           {text('event_type', 'Event type')}
           {text('status', 'Status')}
           <FormField label="Severity">{(p) => <Select {...p} value={filters.severity} onChange={set('severity')}><option value="">All</option>{['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].map((s) => <option key={s} value={s}>{humanize(s)}</option>)}</Select>}</FormField>
           {text('from', 'From', 'date')}
           {text('to', 'To', 'date')}
-          {text('correlation_id', 'Correlation ID')}
-          {text('workflow_id', 'Workflow ID')}
         </div>
       </Panel>
       <div className={execution ? 'grid gap-4 xl:grid-cols-2' : ''}>

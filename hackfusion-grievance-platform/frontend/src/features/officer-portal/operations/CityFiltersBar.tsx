@@ -6,18 +6,13 @@ import { humanize } from './format'
 import type { CityCase } from './operationsApi'
 import { SmallButton } from './parts'
 
-const unique = (values: (string | undefined)[]) => [...new Set(values.filter((v): v is string => Boolean(v)))].sort().map((v): [string, string] => [v, v])
-
 export const CityFiltersBar: React.FC<{ cases: CityCase[]; value: CityFilters; shown: number; onChange: (f: CityFilters) => void }> = ({ cases, value, shown, onChange }) => {
   const departments = [...new Map(cases.map((c) => [c.department_id, c.department_name]))].sort((a, b) => a[1].localeCompare(b[1]))
   const selects: [keyof CityFilters, string, [string, string][]][] = [
-    ['taluka', 'talukas', unique(cases.map((c) => c.taluka ?? undefined))],
     ['department', 'departments', departments],
-    ['category', 'categories', unique(cases.map((c) => c.category_name))],
     ['priority', 'priorities', ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].map((p) => [p, humanize(p)])],
     ['stage', 'stages', WORKFLOW_STATIONS.map((s) => [s.id, s.label])],
     ['state', 'statuses', Object.entries(OPERATIONAL_LABELS)],
-    ['contractor', 'contractors', unique(cases.map((c) => c.contractor?.name))],
   ]
   const active = Object.values(value).some(Boolean)
   return (

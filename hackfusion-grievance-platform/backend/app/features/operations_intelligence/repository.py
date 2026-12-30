@@ -121,6 +121,9 @@ def _query(
     except (
         psycopg.errors.UndefinedTable,
         psycopg.errors.UndefinedColumn,
+        psycopg.errors.UndefinedFunction,
+        psycopg.errors.UndefinedObject,
+        psycopg.errors.InvalidSchemaName,
         psycopg.errors.InsufficientPrivilege,
     ) as exc:
         logger.warning("Operations source %s unavailable: %s", name, type(exc).__name__)
@@ -773,6 +776,22 @@ def load_city(conn: psycopg.Connection[Any], scope: Scope, limit: int) -> tuple[
                  g.updated_at DESC
         LIMIT %(limit)s""",  # noqa: S608
         {**scope.params, "limit": limit},
+    )
+    # A source of its own, so a database without map support still shows every case.
+    _query(
+        conn,
+        loaded,
+        "exact_locations",
+        """
+        SELECT l.grievance_id, extensions.ST_Y(l.exact_point::extensions.geometry) AS latitude,
+               extensions.ST_X(l.exact_point::extensions.geometry) AS longitude, l.accuracy_metres
+        FROM app.grievance_locations l JOIN app.grievances g ON g.id = l.grievance_id
+        WHERE l.grievance_id = ANY(%(shown)s::uuid[]) AND l.exact_point IS NOT NULL
+          AND l.confirmed_by_citizen_at IS NOT NULL
+          AND l.location_source IN ('BROWSER_GPS_CONFIRMED', 'GEOCODED_SEARCH_CONFIRMED',
+                                    'MANUAL_MAP_PIN_CONFIRMED')
+          AND NOT g.is_sensitive AND NOT g.identity_hiding""",
+        {"shown": [str(r["id"]) for r in loaded.rows["cases"]]},
     )
     return int(total[0]) if total else 0, loaded
 

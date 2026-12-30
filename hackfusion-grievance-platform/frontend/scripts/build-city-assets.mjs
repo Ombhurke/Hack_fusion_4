@@ -1,5 +1,5 @@
 // Builds the LokSuno street objects as GLB. Run: node scripts/build-city-assets.mjs
-// Streets, buildings and the shrine come from build-nanded-city.mjs.
+// Streets, buildings and the shrine come from build-city-map.mjs.
 // One unit is one metre and every model faces +Z.
 import { mkdirSync, writeFileSync } from 'node:fs'
 import * as THREE from 'three'

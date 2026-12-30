@@ -1,7 +1,14 @@
-import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import { Button, InlineNotice } from '../../components/ui'
-import { WorkspaceShell } from '../../components/WorkspaceShell'
+import {
+  NavIconActivity,
+  NavIconHome,
+  NavIconInbox,
+  NavIconPerformance,
+  NavIconSettings,
+} from '../../components/NavIcons'
+import { WorkspaceShell, type WorkspaceNavItem } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import {
   processAuthCallbackAndRestoreSession,
@@ -9,22 +16,20 @@ import {
   subscribeCitizenAuthState,
   type CitizenAuthSession,
 } from '../../services/authService'
-import { StaffScopeContext } from '../../services/staffScopeContext'
-import { navigateSpa } from '../ai-support/tourEngine'
 import { CitizenLoginPage } from '../public/AuthPages'
 import { deriveStationStates, workflowStage, type StationId } from './agenticEventMapper'
-import { getOfficerNavItems, getOfficerUserMenuItems } from './officerNav'
-import { getCachedOfficerIsAdmin } from './officerScopeCache'
+import { getOfficerUserMenuItems } from './officerNav'
 import { OfficerShellSkeleton } from './OfficerSkeleton'
 import type { Pick } from './operations/cityEngine'
+import { MAPS } from './operations/cityMap'
 import { CityFiltersBar } from './operations/CityFiltersBar'
 import {
-  createAnimationGate, crewOnSite, currentStage, filterCases, isWorking, NO_FILTERS, placeCases, type CityFilters,
+  createAnimationGate, crewOnSite, currentStage, filterCases, isWorking, mapOf, NO_FILTERS, placeCases, type CityFilters,
 } from './operations/cityModel'
 import { CivicCity, type CityHandle } from './operations/CivicCity'
 import { EventRow, ExecutionExplorer } from './operations/ExecutionExplorer'
 import { NO_EXPLORER_FILTERS, type ExplorerFilters } from './operations/explorerFilters'
-import { CaseList, GrievanceInspector, GroupInspector, LifecycleBar, ObjectInspector } from './operations/Inspectors'
+import { CaseList, GrievanceInspector, ElsewherePanel, GroupInspector, LifecycleBar, ObjectInspector } from './operations/Inspectors'
 import { ManagerAgentPanel } from './operations/ManagerAgentPanel'
 import { MetricsPanel } from './operations/MetricsPanel'
 import { fetchExecution, OperationsApiError, type Execution, type OperationsEvent } from './operations/operationsApi'
@@ -47,8 +52,6 @@ const prefersReducedMotion = () =>
   typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
 export const AgenticCommandCenterContent: React.FC = () => {
-  const staffScope = useContext(StaffScopeContext)
-  const isAdmin = Boolean(staffScope?.isAdmin) || getCachedOfficerIsAdmin()
   const [authSession, setAuthSession] = useState<CitizenAuthSession | null>(null)
   const [authChecking, setAuthChecking] = useState(true)
   useEffect(() => {
@@ -70,6 +73,7 @@ export const AgenticCommandCenterContent: React.FC = () => {
   const [filters, setFilters] = useState<CityFilters>(NO_FILTERS)
   const [explorer, setExplorer] = useState<ExplorerFilters>(NO_EXPLORER_FILTERS)
   const [selection, setSelection] = useState<Pick | null>(null)
+  const [chosenMap, setChosenMap] = useState<string | null>(null)
   const [group, setGroup] = useState<string[] | null>(null)
   const [stage, setStage] = useState<StationId | null>(null)
   const [incidentId, setIncidentId] = useState<string | null>(null)
@@ -92,6 +96,10 @@ export const AgenticCommandCenterContent: React.FC = () => {
     const list = filterCases(cases, filters)
     return selected && !list.includes(selected) ? [...list, selected] : list
   }, [cases, filters, selected])
+
+  // A selected case opens its own map. Otherwise the user's choice counts, then the busiest map.
+  const onMap = useMemo(() => MAPS.map((m) => visible.filter((c) => mapOf(c) === m).length), [visible])
+  const map = (selected && mapOf(selected)) ?? MAPS.find((m) => m.id === chosenMap) ?? MAPS[onMap.indexOf(Math.max(...onMap))]
 
   // Full history of the selected grievance, or of the one named in the Explorer.
   const reference = tab === 'explorer' ? explorer.grievance || null : selected?.tracking_ref ?? null
@@ -170,14 +178,22 @@ export const AgenticCommandCenterContent: React.FC = () => {
   const [fullscreen, setFullscreen] = useState(false)
   useEffect(() => {
     const sync = () => setFullscreen(document.fullscreenElement === frame.current)
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !document.fullscreenElement) setFullscreen(false)
+    }
     document.addEventListener('fullscreenchange', sync)
-    return () => document.removeEventListener('fullscreenchange', sync)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('fullscreenchange', sync)
+      document.removeEventListener('keydown', onKeyDown)
+    }
   }, [])
   const toggleFullscreen = () => {
-    if (document.fullscreenElement) void document.exitFullscreen()
+    if (document.fullscreenElement === frame.current) void document.exitFullscreen()
+    else if (fullscreen) setFullscreen(false)
     // Some browsers have no element fullscreen; a fixed layout does the same job there.
     else if (frame.current?.requestFullscreen) frame.current.requestFullscreen().catch(() => setFullscreen(true))
-    else setFullscreen((v) => !v)
+    else setFullscreen(true)
   }
 
   if (authChecking) return <OfficerShellSkeleton label="Loading the operations command centre..." activePath="/officer/agentic" />
@@ -193,35 +209,122 @@ export const AgenticCommandCenterContent: React.FC = () => {
   const attention = visible.filter((c) => c.incident_count || c.pending_approvals || c.evidence.pending_review)
   const scopeName = selected ? selected.tracking_ref : 'the city'
 
+  const shortMetricLabel = (label: string) => {
+    const l = label.toLowerCase()
+    if (l.includes('active workflow')) return 'Active'
+    if (l.includes('waiting for a person')) return 'Needs review'
+    return label
+  }
+
+  const agenticNavItems: WorkspaceNavItem[] = [
+    {
+      id: 'agentic_city',
+      label: 'City operations',
+      active: tab === 'city',
+      icon: React.createElement(NavIconHome),
+      onClick: () => openTab('city'),
+    },
+    {
+      id: 'agentic_manager',
+      label: 'Manager Agent',
+      active: tab === 'manager',
+      icon: React.createElement(NavIconInbox),
+      onClick: () => openTab('manager'),
+    },
+    {
+      id: 'agentic_explorer',
+      label: 'Execution Explorer',
+      active: tab === 'explorer',
+      icon: React.createElement(NavIconActivity),
+      onClick: () => openTab('explorer'),
+    },
+    {
+      id: 'agentic_metrics',
+      label: 'Metrics',
+      active: tab === 'metrics',
+      icon: React.createElement(NavIconPerformance),
+      onClick: () => openTab('metrics'),
+    },
+    {
+      id: 'agentic_systems',
+      label: 'Systems',
+      active: tab === 'systems',
+      icon: React.createElement(NavIconSettings),
+      onClick: () => openTab('systems'),
+    },
+  ]
+
   return (
     <WorkspaceShell
       workspaceLabel="AGENTIC OPERATIONS"
       title="Agentic Operations Command Center"
       subtitle="Every active grievance in one city. The AI advises and officers decide."
-      navItems={getOfficerNavItems('/officer/agentic', { isAdmin })}
+      navItems={agenticNavItems}
       userMenuItems={getOfficerUserMenuItems()}
       userLabel={authSession.email}
       onSignOut={() => void signOutAndRedirectToLogin('/officer/agentic')}
       showEmergencyCall={false}
     >
       <div className="space-y-4">
-        <section aria-label="Sync and key figures" className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-4 py-3">
-          <div className="flex items-center gap-2 text-xs text-[var(--ls-muted)]">
-            {paused ? <span className="font-semibold text-[var(--ls-ink)]">Sync paused</span> : <SyncBadge status={feed.status} />}
-            <span>{feed.lastSyncedAt ? <>Last confirmed sync <Age at={new Date(feed.lastSyncedAt).toISOString()} /></> : 'No confirmed sync yet'}</span>
+        <section
+          aria-label="Sync and key figures"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-4 py-2.5"
+        >
+          {/* Sync status */}
+          <div className="flex shrink-0 items-center gap-2 text-xs text-[var(--ls-muted)]">
+            {paused ? (
+              <span className="inline-flex items-center rounded-full border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-2.5 py-0.5 font-semibold text-[var(--ls-ink)]">
+                Paused
+              </span>
+            ) : (
+              <SyncBadge status={feed.status} />
+            )}
+            <span className="whitespace-nowrap">
+              {feed.lastSyncedAt ? (
+                <>Synced <Age at={new Date(feed.lastSyncedAt).toISOString()} /></>
+              ) : (
+                'Not synced yet'
+              )}
+            </span>
           </div>
-          <dl className="flex flex-wrap gap-x-6 gap-y-2">
-            {headline.map((m) => (
-              <div key={m.key} title={`Source: ${m.source}. ${m.status}`}>
-                <dt className="text-[11px] text-[var(--ls-muted)]">{m.label}</dt>
-                <dd className="text-base font-semibold tabular-nums text-[var(--ls-ink)]">{m.value ?? 'Unavailable'}</dd>
+
+          {/* Concise divided metrics */}
+          <dl className="flex min-w-0 flex-1 flex-wrap items-center justify-center gap-y-2 sm:justify-start lg:justify-center">
+            {headline.map((m, idx) => (
+              <div
+                key={m.key}
+                title={`${m.label} — Source: ${m.source} (${m.status})`}
+                className={`flex items-baseline gap-2 px-3.5 ${
+                  idx > 0 ? 'border-l border-[var(--ls-divider)]' : ''
+                }`}
+              >
+                <dt className="whitespace-nowrap text-xs text-[var(--ls-muted)]">
+                  {shortMetricLabel(m.label)}
+                </dt>
+                <dd className="text-sm font-semibold tabular-nums text-[var(--ls-ink)]">
+                  {m.value ?? '—'}
+                </dd>
               </div>
             ))}
           </dl>
-          <div className="flex gap-2">
-            <Button size="sm" onClick={() => setPaused((v) => !v)}>{paused ? 'Resume sync' : 'Pause sync'}</Button>
-            <Button size="sm" loading={feed.syncing} onClick={() => void feed.refresh()}>Refresh</Button>
-            <Button size="sm" variant="ghost" onClick={() => navigateSpa('/officer')}>Manual workspace</Button>
+
+          {/* Compact aligned controls (Manual/Agentic switcher already lives in header) */}
+          <div className="flex shrink-0 items-center gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setPaused((v) => !v)}
+            >
+              {paused ? 'Resume' : 'Pause'}
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              loading={feed.syncing}
+              onClick={() => void feed.refresh()}
+            >
+              Refresh
+            </Button>
           </div>
         </section>
 
@@ -252,13 +355,33 @@ export const AgenticCommandCenterContent: React.FC = () => {
 
         <div id="ops-panel" role="tabpanel" aria-labelledby={`ops-tab-${tab}`}>
           {tab === 'city' ? (
-            <div ref={frame} className={`space-y-4 ${fullscreen ? 'fixed inset-0 z-50 overflow-y-auto bg-[var(--ls-canvas)] p-3' : ''}`}>
+            <div className="space-y-4">
+              <div role="group" aria-label="Map" className="flex flex-wrap gap-2">
+                {MAPS.map((m, i) => (
+                  <button
+                    key={m.id} type="button" aria-pressed={m === map}
+                    onClick={() => { if (m !== map) clear(); setChosenMap(m.id) }}
+                    className={`min-h-10 rounded-[var(--ls-radius-control)] border px-4 text-sm font-semibold ${m === map ? 'border-[var(--ls-brand)] bg-[var(--ls-brand)] text-[var(--ls-on-brand)]' : 'border-[var(--ls-border-strong)] bg-[var(--ls-surface)] text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]'}`}
+                  >
+                    {m.name} <span className="font-normal">({onMap[i]} here)</span>
+                  </button>
+                ))}
+              </div>
               <CityFiltersBar cases={cases} value={filters} shown={visible.length} onChange={setFilters} />
               <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
                 <div className="min-w-0 space-y-4">
-                  <div className={fullscreen ? 'h-[calc(100vh-300px)] min-h-[420px]' : 'h-[min(72vh,680px)] min-h-[440px]'}>
+                  <div
+                    ref={frame}
+                    className={
+                      fullscreen
+                        ? 'fixed inset-0 z-50 h-screen w-screen bg-[var(--ls-canvas)]'
+                        : 'h-[min(72vh,680px)] min-h-[440px]'
+                    }
+                  >
                     <CivicCity
+                      key={map.id}
                       ref={city}
+                      map={map}
                       cases={visible}
                       all={cases}
                       crews={crews}
@@ -294,12 +417,13 @@ export const AgenticCommandCenterContent: React.FC = () => {
                   ) : selected ? (
                     <GrievanceInspector key={selected.grievance_id} record={selected} execution={execution} executionError={executionError} incidents={caseIncidents} linked={linked} onShowLinked={() => select(linked.map((c) => c.grievance_id))} replaying={replaying} onOpenIncident={openIncident} onClose={clear} />
                   ) : selection && selection.kind !== 'grievance' ? (
-                    <ObjectInspector pick={selection} cases={cases} placed={placeCases(cases).placed} incidents={incidents} overview={feed.overview} onSelectCase={(id) => pick({ kind: 'grievance', id })} onClose={clear} />
+                    <ObjectInspector pick={selection} cases={cases} placed={placeCases(cases, map).placed} incidents={incidents} overview={feed.overview} onSelectCase={(id) => pick({ kind: 'grievance', id })} onClose={clear} />
                   ) : (
                     <div className="space-y-4">
                       <Panel title="Needs attention" note={`${attention.length} with an incident, pending approval or evidence to review.`}>
                         {attention.length ? <CaseList cases={attention.slice(0, 40)} onSelect={(id) => pick({ kind: 'grievance', id })} /> : <Empty>{feed.city ? 'Nothing needs attention in this view.' : 'Grievances have not loaded.'}</Empty>}
                       </Panel>
+                      <ElsewherePanel cases={visible} map={map} onSelect={(id) => pick({ kind: 'grievance', id })} />
                       <Panel title="Manager Agent" action={<button type="button" onClick={() => openTab('manager')} className="text-xs font-semibold text-[var(--ls-brand)] hover:underline">Open</button>}>
                         {feed.briefing ? <ul className="space-y-1.5 text-xs text-[var(--ls-ink)]">{feed.briefing.summary.map((s) => <li key={s}>{s}</li>)}</ul> : <Empty>The briefing has not loaded.</Empty>}
                       </Panel>

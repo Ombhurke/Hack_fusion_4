@@ -1,13 +1,15 @@
 import React, { useMemo, useState } from 'react'
 import {
-  BUILDINGS, CITY_HALF, clusterPoints, confirmedIncident, ENCLOSURE, INFRA_COLORS, INFRA_LABELS, ROADS,
-  type District, type InfraKind, type PlacedCase, type PlacedDepartment, type Point,
+  clusterPoints, confirmedIncident, INFRA_COLORS, INFRA_LABELS,
+  type District, type InfraKind, type PlacedCase, type PlacedDepartment,
 } from './cityModel'
+import type { CityMap, Point } from './cityMap'
 import type { Pick } from './cityEngine'
 import { SmallButton } from './parts'
 import { PRIORITY_COLORS } from './format'
 
 interface Props {
+  map: CityMap
   placed: PlacedCase[]
   districts: District[]
   departments: PlacedDepartment[]
@@ -17,13 +19,16 @@ interface Props {
 }
 
 const outline = (rings: Point[][]) => rings.map((r) => `M${r.map((p) => `${p.x} ${p.z}`).join('L')}Z`).join('')
-const HOUSES = BUILDINGS.map((b) => outline(b.rings)).join('')
-const STREETS = ROADS.map((r) => ({ id: r.id, w: r.w, line: r.points.map((p) => `${p.x},${p.z}`).join(' ') }))
-const FULL = { x: -CITY_HALF - 6, z: -CITY_HALF - 6, size: CITY_HALF * 2 + 12 }
-
 /** The same city and records without WebGL. */
-export const CityMap2D: React.FC<Props> = ({ placed, districts, departments, selectedId, group, onPick }) => {
+export const CityMap2D: React.FC<Props> = ({ map, placed, districts, departments, selectedId, group, onPick }) => {
+  const size = Math.max(map.half.x, map.half.z) * 2 + 12
+  const FULL = { x: -size / 2, z: -size / 2, size }
   const [view, setView] = useState(FULL)
+  const drawing = useMemo(() => ({
+    houses: map.buildings.map((b) => outline(b.rings)).join(''),
+    streets: map.roads.map((r) => ({ id: r.id, w: r.w, line: r.points.map((p) => `${p.x},${p.z}`).join(' ') })),
+    land: ([['dry', '#ddcba6'], ['farm', '#e3d58b'], ['shrub', '#c3d295'], ['forest', '#a5c98f']] as const).map(([kind, fill]) => ({ kind, fill, d: outline(map.land[kind]) })),
+  }), [map])
   const unit = view.size / 100
   const clusters = useMemo(
     () => clusterPoints(placed.map((p) => ({ id: p.record.grievance_id, x: p.x, y: p.z })), unit * 4.4, selectedId),
@@ -62,14 +67,20 @@ export const CityMap2D: React.FC<Props> = ({ placed, districts, departments, sel
         tabIndex={0}
         onKeyDown={onKey}
       >
-        <rect x={-CITY_HALF} y={-CITY_HALF} width={CITY_HALF * 2} height={CITY_HALF * 2} fill="#efe8d8" />
+        <rect x={-map.half.x} y={-map.half.z} width={map.half.x * 2} height={map.half.z * 2} fill="#efe8d8" />
+        {drawing.land.map((l) => <path key={l.kind} d={l.d} fill={l.fill} fillRule="evenodd" />)}
+        <path d={outline(map.water)} fill="#7db8d8" />
         <g fill="none" stroke="#a9b3bd" strokeLinecap="round" strokeLinejoin="round">
-          {STREETS.map((r) => <polyline key={r.id} points={r.line} strokeWidth={r.w} />)}
+          {drawing.streets.map((r) => <polyline key={r.id} points={r.line} strokeWidth={r.w} />)}
         </g>
-        <path d={HOUSES} fill="#e3c6a4" stroke="#b6906a" strokeWidth={0.4} fillRule="evenodd" />
-        <path d={outline(ENCLOSURE)} fill="#f6edd6" stroke="#c79a2e" strokeWidth={1} fillRule="evenodd" />
-        <circle cx={25} cy={37.4} r={8} fill="#e8b034" stroke="#fff" strokeWidth={1.4} />
-        <text x={25} y={56} textAnchor="middle" fontSize={Math.min(9, unit * 1.9)} fontWeight={600} fill="#6b4c00">Hazur Sahib</text>
+        <path d={drawing.houses} fill="#e3c6a4" stroke="#b6906a" strokeWidth={0.4} fillRule="evenodd" />
+        <path d={outline(map.enclosure)} fill="#f6edd6" stroke="#c79a2e" strokeWidth={1} fillRule="evenodd" />
+        {map.labels.map((l) => (
+          <g key={l.name}>
+            <circle cx={l.x} cy={l.z} r={unit * 0.5} fill="#7a5a10" />
+            <text x={l.x} y={l.z - unit} textAnchor="middle" fontSize={Math.min(9, unit * 1.6)} fontWeight={600} fill="#5b4408" stroke="#fff" strokeWidth={unit * 0.35} paintOrder="stroke">{l.name}</text>
+          </g>
+        ))}
         {districts.map((d) => (
           <text key={d.label} x={d.x} y={d.z} textAnchor="middle" fontSize={Math.min(10, unit * 1.9)} fontWeight={600} fill="#2e4a66" stroke="#fff" strokeWidth={unit * 0.35} paintOrder="stroke">{d.label}</text>
         ))}

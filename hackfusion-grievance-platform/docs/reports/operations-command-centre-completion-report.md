@@ -11,7 +11,7 @@ All checks used a local database built from the repository's migrations and fill
 |---|---|
 | Manager Agent | Integration verified (local) |
 | Observability and Execution Explorer | Integration verified (local) |
-| 3D city and 2D map | Integration verified (local). Uses the owner's model of the Hazur Sahib area |
+| 3D city and 2D map | Integration verified (local). Uses the owner's two models of Nanded, with true positions |
 | Browser extension | Integration verified (local, Chrome). Reading photos with a real AI provider: not run |
 | WhatsApp, voice, Gmail and SMTP delivery | Blocked by dependency: not configured. Shown as unavailable |
 
@@ -30,7 +30,7 @@ integration status; redaction, file-signature and rate-limit helpers; the office
 - `backend/app/features/operations_intelligence/` (9 files)
 - `backend/tests/test_operations_intelligence.py`, `test_operations_intelligence_postgres.py`
 - `frontend/src/features/officer-portal/operations/` (city, panels, feed, replay, tests)
-- `frontend/public/city/` (street objects, streets and shrine as GLB, with the map credits), made by `frontend/scripts/build-city-assets.mjs` and `build-nanded-city.mjs`
+- `frontend/public/city/` (street objects, streets and shrine as GLB, with the map credits), made by `frontend/scripts/build-city-assets.mjs` and `build-city-map.mjs`
 - `frontend/src/features/browser-extension/ExtensionConnectPage.tsx`
 - `extension/api.js`, `config.js`, `session.js`, `tests/extension.test.js`
 - `docs/architecture/operations-intelligence-and-civic-twin.md`, this report, the extension report and screenshots
@@ -67,8 +67,7 @@ timeline with ten filters; replay with play, pause, step, speed, scrub and stage
 
 ## 10. 3D city
 One city for all categories, with clustering, eight filters, city and case views, highlighted pipes, roads, poles and drains,
-inspectable objects, layers, fullscreen, keyboard control and a working 2D map. Records have no coordinates, so cases are
-grouped by recorded area, and the screen says positions are illustrative. Crews appear only while work is recorded as in progress.
+inspectable objects, layers, fullscreen, keyboard control and a working 2D map. Cases stand at the point that the citizen confirmed. Crews appear only while work is recorded as in progress.
 
 Measured with 58 cases on integrated AMD graphics: 656,000 triangles and 314 draw calls; 7 ms per frame while turning
 (21 ms at the 95th percentile); nothing drawn while still; memory unchanged after six reopenings.
@@ -156,21 +155,27 @@ Limits:
 - The city's group view compares cases. It offers no bulk decision on purpose.
 - PDF and photo reading still needs the server.
 
-## Addition: the real Hazur Sahib area instead of the made-up city
-The owner supplied a 3D model of about 600 by 600 m around Hazur Sahib, Nanded (`hazur-sahib.3mf`). It replaces the invented city
-in 3D and 2D, in true metres.
+## Addition: two real maps with true places
+The invented city is gone. The owner supplied two models of Nanded, each about 600 m wide: Hazur Sahib, and the SGGS Institute in
+Vishnupuri. Two buttons above the city switch between them, in 3D and 2D. Selecting a case opens the map it lies on.
 
-- **From the model:** the outlines and heights of 905 buildings, the streets, pavements and terrain, and the shrine with its enclosure.
-- **Added and illustrative:** all colours, windows, shop fronts, roof objects, trees, vehicles and people. The source has no photos.
-- Routes, pipes and power lines follow the real streets. That is a drawing: no utility map or navigation data exists.
-- **Grievance places are still illustrative.** Records hold an area name, not coordinates, so cases from anywhere appear inside
-  these streets. The screen says so. No case is placed inside the shrine. A filter no longer moves an area or a department.
-- Department offices and the operations office are ordinary buildings chosen as stand-ins.
-- The licence allows changes and public display when the credits are shown. They are linked in the city and kept in
-  `public/city/NANDED-CREDITS.txt` and `nanded-sources.json`. Keep both files.
-- Rebuild: from `frontend/`, `node scripts/build-nanded-city.mjs <path to the 3MF>`. The source file is not in the repository.
-- Checks: 58 tests of this page pass, no new failure in the full frontend suite (483 passed), production build passes, 0 accessibility
-  problems on 12 views, and clicks on buildings, streets and the shrine work in Chrome.
+- **True position.** Each model records its latitude and longitude. The point that OpenStreetMap has for the Sachkhand shrine and
+  for the SGGS administrative building lands on that building in the model. Distances are correct to within about 1 %.
+- **A pin is the exact point that the citizen confirmed.** An earlier version of this report said that records hold no coordinates.
+  That was wrong: `app.grievance_locations` holds them. The inspector says how precise the device was, and the map draws that circle.
+- **No invented places.** A case with only an area name, or with a point outside both maps, is listed under "Not on this map" with
+  the reason. This follows the planning rule that precision is never fabricated.
+- **Privacy.** The exact point is never sent for a sensitive or identity-hidden case, and only to staff who may see the case.
+- **From the models:** outlines and heights of 905 and 234 buildings, streets, pavements, terrain, the shrine, the canal, woods, farmland
+  and open ground. Place names come from OpenStreetMap, area names from the complaints.
+- **Illustrative:** colours, windows, shop fronts, trees, vehicles, pipes, power lines and routes. A route starts at the edge of the map.
+  Departments stand beside the map, because no office address is recorded.
+- Rebuild: from `frontend/`, `node scripts/build-city-map.mjs <hazur|sggs> <path to the 3MF>`. The source files are not in the repository.
+  Keep `<map>-CREDITS.txt` and `<map>-sources.json` in `public/city/`: the licence needs them.
+- On 30 December 2026 the hosted database held two complaints: one has a confirmed point, inside the SGGS map, and one has only an area name.
+  This was read as totals. The page itself was checked with synthetic points.
+- Checks: 58 page tests and 19 local-database tests pass, 0 accessibility problems on 12 views, 7 ms per frame while turning. The full
+  frontend suite has one failure that is not in the earlier baseline, in `NearbyGrievancesSection.tsx`, which this work did not touch.
 
 ## 18. Remaining work
 1. Owner: approve the remaining incident time limits.
