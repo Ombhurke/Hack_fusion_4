@@ -183,22 +183,54 @@ def decide_config_proposal(
 class _OnboardingProposeBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     reason: str = Field(
-        default="Manager V4 onboarding proposal from active DB policy snapshot",
+        default="Manager V4 onboarding proposal refresh from active DB policy snapshot",
         min_length=3,
         max_length=300,
     )
     department_ids: list[str] | None = None
+    use_model: bool = False
+    replace_manual_edits: bool = False
+
+
+class _OnboardingEditBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_proposal_version: int = Field(ge=1)
+    edit_note: str = Field(
+        default="Reviewed and edited in Manager drawer.", min_length=3, max_length=240
+    )
+    draft: dict
 
 
 class _OnboardingDecisionBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     decision: str = Field(pattern="^(approve|reject)$")
     reason: str = Field(min_length=3, max_length=240)
+    expected_proposal_version: int | None = Field(default=None, ge=1)
+    expected_content_sha256: str | None = Field(default=None, min_length=8, max_length=128)
+
+    def require_approval_fences(self) -> None:
+        if self.decision == "approve" and (
+            self.expected_proposal_version is None or not (self.expected_content_sha256 or "").strip()
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "APPROVAL_FENCE_REQUIRED: Both expected_proposal_version and "
+                    "expected_content_sha256 are required to approve a proposal."
+                ),
+            )
+
+
+class _BatchApproveItemBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    proposal_id: uuid.UUID
+    expected_proposal_version: int = Field(ge=1)
+    expected_content_sha256: str = Field(min_length=8, max_length=128)
 
 
 class _OnboardingBatchApproveBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    proposal_ids: list[uuid.UUID] = Field(min_length=1, max_length=50)
+    items: list[_BatchApproveItemBody] = Field(min_length=1, max_length=50)
     reason: str = Field(min_length=3, max_length=240)
 
 
@@ -225,12 +257,60 @@ def manager_onboarding_propose(
         settings,
         reason=payload.reason,
         department_ids=payload.department_ids,
+        use_model=payload.use_model,
+        replace_manual_edits=payload.replace_manual_edits,
     )
 
 
 @operations_router.get("/manager/onboarding/proposals")
 def manager_onboarding_list(actor: Actor, settings: Config) -> dict:
     return employee_onboarding.list_onboarding_proposals(actor, settings)
+
+
+@operations_router.get("/manager/onboarding/proposals/{proposal_id}")
+def manager_onboarding_detail(
+    proposal_id: uuid.UUID, actor: Actor, settings: Config
+) -> dict:
+    return employee_onboarding.get_onboarding_proposal_detail(actor, settings, proposal_id)
+
+
+@operations_router.patch("/manager/onboarding/proposals/{proposal_id}")
+def manager_onboarding_edit(
+    proposal_id: uuid.UUID,
+    payload: _OnboardingEditBody,
+    actor: Actor,
+    settings: Config,
+) -> dict:
+    from pydantic import ValidationError
+
+    from app.features.department_ai.schemas import DepartmentEmployeeDraftInput
+
+    try:
+        draft_obj = DepartmentEmployeeDraftInput.model_validate(payload.draft)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "Edited draft failed schema validation.",
+                "errors": [
+                    {
+                        "field": ".".join(str(x) for x in err.get("loc", ())),
+                        "code": "SCHEMA_VALIDATION_ERROR",
+                        "message": str(err.get("msg", "Invalid value")),
+                        "severity": "error",
+                    }
+                    for err in exc.errors()
+                ],
+            },
+        ) from exc
+    return employee_onboarding.update_onboarding_proposal_draft(
+        actor,
+        settings,
+        proposal_id,
+        draft_input=draft_obj,
+        expected_proposal_version=payload.expected_proposal_version,
+        edit_note=payload.edit_note,
+    )
 
 
 @operations_router.post("/manager/onboarding/proposals/{proposal_id}/decision")
@@ -241,6 +321,7 @@ def manager_onboarding_decide(
     settings: Config,
     employees: Annotated[DepartmentAiService, Depends(get_department_ai_service)],
 ) -> dict:
+    payload.require_approval_fences()
     return employee_onboarding.decide_onboarding_proposal(
         actor,
         settings,
@@ -248,6 +329,8 @@ def manager_onboarding_decide(
         proposal_id,
         decision=payload.decision,
         reason=payload.reason,
+        expected_proposal_version=payload.expected_proposal_version,
+        expected_content_sha256=payload.expected_content_sha256,
     )
 
 
@@ -262,7 +345,7 @@ def manager_onboarding_approve_batch(
         actor,
         settings,
         employees,
-        proposal_ids=payload.proposal_ids,
+        items=[item.model_dump() for item in payload.items],
         reason=payload.reason,
     )
 

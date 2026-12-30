@@ -1,32 +1,36 @@
-"""Shared DB-backed V4 AI Employee onboarding, proposal, approval, and recovery service.
+"""Shared DB-backed V4 AI Employee onboarding, proposal, review/edit, approval & recovery service.
 
 Reuses:
 - Active published policy snapshot in PostgreSQL (`app.policy_snapshots`, `app.departments`,
   `app.category_master`, `app.jurisdictions`, `app.policy_local_rules`).
+- Real binding/readiness tables (`app.department_knowledge_sources`, `app.agent_memory_records`,
+  `app.department_mailbox_connections`, `app.field_contacts`, `app.agent_templates`).
 - Existing `DepartmentAiService` validation, draft upsert, and immutable revision publishing.
-- Existing `app.execution_events` (`manager.config_proposal.*`, `manager.recovery.*`) ledger.
+- Existing `app.execution_events` (`manager.onboarding_proposal.*`, `manager.recovery.*`) ledger.
 - Existing `DepartmentOperationsService.retry_job` for exactly-once recovery of cases blocked
   by `V4_EMPLOYEE_NOT_PUBLISHED`.
 
 Safety invariants:
 - Preview is strictly read-only and writes ZERO live configuration.
-- Zero invented tools, templates, contacts, or models; every proposal is validated against
-  `TOOL_CATALOG`, `CAPABILITY_CATALOG`, `PROVIDER_CATALOG`, and
-  `validate_department_employee_draft(...)`.
-- Never auto-publishes, never silently overwrites an existing employee revision, and rejects
-  stale policy snapshots or stale draft versions.
+- Zero invented tools, templates, contacts, knowledge sources, bindings, or models.
+  Missing bindings are explicitly reported as `unconfigured`.
+- Deterministic policy rules remain separate from optional bounded AI recommendation text.
+- Never auto-publishes, never silently overwrites an existing employee revision (e.g. D002 v1),
+  and fences approvals on `policy_snapshot_id`, `base_draft_version`, `expected_proposal_version`,
+  and `expected_content_sha256` so stale or edited proposals cannot publish unnoticed.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
 from fastapi import HTTPException
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.core.auth import AuthenticatedCitizen
 from app.core.config import Settings
@@ -38,7 +42,14 @@ from app.features.department_ai.catalog import (
     CAPABILITY_CATALOG,
     TOOL_CATALOG,
 )
-from app.features.department_ai.model_client import resolve_runtime_provider_and_model
+from app.features.department_ai.model_client import (
+    DepartmentModelTransport,
+    HttpxDepartmentModelTransport,
+    ModelRuntimeError,
+    ModelTurnMessage,
+    _resolve_provider_api_key,
+    resolve_runtime_provider_and_model,
+)
 from app.features.department_ai.operations_schemas import RetryJobRequest
 from app.features.department_ai.operations_service import DepartmentOperationsService
 from app.features.department_ai.schemas import (
@@ -54,13 +65,17 @@ from app.features.department_ai.schemas import (
 )
 from app.features.department_ai.service import DepartmentAiService
 from app.features.department_ai.validators import (
+    compute_config_sha256,
     sanitize_single_line_name,
     validate_department_employee_draft,
 )
 from app.features.operations_intelligence import repository as repo
 
-ONBOARDING_POLICY_VERSION = "manager-onboarding-v1"
+logger = logging.getLogger("loksuno.operations_intelligence.employee_onboarding")
+
+ONBOARDING_POLICY_VERSION = "manager-onboarding-v2"
 PROPOSAL_CREATED = "manager.onboarding_proposal.created"
+PROPOSAL_UPDATED = "manager.onboarding_proposal.updated"
 PROPOSAL_PUBLISHING = "manager.onboarding_proposal.publishing"
 PROPOSAL_APPROVED = "manager.onboarding_proposal.approved"
 PROPOSAL_REJECTED = "manager.onboarding_proposal.rejected"
@@ -110,6 +125,17 @@ DEFAULT_OPERATIONAL_LIMITS = OperationalLimits(
 )
 
 
+class _AiTailoringAddendum(BaseModel):
+    """Strict structured output allowed from optional bounded model tailoring."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    investigation_guidance: str = Field(min_length=20, max_length=700)
+    evidence_guidance: str = Field(min_length=20, max_length=600)
+    coordination_guidance: str = Field(min_length=20, max_length=600)
+    proposed_rationale: str = Field(min_length=15, max_length=400)
+
+
 def default_tool_grants() -> list[ToolGrantInput]:
     """Return validated registered tool grants with strict approval gates on writes."""
     grants: list[ToolGrantInput] = []
@@ -137,20 +163,86 @@ def default_escalation_policy() -> EscalationPolicy:
 
 
 @dataclass(frozen=True)
+class CategoryRichDetail:
+    category_id: str
+    category_name: str
+    subcategory: str
+    responsible_department_id: uuid.UUID
+    sla_days: int
+    sensitive: bool
+    identity_hiding: bool
+    auto_resolution_allowed: bool
+    default_priority: str
+    policy_note: str
+    required_fields: tuple[str, ...]
+    evidence_mode: str
+    escalation_supervisor_hours: int | None
+    escalation_senior_hours: int | None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "category_id": self.category_id,
+            "category_name": self.category_name,
+            "subcategory": self.subcategory,
+            "sla_days": self.sla_days,
+            "sensitive": self.sensitive,
+            "identity_hiding": self.identity_hiding,
+            "auto_resolution_allowed": self.auto_resolution_allowed,
+            "default_priority": self.default_priority,
+            "policy_note": self.policy_note,
+            "required_fields": list(self.required_fields),
+            "evidence_mode": self.evidence_mode,
+            "escalation_supervisor_hours": self.escalation_supervisor_hours,
+            "escalation_senior_hours": self.escalation_senior_hours,
+        }
+
+
+@dataclass(frozen=True)
 class ExistingEmployeeState:
     department_id: uuid.UUID
     agent_id: uuid.UUID | None
     employee_name: str
+    purpose: str
     status: str
     draft_version: int
     published_revision_id: uuid.UUID | None
     published_revision_number: int | None
     model_provider: str
     model_name: str
+    temperature: float
     instructions: str
     operational_limits: dict[str, Any]
     tool_names: tuple[str, ...]
+    tool_grants: tuple[dict[str, Any], ...]
     enabled_capabilities: tuple[str, ...]
+    escalation_policy: dict[str, Any] = field(default_factory=dict)
+    scope_mode: str = "department_all"
+    jurisdiction_ids: tuple[uuid.UUID, ...] = ()
+
+    def to_snapshot(self) -> dict[str, Any]:
+        return {
+            "department_id": str(self.department_id),
+            "agent_id": str(self.agent_id) if self.agent_id else None,
+            "employee_name": self.employee_name,
+            "purpose": self.purpose,
+            "status": self.status,
+            "draft_version": self.draft_version,
+            "published_revision_id": (
+                str(self.published_revision_id) if self.published_revision_id else None
+            ),
+            "published_revision_number": self.published_revision_number,
+            "model_provider": self.model_provider,
+            "model_name": self.model_name,
+            "temperature": self.temperature,
+            "instructions": self.instructions,
+            "operational_limits": dict(self.operational_limits),
+            "tool_names": list(self.tool_names),
+            "tool_grants": list(self.tool_grants),
+            "enabled_capabilities": list(self.enabled_capabilities),
+            "escalation_policy": dict(self.escalation_policy),
+            "scope_mode": self.scope_mode,
+            "jurisdiction_ids": [str(j) for j in self.jurisdiction_ids],
+        }
 
 
 @dataclass(frozen=True)
@@ -163,6 +255,40 @@ class LocalRuleRef:
     sla_days: int
     require_review: bool
     policy_version: str
+
+
+@dataclass(frozen=True)
+class DepartmentBindingReadiness:
+    knowledge_sources: tuple[str, ...] = ()
+    memory_total: int = 0
+    memory_approved: int = 0
+    memory_pending: int = 0
+    mailbox_status: str = "unconfigured"
+    mailbox_email: str | None = None
+    field_contacts_count: int = 0
+    whatsapp_channel_status: str = "unconfigured_or_disabled"
+    template_bound: bool = False
+
+    def to_knowledge_memory_dict(self) -> dict[str, Any]:
+        return {
+            "knowledge_status": "configured" if self.knowledge_sources else "unconfigured",
+            "knowledge_sources": list(self.knowledge_sources),
+            "memory_total": self.memory_total,
+            "memory_approved": self.memory_approved,
+            "memory_pending": self.memory_pending,
+        }
+
+    def to_communication_bindings_dict(self) -> dict[str, Any]:
+        return {
+            "gmail_mailbox_status": self.mailbox_status,
+            "gmail_mailbox_email": self.mailbox_email,
+            "field_contacts_status": (
+                "configured" if self.field_contacts_count > 0 else "unconfigured"
+            ),
+            "field_contacts_count": self.field_contacts_count,
+            "whatsapp_channel_status": self.whatsapp_channel_status,
+            "template_status": "bound" if self.template_bound else "unconfigured",
+        }
 
 
 @dataclass(frozen=True)
@@ -182,12 +308,15 @@ class OnboardingReferenceBundle:
     default_model: str = "gemini-2.5-flash"
     sla_days_by_category: dict[str, int] = field(default_factory=dict)
     identity_hiding_category_ids: frozenset[str] = field(default_factory=frozenset)
+    category_details_by_id: dict[str, CategoryRichDetail] = field(default_factory=dict)
     knowledge_sources_by_dept: dict[uuid.UUID, list[str]] = field(default_factory=dict)
+    bindings_by_dept: dict[uuid.UUID, DepartmentBindingReadiness] = field(default_factory=dict)
+    whatsapp_runtime_enabled: bool = False
     data_source: str = "database"
 
 
 def load_db_onboarding_bundle(conn: Any, settings: Settings) -> OnboardingReferenceBundle:
-    """Load the active published policy snapshot and reference tables strictly from PostgreSQL."""
+    """Load the active published policy snapshot and real readiness state from PostgreSQL."""
     snap_row = conn.execute(
         """
         SELECT id::text, version_tag
@@ -203,6 +332,23 @@ def load_db_onboarding_bundle(conn: Any, settings: Settings) -> OnboardingRefere
             detail="No active published policy snapshot exists in app.policy_snapshots.",
         )
     snapshot_id, version_tag = str(snap_row[0]), str(snap_row[1])
+
+    dept_jur_map: dict[uuid.UUID, list[uuid.UUID]] = {}
+    try:
+        with conn.transaction():
+            dj_rows = conn.execute(
+                """
+                SELECT dj.department_id, dj.jurisdiction_id
+                FROM app.department_jurisdictions dj
+                JOIN app.jurisdictions j ON j.id = dj.jurisdiction_id
+                WHERE j.jurisdiction_level = 'TALUKA'
+                ORDER BY j.name;
+                """
+            ).fetchall()
+            for d_id, j_id in dj_rows:
+                dept_jur_map.setdefault(d_id, []).append(j_id)
+    except Exception:
+        pass
 
     dept_rows = conn.execute(
         """
@@ -221,6 +367,7 @@ def load_db_onboarding_bundle(conn: Any, settings: Settings) -> OnboardingRefere
             service_scope=str(r[3] or ""),
             jurisdiction_type=str(r[4] or ""),
             is_exempt_24x7=bool(r[5]),
+            jurisdiction_ids=list(dept_jur_map.get(r[0], [])),
         )
         for r in dept_rows
     ]
@@ -244,24 +391,58 @@ def load_db_onboarding_bundle(conn: Any, settings: Settings) -> OnboardingRefere
 
     cat_rows = conn.execute(
         """
-        SELECT category_id, category_name, responsible_department_id,
-               sla_days, sensitive, identity_hiding, auto_resolution_allowed
+        SELECT category_id, category_name, subcategory, responsible_department_id,
+               sla_days, sensitive, identity_hiding, auto_resolution_allowed,
+               default_priority, policy_note, required_fields, evidence_mode,
+               escalation_supervisor_hours, escalation_senior_hours
         FROM app.category_master
         ORDER BY category_id;
         """
     ).fetchall()
-    categories = [
-        CategoryPolicySummary(
-            category_id=str(r[0]),
-            category_name=str(r[1]),
-            responsible_department_id=r[2],
-            sensitive=bool(r[4]),
-            auto_resolution_allowed=bool(r[6]),
+    categories: list[CategoryPolicySummary] = []
+    category_details_by_id: dict[str, CategoryRichDetail] = {}
+    sla_days_by_category: dict[str, int] = {}
+    identity_hiding_category_ids_set: set[str] = set()
+    for r in cat_rows:
+        cid = str(r[0])
+        sla_val = int(r[4] or 7)
+        sens = bool(r[5])
+        id_hide = bool(r[6])
+        auto_ok = bool(r[7])
+        req_fields_raw = r[10]
+        req_fields = (
+            tuple(str(x) for x in req_fields_raw)
+            if isinstance(req_fields_raw, (list, tuple))
+            else ()
         )
-        for r in cat_rows
-    ]
-    sla_days_by_category = {str(r[0]): int(r[3] or 7) for r in cat_rows}
-    identity_hiding_category_ids = frozenset(str(r[0]) for r in cat_rows if bool(r[5]))
+        categories.append(
+            CategoryPolicySummary(
+                category_id=cid,
+                category_name=str(r[1]),
+                responsible_department_id=r[3],
+                sensitive=sens,
+                auto_resolution_allowed=auto_ok,
+            )
+        )
+        category_details_by_id[cid] = CategoryRichDetail(
+            category_id=cid,
+            category_name=str(r[1]),
+            subcategory=str(r[2] or ""),
+            responsible_department_id=r[3],
+            sla_days=sla_val,
+            sensitive=sens,
+            identity_hiding=id_hide,
+            auto_resolution_allowed=auto_ok,
+            default_priority=str(r[8] or "MEDIUM"),
+            policy_note=str(r[9] or ""),
+            required_fields=req_fields,
+            evidence_mode=str(r[11] or "officer_note"),
+            escalation_supervisor_hours=int(r[12]) if r[12] is not None else None,
+            escalation_senior_hours=int(r[13]) if r[13] is not None else None,
+        )
+        sla_days_by_category[cid] = sla_val
+        if id_hide:
+            identity_hiding_category_ids_set.add(cid)
 
     lr_rows = conn.execute(
         """
@@ -289,35 +470,62 @@ def load_db_onboarding_bundle(conn: Any, settings: Settings) -> OnboardingRefere
 
     emp_rows = conn.execute(
         """
-        SELECT a.department_id, a.id, a.employee_name, a.status, a.draft_version,
-               a.active_published_revision_id, r.revision_number,
-               a.model_provider, a.model_name, a.instructions,
-               a.operational_limits, a.enabled_capabilities,
-               ARRAY(
-                   SELECT t.tool_name FROM app.agent_tool_grants t
-                   WHERE t.department_agent_id = a.id
-                   ORDER BY t.tool_name
-               ) AS tools
+        SELECT a.department_id, a.id, a.employee_name, a.purpose, a.status,
+               a.draft_version, a.active_published_revision_id, r.revision_number,
+               a.model_provider, a.model_name, a.temperature, a.instructions,
+               a.operational_limits, a.enabled_capabilities, a.escalation_policy,
+               a.scope_mode, a.jurisdiction_ids,
+               COALESCE(
+                   (
+                       SELECT jsonb_agg(
+                           jsonb_build_object(
+                               'tool_name', t.tool_name,
+                               'permission_mode', t.permission_mode,
+                               'scope_patterns', t.scope_patterns,
+                               'constraints', t.constraints
+                           ) ORDER BY t.tool_name
+                       )
+                       FROM app.agent_tool_grants t
+                       WHERE t.department_agent_id = a.id
+                   ),
+                   '[]'::jsonb
+               ) AS tool_grants_json
         FROM app.department_agents a
         LEFT JOIN app.department_agent_revisions r ON r.id = a.active_published_revision_id;
         """
     ).fetchall()
     existing_employees: dict[uuid.UUID, ExistingEmployeeState] = {}
     for r in emp_rows:
+        raw_grants = r[17]
+        grants_list = (
+            list(raw_grants)
+            if isinstance(raw_grants, list)
+            else (json.loads(raw_grants) if isinstance(raw_grants, str) else [])
+        )
+        tool_names = tuple(
+            sorted(str(g.get("tool_name")) for g in grants_list if isinstance(g, dict) and g.get("tool_name"))
+        )
+        emp_jurs = tuple(r[16] or [])
         existing_employees[r[0]] = ExistingEmployeeState(
             department_id=r[0],
             agent_id=r[1],
             employee_name=str(r[2]),
-            status=str(r[3]),
-            draft_version=int(r[4]),
-            published_revision_id=r[5],
-            published_revision_number=int(r[6]) if r[6] is not None else None,
-            model_provider=str(r[7]),
-            model_name=str(r[8]),
-            instructions=str(r[9] or ""),
-            operational_limits=dict(r[10] or {}),
-            enabled_capabilities=tuple(sorted(str(c) for c in (r[11] or []))),
-            tool_names=tuple(sorted(str(t) for t in (r[12] or []))),
+            purpose=str(r[3] or ""),
+            status=str(r[4]),
+            draft_version=int(r[5]),
+            published_revision_id=r[6],
+            published_revision_number=int(r[7]) if r[7] is not None else None,
+            model_provider=str(r[8]),
+            model_name=str(r[9]),
+            temperature=float(r[10] if r[10] is not None else 0.2),
+            instructions=str(r[11] or ""),
+            operational_limits=dict(r[12] or {}),
+            enabled_capabilities=tuple(sorted(str(c) for c in (r[13] or []))),
+            escalation_policy=dict(r[14] or {}),
+            scope_mode=str(r[15] or "department_all"),
+            jurisdiction_ids=emp_jurs,
+            tool_names=tool_names,
+            tool_grants=tuple(grants_list),
         )
 
     tmpl_row = conn.execute(
@@ -333,15 +541,15 @@ def load_db_onboarding_bundle(conn: Any, settings: Settings) -> OnboardingRefere
     default_template_id = tmpl_row[0] if tmpl_row else None
     default_template_version_id = tmpl_row[1] if tmpl_row else None
 
-    # Optional knowledge source discovery (savepoint-isolated if table absent).
+    # Real knowledge sources discovery (correct table: app.department_knowledge_sources).
     knowledge_by_dept: dict[uuid.UUID, list[str]] = {}
     try:
         with conn.transaction():
             k_rows = conn.execute(
                 """
                 SELECT department_id, title
-                FROM app.department_knowledge_documents
-                WHERE is_active = true
+                FROM app.department_knowledge_sources
+                WHERE is_active = true AND revoked_at IS NULL AND deleted_at IS NULL
                 ORDER BY title;
                 """
             ).fetchall()
@@ -349,6 +557,79 @@ def load_db_onboarding_bundle(conn: Any, settings: Settings) -> OnboardingRefere
                 knowledge_by_dept.setdefault(dept_id, []).append(str(title)[:120])
     except Exception:
         pass
+
+    # Real memory record counts per department (savepoint-isolated).
+    mem_counts: dict[uuid.UUID, tuple[int, int, int]] = {}
+    try:
+        with conn.transaction():
+            m_rows = conn.execute(
+                """
+                SELECT department_id,
+                       count(*),
+                       count(*) FILTER (WHERE is_approved = true AND revoked_at IS NULL),
+                       count(*) FILTER (WHERE review_status = 'pending_review' AND revoked_at IS NULL)
+                FROM app.agent_memory_records
+                GROUP BY department_id;
+                """
+            ).fetchall()
+            for dept_id, total_c, app_c, pend_c in m_rows:
+                mem_counts[dept_id] = (int(total_c), int(app_c), int(pend_c))
+    except Exception:
+        pass
+
+    # Real Gmail mailbox bindings per department (never invent!).
+    mailboxes: dict[uuid.UUID, tuple[str, str | None]] = {}
+    try:
+        with conn.transaction():
+            mb_rows = conn.execute(
+                """
+                SELECT department_id, status, email_address
+                FROM app.department_mailbox_connections
+                WHERE revoked_at IS NULL;
+                """
+            ).fetchall()
+            for dept_id, mb_status, mb_email in mb_rows:
+                mailboxes[dept_id] = (
+                    str(mb_status or "unconfigured"),
+                    str(mb_email) if mb_email else None,
+                )
+    except Exception:
+        pass
+
+    # Real active field contacts per department (never invent!).
+    contacts_count: dict[uuid.UUID, int] = {}
+    try:
+        with conn.transaction():
+            fc_rows = conn.execute(
+                """
+                SELECT department_id, count(*)
+                FROM app.field_contacts
+                WHERE is_active = true
+                GROUP BY department_id;
+                """
+            ).fetchall()
+            for dept_id, cnt in fc_rows:
+                contacts_count[dept_id] = int(cnt)
+    except Exception:
+        pass
+
+    wa_enabled = bool(settings.whatsapp_enabled and settings.whatsapp_send_enabled)
+    wa_label = "enabled" if wa_enabled else "unconfigured_or_disabled"
+    bindings_by_dept: dict[uuid.UUID, DepartmentBindingReadiness] = {}
+    for dept in departments:
+        mb_st, mb_em = mailboxes.get(dept.id, ("unconfigured", None))
+        mt, ma, mp = mem_counts.get(dept.id, (0, 0, 0))
+        bindings_by_dept[dept.id] = DepartmentBindingReadiness(
+            knowledge_sources=tuple(knowledge_by_dept.get(dept.id, [])),
+            memory_total=mt,
+            memory_approved=ma,
+            memory_pending=mp,
+            mailbox_status=mb_st,
+            mailbox_email=mb_em,
+            field_contacts_count=contacts_count.get(dept.id, 0),
+            whatsapp_channel_status=wa_label,
+            template_bound=default_template_version_id is not None,
+        )
 
     default_provider, default_model = resolve_runtime_provider_and_model(settings)
     return OnboardingReferenceBundle(
@@ -364,8 +645,11 @@ def load_db_onboarding_bundle(conn: Any, settings: Settings) -> OnboardingRefere
         default_provider=default_provider,
         default_model=default_model,
         sla_days_by_category=sla_days_by_category,
-        identity_hiding_category_ids=identity_hiding_category_ids,
+        identity_hiding_category_ids=frozenset(identity_hiding_category_ids_set),
+        category_details_by_id=category_details_by_id,
         knowledge_sources_by_dept=knowledge_by_dept,
+        bindings_by_dept=bindings_by_dept,
+        whatsapp_runtime_enabled=wa_enabled,
         data_source="database",
     )
 
@@ -375,70 +659,274 @@ def _proposal_fingerprint(payload: dict[str, Any]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:24]
 
 
-def _build_department_instructions(
+def _build_tailored_instructions(
     *,
     dept: DepartmentReferenceOption,
     policy_version: str,
     policy_snapshot_id: str,
     base_cats: list[CategoryPolicySummary],
+    category_details: list[CategoryRichDetail],
     override_rules: list[LocalRuleRef],
     sensitive_cats: list[str],
     identity_hiding_cats: list[str],
     review_required_rules: list[str],
-    knowledge_titles: list[str],
+    readiness: DepartmentBindingReadiness,
     sla_days_by_category: dict[str, int],
-) -> str:
-    cat_summary = (
-        ", ".join(
-            f"{c.category_id} ({c.category_name}, "
-            f"SLA {sla_days_by_category.get(c.category_id, 7)}d)"
-            for c in base_cats
-        )
-        or "local-rule overrides only"
+    authorized_taluka_names: list[str] | None = None,
+    ai_addendum: _AiTailoringAddendum | None = None,
+) -> tuple[str, str]:
+    """Build genuinely tailored department instructions and explicit rationale.
+
+    Deterministic policy rules ALWAYS remain authoritative and explicitly stated;
+    optional AI guidance is appended in its own clearly labeled advisory section.
+    """
+    detail_lines: list[str] = []
+    evidence_lines: list[str] = []
+    escalation_lines: list[str] = []
+    req_fields_union: list[str] = []
+
+    if category_details:
+        for cd in category_details:
+            sub = f" — {cd.subcategory}" if cd.subcategory else ""
+            flags = []
+            if cd.sensitive:
+                flags.append("SENSITIVE")
+            if cd.identity_hiding:
+                flags.append("IDENTITY_HIDING")
+            if not cd.auto_resolution_allowed:
+                flags.append("MANUAL_REVIEW_ONLY")
+            flag_str = f" [{', '.join(flags)}]" if flags else ""
+            req_str = ", ".join(cd.required_fields) if cd.required_fields else "standard details"
+            detail_lines.append(
+                f"  - {cd.category_id}: {cd.category_name}{sub} | SLA {cd.sla_days}d | "
+                f"priority {cd.default_priority} | evidence={cd.evidence_mode} | "
+                f"required_fields=({req_str}){flag_str}"
+                + (f" | note: {cd.policy_note}" if cd.policy_note else "")
+            )
+            evidence_lines.append(
+                f"  - {cd.category_id}: require '{cd.evidence_mode}' proof before proposing "
+                "resolution via verify_resolution (never fabricate or accept claims without proof)."
+            )
+            if cd.escalation_supervisor_hours or cd.escalation_senior_hours:
+                escalation_lines.append(
+                    f"  - {cd.category_id}: supervisor alert at "
+                    f"{cd.escalation_supervisor_hours or 'default'}h, senior escalation at "
+                    f"{cd.escalation_senior_hours or 'default'}h before SLA breach."
+                )
+            for f_name in cd.required_fields:
+                if f_name not in req_fields_union:
+                    req_fields_union.append(f_name)
+    elif base_cats:
+        for c in base_cats:
+            sla = sla_days_by_category.get(c.category_id, 7)
+            detail_lines.append(
+                f"  - {c.category_id}: {c.category_name} | SLA {sla}d"
+                + (" [SENSITIVE]" if c.sensitive else "")
+            )
+    else:
+        detail_lines.append("  - Local-rule overrides only (no base default category owned).")
+
+    override_lines = [
+        f"  - {r.category_id}@{r.taluka_name}: SLA {r.sla_days}d"
+        + (" [REVIEW_REQUIRED]" if r.require_review else "")
+        for r in override_rules[:16]
+    ]
+    if len(override_rules) > 16:
+        override_lines.append(f"  - (+{len(override_rules) - 16} additional local taluka rules)")
+    if not override_lines:
+        override_lines.append("  - None configured in active snapshot.")
+
+    kb_line = (
+        f"Configured ({len(readiness.knowledge_sources)}): "
+        f"{', '.join(readiness.knowledge_sources[:5])}"
+        if readiness.knowledge_sources
+        else "UNCONFIGURED (0 active knowledge sources — rely on canonical policy & SOP tool)."
     )
-    override_summary = (
-        ", ".join(f"{r.category_id}@{r.taluka_name}({r.sla_days}d)" for r in override_rules[:12])
-        or "none"
+    mem_line = (
+        f"{readiness.memory_total} record(s) "
+        f"({readiness.memory_approved} approved, {readiness.memory_pending} pending review)."
     )
-    extra_overrides = (
-        f" (+{len(override_rules) - 12} more)" if len(override_rules) > 12 else ""
+    mailbox_line = (
+        f"Connected ({readiness.mailbox_status})"
+        if readiness.mailbox_status not in {"unconfigured", ""}
+        else "UNCONFIGURED (do not claim email dispatch capability)."
     )
-    kb_summary = ", ".join(knowledge_titles[:5]) if knowledge_titles else "canonical policy catalog"
-    exempt_note = (
-        " This department operates under 24x7 emergency/exempt coverage rules."
-        if dept.is_exempt_24x7
-        else ""
+    contacts_line = (
+        f"{readiness.field_contacts_count} active contact(s)"
+        if readiness.field_contacts_count > 0
+        else "UNCONFIGURED (0 active field contacts — never invent contractor names or numbers)."
     )
-    return (
+    wa_line = (
+        "Enabled"
+        if readiness.whatsapp_channel_status == "enabled"
+        else "UNCONFIGURED / DISABLED (no live WhatsApp sends)."
+    )
+    coverage = "24x7 emergency/exempt coverage rules apply." if dept.is_exempt_24x7 else "Standard civic SLA calendar."
+
+    taluka_names_list = authorized_taluka_names or []
+    taluka_scope_line = (
+        f"Authorized talukas ({len(taluka_names_list)}): {', '.join(taluka_names_list)}."
+        if taluka_names_list
+        else "Authorized talukas: scoped strictly to active local-rule jurisdictions."
+    )
+    sections = [
+        f"ROLE & AUTHORITATIVE SCOPE\n"
         f"You are the Department AI Coordinator for {dept.department_name} "
-        f"({dept.source_department_id}) under active policy snapshot "
-        f"{policy_version} ({policy_snapshot_id}).{exempt_note} "
-        f"Scope: {dept.service_scope or 'Authorized municipal/district civic grievances'}. "
-        f"Authorized base categories: {cat_summary}. "
-        f"Local taluka override rules routed here ({len(override_rules)}): "
-        f"{override_summary}{extra_overrides}. "
-        f"Review-required local rules: {', '.join(review_required_rules[:10]) or 'none'}. "
-        f"Knowledge references: {kb_summary}. "
-        f"Safety rules: Never override canonical effective policy, invent contractors or "
-        f"recipients, skip required evidence, or auto-reject grievances. "
-        f"Sensitive categories requiring strict human review: "
-        f"{', '.join(sensitive_cats) or 'none'}. "
-        f"Identity-hiding categories requiring strict redaction: "
-        f"{', '.join(identity_hiding_cats) or 'none'}."
-    )
+        f"({dept.source_department_id}) operating strictly under active policy snapshot "
+        f"{policy_version} ({policy_snapshot_id}). {coverage}\n"
+        f"Service scope: {dept.service_scope or 'Authorized municipal/district civic grievances'}.\n"
+        f"{taluka_scope_line}",
+        "AUTHORIZED BASE CATEGORIES & DETERMINISTIC POLICY\n" + "\n".join(detail_lines),
+        f"LOCAL TALUKA OVERRIDE RULES ROUTED TO {dept.source_department_id} "
+        f"({len(override_rules)})\n" + "\n".join(override_lines),
+        "INVESTIGATION & SPECIALIST WORKFLOW\n"
+        "- Call case.get and copilot_summarise_case first to inspect canonical case state.\n"
+        f"- Verify required intake details ({', '.join(req_fields_union) or 'category-specific fields'}) "
+        "and cite gaps before proposing status changes.\n"
+        "- Use history.search strictly as advisory precedent (never override active policy).\n"
+        "- Use detect_related_incidents and incident.propose_link for possible shared incidents; "
+        "never auto-merge ambiguous cases.\n"
+        "- Use evaluate_sla_followup to flag pre-breach risk early.",
+        "EVIDENCE & VERIFICATION RULES\n"
+        + ("\n".join(evidence_lines) if evidence_lines else "  - Require documented officer evidence matching canonical category policy.")
+        + "\n- Contractor claims alone are never verified proof. Use analyse_evidence on permitted attachments only.",
+        "CONTRACTOR COORDINATION & CITIZEN CONSULTATION\n"
+        f"- Gmail mailbox: {mailbox_line}\n"
+        f"- Field/contractor directory: {contacts_line}\n"
+        f"- WhatsApp channel: {wa_line}\n"
+        "- Draft citizen replies strictly via copilot_draft_reply (requires officer approval); "
+        "never send unapproved external messages or invent contact addresses.",
+        "KNOWLEDGE & MEMORY READINESS\n"
+        f"- Department knowledge base: {kb_line}\n"
+        f"- Department memory ledger: {mem_line}\n"
+        "- Never treat unapproved pending_review memory entries as authoritative policy.",
+        "ESCALATION, SENSITIVE & SAFETY LOCKS\n"
+        + ("\n".join(escalation_lines) if escalation_lines else "  - Follow default department SLA escalation thresholds.")
+        + f"\n- Sensitive categories (mandatory human review): {', '.join(sensitive_cats) or 'none'}."
+        + f"\n- Identity-hiding categories (strict PII/identity redaction): {', '.join(identity_hiding_cats) or 'none'}."
+        + f"\n- Local rules requiring human review: {', '.join(review_required_rules[:12]) or 'none'}."
+        + "\n- Hard locks: Never auto-close sensitive cases, never auto-reject grievances, never bypass human approval on status.propose, assignment.propose, copilot_draft_reply, or verify_resolution.",
+    ]
+
+    if ai_addendum is not None:
+        sections.append(
+            "ADVISORY TAILORED GUIDANCE (MODEL-ASSISTED; SUBORDINATE TO POLICY ABOVE)\n"
+            f"- Investigation focus: {ai_addendum.investigation_guidance}\n"
+            f"- Evidence checks: {ai_addendum.evidence_guidance}\n"
+            f"- Coordination focus: {ai_addendum.coordination_guidance}"
+        )
+        rationale = ai_addendum.proposed_rationale
+    else:
+        rationale = (
+            f"Tailored deterministically from active {policy_version} DB policy for "
+            f"{dept.source_department_id}: {len(base_cats)} base category(s), "
+            f"{len(override_rules)} local taluka rule(s), "
+            f"{len(sensitive_cats)} sensitive, {len(identity_hiding_cats)} identity-hiding. "
+            "Missing knowledge/contact/mailbox bindings explicitly marked unconfigured."
+        )
+
+    return "\n\n".join(sections), rationale
+
+
+def _maybe_refine_with_model(
+    *,
+    dept: DepartmentReferenceOption,
+    policy_version: str,
+    category_details: list[CategoryRichDetail],
+    override_count: int,
+    readiness: DepartmentBindingReadiness,
+    settings: Settings,
+    transport: DepartmentModelTransport | None = None,
+) -> tuple[_AiTailoringAddendum | None, str, str | None]:
+    """Optional bounded model tailoring (fails closed to deterministic generation)."""
+    provider, model_name = resolve_runtime_provider_and_model(settings)
+    try:
+        if transport is None:
+            if provider != "local_vllm" and not _resolve_provider_api_key(settings, provider):
+                return None, "deterministic_no_credentials", "PROVIDER_NOT_CONFIGURED"
+            tx: DepartmentModelTransport = HttpxDepartmentModelTransport(settings)
+        else:
+            tx = transport
+        system_prompt = (
+            "You tailor LokSuno department AI coordinator guidance from authoritative policy data. "
+            "Respond ONLY with JSON keys: investigation_guidance, evidence_guidance, "
+            "coordination_guidance, proposed_rationale. Never invent contacts, URLs, emails, "
+            "phone numbers, knowledge docs, or tool names. Respect unconfigured bindings honestly."
+        )
+        user_payload = {
+            "department_code": dept.source_department_id,
+            "department_name": dept.department_name,
+            "service_scope": dept.service_scope,
+            "policy_version": policy_version,
+            "categories": [cd.to_dict() for cd in category_details],
+            "local_override_count": override_count,
+            "bindings": {
+                **readiness.to_knowledge_memory_dict(),
+                **readiness.to_communication_bindings_dict(),
+            },
+        }
+        resp = tx.complete_turn(
+            provider=provider,
+            model=model_name,
+            temperature=0.1,
+            timeout_seconds=min(float(settings.llm_timeout_seconds or 15.0), 15.0),
+            max_tokens=768,
+            messages=[
+                ModelTurnMessage(role="system", content=system_prompt),
+                ModelTurnMessage(role="user", content=json.dumps(user_payload)),
+            ],
+            tools=[],
+        )
+        raw = (resp.text or "").strip()
+        if not raw:
+            raise ValueError("Empty model response.")
+        if raw.startswith("```"):
+            raw = raw.strip("`").removeprefix("json").strip()
+        validated = _AiTailoringAddendum.model_validate(json.loads(raw))
+        return validated, f"model:{provider}/{model_name}", None
+    except (ModelRuntimeError, ValidationError, ValueError, TypeError, Exception) as exc:
+        logger.warning("Onboarding model tailoring failed closed: %s", type(exc).__name__)
+        return None, "deterministic_fallback", type(exc).__name__
+
+
+def _resolve_authorized_talukas(
+    dept: DepartmentReferenceOption | None,
+    override_rules: list[LocalRuleRef],
+    jur_map: dict[uuid.UUID, JurisdictionReferenceOption],
+) -> list[JurisdictionReferenceOption]:
+    """Resolve department's actual authorized talukas — NEVER return statewide catalog."""
+    seen: set[uuid.UUID] = set()
+    resolved: list[JurisdictionReferenceOption] = []
+    if dept is not None and dept.jurisdiction_ids:
+        for jid in dept.jurisdiction_ids:
+            jur = jur_map.get(jid)
+            if jur is not None and jur.id not in seen:
+                seen.add(jur.id)
+                resolved.append(jur)
+    if not resolved:
+        for lr in override_rules:
+            if lr.jurisdiction_id is not None and lr.jurisdiction_id not in seen:
+                jur = jur_map.get(lr.jurisdiction_id)
+                if jur is not None:
+                    seen.add(jur.id)
+                    resolved.append(jur)
+    resolved.sort(key=lambda j: j.name)
+    return resolved
 
 
 def build_onboarding_preview_from_bundle(
     bundle: OnboardingReferenceBundle,
+    *,
+    use_model: bool = False,
+    settings: Settings | None = None,
+    transport: DepartmentModelTransport | None = None,
+    filter_department_ids: set[str] | None = None,
 ) -> dict[str, Any]:
-    """Generate deterministic, validated CREATE/DIFF/NOOP proposals for every department.
+    """Generate deterministic (or bounded model-assisted) CREATE/DIFF/NOOP proposals.
 
     Strictly pure and read-only: NEVER writes to any database.
     """
     jur_map = {j.id: j for j in bundle.jurisdictions}
-    taluka_names = sorted(
-        {j.name for j in bundle.jurisdictions if j.jurisdiction_level == "TALUKA"}
-    )
     grants = default_tool_grants()
     escalation = default_escalation_policy()
     expected_tools = tuple(sorted(g.tool_name for g in grants))
@@ -448,9 +936,22 @@ def build_onboarding_preview_from_bundle(
 
     entries: list[dict[str, Any]] = []
     for dept in sorted(bundle.departments, key=lambda d: d.source_department_id):
+        if filter_department_ids and (
+            str(dept.id) not in filter_department_ids
+            and dept.source_department_id not in filter_department_ids
+        ):
+            continue
         base_cats = sorted(
             (c for c in bundle.categories if c.responsible_department_id == dept.id),
             key=lambda c: c.category_id,
+        )
+        cat_details = sorted(
+            (
+                bundle.category_details_by_id[c.category_id]
+                for c in base_cats
+                if c.category_id in bundle.category_details_by_id
+            ),
+            key=lambda d: d.category_id,
         )
         override_rules = sorted(
             (r for r in bundle.local_rules if r.department_id == dept.id),
@@ -465,27 +966,72 @@ def build_onboarding_preview_from_bundle(
         review_required_rules = sorted(
             f"{r.category_id}@{r.taluka_name}" for r in override_rules if r.require_review
         )
-        kb_titles = list(bundle.knowledge_sources_by_dept.get(dept.id, []))
+        readiness = bundle.bindings_by_dept.get(
+            dept.id,
+            DepartmentBindingReadiness(
+                knowledge_sources=tuple(bundle.knowledge_sources_by_dept.get(dept.id, [])),
+                whatsapp_channel_status=(
+                    "enabled" if bundle.whatsapp_runtime_enabled else "unconfigured_or_disabled"
+                ),
+                template_bound=bundle.default_template_version_id is not None,
+            ),
+        )
+
+        ai_addendum: _AiTailoringAddendum | None = None
+        gen_method = "deterministic_policy_engine"
+        gen_error: str | None = None
+        if use_model and settings is not None:
+            ai_addendum, gen_method, gen_error = _maybe_refine_with_model(
+                dept=dept,
+                policy_version=bundle.policy_version,
+                category_details=cat_details,
+                override_count=len(override_rules),
+                readiness=readiness,
+                settings=settings,
+                transport=transport,
+            )
+
+        authorized_jurs = _resolve_authorized_talukas(dept, override_rules, jur_map)
+        authorized_taluka_names = [j.name for j in authorized_jurs]
+        authorized_taluka_dicts = [
+            {
+                "id": str(j.id),
+                "name": j.name,
+                "jurisdiction_code": j.jurisdiction_code,
+            }
+            for j in authorized_jurs
+        ]
+        # Pin strictly to department's mapped authorized talukas (e.g. 16 Nanded talukas).
+        if dept.jurisdiction_ids and authorized_jurs:
+            scope_mode = "selected_jurisdictions"
+            scope_jur_ids = [j.id for j in authorized_jurs]
+        else:
+            scope_mode = "department_all"
+            scope_jur_ids = []
 
         raw_name = f"{dept.department_name} AI Coordinator"
         employee_name, _name_issues = sanitize_single_line_name(raw_name[:100])
         purpose = (
-            f"Coordinate {dept.department_name} ({dept.source_department_id}) grievance triage, "
-            f"policy lookups, SLA monitoring, and evidence-checked proposals under "
-            f"{bundle.policy_version} ({len(base_cats)} base categories, "
-            f"{len(override_rules)} local taluka overrides)."
+            f"Coordinate {dept.department_name} ({dept.source_department_id}) grievances under "
+            f"{bundle.policy_version}: triage, evidence checks, SLA tracking, and "
+            f"approval-gated proposals across {len(base_cats)} base category(s), "
+            f"{len(override_rules)} local taluka rule(s), and {len(authorized_jurs)} "
+            f"authorized taluka(s)."
         )[:1000]
-        instructions = _build_department_instructions(
+        instructions, proposed_rationale = _build_tailored_instructions(
             dept=dept,
             policy_version=bundle.policy_version,
             policy_snapshot_id=bundle.policy_snapshot_id,
             base_cats=base_cats,
+            category_details=cat_details,
             override_rules=override_rules,
             sensitive_cats=sensitive_cats,
             identity_hiding_cats=identity_hiding_cats,
             review_required_rules=review_required_rules,
-            knowledge_titles=kb_titles,
+            readiness=readiness,
             sla_days_by_category=bundle.sla_days_by_category,
+            authorized_taluka_names=authorized_taluka_names,
+            ai_addendum=ai_addendum,
         )
 
         cur = bundle.existing_employees.get(dept.id)
@@ -499,8 +1045,8 @@ def build_onboarding_preview_from_bundle(
             model_provider=bundle.default_provider,  # type: ignore[arg-type]
             model_name=bundle.default_model,
             temperature=0.2,
-            scope_mode="department_all",
-            jurisdiction_ids=[],
+            scope_mode=scope_mode,  # type: ignore[arg-type]
+            jurisdiction_ids=scope_jur_ids,
             enabled_capabilities=[
                 c for c in DEFAULT_ONBOARDING_CAPABILITIES if c in CAPABILITY_CATALOG
             ],
@@ -522,29 +1068,14 @@ def build_onboarding_preview_from_bundle(
             action = "CREATE"
             diff_fields: list[str] = []
         else:
-            diff_fields = []
+            diff_fields = _compute_diff_against_employee(draft, cur)
             if cur.status != "active" or cur.published_revision_id is None:
-                diff_fields.append("status_or_published")
-            if cur.model_provider != draft.model_provider:
-                diff_fields.append("model_provider")
-            if cur.model_name != draft.model_name:
-                diff_fields.append("model_name")
-            if cur.instructions.strip() != draft.instructions.strip():
-                diff_fields.append("instructions")
-            if cur.tool_names != expected_tools:
-                diff_fields.append("tool_grants")
-            if cur.enabled_capabilities != expected_caps:
-                diff_fields.append("enabled_capabilities")
-            cur_limits = {
-                k: cur.operational_limits.get(k)
-                for k in OperationalLimits.model_fields
-            }
-            exp_limits = draft.operational_limits.model_dump()
-            if cur_limits != exp_limits:
-                diff_fields.append("operational_limits")
+                if "status_or_published" not in diff_fields:
+                    diff_fields.insert(0, "status_or_published")
             action = "DIFF" if diff_fields else "NOOP"
 
         proposed_payload = draft.model_dump(mode="json")
+        content_sha = compute_config_sha256(proposed_payload)
         fp = _proposal_fingerprint(
             {
                 "action": action,
@@ -558,24 +1089,43 @@ def build_onboarding_preview_from_bundle(
                 "action": action,
                 "diff_fields": diff_fields,
                 "idempotency_key": fp,
+                "content_sha256": content_sha,
                 "department_id": str(dept.id),
                 "source_department_id": dept.source_department_id,
                 "department_name": dept.department_name,
+                "service_scope": dept.service_scope or "",
                 "policy_version": bundle.policy_version,
                 "policy_snapshot_id": bundle.policy_snapshot_id,
                 "base_category_ids": [c.category_id for c in base_cats],
+                "category_details": [cd.to_dict() for cd in cat_details],
                 "local_rule_override_count": len(override_rules),
                 "local_rule_examples": [
                     f"{r.category_id}@{r.taluka_name}" for r in override_rules[:10]
                 ],
+                "local_rules_detail": [
+                    {
+                        "category_id": r.category_id,
+                        "taluka_name": r.taluka_name,
+                        "sla_days": r.sla_days,
+                        "require_review": r.require_review,
+                    }
+                    for r in override_rules
+                ],
                 "review_required_local_rules": review_required_rules,
                 "sensitive_categories": sensitive_cats,
                 "identity_hiding_categories": identity_hiding_cats,
-                "taluka_scope_count": len(taluka_names),
-                "knowledge_sources": kb_titles,
+                "taluka_scope_count": len(authorized_jurs),
+                "authorized_talukas": authorized_taluka_dicts,
+                "knowledge_sources": list(readiness.knowledge_sources),
+                "knowledge_memory": readiness.to_knowledge_memory_dict(),
+                "communication_bindings": readiness.to_communication_bindings_dict(),
+                "proposed_rationale": proposed_rationale,
+                "generation_method": gen_method,
+                "generation_error_code": gen_error,
                 "template_bound": bundle.default_template_version_id is not None,
                 "base_draft_version": cur.draft_version if cur else None,
                 "previous_revision": cur.published_revision_number if cur else None,
+                "current_employee_snapshot": cur.to_snapshot() if cur else None,
                 "validation_valid": validation.valid,
                 "publish_ready": validation.publish_ready,
                 "validation_errors": [e.model_dump(mode="json") for e in validation.errors],
@@ -620,37 +1170,236 @@ def _fold_onboarding_proposals(rows: list[dict[str, Any]]) -> dict[str, dict[str
     for row in rows:
         key = str(row["correlation_id"])
         payload = row["safe_payload"] or {}
+        ts = (
+            row["occurred_at"].isoformat()
+            if hasattr(row["occurred_at"], "isoformat")
+            else str(row["occurred_at"])
+        )
         if row["event_type"] == PROPOSAL_CREATED:
+            draft_dict = payload.get("draft") or {}
             state[key] = {
                 **payload,
                 "proposal_id": key,
-                "proposed_at": row["occurred_at"].isoformat()
-                if hasattr(row["occurred_at"], "isoformat")
-                else str(row["occurred_at"]),
+                "proposal_version": int(payload.get("proposal_version") or 1),
+                "content_sha256": str(
+                    payload.get("content_sha256")
+                    or (compute_config_sha256(draft_dict) if draft_dict else "")
+                ),
+                "proposed_at": ts,
                 "status": "PENDING",
+                "edit_history": [],
             }
         elif key in state:
-            if row["event_type"] == PROPOSAL_PUBLISHING:
-                state[key]["status"] = "PUBLISHING"
-                continue
-            status_map = {
-                PROPOSAL_APPROVED: "APPROVED",
-                PROPOSAL_REJECTED: "REJECTED",
-                PROPOSAL_FAILED: "FAILED",
-            }
-            if row["event_type"] in status_map:
-                state[key]["status"] = status_map[row["event_type"]]
-                state[key]["decided_at"] = (
-                    row["occurred_at"].isoformat()
-                    if hasattr(row["occurred_at"], "isoformat")
-                    else str(row["occurred_at"])
+            et = row["event_type"]
+            if et == PROPOSAL_UPDATED:
+                cur_ver = int(payload.get("proposal_version") or (state[key]["proposal_version"] + 1))
+                new_draft = payload.get("draft")
+                if isinstance(new_draft, dict):
+                    state[key]["draft"] = new_draft
+                state[key]["proposal_version"] = cur_ver
+                state[key]["content_sha256"] = str(
+                    payload.get("content_sha256")
+                    or compute_config_sha256(state[key].get("draft") or {})
                 )
+                for field_key in (
+                    "action",
+                    "idempotency_key",
+                    "validation_valid",
+                    "publish_ready",
+                    "validation_warnings",
+                    "diff_fields",
+                    "proposed_rationale",
+                    "generation_method",
+                    "generation_error_code",
+                    "category_details",
+                    "knowledge_memory",
+                    "communication_bindings",
+                    "taluka_scope_count",
+                    "authorized_talukas",
+                    "service_scope",
+                    "base_draft_version",
+                    "previous_revision",
+                    "manual_edited",
+                    "refresh_source",
+                ):
+                    if field_key in payload:
+                        state[key][field_key] = payload[field_key]
+                state[key]["edited_at"] = ts
+                state[key]["edited_by"] = payload.get("edited_by")
+                state[key]["edit_note"] = payload.get("note")
+                state[key]["status"] = "PENDING"
+                state[key].setdefault("edit_history", []).append(
+                    {
+                        "proposal_version": cur_ver,
+                        "edited_at": ts,
+                        "edited_by": payload.get("edited_by"),
+                        "note": payload.get("note"),
+                        "refresh_source": payload.get("refresh_source", "manual_edit"),
+                        "content_sha256": state[key]["content_sha256"],
+                    }
+                )
+            elif et == PROPOSAL_PUBLISHING:
+                state[key]["status"] = "PUBLISHING"
+            elif et in {PROPOSAL_APPROVED, PROPOSAL_REJECTED, PROPOSAL_FAILED}:
+                status_map = {
+                    PROPOSAL_APPROVED: "APPROVED",
+                    PROPOSAL_REJECTED: "REJECTED",
+                    PROPOSAL_FAILED: "FAILED",
+                }
+                state[key]["status"] = status_map[et]
+                state[key]["decided_at"] = ts
                 state[key]["decision_note"] = payload.get("note")
                 if payload.get("published_revision") is not None:
                     state[key]["published_revision"] = payload["published_revision"]
                 if payload.get("error"):
                     state[key]["error"] = payload["error"]
     return state
+
+
+def _compute_diff_against_employee(
+    draft: DepartmentEmployeeDraftInput,
+    cur: ExistingEmployeeState | None,
+) -> list[str]:
+    if cur is None:
+        return []
+    diff_fields: list[str] = []
+    if cur.status != "active" or cur.published_revision_id is None:
+        diff_fields.append("status_or_published")
+    if cur.model_provider != draft.model_provider:
+        diff_fields.append("model_provider")
+    if cur.model_name != draft.model_name:
+        diff_fields.append("model_name")
+    if cur.purpose.strip() != draft.purpose.strip():
+        diff_fields.append("purpose")
+    if cur.instructions.strip() != draft.instructions.strip():
+        diff_fields.append("instructions")
+    expected_tools = tuple(sorted(g.tool_name for g in draft.tool_grants))
+    if cur.tool_names != expected_tools:
+        diff_fields.append("tool_grants")
+    expected_caps = tuple(sorted(str(c) for c in draft.enabled_capabilities))
+    if cur.enabled_capabilities != expected_caps:
+        diff_fields.append("enabled_capabilities")
+    cur_limits = {k: cur.operational_limits.get(k) for k in OperationalLimits.model_fields}
+    if cur_limits != draft.operational_limits.model_dump():
+        diff_fields.append("operational_limits")
+    if cur.scope_mode != draft.scope_mode:
+        diff_fields.append("scope_mode")
+    if tuple(sorted(str(j) for j in cur.jurisdiction_ids)) != tuple(
+        sorted(str(j) for j in draft.jurisdiction_ids)
+    ):
+        diff_fields.append("jurisdiction_ids")
+    return diff_fields
+
+
+def _enrich_proposal_detail(
+    item: dict[str, Any], bundle: OnboardingReferenceBundle
+) -> dict[str, Any]:
+    """Attach live DB policy details, bindings, current employee snapshot & validation preview."""
+    dept_id = uuid.UUID(str(item["department_id"]))
+    dept = next((d for d in bundle.departments if d.id == dept_id), None)
+    jur_map = {j.id: j for j in bundle.jurisdictions}
+    cur_emp = bundle.existing_employees.get(dept_id)
+
+    base_cats = sorted(
+        (c for c in bundle.categories if c.responsible_department_id == dept_id),
+        key=lambda c: c.category_id,
+    )
+    cat_details = sorted(
+        (
+            bundle.category_details_by_id[c.category_id]
+            for c in base_cats
+            if c.category_id in bundle.category_details_by_id
+        ),
+        key=lambda d: d.category_id,
+    )
+    override_rules = sorted(
+        (r for r in bundle.local_rules if r.department_id == dept_id),
+        key=lambda r: (r.category_id, r.taluka_name),
+    )
+    readiness = bundle.bindings_by_dept.get(
+        dept_id,
+        DepartmentBindingReadiness(
+            knowledge_sources=tuple(bundle.knowledge_sources_by_dept.get(dept_id, [])),
+            whatsapp_channel_status=(
+                "enabled" if bundle.whatsapp_runtime_enabled else "unconfigured_or_disabled"
+            ),
+            template_bound=bundle.default_template_version_id is not None,
+        ),
+    )
+
+    draft_dict = dict(item.get("draft") or {})
+    validation_payload: dict[str, Any] | None = None
+    live_diff_fields: list[str] = list(item.get("diff_fields") or [])
+    if draft_dict:
+        try:
+            draft_obj = DepartmentEmployeeDraftInput.model_validate(draft_dict)
+            val = validate_department_employee_draft(
+                draft_obj,
+                department=dept,
+                all_jurisdictions=jur_map,
+                category_policies=bundle.categories,
+            )
+            validation_payload = val.model_dump(mode="json")
+            live_diff_fields = _compute_diff_against_employee(draft_obj, cur_emp)
+        except ValidationError as exc:
+            validation_payload = {
+                "valid": False,
+                "publish_ready": False,
+                "errors": [
+                    {
+                        "field": ".".join(str(x) for x in err.get("loc", ())),
+                        "code": "SCHEMA_ERROR",
+                        "message": str(err.get("msg", "Invalid draft value")),
+                        "severity": "error",
+                    }
+                    for err in exc.errors()
+                ],
+                "warnings": [],
+            }
+
+    stale_policy = str(item.get("policy_snapshot_id")) != bundle.policy_snapshot_id
+    stale_employee_version = (
+        item.get("action") == "DIFF"
+        and (
+            cur_emp is None
+            or item.get("base_draft_version") != cur_emp.draft_version
+        )
+    ) or (item.get("action") == "CREATE" and cur_emp is not None and item.get("status") == "PENDING")
+
+    authorized_jurs = _resolve_authorized_talukas(dept, override_rules, jur_map)
+    authorized_taluka_dicts = [
+        {"id": str(j.id), "name": j.name, "jurisdiction_code": j.jurisdiction_code}
+        for j in authorized_jurs
+    ]
+    return {
+        **item,
+        "service_scope": dept.service_scope if dept else item.get("service_scope", ""),
+        "category_details": (
+            [cd.to_dict() for cd in cat_details]
+            if cat_details
+            else item.get("category_details", [])
+        ),
+        "local_rules_detail": [
+            {
+                "category_id": r.category_id,
+                "taluka_name": r.taluka_name,
+                "sla_days": r.sla_days,
+                "require_review": r.require_review,
+            }
+            for r in override_rules
+        ],
+        "taluka_scope_count": len(authorized_jurs),
+        "authorized_talukas": authorized_taluka_dicts,
+        "knowledge_memory": readiness.to_knowledge_memory_dict(),
+        "communication_bindings": readiness.to_communication_bindings_dict(),
+        "current_employee_snapshot": cur_emp.to_snapshot() if cur_emp else None,
+        "live_diff_fields": live_diff_fields,
+        "validation": validation_payload,
+        "stale_policy": stale_policy,
+        "stale_employee_version": stale_employee_version,
+        "active_policy_version": bundle.policy_version,
+        "active_policy_snapshot_id": bundle.policy_snapshot_id,
+    }
 
 
 def list_onboarding_proposals(
@@ -681,14 +1430,159 @@ def list_onboarding_proposals(
     }
 
 
+def get_onboarding_proposal_detail(
+    actor: AuthenticatedCitizen, settings: Settings, proposal_id: uuid.UUID
+) -> dict[str, Any]:
+    """Return full real stored proposal values, live employee comparison & server validation."""
+    scope = repo.resolve_scope(actor, settings)
+    if not scope.is_platform_admin:
+        raise HTTPException(
+            403, "Only a platform administrator can view employee onboarding proposals."
+        )
+    with open_backend_service_transaction(settings) as conn:
+        rows = repo.load_manager_events(
+            conn, ONBOARDING_EVENT_FAMILY, correlation_id=proposal_id
+        )
+        bundle = load_db_onboarding_bundle(conn, settings)
+    item = _fold_onboarding_proposals(rows).get(str(proposal_id))
+    if item is None:
+        raise HTTPException(404, "Onboarding proposal not found.")
+    return _enrich_proposal_detail(item, bundle)
+
+
+def update_onboarding_proposal_draft(
+    actor: AuthenticatedCitizen,
+    settings: Settings,
+    proposal_id: uuid.UUID,
+    *,
+    draft_input: DepartmentEmployeeDraftInput,
+    expected_proposal_version: int,
+    edit_note: str,
+) -> dict[str, Any]:
+    """Save validated edits to a PENDING/FAILED onboarding proposal with optimistic locking."""
+    scope = repo.resolve_scope(actor, settings)
+    if not scope.is_platform_admin:
+        raise HTTPException(
+            403, "Only a platform administrator can edit employee onboarding proposals."
+        )
+    note = redact_text(edit_note, max_len=240)
+
+    with open_backend_service_transaction(settings, actor_user_id=actor.user_id) as conn:
+        repo.lock_ledger(conn)
+        rows = repo.load_manager_events(
+            conn, ONBOARDING_EVENT_FAMILY, correlation_id=proposal_id
+        )
+        bundle = load_db_onboarding_bundle(conn, settings)
+        item = _fold_onboarding_proposals(rows).get(str(proposal_id))
+        if item is None:
+            raise HTTPException(404, "Onboarding proposal not found.")
+        cur_status = str(item.get("status") or "")
+        if cur_status not in {"PENDING", "FAILED"}:
+            raise HTTPException(
+                409,
+                f"Cannot edit proposal in status '{cur_status}'. Only pending or failed proposals can be edited.",
+            )
+        cur_ver = int(item.get("proposal_version") or 1)
+        if expected_proposal_version != cur_ver:
+            raise HTTPException(
+                409,
+                f"PROPOSAL_VERSION_CONFLICT: expected v{expected_proposal_version}, current is v{cur_ver}. "
+                "Reload the proposal before saving edits.",
+            )
+        dept_id = uuid.UUID(str(item["department_id"]))
+        if draft_input.department_id != dept_id:
+            raise HTTPException(
+                422, "Edited draft department_id must match the proposal department_id."
+            )
+        dept = next((d for d in bundle.departments if d.id == dept_id), None)
+        jur_map = {j.id: j for j in bundle.jurisdictions}
+        val = validate_department_employee_draft(
+            draft_input,
+            department=dept,
+            all_jurisdictions=jur_map,
+            category_policies=bundle.categories,
+        )
+        if not val.valid:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "message": "Edited proposal failed validation and was not saved.",
+                    "errors": [e.model_dump(mode="json") for e in val.errors],
+                },
+            )
+        next_ver = cur_ver + 1
+        draft_payload = draft_input.model_dump(mode="json")
+        new_sha = compute_config_sha256(draft_payload)
+        cur_emp = bundle.existing_employees.get(dept_id)
+        diff_fields = _compute_diff_against_employee(draft_input, cur_emp)
+
+        audit_ref = record_audit_event(
+            conn,
+            AuditEventInput(
+                actor_user_id=actor.user_id,
+                actor_kind="admin",
+                action="manager_onboarding.edited",
+                target_table="app.department_agents",
+                target_id=str(dept_id),
+                policy_version=ONBOARDING_POLICY_VERSION,
+                outcome="SUCCEEDED",
+                safe_metadata={
+                    "proposal_id": str(proposal_id),
+                    "proposal_version": next_ver,
+                    "content_sha256": new_sha,
+                    "reason": note,
+                },
+            ),
+        )
+        repo.append_manager_event(
+            conn,
+            PROPOSAL_UPDATED,
+            proposal_id,
+            {
+                "department_id": str(dept_id),
+                "proposal_version": next_ver,
+                "content_sha256": new_sha,
+                "draft": draft_payload,
+                "diff_fields": diff_fields,
+                "validation_valid": val.valid,
+                "publish_ready": val.publish_ready,
+                "validation_warnings": [w.model_dump(mode="json") for w in val.warnings],
+                "manual_edited": True,
+                "refresh_source": "manual_edit",
+                "edited_by": actor.email or str(actor.user_id),
+                "note": note,
+                "outcome": "EDITED",
+                "audit_reference": str(audit_ref) if audit_ref else None,
+            },
+            actor_kind="admin",
+            actor_id=str(actor.user_id),
+        )
+        updated_rows = repo.load_manager_events(
+            conn, ONBOARDING_EVENT_FAMILY, correlation_id=proposal_id
+        )
+        updated_item = _fold_onboarding_proposals(updated_rows)[str(proposal_id)]
+        return _enrich_proposal_detail(updated_item, bundle)
+
+
 def propose_onboarding(
     actor: AuthenticatedCitizen,
     settings: Settings,
     *,
     reason: str = "Manager V4 onboarding proposal from active DB policy snapshot",
     department_ids: list[str] | None = None,
+    use_model: bool = False,
+    replace_manual_edits: bool = False,
+    transport: DepartmentModelTransport | None = None,
 ) -> dict[str, Any]:
-    """Create reviewable CREATE/DIFF proposals in the manager event ledger (never publishes)."""
+    """Create or version-refresh CREATE/DIFF proposals (at most 1 actionable per dept/snapshot).
+
+    - Existing actionable (PENDING/FAILED) proposals are refreshed IN-PLACE via PROPOSAL_UPDATED
+      (incrementing proposal_version and preserving full audit history) so no duplicate competing
+      proposals exist.
+    - Manually edited proposals are preserved unless `replace_manual_edits=True`.
+    - Live published employees (e.g. D002 v1) are NEVER modified; only a DIFF proposal is emitted.
+    - Repeated runs without changes are strictly idempotent (0 created, 0 refreshed).
+    """
     scope = repo.resolve_scope(actor, settings)
     if not scope.is_platform_admin:
         raise HTTPException(
@@ -697,6 +1591,8 @@ def propose_onboarding(
     note = redact_text(reason, max_len=300)
     filter_set = {d.strip() for d in (department_ids or []) if d.strip()}
     created: list[dict[str, Any]] = []
+    refreshed: list[dict[str, Any]] = []
+    preserved_manual: list[dict[str, Any]] = []
     skipped_noop = 0
     deduped = 0
     blocked_invalid = 0
@@ -704,49 +1600,174 @@ def propose_onboarding(
     with open_backend_service_transaction(settings, actor_user_id=actor.user_id) as conn:
         repo.lock_ledger(conn)
         bundle = load_db_onboarding_bundle(conn, settings)
-        preview = build_onboarding_preview_from_bundle(bundle)
+        preview = build_onboarding_preview_from_bundle(
+            bundle,
+            use_model=use_model,
+            settings=settings,
+            transport=transport,
+            filter_department_ids=filter_set or None,
+        )
         existing_rows = repo.load_manager_events(conn, ONBOARDING_EVENT_FAMILY)
         folded = _fold_onboarding_proposals(existing_rows)
-        pending_by_key = {
-            str(p.get("idempotency_key")): p
-            for p in folded.values()
-            if p.get("status") == "PENDING" and p.get("idempotency_key")
-        }
+
+        # Canonical actionable proposal per (department_id, policy_snapshot_id)
+        actionable_by_dept_snap: dict[tuple[str, str], dict[str, Any]] = {}
+        for prop in sorted(
+            folded.values(),
+            key=lambda p: (
+                int(p.get("proposal_version") or 1),
+                str(p.get("edited_at") or p.get("proposed_at") or ""),
+            ),
+        ):
+            if prop.get("status") in {"PENDING", "FAILED"}:
+                key = (
+                    str(prop.get("department_id")),
+                    str(prop.get("policy_snapshot_id")),
+                )
+                actionable_by_dept_snap[key] = prop
 
         for entry in preview["departments"]:
-            if filter_set and (
-                entry["department_id"] not in filter_set
-                and entry["source_department_id"] not in filter_set
-            ):
-                continue
             if entry["action"] == "NOOP":
                 skipped_noop += 1
                 continue
             if not entry["validation_valid"]:
                 blocked_invalid += 1
                 continue
-            idem_key = entry["idempotency_key"]
-            if idem_key in pending_by_key:
-                deduped += 1
+
+            dept_snap_key = (
+                str(entry["department_id"]),
+                str(entry["policy_snapshot_id"]),
+            )
+            existing_prop = actionable_by_dept_snap.get(dept_snap_key)
+
+            if existing_prop is not None:
+                is_manual = bool(existing_prop.get("manual_edited")) or any(
+                    h.get("refresh_source", "manual_edit") == "manual_edit"
+                    for h in (existing_prop.get("edit_history") or [])
+                )
+                if is_manual and not replace_manual_edits:
+                    preserved_manual.append(
+                        {
+                            "proposal_id": existing_prop["proposal_id"],
+                            "source_department_id": entry["source_department_id"],
+                            "proposal_version": existing_prop["proposal_version"],
+                        }
+                    )
+                    continue
+
+                already_current = (
+                    str(existing_prop.get("content_sha256") or "") == entry["content_sha256"]
+                    and bool(existing_prop.get("proposed_rationale"))
+                    and bool(existing_prop.get("generation_method"))
+                    and existing_prop.get("taluka_scope_count") == entry["taluka_scope_count"]
+                    and existing_prop.get("action") == entry["action"]
+                )
+                if already_current:
+                    deduped += 1
+                    continue
+
+                prop_uuid = uuid.UUID(str(existing_prop["proposal_id"]))
+                next_ver = int(existing_prop.get("proposal_version") or 1) + 1
+                audit_ref = record_audit_event(
+                    conn,
+                    AuditEventInput(
+                        actor_user_id=actor.user_id,
+                        actor_kind="admin",
+                        action="manager_onboarding.refreshed",
+                        target_table="app.department_agents",
+                        target_id=entry["department_id"],
+                        policy_version=ONBOARDING_POLICY_VERSION,
+                        outcome="SUCCEEDED",
+                        safe_metadata={
+                            "proposal_id": str(prop_uuid),
+                            "proposal_version": next_ver,
+                            "content_sha256": entry["content_sha256"],
+                            "generation_method": entry["generation_method"],
+                            "replaced_manual_edit": bool(is_manual and replace_manual_edits),
+                        },
+                    ),
+                )
+                repo.append_manager_event(
+                    conn,
+                    PROPOSAL_UPDATED,
+                    prop_uuid,
+                    {
+                        "department_id": entry["department_id"],
+                        "action": entry["action"],
+                        "idempotency_key": entry["idempotency_key"],
+                        "proposal_version": next_ver,
+                        "content_sha256": entry["content_sha256"],
+                        "draft": entry["draft"],
+                        "diff_fields": entry["diff_fields"],
+                        "service_scope": entry["service_scope"],
+                        "category_details": entry["category_details"],
+                        "knowledge_memory": entry["knowledge_memory"],
+                        "communication_bindings": entry["communication_bindings"],
+                        "taluka_scope_count": entry["taluka_scope_count"],
+                        "authorized_talukas": entry["authorized_talukas"],
+                        "proposed_rationale": entry["proposed_rationale"],
+                        "generation_method": entry["generation_method"],
+                        "generation_error_code": entry["generation_error_code"],
+                        "base_draft_version": entry["base_draft_version"],
+                        "previous_revision": entry["previous_revision"],
+                        "validation_valid": entry["validation_valid"],
+                        "publish_ready": entry["publish_ready"],
+                        "validation_warnings": entry["validation_warnings"],
+                        "manual_edited": False,
+                        "refresh_source": "generator_refresh",
+                        "edited_by": actor.email or str(actor.user_id),
+                        "note": note,
+                        "outcome": "REFRESHED",
+                        "audit_reference": str(audit_ref) if audit_ref else None,
+                    },
+                    actor_kind="admin",
+                    actor_id=str(actor.user_id),
+                )
+                refreshed.append(
+                    {
+                        "proposal_id": str(prop_uuid),
+                        "proposal_version": next_ver,
+                        "action": entry["action"],
+                        "source_department_id": entry["source_department_id"],
+                        "department_name": entry["department_name"],
+                        "status": "PENDING",
+                    }
+                )
                 continue
+
             proposal_id = uuid.uuid4()
             payload = {
                 "proposal_kind": "onboarding",
+                "proposal_version": 1,
                 "action": entry["action"],
-                "idempotency_key": idem_key,
+                "idempotency_key": entry["idempotency_key"],
+                "content_sha256": entry["content_sha256"],
                 "department_id": entry["department_id"],
                 "source_department_id": entry["source_department_id"],
                 "department_name": entry["department_name"],
+                "service_scope": entry["service_scope"],
                 "policy_version": entry["policy_version"],
                 "policy_snapshot_id": entry["policy_snapshot_id"],
                 "diff_fields": entry["diff_fields"],
                 "base_category_ids": entry["base_category_ids"],
+                "category_details": entry["category_details"],
                 "local_rule_override_count": entry["local_rule_override_count"],
                 "sensitive_categories": entry["sensitive_categories"],
                 "identity_hiding_categories": entry["identity_hiding_categories"],
+                "taluka_scope_count": entry["taluka_scope_count"],
+                "authorized_talukas": entry["authorized_talukas"],
+                "knowledge_memory": entry["knowledge_memory"],
+                "communication_bindings": entry["communication_bindings"],
+                "proposed_rationale": entry["proposed_rationale"],
+                "generation_method": entry["generation_method"],
+                "generation_error_code": entry["generation_error_code"],
                 "base_draft_version": entry["base_draft_version"],
                 "previous_revision": entry["previous_revision"],
+                "validation_valid": entry["validation_valid"],
+                "publish_ready": entry["publish_ready"],
                 "validation_warnings": entry["validation_warnings"],
+                "manual_edited": False,
+                "refresh_source": "generator_create",
                 "draft": entry["draft"],
                 "note": note,
                 "outcome": "PENDING",
@@ -766,6 +1787,7 @@ def propose_onboarding(
                         "onboarding_action": entry["action"],
                         "policy_snapshot_id": entry["policy_snapshot_id"],
                         "source_department_id": entry["source_department_id"],
+                        "generation_method": entry["generation_method"],
                     },
                 ),
             )
@@ -781,6 +1803,7 @@ def propose_onboarding(
             created.append(
                 {
                     "proposal_id": str(proposal_id),
+                    "proposal_version": 1,
                     "action": entry["action"],
                     "source_department_id": entry["source_department_id"],
                     "department_name": entry["department_name"],
@@ -792,10 +1815,14 @@ def propose_onboarding(
         "policy_version": preview["policy_version"],
         "policy_snapshot_id": preview["policy_snapshot_id"],
         "created_count": len(created),
+        "refreshed_count": len(refreshed),
+        "preserved_manual_edits": len(preserved_manual),
         "deduped_existing_pending": deduped,
         "skipped_noop": skipped_noop,
         "blocked_invalid": blocked_invalid,
         "created": created,
+        "refreshed": refreshed,
+        "preserved": preserved_manual,
     }
 
 
@@ -807,8 +1834,10 @@ def decide_onboarding_proposal(
     *,
     decision: str,
     reason: str,
+    expected_proposal_version: int | None = None,
+    expected_content_sha256: str | None = None,
 ) -> dict[str, Any]:
-    """Approve or reject one onboarding proposal with stale-policy and version fencing."""
+    """Approve or reject one onboarding proposal with strict stale/version/SHA fencing."""
     scope = repo.resolve_scope(actor, settings)
     if not scope.is_platform_admin:
         raise HTTPException(
@@ -818,7 +1847,7 @@ def decide_onboarding_proposal(
         raise HTTPException(422, "Decision must be 'approve' or 'reject'.")
     note = redact_text(reason, max_len=240)
 
-    # Phase 1: Atomically lock ledger, validate state/policy/version fences, and claim decision.
+    # Phase 1: Atomically lock ledger, verify every fence, validate draft, and claim decision.
     with open_backend_service_transaction(settings, actor_user_id=actor.user_id) as conn:
         repo.lock_ledger(conn)
         rows = repo.load_manager_events(
@@ -829,6 +1858,9 @@ def decide_onboarding_proposal(
         if item is None:
             raise HTTPException(404, "Onboarding proposal not found.")
         cur_status = str(item.get("status") or "")
+        cur_ver = int(item.get("proposal_version") or 1)
+        cur_sha = str(item.get("content_sha256") or "")
+
         if decision == "reject":
             if cur_status not in {"PENDING", "FAILED"}:
                 raise HTTPException(
@@ -856,6 +1888,25 @@ def decide_onboarding_proposal(
                 f"Proposal is already {cur_status.lower()} (idempotent rejection).",
             )
 
+        if expected_proposal_version is None or not (expected_content_sha256 or "").strip():
+            raise HTTPException(
+                422,
+                "APPROVAL_FENCE_REQUIRED: Both expected_proposal_version and "
+                "expected_content_sha256 are required to approve a proposal.",
+            )
+        if expected_proposal_version != cur_ver:
+            raise HTTPException(
+                409,
+                f"PROPOSAL_VERSION_CONFLICT: expected v{expected_proposal_version}, "
+                f"current is v{cur_ver}. Review the updated proposal before approving.",
+            )
+        if expected_content_sha256.strip() != cur_sha:
+            raise HTTPException(
+                409,
+                "PROPOSAL_CONTENT_CHANGED: Proposal content hash changed since your review. "
+                "Review the latest version before approving.",
+            )
+
         dept_id = uuid.UUID(str(item["department_id"]))
         # Stale policy fence: reject if active DB policy snapshot changed since proposal creation.
         if str(item.get("policy_snapshot_id")) != bundle.policy_snapshot_id:
@@ -865,17 +1916,40 @@ def decide_onboarding_proposal(
                 "Regenerate proposals before approving.",
             )
 
+        # Server-side draft validation before claiming PUBLISHING.
+        dept = next((d for d in bundle.departments if d.id == dept_id), None)
+        jur_map = {j.id: j for j in bundle.jurisdictions}
+        try:
+            draft_dict = dict(item["draft"])
+            action = str(item.get("action") or "CREATE")
+            if action == "DIFF":
+                draft_dict["expected_draft_version"] = item["base_draft_version"]
+            draft_obj = DepartmentEmployeeDraftInput.model_validate(draft_dict)
+        except ValidationError as exc:
+            raise HTTPException(422, "Stored onboarding draft failed schema validation.") from exc
+        val = validate_department_employee_draft(
+            draft_obj,
+            department=dept,
+            all_jurisdictions=jur_map,
+            category_policies=bundle.categories,
+        )
+        if not val.valid:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "message": "Proposal failed validation and cannot be published.",
+                    "errors": [e.model_dump(mode="json") for e in val.errors],
+                },
+            )
+
         # Version / silent-overwrite fence against live employee state.
         current_emp = bundle.existing_employees.get(dept_id)
-        action = str(item.get("action") or "CREATE")
         resume_unpublished_draft = False
         if action == "CREATE" and current_emp is not None:
-            # Recover partial save/publish ONLY when prior draft matches & is unpublished.
             if (
                 cur_status == "FAILED"
                 and current_emp.published_revision_id is None
-                and current_emp.instructions.strip()
-                == str(item["draft"].get("instructions", "")).strip()
+                and current_emp.instructions.strip() == draft_obj.instructions.strip()
             ):
                 resume_unpublished_draft = True
             else:
@@ -897,12 +1971,17 @@ def decide_onboarding_proposal(
                     "Regenerate proposals before approving.",
                 )
 
-        # Claim PUBLISHING under ledger lock so concurrent approve clicks cannot double-publish.
         repo.append_manager_event(
             conn,
             PROPOSAL_PUBLISHING,
             proposal_id,
-            {"department_id": str(dept_id), "note": note, "outcome": "PUBLISHING"},
+            {
+                "department_id": str(dept_id),
+                "proposal_version": cur_ver,
+                "content_sha256": cur_sha,
+                "note": note,
+                "outcome": "PUBLISHING",
+            },
             actor_kind="admin",
             actor_id=str(actor.user_id),
         )
@@ -911,19 +1990,16 @@ def decide_onboarding_proposal(
         if resume_unpublished_draft and current_emp is not None:
             expected_ver = current_emp.draft_version
         else:
-            draft_dict = dict(item["draft"])
-            if action == "DIFF":
-                draft_dict["expected_draft_version"] = item["base_draft_version"]
-            draft = DepartmentEmployeeDraftInput.model_validate(draft_dict)
-            saved = service.save_employee_draft(actor, dept_id, draft)
+            saved = service.save_employee_draft(actor, dept_id, draft_obj)
             expected_ver = saved.draft_version
         published = service.publish_employee(
             actor,
             dept_id,
             PublishEmployeeRequest(
-                publish_note=f"Manager onboarding {action} proposal {str(proposal_id)[:8]}: {note}"[
-                    :500
-                ],
+                publish_note=(
+                    f"Manager onboarding {action} proposal {str(proposal_id)[:8]} "
+                    f"v{cur_ver}: {note}"
+                )[:500],
                 expected_draft_version=expected_ver,
             ),
         )
@@ -966,6 +2042,8 @@ def decide_onboarding_proposal(
                 outcome="SUCCEEDED",
                 safe_metadata={
                     "proposal_id": str(proposal_id),
+                    "proposal_version": cur_ver,
+                    "content_sha256": cur_sha,
                     "published_revision": rev_number,
                     "policy_snapshot_id": bundle.policy_snapshot_id,
                 },
@@ -977,6 +2055,8 @@ def decide_onboarding_proposal(
             proposal_id,
             {
                 "department_id": str(dept_id),
+                "proposal_version": cur_ver,
+                "content_sha256": cur_sha,
                 "note": note,
                 "outcome": "APPROVED",
                 "published_revision": rev_number,
@@ -989,6 +2069,7 @@ def decide_onboarding_proposal(
         "proposal_id": str(proposal_id),
         "department_id": str(dept_id),
         "source_department_id": item.get("source_department_id"),
+        "proposal_version": cur_ver,
         "status": "APPROVED",
         "published_revision": rev_number,
     }
@@ -999,14 +2080,31 @@ def approve_onboarding_proposals_batch(
     settings: Settings,
     service: DepartmentAiService,
     *,
-    proposal_ids: list[uuid.UUID],
+    items: list[dict[str, Any]],
     reason: str,
 ) -> dict[str, Any]:
-    """Approve multiple onboarding proposals independently (partial-failure safe)."""
+    """Approve multiple explicitly reviewed proposals; EVERY item requires version + SHA."""
     results: list[dict[str, Any]] = []
     succeeded = 0
     failed = 0
-    for pid in proposal_ids:
+    for entry in items:
+        pid = uuid.UUID(str(entry["proposal_id"]))
+        exp_ver = entry.get("expected_proposal_version")
+        exp_sha = entry.get("expected_content_sha256")
+        if exp_ver is None or not str(exp_sha or "").strip():
+            failed += 1
+            results.append(
+                {
+                    "proposal_id": str(pid),
+                    "status": "FAILED",
+                    "http_status": 422,
+                    "error": (
+                        "APPROVAL_FENCE_REQUIRED: expected_proposal_version and "
+                        "expected_content_sha256 are required for each item."
+                    ),
+                }
+            )
+            continue
         try:
             res = decide_onboarding_proposal(
                 actor,
@@ -1015,6 +2113,8 @@ def approve_onboarding_proposals_batch(
                 pid,
                 decision="approve",
                 reason=reason,
+                expected_proposal_version=int(exp_ver),
+                expected_content_sha256=str(exp_sha),
             )
             results.append(res)
             succeeded += 1
@@ -1029,7 +2129,7 @@ def approve_onboarding_proposals_batch(
                 }
             )
     return {
-        "requested": len(proposal_ids),
+        "requested": len(items),
         "succeeded": succeeded,
         "failed": failed,
         "results": results,

@@ -148,16 +148,20 @@ def _state_from_preview_entry(
         department_id=uuid.UUID(entry["department_id"]),
         agent_id=uuid.uuid4(),
         employee_name=draft["employee_name"],
+        purpose=draft["purpose"],
         status="active",
         draft_version=draft_version,
         published_revision_id=uuid.uuid4(),
         published_revision_number=rev,
         model_provider=draft["model_provider"],
         model_name=draft["model_name"],
+        temperature=float(draft.get("temperature", 0.2)),
         instructions=draft["instructions"],
         operational_limits=dict(draft["operational_limits"]),
         tool_names=tuple(sorted(g["tool_name"] for g in draft["tool_grants"])),
+        tool_grants=tuple(draft["tool_grants"]),
         enabled_capabilities=tuple(sorted(draft["enabled_capabilities"])),
+        escalation_policy=dict(draft.get("escalation_policy") or {}),
     )
 
 
@@ -184,6 +188,14 @@ def test_zero_employees_generates_28_valid_v4_proposals_and_noop_after_publish()
     d001 = next(e for e in preview["departments"] if e["source_department_id"] == "D001")
     assert d001["local_rule_override_count"] > 0
     assert "C001@Degloor" in d001["draft"]["instructions"]
+    assert "INVESTIGATION & SPECIALIST WORKFLOW" in d001["draft"]["instructions"]
+    assert "EVIDENCE & VERIFICATION RULES" in d001["draft"]["instructions"]
+    assert "CONTRACTOR COORDINATION & CITIZEN CONSULTATION" in d001["draft"]["instructions"]
+    assert "UNCONFIGURED" in d001["draft"]["instructions"]
+    assert d001["communication_bindings"]["gmail_mailbox_status"] == "unconfigured"
+    assert d001["communication_bindings"]["field_contacts_status"] == "unconfigured"
+    assert d001["knowledge_memory"]["knowledge_status"] == "unconfigured"
+    assert d001["generation_method"] == "deterministic_policy_engine"
 
     # After publishing all 28 employees, re-running preview produces 28 NOOP (idempotent).
     existing = {
@@ -294,6 +306,8 @@ def test_existing_employee_diff_preserves_and_stale_or_unauthorized_rejected(
 
     p1_id = uuid.UUID(res1["created"][0]["proposal_id"])
     p2_id = uuid.UUID(res1["created"][1]["proposal_id"])
+    p1_detail = ob.get_onboarding_proposal_detail(_admin_actor(), _settings(), p1_id)
+    p2_detail = ob.get_onboarding_proposal_detail(_admin_actor(), _settings(), p2_id)
 
     # Stale policy snapshot rejected
     current_bundle = _make_v4_bundle(snapshot_id="snap-v4-NEW")
@@ -326,9 +340,24 @@ def test_existing_employee_diff_preserves_and_stale_or_unauthorized_rejected(
             return PublishEmployeeResponse.model_construct(employee=emp, published_revision=rev)
 
     svc = _DummyAiService()
+
+    # Missing version/SHA must fail closed (422 APPROVAL_FENCE_REQUIRED)
+    with pytest.raises(HTTPException) as missing_fence_exc:
+        ob.decide_onboarding_proposal(
+            _admin_actor(), _settings(), svc, p1_id, decision="approve", reason="No fence"  # type: ignore[arg-type]
+        )
+    assert missing_fence_exc.value.status_code == 422
+
     with pytest.raises(HTTPException) as stale_exc:
         ob.decide_onboarding_proposal(
-            _admin_actor(), _settings(), svc, p1_id, decision="approve", reason="Approve old"  # type: ignore[arg-type]
+            _admin_actor(),
+            _settings(),
+            svc,  # type: ignore[arg-type]
+            p1_id,
+            decision="approve",
+            reason="Approve old",
+            expected_proposal_version=p1_detail["proposal_version"],
+            expected_content_sha256=p1_detail["content_sha256"],
         )
     assert stale_exc.value.status_code == 409
     assert "STALE_POLICY_SNAPSHOT" in str(stale_exc.value.detail)
@@ -349,17 +378,47 @@ def test_existing_employee_diff_preserves_and_stale_or_unauthorized_rejected(
         _admin_actor(),
         _settings(),
         svc,  # type: ignore[arg-type]
-        proposal_ids=[p1_id, p2_id],
+        items=[
+            {
+                "proposal_id": p1_id,
+                "expected_proposal_version": p1_detail["proposal_version"],
+                "expected_content_sha256": p1_detail["content_sha256"],
+            },
+            {
+                "proposal_id": p2_id,
+                "expected_proposal_version": p2_detail["proposal_version"],
+                "expected_content_sha256": p2_detail["content_sha256"],
+            },
+        ],
         reason="Batch approve test",
     )
     assert batch["succeeded"] == 1, batch
     assert batch["failed"] == 1, batch
     assert len(svc.published) == 1
 
+    # Batch item missing version/SHA is rejected with 422
+    bad_batch = ob.approve_onboarding_proposals_batch(
+        _admin_actor(),
+        _settings(),
+        svc,  # type: ignore[arg-type]
+        items=[{"proposal_id": p2_id}],
+        reason="Unfenced batch",
+    )
+    assert bad_batch["succeeded"] == 0
+    assert bad_batch["failed"] == 1
+    assert bad_batch["results"][0]["http_status"] == 422
+
     # Re-approving p1 is idempotently rejected (no duplicate revision)
     with pytest.raises(HTTPException) as dup_exc:
         ob.decide_onboarding_proposal(
-            _admin_actor(), _settings(), svc, p1_id, decision="approve", reason="Retry"  # type: ignore[arg-type]
+            _admin_actor(),
+            _settings(),
+            svc,  # type: ignore[arg-type]
+            p1_id,
+            decision="approve",
+            reason="Retry",
+            expected_proposal_version=p1_detail["proposal_version"],
+            expected_content_sha256=p1_detail["content_sha256"],
         )
     assert dup_exc.value.status_code == 409
 
@@ -951,3 +1010,397 @@ def test_all_240_v4_local_rules_effective_policy_resolver() -> None:
         if r.require_review or cat.sensitive or cat.identity_hiding:
             assert eff_id["requires_human_review"] is True
             assert eff_id["auto_resolution_allowed"] is False
+
+
+def test_review_edit_diff_d002_preserved_and_version_sha_fences(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.features.department_ai.schemas import DepartmentEmployeeDraftInput
+
+    events: list[dict[str, Any]] = []
+    seq = 0
+    base_bundle = _make_v4_bundle(snapshot_id="snap-v4-edit")
+    d002_preview = next(
+        e
+        for e in ob.build_onboarding_preview_from_bundle(base_bundle)["departments"]
+        if e["source_department_id"] == "D002"
+    )
+    d002_id = uuid.UUID(d002_preview["department_id"])
+    # Simulate existing live D002 v1 with older generic instructions
+    live_d002 = _state_from_preview_entry(d002_preview, draft_version=1, rev=1)
+    live_d002 = ob.ExistingEmployeeState(
+        **{
+            **live_d002.__dict__,
+            "instructions": "Older D002 v1 coordinator instructions.",
+        }
+    )
+    current_bundle = _make_v4_bundle(snapshot_id="snap-v4-edit", existing={d002_id: live_d002})
+
+    @contextmanager
+    def _fake_tx(_settings: Settings, actor_user_id: uuid.UUID | None = None):
+        yield object()
+
+    def _fake_append(
+        _conn: Any, event_type: str, corr: uuid.UUID, payload: dict[str, Any], **_kw: Any
+    ):
+        nonlocal seq
+        seq += 1
+        events.append(
+            {
+                "seq_id": seq,
+                "event_type": event_type,
+                "correlation_id": corr,
+                "occurred_at": datetime.now(UTC),
+                "actor_kind": "admin",
+                "safe_payload": payload,
+            }
+        )
+        return datetime.now(UTC)
+
+    def _fake_load(_conn: Any, prefix: str, *, correlation_id: uuid.UUID | None = None):
+        return [
+            e
+            for e in events
+            if e["event_type"].startswith(f"manager.{prefix}.")
+            and (correlation_id is None or e["correlation_id"] == correlation_id)
+        ]
+
+    monkeypatch.setattr(ob, "open_backend_service_transaction", _fake_tx)
+    monkeypatch.setattr(ob, "load_db_onboarding_bundle", lambda _c, _s: current_bundle)
+    monkeypatch.setattr(ob, "record_audit_event", lambda *_a, **_kw: uuid.uuid4())
+    monkeypatch.setattr(ops_repo, "lock_ledger", lambda _c: None)
+    monkeypatch.setattr(ops_repo, "append_manager_event", _fake_append)
+    monkeypatch.setattr(ops_repo, "load_manager_events", _fake_load)
+    monkeypatch.setattr(
+        ops_repo,
+        "resolve_scope",
+        lambda _a, _s: ops_repo.Scope(True, False, (), ()),
+    )
+
+    # 1) Generate DIFF proposal for D002 without touching live D002 v1
+    created = ob.propose_onboarding(_admin_actor(), _settings(), department_ids=["D002"])
+    assert created["created_count"] == 1
+    assert created["created"][0]["action"] == "DIFF"
+    pid = uuid.UUID(created["created"][0]["proposal_id"])
+
+    # 2) Detail returns real stored values, live D002 snapshot, and unconfigured bindings
+    detail_v1 = ob.get_onboarding_proposal_detail(_admin_actor(), _settings(), pid)
+    assert detail_v1["proposal_version"] == 1
+    assert detail_v1["current_employee_snapshot"]["published_revision_number"] == 1
+    assert detail_v1["current_employee_snapshot"]["instructions"].startswith("Older D002 v1")
+    assert "instructions" in detail_v1["live_diff_fields"]
+    v1_sha = detail_v1["content_sha256"]
+
+    # 3) Safety-weakening edit is rejected (422)
+    unsafe_dict = dict(detail_v1["draft"])
+    unsafe_dict["escalation_policy"] = {
+        **unsafe_dict["escalation_policy"],
+        "allow_auto_close_sensitive": True,
+    }
+    with pytest.raises(HTTPException) as unsafe_exc:
+        ob.update_onboarding_proposal_draft(
+            _admin_actor(),
+            _settings(),
+            pid,
+            draft_input=DepartmentEmployeeDraftInput.model_validate(unsafe_dict),
+            expected_proposal_version=1,
+            edit_note="Unsafe attempt",
+        )
+    assert unsafe_exc.value.status_code == 422
+
+    # 4) Valid edit increments proposal_version -> 2 and updates content_sha256
+    edited_dict = dict(detail_v1["draft"])
+    edited_dict["instructions"] = (
+        edited_dict["instructions"] + "\n\nADMIN NOTE: Prioritize hospital water pressure alerts."
+    )
+    detail_v2 = ob.update_onboarding_proposal_draft(
+        _admin_actor(),
+        _settings(),
+        pid,
+        draft_input=DepartmentEmployeeDraftInput.model_validate(edited_dict),
+        expected_proposal_version=1,
+        edit_note="Added hospital pressure priority note",
+    )
+    assert detail_v2["proposal_version"] == 2
+    assert detail_v2["content_sha256"] != v1_sha
+    assert len(detail_v2["edit_history"]) == 1
+
+    # 5) Stale edit (v1) rejected (409)
+    with pytest.raises(HTTPException) as stale_edit_exc:
+        ob.update_onboarding_proposal_draft(
+            _admin_actor(),
+            _settings(),
+            pid,
+            draft_input=DepartmentEmployeeDraftInput.model_validate(edited_dict),
+            expected_proposal_version=1,
+            edit_note="Stale edit",
+        )
+    assert stale_edit_exc.value.status_code == 409
+    assert "PROPOSAL_VERSION_CONFLICT" in str(stale_edit_exc.value.detail)
+
+    class _CapturingAiService:
+        def __init__(self) -> None:
+            self.saved_drafts: list[DepartmentEmployeeDraftInput] = []
+            self.published: int = 0
+
+        def save_employee_draft(
+            self, _actor: Any, _dept_id: uuid.UUID, draft: DepartmentEmployeeDraftInput
+        ) -> Any:
+            self.saved_drafts.append(draft)
+            return type("Saved", (), {"draft_version": 2})()
+
+        def publish_employee(self, _actor: Any, dept_id: uuid.UUID, _req: Any) -> Any:
+            self.published += 1
+            now = datetime.now(UTC)
+            rev = DepartmentAgentRevisionRecord(
+                id=uuid.uuid4(),
+                department_agent_id=uuid.uuid4(),
+                department_id=dept_id,
+                revision_number=2,
+                source_draft_version=2,
+                config_snapshot={},
+                content_sha256="b" * 64,
+                publish_note="Published v2",
+                published_by=_admin_actor().user_id,
+                published_at=now,
+            )
+            emp = DepartmentAgentRecord.model_construct(
+                id=rev.department_agent_id, department_id=dept_id
+            )
+            return PublishEmployeeResponse.model_construct(employee=emp, published_revision=rev)
+
+    ai_svc = _CapturingAiService()
+
+    # 6) Stale approval with v1 version or v1 SHA is blocked so edited proposal cannot publish silently
+    with pytest.raises(HTTPException) as stale_ver_exc:
+        ob.decide_onboarding_proposal(
+            _admin_actor(),
+            _settings(),
+            ai_svc,  # type: ignore[arg-type]
+            pid,
+            decision="approve",
+            reason="Old tab approve",
+            expected_proposal_version=1,
+            expected_content_sha256=v1_sha,
+        )
+    assert stale_ver_exc.value.status_code == 409
+    assert ai_svc.published == 0
+
+    with pytest.raises(HTTPException) as stale_sha_exc:
+        ob.decide_onboarding_proposal(
+            _admin_actor(),
+            _settings(),
+            ai_svc,  # type: ignore[arg-type]
+            pid,
+            decision="approve",
+            reason="Wrong SHA approve",
+            expected_proposal_version=2,
+            expected_content_sha256=v1_sha,
+        )
+    assert stale_sha_exc.value.status_code == 409
+    assert ai_svc.published == 0
+
+    # 7) Explicit approval with exact v2 version + SHA publishes the edited draft!
+    approved = ob.decide_onboarding_proposal(
+        _admin_actor(),
+        _settings(),
+        ai_svc,  # type: ignore[arg-type]
+        pid,
+        decision="approve",
+        reason="Reviewed v2 diff and approved",
+        expected_proposal_version=2,
+        expected_content_sha256=detail_v2["content_sha256"],
+    )
+    assert approved["status"] == "APPROVED"
+    assert approved["proposal_version"] == 2
+    assert approved["published_revision"] == 2
+    assert "ADMIN NOTE: Prioritize hospital water pressure alerts." in ai_svc.saved_drafts[0].instructions
+
+
+def test_optional_model_tailoring_provenance_and_fail_closed() -> None:
+    bundle = _make_v4_bundle()
+
+    class _GoodTailor:
+        def complete_turn(self, *, provider: str, model: str, max_tokens: int, **_kw: Any):
+            assert max_tokens > 0
+            return ModelTurnResponse(
+                text=json.dumps(
+                    {
+                        "investigation_guidance": "Verify leak duration, affected ward pressure, and main valve status before escalation.",
+                        "evidence_guidance": "Attach timestamped inspection note showing repaired joint or pressure reading.",
+                        "coordination_guidance": "Draft concise officer-approved update only; do not assume field contacts exist.",
+                        "proposed_rationale": "Tailored water supply coordination guidance using active V4 category metadata.",
+                    }
+                ),
+                tool_calls=[],
+            )
+
+    prev_ai = ob.build_onboarding_preview_from_bundle(
+        bundle,
+        use_model=True,
+        settings=_settings(),
+        transport=_GoodTailor(),  # type: ignore[arg-type]
+        filter_department_ids={"D002"},
+    )
+    d002 = prev_ai["departments"][0]
+    assert d002["generation_method"] == "model:google_gemini/gemini-2.5-flash"
+    assert "ADVISORY TAILORED GUIDANCE" in d002["draft"]["instructions"]
+    assert "UNCONFIGURED" in d002["draft"]["instructions"]
+
+    class _BrokenTailor:
+        def complete_turn(self, **_kw: Any):
+            raise ModelRuntimeError("timeout", "Provider unavailable", status_code=503)
+
+    prev_fb = ob.build_onboarding_preview_from_bundle(
+        bundle,
+        use_model=True,
+        settings=_settings(),
+        transport=_BrokenTailor(),  # type: ignore[arg-type]
+        filter_department_ids={"D002"},
+    )
+    assert prev_fb["departments"][0]["generation_method"] == "deterministic_fallback"
+    assert prev_fb["departments"][0]["validation_valid"] is True
+
+
+def test_legacy_pending_refresh_preserves_manual_edits_and_nanded_only_scope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[dict[str, Any]] = []
+    seq = 0
+    snap_id = "snap-v4-refresh"
+    base_bundle = _make_v4_bundle(snapshot_id=snap_id)
+    # Give every department its 16 Nanded talukas, plus add an extra non-Nanded catalog taluka
+    nanded_ids = [j.id for j in base_bundle.jurisdictions]
+    assert len(nanded_ids) == 16
+    extra_taluka = JurisdictionReferenceOption(
+        id=uuid.uuid5(uuid.NAMESPACE_DNS, "loksuno.taluka.PuneExtra"),
+        jurisdiction_code="MH-PN-EXTRA",
+        name="PuneExtra",
+        jurisdiction_level="TALUKA",
+    )
+    scoped_depts = [
+        d.model_copy(update={"jurisdiction_ids": list(nanded_ids)})
+        for d in base_bundle.departments
+    ]
+    bundle = ob.OnboardingReferenceBundle(
+        **{
+            **base_bundle.__dict__,
+            "departments": scoped_depts,
+            "jurisdictions": [*base_bundle.jurisdictions, extra_taluka],
+        }
+    )
+
+    preview = ob.build_onboarding_preview_from_bundle(bundle)
+    assert preview["department_count"] == 28
+    for entry in preview["departments"]:
+        assert entry["taluka_scope_count"] == 16
+        assert len(entry["authorized_talukas"]) == 16
+        assert entry["draft"]["scope_mode"] == "selected_jurisdictions"
+        assert len(entry["draft"]["jurisdiction_ids"]) == 16
+        assert str(extra_taluka.id) not in entry["draft"]["jurisdiction_ids"]
+        assert "PuneExtra" not in entry["draft"]["instructions"]
+
+    # Seed legacy PENDING proposals for D001 and D003 (no rationale / no provenance)
+    d001 = next(e for e in preview["departments"] if e["source_department_id"] == "D001")
+    d003 = next(e for e in preview["departments"] if e["source_department_id"] == "D003")
+    d001_pid, d003_pid = uuid.uuid4(), uuid.uuid4()
+    for pid, ent in ((d001_pid, d001), (d003_pid, d003)):
+        seq += 1
+        events.append(
+            {
+                "seq_id": seq,
+                "event_type": ob.PROPOSAL_CREATED,
+                "correlation_id": pid,
+                "occurred_at": datetime.now(UTC),
+                "actor_kind": "admin",
+                "safe_payload": {
+                    "proposal_kind": "onboarding",
+                    "action": "CREATE",
+                    "department_id": ent["department_id"],
+                    "source_department_id": ent["source_department_id"],
+                    "department_name": ent["department_name"],
+                    "policy_version": "V4",
+                    "policy_snapshot_id": snap_id,
+                    "draft": {**ent["draft"], "instructions": "Legacy v1 instructions"},
+                    "note": "Legacy seed",
+                    "outcome": "PENDING",
+                },
+            }
+        )
+
+    @contextmanager
+    def _fake_tx(_settings: Settings, actor_user_id: uuid.UUID | None = None):
+        yield object()
+
+    def _fake_append(
+        _conn: Any, event_type: str, corr: uuid.UUID, payload: dict[str, Any], **_kw: Any
+    ):
+        nonlocal seq
+        seq += 1
+        events.append(
+            {
+                "seq_id": seq,
+                "event_type": event_type,
+                "correlation_id": corr,
+                "occurred_at": datetime.now(UTC),
+                "actor_kind": "admin",
+                "safe_payload": payload,
+            }
+        )
+        return datetime.now(UTC)
+
+    def _fake_load(_conn: Any, prefix: str, *, correlation_id: uuid.UUID | None = None):
+        return [
+            e
+            for e in events
+            if e["event_type"].startswith(f"manager.{prefix}.")
+            and (correlation_id is None or e["correlation_id"] == correlation_id)
+        ]
+
+    monkeypatch.setattr(ob, "open_backend_service_transaction", _fake_tx)
+    monkeypatch.setattr(ob, "load_db_onboarding_bundle", lambda _c, _s: bundle)
+    monkeypatch.setattr(ob, "record_audit_event", lambda *_a, **_kw: uuid.uuid4())
+    monkeypatch.setattr(ops_repo, "lock_ledger", lambda _c: None)
+    monkeypatch.setattr(ops_repo, "append_manager_event", _fake_append)
+    monkeypatch.setattr(ops_repo, "load_manager_events", _fake_load)
+    monkeypatch.setattr(
+        ops_repo, "resolve_scope", lambda _a, _s: ops_repo.Scope(True, False, (), ())
+    )
+
+    # First refresh updates both legacy proposals IN-PLACE (no competing duplicates!)
+    r1 = ob.propose_onboarding(_admin_actor(), _settings(), department_ids=["D001", "D003"])
+    assert r1["created_count"] == 0
+    assert r1["refreshed_count"] == 2
+    assert r1["preserved_manual_edits"] == 0
+    assert len(ob.list_onboarding_proposals(_admin_actor(), _settings())["items"]) == 2
+    d001_after = ob.get_onboarding_proposal_detail(_admin_actor(), _settings(), d001_pid)
+    assert d001_after["proposal_version"] == 2
+    assert d001_after["generation_method"] == "deterministic_policy_engine"
+    assert d001_after["proposed_rationale"]
+    assert d001_after["taluka_scope_count"] == 16
+
+    # Second refresh is strictly idempotent
+    r2 = ob.propose_onboarding(_admin_actor(), _settings(), department_ids=["D001", "D003"])
+    assert r2["created_count"] == 0
+    assert r2["refreshed_count"] == 0
+    assert r2["deduped_existing_pending"] == 2
+
+    # Manually edit D001 -> subsequent refresh preserves manual edit unless explicitly replaced!
+    from app.features.department_ai.schemas import DepartmentEmployeeDraftInput
+
+    edited = dict(d001_after["draft"])
+    edited["instructions"] = edited["instructions"] + "\nMANUAL ADMIN EDIT"
+    ob.update_onboarding_proposal_draft(
+        _admin_actor(),
+        _settings(),
+        d001_pid,
+        draft_input=DepartmentEmployeeDraftInput.model_validate(edited),
+        expected_proposal_version=2,
+        edit_note="Manual tweak",
+    )
+    r3 = ob.propose_onboarding(_admin_actor(), _settings(), department_ids=["D001", "D003"])
+    assert r3["preserved_manual_edits"] == 1
+    assert r3["refreshed_count"] == 0
+    assert "MANUAL ADMIN EDIT" in ob.get_onboarding_proposal_detail(
+        _admin_actor(), _settings(), d001_pid
+    )["draft"]["instructions"]

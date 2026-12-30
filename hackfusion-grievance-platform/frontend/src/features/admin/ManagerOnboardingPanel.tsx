@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { Button, InlineNotice, StatusBadge } from '../../components/ui'
 import { featureAuthFetch } from '../sharedAuthFetch'
+import { ManagerProposalDrawer } from './ManagerProposalDrawer'
 
 async function managerFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers)
@@ -39,6 +40,7 @@ interface OnboardingPreviewEntry {
   department_name: string
   base_category_ids: string[]
   local_rule_override_count: number
+  taluka_scope_count: number
   sensitive_categories: string[]
   identity_hiding_categories: string[]
   validation_valid: boolean
@@ -56,14 +58,20 @@ interface OnboardingPreviewResponse {
 
 interface OnboardingProposal {
   proposal_id: string
+  proposal_version?: number
+  content_sha256?: string
   action: 'CREATE' | 'DIFF'
-  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'FAILED'
+  status: 'PENDING' | 'PUBLISHING' | 'APPROVED' | 'REJECTED' | 'FAILED'
   department_id: string
   source_department_id: string
   department_name: string
   policy_version: string
   base_category_ids: string[]
   local_rule_override_count: number
+  taluka_scope_count?: number
+  generation_method?: string
+  proposed_rationale?: string
+  manual_edited?: boolean
   published_revision?: number
   error?: string
 }
@@ -96,7 +104,8 @@ export const ManagerOnboardingPanel: React.FC = () => {
   const [proposals, setProposals] = useState<OnboardingProposal[]>([])
   const [tasks, setTasks] = useState<ManagerTaskItem[]>([])
   const [diagnoses, setDiagnoses] = useState<ManagerDiagnosisItem[]>([])
-  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [reviewProposalId, setReviewProposalId] = useState<string | null>(null)
+  const [useModelTailoring, setUseModelTailoring] = useState(false)
   const [policySourceId, setPolicySourceId] = useState('')
   const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
@@ -136,18 +145,22 @@ export const ManagerOnboardingPanel: React.FC = () => {
     try {
       const res = await managerFetch<{
         created_count: number
+        refreshed_count?: number
+        preserved_manual_edits?: number
         deduped_existing_pending: number
         skipped_noop: number
         blocked_invalid: number
       }>('/officer/operations/manager/onboarding/propose', {
         method: 'POST',
         body: JSON.stringify({
-          reason: 'Admin-initiated V4 employee onboarding proposals from active DB snapshot.',
+          reason: 'Admin-initiated V4 employee onboarding proposal refresh from active DB snapshot.',
+          use_model: useModelTailoring,
+          replace_manual_edits: false,
         }),
       })
       setNotice({
         tone: res.blocked_invalid > 0 ? 'warning' : 'success',
-        text: `Generated ${res.created_count} proposal(s) · ${res.deduped_existing_pending} already pending · ${res.skipped_noop} unchanged (NOOP) · ${res.blocked_invalid} invalid.`,
+        text: `Created ${res.created_count} · refreshed ${res.refreshed_count ?? 0} · preserved manual ${res.preserved_manual_edits ?? 0} · unchanged pending ${res.deduped_existing_pending} · NOOP ${res.skipped_noop} · invalid ${res.blocked_invalid}.`,
       })
       await loadAll()
     } catch (err) {
@@ -160,64 +173,29 @@ export const ManagerOnboardingPanel: React.FC = () => {
     }
   }
 
-  const handleDecision = async (proposalId: string, decision: 'approve' | 'reject') => {
+  const handleDecision = async (proposalId: string, decision: 'reject') => {
     setBusy(proposalId)
     setNotice(null)
     try {
-      const res = await managerFetch<{ status: string; published_revision?: number }>(
+      await managerFetch<{ status: string }>(
         `/officer/operations/manager/onboarding/proposals/${proposalId}/decision`,
         {
           method: 'POST',
           body: JSON.stringify({
             decision,
-            reason: decision === 'approve' ? 'Approved via Admin Operations Manager panel.' : 'Rejected after review.',
+            reason: 'Rejected after review in Manager panel.',
           }),
         },
       )
       setNotice({
-        tone: decision === 'approve' ? 'success' : 'info',
-        text:
-          decision === 'approve'
-            ? `Approved and published revision v${res.published_revision ?? '?'}.`
-            : 'Proposal rejected; live employee configuration unchanged.',
+        tone: 'info',
+        text: 'Proposal rejected; live employee configuration unchanged.',
       })
-      setSelectedIds((prev) => prev.filter((id) => id !== proposalId))
       await loadAll()
     } catch (err) {
       setNotice({
         tone: 'danger',
         text: err instanceof Error ? err.message : 'Unable to apply decision.',
-      })
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  const handleApproveBatch = async () => {
-    if (!selectedIds.length) return
-    setBusy('batch')
-    setNotice(null)
-    try {
-      const res = await managerFetch<{ requested: number; succeeded: number; failed: number }>(
-        '/officer/operations/manager/onboarding/proposals/approve-batch',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            proposal_ids: selectedIds,
-            reason: 'Batch approved from Admin Operations Manager panel.',
-          }),
-        },
-      )
-      setNotice({
-        tone: res.failed > 0 ? 'warning' : 'success',
-        text: `Batch finished: ${res.succeeded}/${res.requested} published, ${res.failed} failed.`,
-      })
-      setSelectedIds([])
-      await loadAll()
-    } catch (err) {
-      setNotice({
-        tone: 'danger',
-        text: err instanceof Error ? err.message : 'Batch approval failed.',
       })
     } finally {
       setBusy(null)
@@ -314,9 +292,6 @@ export const ManagerOnboardingPanel: React.FC = () => {
   }
 
   const pendingProposals = proposals.filter((p) => p.status === 'PENDING')
-  const toggleSelected = (id: string) => {
-    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
-  }
 
   return (
     <div className="space-y-4">
@@ -330,7 +305,15 @@ export const ManagerOnboardingPanel: React.FC = () => {
             Preview never writes live configuration; publishing requires explicit admin approval.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-1.5 rounded border border-[var(--ls-divider)] px-2 py-1 text-[11px] text-[var(--ls-ink-secondary)]">
+            <input
+              type="checkbox"
+              checked={useModelTailoring}
+              onChange={(e) => setUseModelTailoring(e.target.checked)}
+            />
+            AI tailoring (optional)
+          </label>
           <Button variant="secondary" size="sm" disabled={loading || busy !== null} onClick={() => void handleRunDiagnosis(false)}>
             Run Diagnosis
           </Button>
@@ -338,7 +321,7 @@ export const ManagerOnboardingPanel: React.FC = () => {
             Run AI Diagnosis
           </Button>
           <Button variant="primary" size="sm" disabled={loading || busy !== null} onClick={() => void handleGenerateProposals()}>
-            Generate V4 Proposals
+            Refresh / Generate V4 Proposals
           </Button>
         </div>
       </div>
@@ -395,40 +378,17 @@ export const ManagerOnboardingPanel: React.FC = () => {
             <h3 className="text-xs font-semibold text-[var(--ls-ink)]">
               Onboarding Proposals ({pendingProposals.length} pending / {proposals.length} total)
             </h3>
-            {pendingProposals.length > 0 && (
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() =>
-                    setSelectedIds(
-                      selectedIds.length === pendingProposals.length
-                        ? []
-                        : pendingProposals.map((p) => p.proposal_id),
-                    )
-                  }
-                >
-                  {selectedIds.length === pendingProposals.length ? 'Clear selection' : 'Select all pending'}
-                </Button>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  disabled={!selectedIds.length || busy !== null}
-                  onClick={() => void handleApproveBatch()}
-                >
-                  Approve Selected ({selectedIds.length})
-                </Button>
-              </div>
-            )}
+            <span className="text-[11px] text-[var(--ls-muted)]">
+              Unreviewed bulk publish is disabled. Open Review &amp; Edit to verify and approve each version.
+            </span>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] text-[var(--ls-muted)]">
                 <tr>
-                  <th className="w-8 px-3 py-2" />
                   <th className="px-3 py-2 font-medium">Department</th>
                   <th className="px-3 py-2 font-medium">Action</th>
-                  <th className="px-3 py-2 font-medium">Categories / Overrides</th>
+                  <th className="px-3 py-2 font-medium">Scope &amp; Provenance</th>
                   <th className="px-3 py-2 font-medium">Status</th>
                   <th className="px-3 py-2 text-right font-medium">Controls</th>
                 </tr>
@@ -437,24 +397,24 @@ export const ManagerOnboardingPanel: React.FC = () => {
                 {proposals.map((p) => (
                   <tr key={p.proposal_id}>
                     <td className="px-3 py-2">
-                      {p.status === 'PENDING' && (
-                        <input
-                          type="checkbox"
-                          checked={selectedIds.includes(p.proposal_id)}
-                          onChange={() => toggleSelected(p.proposal_id)}
-                          aria-label={`Select ${p.source_department_id}`}
-                        />
-                      )}
-                    </td>
-                    <td className="px-3 py-2">
                       <div className="font-medium text-[var(--ls-ink)]">
                         {p.source_department_id} — {p.department_name}
                       </div>
                       <div className="text-[11px] text-[var(--ls-muted)]">{p.policy_version}</div>
                     </td>
-                    <td className="px-3 py-2 font-mono text-[11px]">{p.action}</td>
+                    <td className="px-3 py-2 font-mono text-[11px]">
+                      {p.action}
+                      {p.proposal_version ? ` · v${p.proposal_version}` : ''}
+                    </td>
                     <td className="px-3 py-2 text-[11px] text-[var(--ls-muted)]">
-                      {p.base_category_ids?.length ?? 0} base · {p.local_rule_override_count ?? 0} local rules
+                      <div>
+                        {p.base_category_ids?.length ?? 0} base · {p.local_rule_override_count ?? 0} local rules ·{' '}
+                        {p.taluka_scope_count ?? 16} talukas
+                      </div>
+                      <div className="font-mono text-[10px]">
+                        {p.generation_method ?? 'legacy (refresh recommended)'}
+                        {p.manual_edited ? ' · manual edit' : ''}
+                      </div>
                     </td>
                     <td className="px-3 py-2">
                       <StatusBadge
@@ -476,15 +436,15 @@ export const ManagerOnboardingPanel: React.FC = () => {
                     </td>
                     <td className="px-3 py-2 text-right">
                       <div className="flex justify-end gap-1.5">
-                        {p.status === 'PENDING' && (
+                        {(p.status === 'PENDING' || p.status === 'FAILED') && (
                           <>
                             <Button
                               variant="primary"
                               size="sm"
                               disabled={busy !== null}
-                              onClick={() => void handleDecision(p.proposal_id, 'approve')}
+                              onClick={() => setReviewProposalId(p.proposal_id)}
                             >
-                              Approve
+                              Review &amp; Edit
                             </Button>
                             <Button
                               variant="secondary"
@@ -497,14 +457,24 @@ export const ManagerOnboardingPanel: React.FC = () => {
                           </>
                         )}
                         {p.status === 'APPROVED' && (
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            disabled={busy !== null}
-                            onClick={() => void handleRecoverBlocked(p.department_id, p.source_department_id)}
-                          >
-                            Recover Cases
-                          </Button>
+                          <>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              disabled={busy !== null}
+                              onClick={() => setReviewProposalId(p.proposal_id)}
+                            >
+                              View
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              disabled={busy !== null}
+                              onClick={() => void handleRecoverBlocked(p.department_id, p.source_department_id)}
+                            >
+                              Recover Cases
+                            </Button>
+                          </>
                         )}
                       </div>
                     </td>
@@ -555,6 +525,15 @@ export const ManagerOnboardingPanel: React.FC = () => {
           </ul>
         </section>
       )}
+
+      <ManagerProposalDrawer
+        proposalId={reviewProposalId}
+        onClose={() => setReviewProposalId(null)}
+        onChanged={(text, tone) => {
+          setNotice({ tone, text })
+          void loadAll()
+        }}
+      />
     </div>
   )
 }
