@@ -864,6 +864,29 @@ def create_manual_grievance_idempotent(
             payload_sha256=digest,
         )
 
+    try:
+        from app.features.whatsapp.alerts import send_grievance_submitted_whatsapp_alert
+
+        send_grievance_submitted_whatsapp_alert(
+            settings,
+            grievance_id=created.grievance_id,
+            tracking_ref=created.tracking_ref,
+            title=payload.title,
+            category_id=created.category_id,
+            category_name=created.category_name,
+            department_name=created.department_name,
+            priority=created.priority,
+            taluka_name=created.taluka_name,
+            locality=payload.locality,
+            sla_due_at=created.sla_due_at,
+            created_at=created.created_at,
+            is_sensitive=created.is_sensitive,
+            identity_hiding=created.identity_hiding,
+        )
+    except Exception:
+        # Never roll back or fail a committed grievance submission due to alert delivery.
+        pass
+
     return (
         GrievanceDetailResponse(
             id=created.grievance_id,
