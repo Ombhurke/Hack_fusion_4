@@ -489,6 +489,7 @@ def test_single_shared_ledger_and_approval_plugs_into_planner(tmp_path: Path) ->
             objective_type="clarification",
             reason_code="MISSING_LANDMARK",
             reason_summary="Landmark required",
+            missing_fields=["landmark"],
             authorized_contact_hint="+919999900001",
         ),
     )

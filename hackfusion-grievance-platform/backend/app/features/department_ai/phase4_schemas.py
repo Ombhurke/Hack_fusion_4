@@ -45,6 +45,7 @@ ApprovalActionType = Literal[
     "VERIFY_RESOLUTION",
     "CROSS_DEPT_DELEGATION",
     "SEND_DEPARTMENT_EMAIL",
+    "PROPOSE_COMMUNICATION",
 ]
 ApprovalStatus = Literal["PENDING", "APPROVED", "REJECTED", "EXPIRED", "EXECUTED", "FAILED"]
 

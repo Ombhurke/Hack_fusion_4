@@ -117,7 +117,9 @@ class Settings(BaseSettings):
     whatsapp_estimated_unit_cost_usd: float = 0.0085
 
     # Stage 7 Voice Integration (fail-closed defaults; never places live calls unless explicitly enabled)
+    # Browser voice (free/interactive WebRTC/WS Sahayak) is gated separately from paid outbound PSTN calls.
     voice_integration_enabled: bool = False
+    voice_browser_enabled: bool = False
     voice_live_calls_enabled: bool = False
     voice_webhook_secret: str | None = None
     voice_elevenlabs_api_key: str | None = None

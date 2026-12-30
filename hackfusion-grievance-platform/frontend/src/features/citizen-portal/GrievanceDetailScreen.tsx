@@ -654,7 +654,7 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
         </div>
 
         <div className="space-y-6 lg:col-span-7">
-          {canCompareResolution && isResolutionPriority ? resolutionSection : null}
+          {isResolutionPriority ? resolutionSection : null}
 
           <EvidenceAttachmentSection
             mode="detail"
@@ -674,7 +674,7 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
             />
           ) : null}
 
-          {canCompareResolution && !isResolutionPriority ? resolutionSection : null}
+          {!isResolutionPriority ? resolutionSection : null}
 
           {!justSubmitted ? (
             <CitizenCorrectionSection

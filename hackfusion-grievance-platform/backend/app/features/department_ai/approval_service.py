@@ -25,9 +25,11 @@ class AiApprovalService:
         self,
         repo: Phase4Repository,
         on_email_approval_executed: Callable[[AuthenticatedCitizen, UUID], None] | None = None,
+        on_communication_approval_executed: Callable[[AuthenticatedCitizen, AiActionApprovalRecord], None] | None = None,
     ) -> None:
         self._repo = repo
         self._on_email_approval_executed = on_email_approval_executed
+        self._on_communication_approval_executed = on_communication_approval_executed
 
     def list_approvals(
         self,
@@ -76,6 +78,17 @@ class AiApprovalService:
             payload,
         )
         if (
+            approval.action_type == "PROPOSE_COMMUNICATION"
+            and approval.status == "APPROVED"
+            and self._on_communication_approval_executed is not None
+        ):
+            self._on_communication_approval_executed(actor, approval)
+            approval = self._repo.get_approval(actor.user_id, approval.id)
+            exec_res = dict(approval.execution_result or {})
+            executed = bool(approval.status == "EXECUTED" and exec_res.get("dispatched", True))
+            if approval.work_item_id is not None:
+                work_item = self._repo.get_work_item_detail(actor.user_id, approval.work_item_id)
+        if (
             approval.action_type == "SEND_DEPARTMENT_EMAIL"
             and approval.status == "APPROVED"
             and self._on_email_approval_executed is not None
@@ -92,9 +105,13 @@ class AiApprovalService:
             if approval.status in {"APPROVED", "EXECUTED", "REJECTED"}:
                 accepted = approval.status != "REJECTED"
                 item = work_item.work_item if work_item else None
-                # SQL already creates the exact resume job for an approved checkpoint.
-                # Never enqueue a second job just because the approved action executed.
-                resumed = item and item.status == "QUEUED_FOR_EMPLOYEE" and item.workflow_job_id
+                # Never emit continuation resume if PROPOSE_COMMUNICATION did not actually dispatch.
+                if approval.action_type == "PROPOSE_COMMUNICATION" and accepted and not executed:
+                    resumed = None
+                else:
+                    # SQL already creates the exact resume job for an approved checkpoint.
+                    # Never enqueue a second job just because the approved action executed.
+                    resumed = item and item.status == "QUEUED_FOR_EMPLOYEE" and item.workflow_job_id
                 record_domain_continuation(
                     event_id=f"approval:{approval.id}:{'accepted' if accepted else 'rejected'}",
                     grievance_id=str(approval.grievance_id),
@@ -118,15 +135,62 @@ class AiApprovalService:
         )
 
 
-def build_ai_approval_service(settings: Settings | None = None) -> AiApprovalService:
+def build_ai_approval_service(
+    settings: Settings | None = None,
+    *,
+    repo: Phase4Repository | None = None,
+    email_gateway: object | None = None,
+    whatsapp_gateway: object | None = None,
+    voice_gateway: object | None = None,
+    email_service_factory: Callable[[Settings], object] | None = None,
+    voice_store_factory: Callable[[Settings], object] | None = None,
+    comm_tx_factory: object | None = None,
+    comm_state_loader: object | None = None,
+    comm_resume_emitter: object | None = None,
+) -> AiApprovalService:
+    """Production approval service wiring email, WhatsApp, voice, and canonical V4 wake."""
+    from app.features.department_ai.employee_comm_orchestrator import (
+        default_email_gateway,
+        default_voice_gateway,
+        execute_approved_communication_proposal,
+    )
+
     cfg = settings or get_settings()
 
     def _dispatch_email(actor: AuthenticatedCitizen, approval_id: UUID) -> None:
         from app.features.department_ai.email_service import build_department_email_service
 
-        build_department_email_service(cfg).execute_by_approval_id(actor, approval_id)
+        svc = email_service_factory(cfg) if email_service_factory else build_department_email_service(cfg)
+        svc.execute_by_approval_id(actor, approval_id)  # type: ignore[attr-defined]
+
+    resolved_email_gateway = email_gateway or (
+        lambda **kw: default_email_gateway(
+            **kw, email_service_factory=email_service_factory
+        )
+    )
+    resolved_voice_gateway = voice_gateway or (
+        lambda **kw: default_voice_gateway(
+            **kw, voice_store_factory=voice_store_factory
+        )
+    )
+
+    def _dispatch_communication(
+        actor: AuthenticatedCitizen, approval: AiActionApprovalRecord
+    ) -> None:
+        execute_approved_communication_proposal(
+            actor,
+            approval,
+            cfg,
+            tx_factory=comm_tx_factory,
+            state_loader=comm_state_loader,
+            email_gateway=resolved_email_gateway,
+            whatsapp_gateway=whatsapp_gateway,
+            voice_gateway=resolved_voice_gateway,
+            resume_emitter=comm_resume_emitter,
+        )
 
     return AiApprovalService(
-        repo=PostgresPhase4Repository(cfg),
+        repo=repo or PostgresPhase4Repository(cfg),
         on_email_approval_executed=_dispatch_email,
+        on_communication_approval_executed=_dispatch_communication,
     )

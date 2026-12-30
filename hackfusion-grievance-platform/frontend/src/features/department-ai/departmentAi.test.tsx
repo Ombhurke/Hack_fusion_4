@@ -602,7 +602,7 @@ describe('Department AI Employees Admin & Officer Views', () => {
         screen.getByText(/GRV-2026-00012 is IN_PROGRESS with priority HIGH\./i),
       ).toBeInTheDocument()
     })
-    fireEvent.click(screen.getByRole('button', { name: /Activity & Traces/i }))
+    fireEvent.click(screen.getByRole('tab', { name: /^Activity$/i }))
     expect(screen.getByText('Pinned Rev v2')).toBeInTheDocument()
     expect(screen.getAllByText('Completed').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText(/2 steps · 1 tool call/i)).toBeInTheDocument()

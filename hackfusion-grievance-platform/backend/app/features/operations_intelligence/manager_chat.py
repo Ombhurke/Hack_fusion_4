@@ -711,6 +711,16 @@ def _execute_tool(
         auth_jurs = onboarding._resolve_authorized_talukas(dept, override_rules, jur_map)
 
         if tool.name == "employees.check_readiness":
+            readiness_tier, blockers = onboarding.build_department_readiness_and_blockers(
+                action="DIFF" if emp is not None else "CREATE",
+                validation_valid=True,
+                readiness=readiness,
+                cur_employee=emp,
+                taluka_scope_count=len(auth_jurs),
+                sensitive_cats=[],
+                identity_hiding_cats=[],
+                manual_review_only_cats=[],
+            )
             return (
                 "SUCCEEDED",
                 {
@@ -718,8 +728,13 @@ def _execute_tool(
                     "department_name": dept.department_name,
                     "live_employee_status": emp.status if emp else "not_provisioned",
                     "published_revision": emp.published_revision_number if emp else None,
+                    "readiness_tier": readiness_tier,
+                    "blockers": blockers,
+                    "specialized_functions_count": len(onboarding.SPECIALIZED_AGENT_FUNCTIONS),
                     "knowledge_memory": readiness.to_knowledge_memory_dict(),
                     "communication_bindings": readiness.to_communication_bindings_dict(),
+                    "memory_retrieval_policy": dict(onboarding.DEFAULT_MEMORY_RETRIEVAL_POLICY),
+                    "contact_scope_policy": dict(onboarding.DEFAULT_CONTACT_SCOPE_POLICY),
                     "taluka_scope_count": len(auth_jurs),
                 },
                 [f"app.departments:{dept.id}", "app.department_knowledge_sources", "app.field_contacts"],
@@ -1317,7 +1332,9 @@ def _execute_tool(
                 comm_errors[key] = comm_errors.get(key, 0) + 1
         provider, model_name = resolve_runtime_provider_and_model(s)
         llm_configured = provider == "local_vllm" or bool(_resolve_provider_api_key(s, provider))
+        prov_status = onboarding.resolve_provider_readiness(s)
         voice_info = workforce.read_voice_bridge_readiness(s)
+        voice_info["status"] = prov_status["voice"]["status"]
         unavail = list(loaded.unavailable)
         if not voice_info.get("db_available") and voice_info.get("unavailable_reason"):
             unavail.append(str(voice_info["unavailable_reason"]))
@@ -1328,9 +1345,11 @@ def _execute_tool(
                     "provider": provider,
                     "model": model_name,
                     "configured": llm_configured,
+                    "status": prov_status["llm"]["status"],
                 },
                 "email": {
                     "delivery_mode": s.email_delivery_mode,
+                    "status": prov_status["email"]["status"],
                     "connected_mailboxes": sum(1 for m in mailboxes if m.get("status") == "connected"),
                     "total_mailboxes": len(mailboxes),
                 },
@@ -1338,6 +1357,8 @@ def _execute_tool(
                     "enabled": bool(s.whatsapp_enabled),
                     "send_enabled": bool(s.whatsapp_send_enabled),
                     "provider": s.whatsapp_provider,
+                    "credentials_present": prov_status["whatsapp"]["credentials_present"],
+                    "status": prov_status["whatsapp"]["status"],
                 },
                 "voice": voice_info,
                 "phone_otp": {

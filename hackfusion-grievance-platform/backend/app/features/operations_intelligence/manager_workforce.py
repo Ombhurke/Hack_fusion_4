@@ -496,6 +496,50 @@ def inspect_case_deep(
     if c_err:
         unavailable.append("contractor_communication_logs")
 
+    email_outbound, eo_err = _safe_query(
+        conn,
+        """
+        SELECT id::text, send_status, error_code, sent_at, created_at
+        FROM app.department_email_outbound
+        WHERE grievance_id = %s
+        ORDER BY created_at DESC
+        LIMIT 15;
+        """,
+        (gid,),
+    )
+    if eo_err:
+        unavailable.append("department_email_outbound")
+
+    escalations, esc_err = _safe_query(
+        conn,
+        """
+        SELECT id::text, escalation_tier, trigger_kind, acknowledged_at, created_at
+        FROM app.sla_escalations
+        WHERE grievance_id = %s
+        ORDER BY created_at DESC
+        LIMIT 15;
+        """,
+        (gid,),
+    )
+    if esc_err:
+        unavailable.append("sla_escalations")
+
+    wa_dispatches, wa_err = _safe_query(
+        conn,
+        """
+        SELECT id::text, flow_kind, status, provider, provider_status,
+               provider_error_code, attempt_count, case_epoch, case_version,
+               work_order_id::text, sent_at, delivered_at, read_at, updated_at
+        FROM app.whatsapp_dispatches
+        WHERE grievance_id = %s
+        ORDER BY updated_at DESC
+        LIMIT 15;
+        """,
+        (gid,),
+    )
+    if wa_err:
+        unavailable.append("whatsapp_dispatches")
+
     tools, tl_err = _safe_query(
         conn,
         """
@@ -659,6 +703,39 @@ def inspect_case_deep(
         "communications": [
             {**c, "attempted_at": _iso(c.get("attempted_at"))} for c in (comms or [])
         ],
+        "email_outbound": [
+            {
+                **eo,
+                "sent_at": _iso(eo.get("sent_at")),
+                "created_at": _iso(eo.get("created_at")),
+            }
+            for eo in (email_outbound or [])
+        ],
+        "escalations": [
+            {
+                **esc,
+                "acknowledged_at": _iso(esc.get("acknowledged_at")),
+                "created_at": _iso(esc.get("created_at")),
+            }
+            for esc in (escalations or [])
+        ],
+        "whatsapp_dispatches": [
+            {
+                **wd,
+                "sent_at": _iso(wd.get("sent_at")),
+                "delivered_at": _iso(wd.get("delivered_at")),
+                "read_at": _iso(wd.get("read_at")),
+                "updated_at": _iso(wd.get("updated_at")),
+            }
+            for wd in (wa_dispatches or [])
+        ],
+        "tool_receipts": {
+            "total": len(tools or []),
+            "failed": sum(
+                1 for tl in (tools or []) if str(tl.get("status") or "").upper() in {"FAILED", "ERROR", "BLOCKED"}
+            ),
+            "items": [{**tl, "created_at": _iso(tl.get("created_at"))} for tl in (tools or [])],
+        },
         "tool_timeline": [
             {**tl, "created_at": _iso(tl.get("created_at"))} for tl in (tools or [])
         ],

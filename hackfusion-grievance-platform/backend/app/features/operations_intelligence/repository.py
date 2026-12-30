@@ -789,7 +789,10 @@ def load_city(conn: psycopg.Connection[Any], scope: Scope, limit: int) -> tuple[
         "cases",
         f"""
         SELECT g.id, g.tracking_ref, g.title, g.category_id, c.category_name, g.department_id,
-               d.department_name, g.priority, g.status, g.is_sensitive, g.sla_due_at,
+               d.department_name, g.priority, g.status,
+               (COALESCE(g.is_sensitive, false) OR COALESCE(c.sensitive, false)) AS is_sensitive,
+               (COALESCE(g.identity_hiding, false) OR COALESCE(c.identity_hiding, false)) AS identity_hiding,
+               g.sla_due_at,
                g.created_at, g.updated_at, g.broad_locality, g.broad_taluka,
                to_jsonb(g)->>'policy_version' AS policy_version,
                (SELECT l.incident_id FROM app.incident_grievance_links l
@@ -830,6 +833,9 @@ def load_city(conn: psycopg.Connection[Any], scope: Scope, limit: int) -> tuple[
         {**scope.params, "limit": limit},
     )
     # A source of its own, so a database without map support still shows every case.
+    from app.features.versioned_policy.evaluator import get_authoritative_protected_category_ids
+
+    _protected_cats = sorted(get_authoritative_protected_category_ids("V4"))
     _query(
         conn,
         loaded,
@@ -837,13 +843,22 @@ def load_city(conn: psycopg.Connection[Any], scope: Scope, limit: int) -> tuple[
         """
         SELECT l.grievance_id, extensions.ST_Y(l.exact_point::extensions.geometry) AS latitude,
                extensions.ST_X(l.exact_point::extensions.geometry) AS longitude, l.accuracy_metres
-        FROM app.grievance_locations l JOIN app.grievances g ON g.id = l.grievance_id
+        FROM app.grievance_locations l
+        JOIN app.grievances g ON g.id = l.grievance_id
+        LEFT JOIN app.category_master c ON c.category_id = g.category_id
         WHERE l.grievance_id = ANY(%(shown)s::uuid[]) AND l.exact_point IS NOT NULL
           AND l.confirmed_by_citizen_at IS NOT NULL
           AND l.location_source IN ('BROWSER_GPS_CONFIRMED', 'GEOCODED_SEARCH_CONFIRMED',
                                     'MANUAL_MAP_PIN_CONFIRMED')
-          AND NOT g.is_sensitive AND NOT g.identity_hiding""",
-        {"shown": [str(r["id"]) for r in loaded.rows["cases"]]},
+          AND NOT COALESCE(g.is_sensitive, false)
+          AND NOT COALESCE(g.identity_hiding, false)
+          AND NOT COALESCE(c.sensitive, false)
+          AND NOT COALESCE(c.identity_hiding, false)
+          AND NOT (UPPER(COALESCE(g.category_id, '')) = ANY(%(protected_cats)s))""",
+        {
+            "shown": [str(r["id"]) for r in loaded.rows["cases"]],
+            "protected_cats": _protected_cats,
+        },
     )
     return int(total[0]) if total else 0, loaded
 

@@ -33,6 +33,27 @@ from app.services.policy_update_service import (
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 DEFAULT_DEMO_DATE = date(2026, 12, 29)
+_PROTECTED_CATS_CACHE: dict[str, frozenset[str]] = {}
+
+
+def get_authoritative_protected_category_ids(policy_version: str = "V4") -> frozenset[str]:
+    """Return all category IDs marked sensitive OR identity_hiding in active policy files.
+
+    Cached in memory so API/RAG/3D/grouping surfaces fail closed even if BOTH
+    app.grievances and app.category_master DB flags drift (e.g. C005).
+    """
+    tag = (policy_version or "V4").strip().upper()
+    cached = _PROTECTED_CATS_CACHE.get(tag)
+    if cached is not None:
+        return cached
+    snap = load_policy_snapshot(tag)
+    protected = frozenset(
+        str(c.category_id).strip().upper()
+        for c in snap.categories.values()
+        if bool(c.sensitive) or bool(c.identity_hiding)
+    )
+    _PROTECTED_CATS_CACHE[tag] = protected
+    return protected
 
 
 @dataclass(frozen=True)

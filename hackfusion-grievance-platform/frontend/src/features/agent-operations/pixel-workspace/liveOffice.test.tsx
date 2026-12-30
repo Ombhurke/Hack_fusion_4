@@ -436,8 +436,12 @@ describe('AdminLiveOfficePage', () => {
       screen.getByRole('button', { name: /AI Employee D002 AI Employee: Health unknown/i }),
     ).toBeInTheDocument()
 
-    // Zero mutating fetch calls performed
-    expect(fetchSpy).not.toHaveBeenCalled()
+    // Zero mutating fetch calls performed (read-only GETs to voice operations are permitted)
+    const mutatingCalls = fetchSpy.mock.calls.filter(([, init]) => {
+      const method = (init?.method ?? 'GET').toUpperCase()
+      return method !== 'GET' && method !== 'HEAD'
+    })
+    expect(mutatingCalls).toHaveLength(0)
     fetchSpy.mockRestore()
   })
 })

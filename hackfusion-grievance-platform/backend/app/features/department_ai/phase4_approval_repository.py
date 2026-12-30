@@ -461,6 +461,8 @@ class _Phase4ApprovalRepoMixin:
                         executed = True
 
                     elif action_type == "PROPOSE_ASSIGNMENT":
+                        from app.features.assignments.service import validate_target_officer_in_tx
+
                         raw_officer = action_payload.get("target_officer_id")
                         if not raw_officer:
                             raise HTTPException(
@@ -468,24 +470,6 @@ class _Phase4ApprovalRepoMixin:
                                 detail="PROPOSE_ASSIGNMENT requires a target_officer_id.",
                             )
                         target_officer_uuid = UUID(str(raw_officer))
-                        off_row = conn.execute(
-                            """
-                            SELECT sa.user_id, up.is_active
-                            FROM app.staff_assignments sa
-                            JOIN app.user_profiles up ON up.id = sa.user_id
-                            WHERE sa.user_id = %s
-                              AND sa.department_id = %s
-                              AND sa.is_active = true
-                              AND sa.role IN ('officer', 'admin')
-                            LIMIT 1
-                            """,
-                            (str(target_officer_uuid), str(dept_id)),
-                        ).fetchone()
-                        if off_row is None or not bool(off_row[1]):
-                            raise HTTPException(
-                                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                                detail="Target officer is inactive or outside this department.",
-                            )
                         g_cur = conn.execute(
                             "SELECT status, version, jurisdiction_id FROM app.grievances WHERE id "
                             "= %s FOR UPDATE",
@@ -493,6 +477,25 @@ class _Phase4ApprovalRepoMixin:
                         ).fetchone()
                         assert g_cur is not None
                         cur_status, cur_ver, g_jur_id = str(g_cur[0]), int(g_cur[1]), g_cur[2]
+                        if cur_status in {"CLOSED", "REJECTED", "WITHDRAWN"}:
+                            raise HTTPException(
+                                status_code=status.HTTP_409_CONFLICT,
+                                detail=f"Cannot assign officer to terminal grievance status '{cur_status}'.",
+                            )
+                        elig = validate_target_officer_in_tx(
+                            conn,
+                            target_officer_id=target_officer_uuid,
+                            department_id=dept_id,
+                            jurisdiction_id=g_jur_id,
+                        )
+                        if not elig.eligible:
+                            raise HTTPException(
+                                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                                detail=(
+                                    f"Target officer ineligible ({elig.reason_code or 'INELIGIBLE'}): "
+                                    "must be active, unexpired, available, and within department/jurisdiction scope."
+                                ),
+                            )
                         conn.execute(
                             """
                             UPDATE app.grievance_assignments
@@ -787,6 +790,38 @@ class _Phase4ApprovalRepoMixin:
                             "mode": mode,
                         }
                         executed = True
+
+                    elif action_type == "PROPOSE_COMMUNICATION":
+                        pinned_contact = str(action_payload.get("contact_id") or "").strip()
+                        pinned_channels = list(action_payload.get("selected_channels") or [])
+                        pinned_digest = str(action_payload.get("content_digest") or "").strip()
+                        pinned_policy = str(action_payload.get("policy_version") or "").strip()
+                        if (
+                            not pinned_contact
+                            or not pinned_channels
+                            or len(pinned_digest) != 64
+                            or not pinned_policy
+                            or pinned_policy.lower() == "unresolved"
+                        ):
+                            raise HTTPException(
+                                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                                detail=(
+                                    "PROPOSE_COMMUNICATION requires pinned contact_id, "
+                                    "selected_channels, 64-char content_digest, and active policy_version."
+                                ),
+                            )
+                        # Actual external dispatch executes OUTSIDE DB lock via unified gateways;
+                        # approval remains APPROVED until the dispatcher records receipt & EXECUTED.
+                        executed = False
+                        exec_res = {
+                            "action_type": action_type,
+                            "applied": False,
+                            "dispatch_status": "APPROVED",
+                            "contact_id": pinned_contact,
+                            "selected_channels": pinned_channels,
+                            "content_digest": pinned_digest,
+                            "policy_version": pinned_policy,
+                        }
 
                     elif action_type == "SEND_DEPARTMENT_EMAIL":
                         upd_out = conn.execute(
