@@ -541,6 +541,22 @@ def tool_voice_context(
     sess = svc.verify_tool_capability(cap)
     case_ref = sess.get("case_ref")
     obj = svc.source_adapter.load_objective(case_ref) if (case_ref and svc.source_adapter) else None
+    citizen_summary = None
+    if (
+        sess.get("actor_role") == "citizen"
+        and sess.get("consent_confirmed")
+        and sess.get("identity_verified")
+        and sess.get("actor_user_id")
+    ):
+        try:
+            from app.features.voice_bridge.citizen_lookup import load_citizen_grievance_summary
+
+            citizen_summary = load_citizen_grievance_summary(
+                settings,
+                uuid.UUID(str(sess["actor_user_id"])),
+            )
+        except Exception:
+            citizen_summary = None
     return {
         "session_id": sess["session_id"],
         "objective_type": sess["objective_type"],
@@ -548,6 +564,7 @@ def tool_voice_context(
         "consent_confirmed": bool(sess.get("consent_confirmed")),
         "identity_verified": bool(sess.get("identity_verified")),
         "objective": obj,
+        "citizen_grievances_summary": citizen_summary,
     }
 
 
@@ -623,11 +640,38 @@ def tool_voice_status(
     sess = svc.verify_tool_capability(cap)
     if not sess.get("consent_confirmed") or not sess.get("identity_verified") or not sess.get("actor_user_id"):
         raise HTTPException(status_code=401, detail="Verified identity required before case status disclosure.")
-    citizen = AuthenticatedCitizen(user_id=uuid.UUID(str(sess["actor_user_id"])), email=None)
-    return svc.status_adapter.get_citizen_safe_status(
-        settings,
-        citizen=citizen,
-        grievance_id=uuid.UUID(payload.grievance_id),
+    uid = uuid.UUID(str(sess["actor_user_id"]))
+    raw_id = (payload.grievance_id or "").strip()
+    try:
+        parsed_uuid = uuid.UUID(raw_id)
+    except ValueError:
+        parsed_uuid = None
+
+    if parsed_uuid is not None:
+        citizen = AuthenticatedCitizen(user_id=uid, email=None)
+        try:
+            return svc.status_adapter.get_citizen_safe_status(
+                settings,
+                citizen=citizen,
+                grievance_id=parsed_uuid,
+            )
+        except HTTPException:
+            raise
+        except Exception:
+            pass
+
+    from app.features.voice_bridge.citizen_lookup import (
+        load_citizen_grievance_summary,
+        resolve_citizen_grievance_status,
+    )
+
+    found = resolve_citizen_grievance_status(settings, uid, raw_id)
+    if found is not None:
+        return found
+    summary = load_citizen_grievance_summary(settings, uid, recent_limit=5)
+    raise HTTPException(
+        status_code=404,
+        detail=f"No grievance matching '{raw_id}' found on your account (you have {summary['total_count']} submitted grievances).",
     )
 
 

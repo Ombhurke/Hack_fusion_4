@@ -136,3 +136,55 @@ def test_predefined_call_releases_budget_on_provider_reject(tmp_path: Path) -> N
         )
     assert exc.value.status_code == 502
     assert svc.get_readiness(s)["budget_used_today"] == 0
+
+
+def test_citizen_lookup_resolves_tracking_ref_asr_typo_and_redacts_sensitive(monkeypatch: pytest.MonkeyPatch) -> None:
+    from datetime import UTC, datetime
+    from app.features.voice_bridge import citizen_lookup
+
+    now = datetime.now(UTC)
+    gid1 = str(uuid.uuid4())
+    gid2 = str(uuid.uuid4())
+    fake_rows = [
+        (gid1, "LS-2026-0CEED55F", "Low water pressure", "ASSIGNED", "MEDIUM", "Water Supply", "Water Supply", "Waghala", "Nanded", now, now, now, 2, False),
+        (gid2, "LS-2026-SECRET01", "Confidential harassment", "SUBMITTED", "HIGH", "Police", "Sensitive", "House 12", "Nanded", now, now, now, 1, True),
+    ]
+
+    class _Res:
+        def fetchall(self) -> list[tuple[object, ...]]:
+            return fake_rows
+
+    class _Conn:
+        def __enter__(self) -> _Conn:
+            return self
+
+        def __exit__(self, *_: object) -> bool:
+            return False
+
+        def execute(self, _sql: str, _params: tuple[object, ...] = ()) -> _Res:
+            return _Res()
+
+    monkeypatch.setattr(citizen_lookup, "open_backend_service_transaction", lambda _s: _Conn())
+    uid = uuid.uuid4()
+    s = _settings()
+
+    summary = citizen_lookup.load_citizen_grievance_summary(s, uid)
+    assert summary["total_count"] == 2
+    assert summary["by_status"] == {"ASSIGNED": 1, "SUBMITTED": 1}
+    assert "Confidential" not in str(summary)
+    assert "Protected grievance" in str(summary)
+
+    # Exact hyphen-stripped ref
+    r1 = citizen_lookup.resolve_citizen_grievance_status(s, uid, "LS20260CEED55F")
+    assert r1 is not None and r1["tracking_ref"] == "LS-2026-0CEED55F" and r1["match_kind"] == "exact"
+
+    # ASR typo missing one repeated 'E' (the exact bug Om hit live!)
+    r2 = citizen_lookup.resolve_citizen_grievance_status(s, uid, "LS2026-0CED55F")
+    assert r2 is not None and r2["tracking_ref"] == "LS-2026-0CEED55F" and r2["match_kind"] == "approximate_own_case"
+
+    # Sensitive case redacts title and location
+    r3 = citizen_lookup.resolve_citizen_grievance_status(s, uid, "LS-2026-SECRET01")
+    assert r3 is not None and "Confidential" not in r3["title"] and r3["area"] == "Restricted (sensitive case)"
+
+    # Completely unrelated ref returns None (never discloses arbitrary case)
+    assert citizen_lookup.resolve_citizen_grievance_status(s, uid, "LS-2026-ZZZZ9999") is None

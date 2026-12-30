@@ -347,7 +347,7 @@ class VoiceIntegrationService:
         except Exception as exc:
             raise HTTPException(status_code=429, detail=str(exc) or "Call limit or cooldown active.") from exc
 
-        objective_type = "status_enquiry" if cleaned_ref else "inbound_intake"
+        objective_type = "status_enquiry"
         self.store.save_session(
             {
                 "session_id": session_id,
