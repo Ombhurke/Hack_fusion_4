@@ -190,7 +190,8 @@ describe('Group 2 Officer Command Center UI', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getByText(/Verified public-safety asset registry/i)).toBeInTheDocument()
+      expect(screen.getByText('Priority')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Change priority' })).toBeInTheDocument()
     })
 
     fireEvent.click(screen.getByRole('button', { name: 'Change priority' }))

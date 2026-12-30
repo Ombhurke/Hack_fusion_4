@@ -269,14 +269,11 @@ export const ContractorAutomationPanel: React.FC<ContractorAutomationPanelProps>
       aria-label="Contractor Assignment & Multi-Channel Automation"
       className="space-y-4 rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs"
     >
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
             Contractor Assignment &amp; Multi-Channel Automation
           </h2>
-          <p className="text-xs text-[var(--ls-muted)]">
-            Assign contractors with Email + WhatsApp confirmation, automated voice fallback, citizen milestone updates, and photo verification.
-          </p>
         </div>
         <button
           type="button"
@@ -301,14 +298,13 @@ export const ContractorAutomationPanel: React.FC<ContractorAutomationPanelProps>
                     : 'border-amber-200 bg-amber-50/70 text-amber-950'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
                   <span className="font-semibold">{ch.channel}</span>
                   <StatusBadge
                     label={ch.configured ? 'Configured' : 'Unconfigured'}
                     tone={ch.configured ? 'success' : 'warning'}
                   />
                 </div>
-                <p className="mt-1 text-[11px] opacity-90">{ch.reason}</p>
               </div>
             ),
           )}

@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { humanize } from './operations/format'
 import { StatusBadge, type BadgeTone } from '../../components/ui'
-import { useLocale } from '../../i18n/localeContextState'
 import type { PriorityLevel } from '../../types/citizen'
 import {
   fetchPriorityIntelligence,
@@ -33,7 +32,6 @@ export const PriorityIntelligenceCard: React.FC<PriorityIntelligenceCardProps> =
   caseVersion,
   onPriorityUpdated,
 }) => {
-  const { formatDateTime } = useLocale()
   const [data, setData] = useState<PriorityIntelligenceResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -157,8 +155,6 @@ export const PriorityIntelligenceCard: React.FC<PriorityIntelligenceCardProps> =
         </div>
       ) : data ? (
         <>
-          <p className="text-base leading-relaxed text-[var(--ls-ink)]">{data.recommendation_reason}</p>
-
           {data.nearby_verified_assets.length > 0 ? (
             <div className="rounded border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-950">
               <p className="font-semibold">Nearby Verified Public Assets (&lt;= 500m)</p>
@@ -263,74 +259,6 @@ export const PriorityIntelligenceCard: React.FC<PriorityIntelligenceCardProps> =
               </div>
             </div>
           ) : null}
-
-          <details className="border-t border-[var(--ls-divider)] pt-3">
-            <summary className="cursor-pointer text-base font-semibold text-[var(--ls-brand)]">
-              Why this priority{data.data_availability.unavailable_reasons.length > 0 ? ' (some information is missing)' : ''}
-            </summary>
-            <div className="mt-3 space-y-3">
-          {data.data_availability.unavailable_reasons.length > 0 ? (
-            <div className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-950">
-              <span className="font-semibold">Missing information: </span>
-              {data.data_availability.unavailable_reasons.join(' ')}
-            </div>
-          ) : null}
-
-          <div className="space-y-1.5">
-            <p className="text-[11px] font-medium text-slate-700">What was checked</p>
-            <ul className="divide-y divide-slate-100 rounded border border-slate-200">
-              {data.contributing_factors.map((f) => (
-                <li
-                  key={f.factor_key}
-                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
-                >
-                  <div className="min-w-0 flex-1">
-                    <span className="font-medium text-slate-900">{f.label}</span>
-                    <p className="text-[11px] text-slate-600">{f.observed_value}</p>
-                    <p className="text-[11px] text-slate-600">Source: {f.verified_source}</p>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    {f.score_delta > 0 ? (
-                      <span className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-amber-900">
-                        +{f.score_delta}
-                      </span>
-                    ) : null}
-                    <StatusBadge
-                      label={f.signal_level}
-                      tone={
-                        f.signal_level === 'CRITICAL'
-                          ? 'danger'
-                          : f.signal_level === 'HIGH' || f.signal_level === 'ELEVATED'
-                            ? 'warning'
-                            : 'neutral'
-                      }
-                    />
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          {data.decision_history.length > 0 ? (
-            <div className="border-t border-slate-100 pt-2">
-              <p className="text-[11px] font-medium text-slate-700">Previous Priority Decisions</p>
-              <ul className="mt-1 space-y-1 text-[11px]">
-                {data.decision_history.map((d) => (
-                  <li key={d.id} className="rounded bg-slate-50 px-2.5 py-1.5 text-slate-700">
-                    <span className="font-semibold">{d.decision_kind}</span>:{' '}
-                    {d.original_priority ?? 'UNSPECIFIED'} → {d.decided_priority} ({d.actor_role}) ·{' '}
-                    <span className="font-mono text-[10px] text-slate-500">
-                      {formatDateTime(d.created_at)}
-                    </span>
-                    <div className="text-slate-600">{d.explanation}</div>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-              <p className="text-sm text-[var(--ls-muted)]">This is a suggestion. The officer decides.</p>
-            </div>
-          </details>
         </>
       ) : null}
     </section>

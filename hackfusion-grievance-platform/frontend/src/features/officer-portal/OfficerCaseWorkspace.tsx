@@ -60,12 +60,9 @@ import { B6EventFeedPanel } from './B6EventFeedPanel'
 import { isOverdue, useCaseDate } from './caseDates'
 import { CaseSection, CaseSummary } from './CaseSummary'
 import { adaptExecutionEventsToB6, type B6OperationalEvent } from './b6OperationalEvents'
-import { deriveOfficerWorkflowStage } from './officerWorkflowStage'
 import { humanize } from './operations/format'
-import { OperationalPolicySummaryCard } from './OperationalPolicySummaryCard'
 import { ContractorAutomationPanel } from '../contractor-portal/ContractorAutomationPanel'
 import { OfficerReviewDecisionBar } from './OfficerReviewDecisionBar'
-import { OfficerSchedulingPanel } from './OfficerSchedulingPanel'
 import { PriorityIntelligenceCard } from './PriorityIntelligenceCard'
 import { fetchGrievanceEscalationHistory, type EscalationHistoryItem } from './group2Api'
 import { useCaseAiActivity } from './useCaseAiActivity'
@@ -483,13 +480,6 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
     }
   }
 
-  const stage = deriveOfficerWorkflowStage({
-    canonicalStatus: v4Snapshot?.officialStatus ?? item.canonical_status,
-    snap: v4Snapshot,
-    latestRun: effectiveAiRuns[0] ?? null,
-    aiLoadError: liveAi.error,
-  })
-
   const status = v4Snapshot?.officialStatus ?? item.canonical_status
   const overdue = isOverdue({ ...item, canonical_status: status })
 
@@ -562,19 +552,6 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
             </span>
           ) : null}
           <span>{officerLabel}</span>
-        </div>
-
-        {/* One workflow stage: it never shows an old AI result while a newer workflow is active. */}
-        <div
-          title={stage.source === 'v4' && v4Snapshot ? `Workflow epoch ${v4Snapshot.epoch}` : undefined}
-          className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg bg-[var(--ls-selected)] px-4 py-2.5 text-base text-[var(--ls-ink)]"
-        >
-          <span className="font-semibold">Next step</span>
-          <StatusBadge label={stage.label} tone={stage.tone} />
-          <span className="min-w-0">
-            {stage.blocker ? <span className="font-semibold">{stage.blocker} </span> : null}
-            {stage.nextAction}
-          </span>
         </div>
 
       </header>
@@ -743,14 +720,6 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                   onMutated={handleMutated}
                 />
                 </CaseSection>
-                <CaseSection title="Schedule a field visit">
-                <OfficerSchedulingPanel
-                  departmentId={item.department_id}
-                  grievanceId={item.id}
-                  defaultTrackingRef={item.tracking_ref}
-                  onScheduleChanged={handleMutated}
-                />
-                </CaseSection>
                 <CaseSection title="Department routing and field tasks">
                   <div className="space-y-4">
                 <TriageRoutingReviewCard
@@ -812,25 +781,6 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                 </ul>
                   </CaseSection>
                 ) : null}
-                <CaseSection title="Policy and AI checks" hint={caseDetailMeta?.policy_outcome ? humanize(caseDetailMeta.policy_outcome) : 'Not checked yet'}>
-              <OperationalPolicySummaryCard
-                data={{
-                  policyOutcome: caseDetailMeta?.policy_outcome,
-                  policyRuleCode: caseDetailMeta?.policy_rule_code,
-                  policyReviewReason: caseDetailMeta?.policy_review_reason,
-                  accountableQueue: caseDetailMeta?.accountable_queue,
-                  isSensitive: Boolean(item.is_sensitive),
-                  identityHiding: Boolean(caseDetailMeta?.identity_hiding),
-                  assignedOfficerId: item.assigned_officer_id,
-                  slaRiskLevel: caseDetailMeta?.sla_risk_level,
-                  slaRiskBasis: caseDetailMeta?.sla_risk_basis,
-                  slaRiskExplanation: caseDetailMeta?.sla_risk_explanation,
-                  hasActiveDispute: caseDetailMeta?.has_active_dispute,
-                  aiConfidence: caseDetailMeta?.ai_confidence,
-                  aiSentiment: caseDetailMeta?.ai_sentiment,
-                }}
-              />
-                </CaseSection>
               </div>
             </div>
           </div>

@@ -1,7 +1,7 @@
-import React, { useEffect, useId, useState } from 'react'
+import React, { useId, useState } from 'react'
 import { useLocale } from '../../i18n/localeContextState'
-import { fetchReassignmentHistory, submitReassignment } from './api'
-import type { ReassignGrievanceResponse, ReassignmentHistoryResponse } from './types'
+import { submitReassignment } from './api'
+import type { ReassignGrievanceResponse } from './types'
 
 export interface OfficerOption {
   userId: string
@@ -19,38 +19,14 @@ export const ReassignmentPanel: React.FC<ReassignmentPanelProps> = ({
   officerOptions,
   onReassigned,
 }) => {
-  const { t, formatDateTime } = useLocale()
+  const { t } = useLocale()
   const officerIdField = useId()
   const reasonField = useId()
-  const [history, setHistory] = useState<ReassignmentHistoryResponse | null>(null)
   const [newOfficerId, setNewOfficerId] = useState(officerOptions[0]?.userId ?? '')
   const [reason, setReason] = useState('')
-  const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [successMsg, setSuccessMsg] = useState<string | null>(null)
-
-  useEffect(() => {
-    let cancelled = false
-    fetchReassignmentHistory(grievanceRefOrId)
-      .then((res) => {
-        if (!cancelled) {
-          setHistory(res)
-          setErrorMsg(null)
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setErrorMsg(err instanceof Error ? err.message : t('reassignment.loadError'))
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [grievanceRefOrId, t])
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault()
@@ -68,8 +44,6 @@ export const ReassignmentPanel: React.FC<ReassignmentPanelProps> = ({
       })
       setSuccessMsg(t('reassignment.successMessage', { ref: result.tracking_ref }))
       setReason('')
-      const refreshed = await fetchReassignmentHistory(grievanceRefOrId)
-      setHistory(refreshed)
       onReassigned?.(result)
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : t('reassignment.submitError'))
@@ -145,31 +119,6 @@ export const ReassignmentPanel: React.FC<ReassignmentPanelProps> = ({
           {submitting ? t('reassignment.submitting') : t('reassignment.submitAction')}
         </button>
       </form>
-
-      <div className="mt-5 border-t border-[var(--ls-border)] pt-4">
-        <h3 className="text-sm font-semibold text-[var(--ls-ink)]">{t('reassignment.historyHeading')}</h3>
-        {loading ? (
-          <p className="mt-2 text-xs text-[var(--ls-muted)]">{t('reassignment.loadingHistory')}</p>
-        ) : history && history.items.length > 0 ? (
-          <ul className="mt-2 space-y-2 text-xs text-[var(--ls-ink)]">
-            {history.items.map((item) => (
-              <li
-                key={item.assignment_id}
-                className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-2.5"
-              >
-                <p className="font-semibold text-[var(--ls-ink)]">
-                  {item.assigned_officer_id || t('reassignment.unassignedLabel')}
-                  {item.is_current ? ` (${t('reassignment.currentBadge')})` : ''}
-                </p>
-                {item.assignment_reason ? <p>{item.assignment_reason}</p> : null}
-                <p className="text-[var(--ls-muted)]">{formatDateTime(item.effective_from)}</p>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="mt-2 text-xs text-[var(--ls-muted)]">{t('reassignment.emptyHistory')}</p>
-        )}
-      </div>
     </section>
   )
 }
