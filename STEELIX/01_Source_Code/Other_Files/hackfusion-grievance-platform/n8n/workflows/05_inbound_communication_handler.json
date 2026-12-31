@@ -1,0 +1,737 @@
+{
+  "id": "hY9jIBwyEsEBjM1T",
+  "name": "LokSuno - Inbound Communication Handler",
+  "active": false,
+  "publicationStatus": {
+    "status": "not_published",
+    "versionId": null,
+    "liveVersionId": null,
+    "pendingVersionId": null,
+    "triggers": [],
+    "errorMessage": null
+  },
+  "isArchived": false,
+  "versionId": "c967050e-e8fd-46ca-ba62-0f14a8c9dd6e",
+  "activeVersionId": null,
+  "triggerCount": 0,
+  "nodeCount": 21,
+  "createdAt": "2026-12-29T14:09:05.630Z",
+  "updatedAt": "2026-12-30T22:13:09.313Z",
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false,
+    "availableInMCP": true,
+    "errorWorkflow": "PC6tRjVuwOOkIwH8"
+  },
+  "tags": [],
+  "parentFolderId": null,
+  "description": "Handles signed email action, Meta WhatsApp Cloud verify/inbound (X-Hub-Signature-256), Twilio WA/status, and ElevenLabs decision/post-call callbacks. Rejects unsigned callbacks and forwards raw bodies+signatures to FastAPI.",
+  "canExecute": true,
+  "connections": {
+    "Signed Email Action Webhook": {
+      "main": [
+        [
+          {
+            "node": "Forward Signed Action To Backend",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twilio Inbound WhatsApp Webhook": {
+      "main": [
+        [
+          {
+            "node": "Has Twilio WA Signature?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Twilio WA Signature?": {
+      "main": [
+        [
+          {
+            "node": "Forward Twilio WA With Signature",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject Missing Provider Signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twilio Delivery Status Webhook": {
+      "main": [
+        [
+          {
+            "node": "Has Twilio Status Signature?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Twilio Status Signature?": {
+      "main": [
+        [
+          {
+            "node": "Forward Twilio Status With Signature",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject Missing Provider Signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ElevenLabs Decision Tool Webhook": {
+      "main": [
+        [
+          {
+            "node": "Has ElevenLabs Decision Signature?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has ElevenLabs Decision Signature?": {
+      "main": [
+        [
+          {
+            "node": "Forward ElevenLabs Decision With HMAC",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject Missing Provider Signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ElevenLabs Post-Call Webhook": {
+      "main": [
+        [
+          {
+            "node": "Has ElevenLabs Post-Call Signature?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has ElevenLabs Post-Call Signature?": {
+      "main": [
+        [
+          {
+            "node": "Forward ElevenLabs Post-Call With HMAC",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject Missing Provider Signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Meta WhatsApp Verify Webhook": {
+      "main": [
+        [
+          {
+            "node": "Forward Meta Verify To Backend",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Forward Meta Verify To Backend": {
+      "main": [
+        [
+          {
+            "node": "Respond Meta Challenge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Meta WhatsApp Inbound Webhook": {
+      "main": [
+        [
+          {
+            "node": "Has Meta Hub Signature?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Meta Hub Signature?": {
+      "main": [
+        [
+          {
+            "node": "Forward Meta WA With Signature",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject Missing Provider Signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "nodes": [
+    {
+      "id": "40528ec6-e57a-400e-9aec-ce3f5a09dd5a",
+      "name": "Signed Email Action Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "loksuno-worker-action",
+        "responseMode": "lastNode"
+      },
+      "webhookId": "133b24c2-dcbc-4eff-978f-d134ed0bacfe"
+    },
+    {
+      "id": "307f5338-ca84-4cc2-8e56-23e03525cd1c",
+      "name": "Forward Signed Action To Backend",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        224,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://REPLACE_WITH_PUBLIC_API_BASE_URL/api/v1/communications/worker-action?token=' + encodeURIComponent(($json.query && $json.query.token) || '') }}",
+        "options": {
+          "timeout": 10000
+        }
+      }
+    },
+    {
+      "id": "cfcb5c2a-6c3b-4af4-bb19-2817acb9bd99",
+      "name": "Twilio Inbound WhatsApp Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        224
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "loksuno-twilio-whatsapp",
+        "responseMode": "lastNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "webhookId": "b194e79d-247e-4f70-a057-8d759a60bb00"
+    },
+    {
+      "id": "654196c4-c42f-4f8b-a442-a5af1a451346",
+      "name": "Has Twilio WA Signature?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        224,
+        224
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ ($json.headers && $json.headers['x-twilio-signature']) || '' }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "8ffc48dc-50d0-462f-9cb1-5d17285742de",
+      "name": "Forward Twilio WA With Signature",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        448,
+        224
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://REPLACE_WITH_PUBLIC_API_BASE_URL/api/v1/communications/webhooks/twilio/whatsapp",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Twilio-Signature",
+              "value": "={{ $json.headers['x-twilio-signature'] || '' }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/x-www-form-urlencoded"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/x-www-form-urlencoded",
+        "body": "={{ $json.rawBody || '' }}",
+        "options": {
+          "timeout": 10000
+        }
+      }
+    },
+    {
+      "id": "27b07d0c-a080-4bb1-94a6-067058664447",
+      "name": "Reject Missing Provider Signature",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        448,
+        464
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{{ { status: \"rejected\", error: \"missing_provider_signature\" } }}",
+        "options": {
+          "responseCode": 401
+        }
+      }
+    },
+    {
+      "id": "d1984b31-29a0-43aa-96d5-a67099e90f15",
+      "name": "Twilio Delivery Status Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        512
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "loksuno-twilio-status",
+        "responseMode": "lastNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "webhookId": "e0cc1dd9-8b82-48a8-b644-70572fbe1838"
+    },
+    {
+      "id": "05540510-b611-4ab8-87e9-64b4a33a2d53",
+      "name": "Has Twilio Status Signature?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        224,
+        512
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ ($json.headers && $json.headers['x-twilio-signature']) || '' }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "4ee3b025-45e0-4c77-bde0-cdc1d3256362",
+      "name": "Forward Twilio Status With Signature",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        448,
+        656
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://REPLACE_WITH_PUBLIC_API_BASE_URL/api/v1/communications/webhooks/twilio/status",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Twilio-Signature",
+              "value": "={{ $json.headers['x-twilio-signature'] || '' }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/x-www-form-urlencoded"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/x-www-form-urlencoded",
+        "body": "={{ $json.rawBody || '' }}",
+        "options": {
+          "timeout": 10000
+        }
+      }
+    },
+    {
+      "id": "2bde52e2-7357-43d5-86d1-f8f407afbacb",
+      "name": "ElevenLabs Decision Tool Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        848
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "loksuno-elevenlabs-decision",
+        "responseMode": "lastNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "webhookId": "3cf359ce-cbc4-40b0-97cc-875fcec984b5"
+    },
+    {
+      "id": "0940b863-3ba5-46a6-b7d2-17a67c47ff1d",
+      "name": "Has ElevenLabs Decision Signature?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        224,
+        848
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ ($json.headers && $json.headers['elevenlabs-signature']) || '' }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "e07a31ad-1b81-4ac7-8215-2a74e20dd0b2",
+      "name": "Forward ElevenLabs Decision With HMAC",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        448,
+        848
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://REPLACE_WITH_PUBLIC_API_BASE_URL/api/v1/communications/webhooks/elevenlabs/decision",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "ElevenLabs-Signature",
+              "value": "={{ $json.headers['elevenlabs-signature'] || '' }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.rawBody || JSON.stringify($json.body || {}) }}",
+        "options": {
+          "timeout": 10000
+        }
+      }
+    },
+    {
+      "id": "4d6d544b-8254-4079-9808-2a25cbaea02d",
+      "name": "ElevenLabs Post-Call Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        1040
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "loksuno-elevenlabs-post-call",
+        "responseMode": "lastNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "webhookId": "a1e75893-1c94-4d84-ad32-9c1515134407"
+    },
+    {
+      "id": "9ea98b07-c32a-46d6-8b15-72e6b4e208a6",
+      "name": "Has ElevenLabs Post-Call Signature?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        224,
+        1040
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ ($json.headers && $json.headers['elevenlabs-signature']) || '' }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "a56b86cb-8821-4dd0-8849-6351bdc850eb",
+      "name": "Forward ElevenLabs Post-Call With HMAC",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        448,
+        1040
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://REPLACE_WITH_PUBLIC_API_BASE_URL/api/v1/communications/webhooks/elevenlabs/post-call",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "ElevenLabs-Signature",
+              "value": "={{ $json.headers['elevenlabs-signature'] || '' }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.rawBody || JSON.stringify($json.body || {}) }}",
+        "options": {
+          "timeout": 10000
+        }
+      }
+    },
+    {
+      "id": "4baa564b-3514-5eda-a14a-be8700f3e5f0",
+      "name": "Meta WhatsApp Verify Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        1280
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "loksuno-meta-whatsapp",
+        "responseMode": "responseNode"
+      },
+      "webhookId": "f05c6c89-7cec-45e6-a8d9-aa15556aa808"
+    },
+    {
+      "id": "2afc7585-dfb8-582f-961a-b2790f3ad374",
+      "name": "Forward Meta Verify To Backend",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        224,
+        1280
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://REPLACE_WITH_PUBLIC_API_BASE_URL/api/v1/whatsapp/webhooks/meta?hub.mode=' + encodeURIComponent(($json.query && $json.query['hub.mode']) || '') + '&hub.verify_token=' + encodeURIComponent(($json.query && $json.query['hub.verify_token']) || '') + '&hub.challenge=' + encodeURIComponent(($json.query && $json.query['hub.challenge']) || '') }}",
+        "options": {
+          "timeout": 10000,
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "b2b3c567-fb55-56a8-b5cd-75cb12bbf19b",
+      "name": "Respond Meta Challenge",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        448,
+        1280
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.data || '' }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "cbd6e31b-4880-5b91-9a7e-62d0ab495a0e",
+      "name": "Meta WhatsApp Inbound Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        1504
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "loksuno-meta-whatsapp",
+        "responseMode": "lastNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "webhookId": "64344d5e-84fd-4829-b98c-faedf85225fe"
+    },
+    {
+      "id": "fdb696aa-72c3-5446-8e7e-5db43456da8c",
+      "name": "Has Meta Hub Signature?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        224,
+        1504
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ ($json.headers && $json.headers['x-hub-signature-256']) || '' }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "d044febe-6465-5f45-8f8b-b5a8ee1c5cd3",
+      "name": "Forward Meta WA With Signature",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        448,
+        1504
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://REPLACE_WITH_PUBLIC_API_BASE_URL/api/v1/whatsapp/webhooks/meta",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Hub-Signature-256",
+              "value": "={{ $json.headers['x-hub-signature-256'] || '' }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.rawBody || JSON.stringify($json.body || {}) }}",
+        "options": {
+          "timeout": 10000
+        }
+      }
+    }
+  ],
+  "nodeGroups": [],
+  "activeVersion": null,
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "pinData": {}
+}

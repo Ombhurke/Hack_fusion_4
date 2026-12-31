@@ -1,0 +1,199 @@
+{
+  "id": "Xue8jSqXcMZhxleY",
+  "name": "LokSuno - Resend Email Delivery",
+  "active": false,
+  "publicationStatus": {
+    "status": "not_published",
+    "versionId": null,
+    "liveVersionId": null,
+    "pendingVersionId": null,
+    "triggers": [],
+    "errorMessage": null
+  },
+  "isArchived": false,
+  "versionId": "929d4fa4-e1c9-4b25-85be-81ad39f7837c",
+  "activeVersionId": null,
+  "triggerCount": 0,
+  "nodeCount": 6,
+  "createdAt": "2026-12-29T12:21:01.794Z",
+  "updatedAt": "2026-12-30T18:16:42.714Z",
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "timezone": "Asia/Kolkata",
+    "saveManualExecutions": false,
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "errorWorkflow": "PC6tRjVuwOOkIwH8"
+  },
+  "tags": [],
+  "parentFolderId": null,
+  "canExecute": true,
+  "connections": {
+    "When Called by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Validate & Sandbox Gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate & Sandbox Gate": {
+      "main": [
+        [
+          {
+            "node": "Is Ready to Send?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Ready to Send?": {
+      "main": [
+        [
+          {
+            "node": "Send via Resend API",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Skipped Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send via Resend API": {
+      "main": [
+        [
+          {
+            "node": "Redact Delivery Receipt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Return Skipped Status": {
+      "main": [
+        []
+      ]
+    }
+  },
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "4985436f-154e-4657-92e8-0cb26979fce4",
+      "name": "When Called by Another Workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Validate payload and enforce BOTH sandbox gate and allowlist before calling Resend.\nconst input = $input.first().json || {};\nconst to = String(input.to || '').trim().toLowerCase();\nconst subject = String(input.subject || 'LokSuno Notification').slice(0, 120);\nconst html = String(input.html || '');\nconst text = String(input.text || '');\nconst from = String(input.from || 'onboarding@resend.dev').trim();\nconst mode = String(input.delivery_mode || 'sandbox').toLowerCase();\nconst allowlistRaw = Array.isArray(input.sandbox_allowlist) ? input.sandbox_allowlist : [];\nconst allowlist = allowlistRaw.map((e) => String(e).trim().toLowerCase()).filter(Boolean);\n\nif (!to || !to.includes('@')) {\n  return [{ json: { status: 'skipped', reason: 'invalid_recipient_email', event_id: input.event_id || null } }];\n}\nif (mode !== 'live') {\n  if (allowlist.length > 0 && !allowlist.includes(to)) {\n    return [{ json: { status: 'blocked_sandbox', reason: 'recipient_not_in_allowlist', event_id: input.event_id || null } }];\n  }\n  return [{ json: { status: 'sandbox_suppressed', reason: 'sandbox_mode_active', event_id: input.event_id || null, correlation_id: input.correlation_id || null } }];\n}\nif (!from || !from.includes('@')) {\n  return [{ json: { status: 'skipped', reason: 'missing_sender_email', event_id: input.event_id || null } }];\n}\nreturn [{\n  json: {\n    status: 'ready',\n    event_id: input.event_id || null,\n    correlation_id: input.correlation_id || null,\n    resend_payload: {\n      from,\n      to: [to],\n      subject,\n      html: html || undefined,\n      text: text || undefined\n    }\n  }\n}];"
+      },
+      "id": "da204850-b832-4b3a-8e2c-7e1b4e474c73",
+      "name": "Validate & Sandbox Gate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.status }}",
+              "operation": "equal",
+              "value2": "ready"
+            }
+          ]
+        }
+      },
+      "id": "bdafcefc-6aca-4b29-87da-c2f2aad305ce",
+      "name": "Is Ready to Send?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        480,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.resend.com/emails",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.resend_payload) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "11ee06ab-2c80-445c-b7bd-becc3d712a57",
+      "name": "Send via Resend API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        736,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "desoJ9wNgQumSiA7",
+          "name": "LokSuno Resend API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Return redacted delivery receipt (no email address, no HTML body).\nconst res = $input.first().json || {};\nreturn [{\n  json: {\n    status: res.id ? 'sent' : 'failed',\n    provider: 'resend',\n    provider_message_id: res.id || null,\n    event_id: $('Validate & Sandbox Gate').first().json.event_id || null,\n    correlation_id: $('Validate & Sandbox Gate').first().json.correlation_id || null\n  }\n}];"
+      },
+      "id": "f731984c-7972-4980-9508-c454438079ab",
+      "name": "Redact Delivery Receipt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        976,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const prev = $input.first().json || {};\nreturn [{\n  json: {\n    status: prev.status || 'skipped',\n    provider: 'resend',\n    reason: prev.reason || 'blocked',\n    event_id: prev.event_id || null\n  }\n}];"
+      },
+      "id": "cfd6e15c-70f5-4ff7-acce-cf5a343b88be",
+      "name": "Return Skipped Status",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        736,
+        176
+      ]
+    }
+  ],
+  "nodeGroups": [],
+  "activeVersion": null,
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "pinData": {}
+}

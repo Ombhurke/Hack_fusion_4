@@ -1,0 +1,471 @@
+"""Catalog-grounded grievance matching & formal draft synthesis for the Unified LangGraph Agent."""
+
+from __future__ import annotations
+
+import csv
+import re
+from functools import lru_cache
+from pathlib import Path
+
+from app.features.ai_support.schemas import PrefilledGrievanceDraft
+
+_DEVANAGARI_TALUKA_ALIASES: tuple[tuple[str, str], ...] = (
+    ("अर्धापूर", "Ardhapur"),
+    ("अर्धापुर", "Ardhapur"),
+    ("भोकर", "Bhokar"),
+    ("बिलोली", "Biloli"),
+    ("देगलूर", "Degloor"),
+    ("देगलुर", "Degloor"),
+    ("धर्माबाद", "Dharmabad"),
+    ("हदगाव", "Hadgaon"),
+    ("हदगांव", "Hadgaon"),
+    ("हिमायतनगर", "Himayatnagar"),
+    ("कंधार", "Kandhar"),
+    ("किनवट", "Kinwat"),
+    ("लोहा", "Loha"),
+    ("माहूर", "Mahoor"),
+    ("माहुर", "Mahoor"),
+    ("मुदखेड", "Mudkhed"),
+    ("मुदखेड़", "Mudkhed"),
+    ("मुखेड", "Mukhed"),
+    ("नायगाव", "Naigaon"),
+    ("नायगांव", "Naigaon"),
+    ("नांदेड", "Nanded"),
+    ("नांदेड़", "Nanded"),
+    ("उमरी", "Umri"),
+)
+
+_HOWTO_OR_META_PATTERNS = (
+    "how do i submit",
+    "how to submit",
+    "how do i file",
+    "how do i track",
+    "how to track",
+    "which form",
+    "where is the",
+    "guide me through",
+    "download my grievance receipt",
+    "download receipt",
+    "sign out",
+    "log out",
+    "change language",
+    "कौन सा फॉर्म",
+    "कशी तक्रार",
+)
+
+_GENERIC_TITLES = frozenset(
+    {
+        "civic grievance",
+        "civic grievance draft",
+        "grievance draft",
+        "new grievance draft",
+        "untitled grievance",
+        "grievance",
+        "civic service request",
+        "new grievance",
+    }
+)
+
+_META_PREFIX_RE = re.compile(
+    r"^(?:please\s+)?(?:draft|fill)(?:\s+(?:a|the))?\s+grievance"
+    r"(?:\s+(?:for\s+me|for\s+this\s+issue))?\s*[:,-]?\s*",
+    flags=re.IGNORECASE,
+)
+
+_GREETING_RE = re.compile(
+    r"^(?:(?:hey|hi|hello|dear|namaste|namaskar)\s*"
+    r"(?:loksuno\s*)?(?:sahayak|सहायक|ai|assistant|bot|sir|madam)?\s*[,!.:-]?\s*)+"
+    r"(?:so\s+|well\s+|actually\s+|please\s+|plz\s+)?",
+    flags=re.IGNORECASE,
+)
+
+_FALLBACK_CATALOG: list[dict[str, str]] = [
+    {
+        "category_id": "C001",
+        "category_name": "Roads and Infrastructure",
+        "subcategory": "Potholes / damaged roads",
+        "department_name": "Public Works Department",
+        "sla_days": "5",
+        "default_priority": "HIGH",
+    },
+    {
+        "category_id": "C003",
+        "category_name": "Water Supply",
+        "subcategory": "Pipeline leakage",
+        "department_name": "Water Supply Department",
+        "sla_days": "3",
+        "default_priority": "HIGH",
+    },
+    {
+        "category_id": "C006",
+        "category_name": "Sanitation and Waste",
+        "subcategory": "Missed waste collection",
+        "department_name": "Sanitation Department",
+        "sla_days": "2",
+        "default_priority": "MEDIUM",
+    },
+    {
+        "category_id": "C008",
+        "category_name": "Drainage and Flooding",
+        "subcategory": "Blocked drainage",
+        "department_name": "Sanitation Department",
+        "sla_days": "2",
+        "default_priority": "HIGH",
+    },
+    {
+        "category_id": "C009",
+        "category_name": "Street Lighting and Electricity",
+        "subcategory": "Streetlight not working",
+        "department_name": "Electricity Distribution Department",
+        "sla_days": "5",
+        "default_priority": "MEDIUM",
+    },
+    {
+        "category_id": "C010",
+        "category_name": "Street Lighting and Electricity",
+        "subcategory": "Exposed wire / electrical hazard",
+        "department_name": "Electricity Distribution Department",
+        "sla_days": "1",
+        "default_priority": "CRITICAL",
+    },
+]
+
+
+@lru_cache(maxsize=1)
+def load_category_master_rows() -> tuple[dict[str, str], ...]:
+    """Load official Category Master rows from CSV cleanly without failing if missing."""
+    csv_path = (
+        Path(__file__).resolve().parents[4] / "data" / "source" / "grievance_category_master.csv"
+    )
+    if not csv_path.exists():
+        return tuple(_FALLBACK_CATALOG)
+    rows: list[dict[str, str]] = []
+    try:
+        with csv_path.open("r", encoding="utf-8-sig", newline="") as handle:
+            reader = csv.DictReader(handle)
+            for row in reader:
+                cid = (row.get("category_id") or "").strip()
+                cname = (row.get("category") or "").strip()
+                sub = (row.get("subcategory") or "").strip()
+                dept = (row.get("responsible_department") or "").strip()
+                if cid and cname and sub:
+                    rows.append(
+                        {
+                            "category_id": cid,
+                            "category_name": cname,
+                            "subcategory": sub,
+                            "department_name": dept,
+                            "sla_days": (row.get("sla_days") or "").strip(),
+                            "default_priority": (row.get("default_priority") or "MEDIUM").strip(),
+                        }
+                    )
+    except OSError:
+        return tuple(_FALLBACK_CATALOG)
+    return tuple(rows) if rows else tuple(_FALLBACK_CATALOG)
+
+
+def lookup_grievance_categories(query: str, limit: int = 5) -> list[dict[str, str]]:
+    """Search official Category Master rows by whole-word catalog field relevance.
+
+    Zero hardcoded keyword-to-category rules are used; semantic classification is
+    performed by the LLM against the live catalog snapshot.
+    """
+    from app.features.ai_support.catalog_grounding import score_catalog_text_match
+
+    rows = load_category_master_rows()
+    q = query.strip()
+    if not q:
+        return list(rows[:limit])
+
+    scored: list[tuple[int, dict[str, str]]] = []
+    for row in rows:
+        score = score_catalog_text_match(
+            q,
+            category_name=row["category_name"],
+            subcategory=row["subcategory"],
+            department_name=row["department_name"],
+        )
+        if score > 0:
+            scored.append((score, row))
+    scored.sort(key=lambda item: item[0], reverse=True)
+    return [r for _, r in scored[:limit]] if scored else []
+
+
+def match_category_for_issue(
+    issue_text: str,
+    category_hint: str = "",
+) -> dict[str, str] | None:
+    """Resolve the single best official Category Master row for an issue description."""
+    combined = f"{issue_text} {category_hint}".strip()
+    matches = lookup_grievance_categories(combined, limit=1)
+    return matches[0] if matches else None
+
+
+def detect_district_hint(text: str) -> str:
+    """Detect official Maharashtra district names (including renamed/Devanagari aliases).
+
+    Returns empty string if ambiguous (e.g., 'Mumbai' matching both City and Suburban)
+    so callers clarify rather than guessing silently.
+    """
+    from app.db.geospatial.maharashtra_geography import resolve_maharashtra_districts
+
+    hits = resolve_maharashtra_districts(text)
+    return hits[0].name if len(hits) == 1 else ""
+
+
+def detect_taluka_hint(text: str, *, district_lgd_code: str | None = None) -> str:
+    """Detect official Maharashtra taluka/subdistrict names (English or Devanagari).
+
+    Uses the 355-entry statewide LGD subdistrict registry. When a taluka name exists in
+    multiple districts (e.g., 'Khed', 'Karjat', 'Akola') and no district disambiguates it,
+    returns '' instead of silently picking the first match.
+    """
+    from app.db.geospatial.maharashtra_geography import (
+        resolve_maharashtra_districts,
+        resolve_maharashtra_subdistricts,
+    )
+
+    resolved_dist = district_lgd_code
+    if resolved_dist is None:
+        dist_hits = resolve_maharashtra_districts(text)
+        if len(dist_hits) == 1:
+            resolved_dist = dist_hits[0].lgd_code
+
+    sub_hits = resolve_maharashtra_subdistricts(text, district_lgd_code=resolved_dist)
+    if len(sub_hits) == 1:
+        canonical = sub_hits[0].name
+        # Preserve established spelling alias Deglur -> Degloor for existing catalog match
+        if canonical == "Deglur":
+            return "Degloor"
+        if canonical == "Naigaon (Khairgaon)":
+            return "Naigaon"
+        return canonical
+    if len(sub_hits) > 1:
+        return ""
+
+    road_suffix_re = r"(?!\s+(?:road|street|rd|lane|chowk|nagar|colony|रोड|मार्ग|चौक|नगर|गल्ली))"
+    for alias, canonical in _DEVANAGARI_TALUKA_ALIASES:
+        if re.search(
+            rf"(?:^|[\s,(]){re.escape(alias)}{road_suffix_re}(?=$|[\s,.;:!?)])",
+            text,
+        ):
+            return canonical
+    return ""
+
+
+def strip_conversational_meta(raw_text: str) -> str:
+    """Remove Sahayak greetings and meta-drafting prefixes from raw citizen utterance."""
+    step1 = _META_PREFIX_RE.sub("", raw_text.strip()).strip()
+    step2 = _GREETING_RE.sub("", step1).strip()
+    chosen = step2 or step1
+    if not chosen:
+        return ""
+    return chosen[0].upper() + chosen[1:]
+
+
+def is_civic_problem_text(raw_text: str) -> bool:
+    """Lightweight filter rejecting empty or UI how-to/meta queries (LLM decides intent)."""
+    lower = raw_text.strip().lower()
+    if len(lower) < 6:
+        return False
+    if any(phrase in lower for phrase in _HOWTO_OR_META_PATTERNS):
+        return False
+    return True
+
+
+def _build_formal_title(cleaned_issue: str) -> str:
+    lower = cleaned_issue.lower()
+    if re.search(
+        r"(electric|power|msedcl).*pole|pole.*(fall|broken|damage)|fallen.*pole", lower
+    ) or any(kw in cleaned_issue for kw in ("खांब", "खंभा")):
+        return "Dangerous fallen electric pole hazard blocking the street"
+    if re.search(r"(exposed|live|hanging|broken).*(wire|cable)|shock|spark", lower) or any(
+        kw in cleaned_issue for kw in ("जिवंत तार", "वीज तार", "करंट", "शॉर्ट सर्किट")
+    ):
+        return "Exposed electrical wire and public safety hazard"
+    if re.search(r"streetlight|street\s*light|lamp.*not working", lower) or any(
+        kw in cleaned_issue for kw in ("दिवा", "बत्ती", "लाइट")
+    ):
+        return "Non-functional street lights causing dark roadway hazard"
+    if re.search(r"pipe.*leak|leak.*pipe|burst.*pipe|water.*leak", lower) or any(
+        kw in cleaned_issue for kw in ("पाइपलाइन", "पाईप", "गळती", "नल", "पाणीपुरवठा")
+    ):
+        return "Water pipeline leakage and supply wastage complaint"
+    if re.search(r"drain|sewage|gutter|overflow|waterlog", lower) or any(
+        kw in cleaned_issue for kw in ("नाली", "गटार", "सांडपाणी", "ड्रेनेज", "तुंबलेली")
+    ):
+        return "Blocked drainage and sewage overflow in residential area"
+    if re.search(r"pothole|damaged road|broken road|crater", lower) or any(
+        kw in cleaned_issue for kw in ("खड्डा", "खड्डे", "गड्ढा", "रस्ता", "सड़क")
+    ):
+        return "Damaged road surface and severe pothole hazard"
+    if re.search(r"garbage|waste|litter|trash|dump", lower) or any(
+        kw in cleaned_issue for kw in ("कचरा", "कचराकुंडी")
+    ):
+        return "Uncollected garbage and solid waste accumulation complaint"
+    first_clause = re.split(r"[.!?\n]", cleaned_issue)[0].strip() or cleaned_issue
+    trimmed = first_clause[:110].strip()
+    return f"{trimmed[0].upper()}{trimmed[1:]}" if trimmed else "Civic grievance report"
+
+
+def _build_formal_description(cleaned_issue: str, locality: str = "") -> str:
+    lower = cleaned_issue.lower()
+    loc_phrase = f" near {locality.strip()}" if locality.strip() else ""
+    if re.search(
+        r"(electric|power|msedcl).*pole|pole.*(fall|broken|damage)|fallen.*pole", lower
+    ) or any(kw in cleaned_issue for kw in ("खांब", "खंभा")):
+        return (
+            f"An electric pole has fallen down in our street{loc_phrase} ({cleaned_issue}), "
+            "creating a severe public safety hazard for residents, pedestrians, and vehicles "
+            "due to potential live wires and road obstruction. Immediate site inspection, power "
+            "isolation if needed, and safe removal/restoration by the Electricity Distribution "
+            "Department are urgently requested."
+        )
+    if re.search(r"(exposed|live|hanging|broken).*(wire|cable)|shock|spark", lower) or any(
+        kw in cleaned_issue for kw in ("जिवंत तार", "वीज तार", "करंट", "शॉर्ट सर्किट")
+    ):
+        return (
+            f"Exposed or hanging electrical wiring has been reported{loc_phrase} "
+            f"({cleaned_issue}), posing an immediate risk of electrocution or short-circuit "
+            "hazard. Urgent repair and electrical safety intervention by the Electricity "
+            "Distribution Department are requested."
+        )
+    if re.search(r"pipe.*leak|leak|burst.*pipe", lower) or any(
+        kw in cleaned_issue for kw in ("पाइपलाइन", "पाईप", "गळती", "नल", "पाणीपुरवठा")
+    ):
+        return (
+            f"A drinking water pipeline leakage has been observed{loc_phrase} ({cleaned_issue}), "
+            "causing continuous water wastage, low supply pressure, and road waterlogging. "
+            "Immediate pipeline repair by the Water Supply Department is requested."
+        )
+    if re.search(r"drain|sewage|gutter|overflow|waterlog", lower) or any(
+        kw in cleaned_issue for kw in ("नाली", "गटार", "सांडपाणी", "ड्रेनेज", "तुंबलेली")
+    ):
+        return (
+            f"Blocked drainage and sewage overflow have been reported{loc_phrase} "
+            f"({cleaned_issue}), creating unhygienic conditions and health risks for residents. "
+            "Urgent desilting and clearance by the Sanitation Department are requested."
+        )
+    if re.search(r"pothole|damaged road|broken road|crater", lower) or any(
+        kw in cleaned_issue for kw in ("खड्डा", "खड्डे", "गड्ढा", "रस्ता", "सड़क")
+    ):
+        return (
+            f"Severe road surface damage and potholes exist{loc_phrase} ({cleaned_issue}), "
+            "creating traffic hazards and risking accidents for daily commuters. "
+            "Urgent road repair by the Public Works Department is requested."
+        )
+    return (
+        f"Civic grievance reported{loc_phrase}: {cleaned_issue.rstrip('.')}. "
+        "Requesting urgent inspection and resolution from the concerned department."
+    )
+
+
+def synthesize_unified_grievance_draft(
+    raw_text: str,
+    *,
+    existing_draft: PrefilledGrievanceDraft | None = None,
+    locality: str = "",
+) -> PrefilledGrievanceDraft | None:
+    """Build or enrich a structured PrefilledGrievanceDraft grounded in Category Master."""
+    cleaned = strip_conversational_meta(raw_text)
+    if existing_draft is None and not is_civic_problem_text(raw_text):
+        return None
+
+    existing_cat_id = (
+        existing_draft.category_id.strip().lower()
+        if existing_draft and existing_draft.category_id
+        else ""
+    )
+    matched_cat: dict[str, str] | None = None
+    if existing_cat_id:
+        matched_cat = next(
+            (r for r in load_category_master_rows() if r["category_id"].lower() == existing_cat_id),
+            None,
+        )
+    if matched_cat is None:
+        matched_cat = match_category_for_issue(
+            cleaned or raw_text,
+            category_hint=(existing_draft.category_hint if existing_draft else ""),
+        )
+
+    resolved_locality = (
+        (existing_draft.locality.strip() if existing_draft and existing_draft.locality else "")
+        or locality.strip()
+    )[:200]
+    taluka_hint = (
+        (
+            existing_draft.taluka_hint.strip()
+            if existing_draft and existing_draft.taluka_hint
+            else ""
+        )
+        or (
+            existing_draft.taluka_name.strip()
+            if existing_draft and existing_draft.taluka_name
+            else ""
+        )
+        or detect_taluka_hint(f"{raw_text} {resolved_locality}")
+    )[:80]
+
+    raw_title = existing_draft.title.strip() if existing_draft and existing_draft.title else ""
+    if existing_draft is not None and raw_title:
+        title = raw_title[:160]
+    else:
+        title = (
+            raw_title
+            if raw_title and raw_title.lower() not in _GENERIC_TITLES and len(raw_title) >= 8
+            else _build_formal_title(cleaned or raw_text)
+        )[:160]
+
+    raw_desc = (
+        existing_draft.description.strip() if existing_draft and existing_draft.description else ""
+    )
+    if existing_draft is not None and raw_desc:
+        # Never overwrite an LLM-authored draft description with raw chat templates.
+        description = raw_desc[:2000]
+    else:
+        is_lazy_echo = (
+            not raw_desc or len(raw_desc) < 40 or raw_desc.lower() == raw_text.strip().lower()
+        )
+        description = (
+            _build_formal_description(cleaned or raw_text, resolved_locality)
+            if is_lazy_echo
+            else raw_desc
+        )[:2000]
+
+    category_hint = (
+        (matched_cat["category_name"] if matched_cat else "")
+        or (existing_draft.category_hint if existing_draft else "")
+        or "Municipal Services"
+    )[:80]
+
+    updates: dict[str, str] = {
+        "title": title,
+        "description": description,
+        "category_hint": category_hint,
+        "locality": resolved_locality,
+        "category_id": (
+            (matched_cat["category_id"] if matched_cat else "")
+            or (existing_draft.category_id if existing_draft else "")
+        ),
+        "category_name": (
+            (matched_cat["category_name"] if matched_cat else "")
+            or (existing_draft.category_name if existing_draft else "")
+            or category_hint
+        ),
+        "subcategory": (
+            (matched_cat["subcategory"] if matched_cat else "")
+            or (existing_draft.subcategory if existing_draft else "")
+        ),
+        "department_name": (
+            (matched_cat["department_name"] if matched_cat else "")
+            or (existing_draft.department_name if existing_draft else "")
+        ),
+        "taluka_hint": taluka_hint,
+        "taluka_name": (
+            (existing_draft.taluka_name if existing_draft and existing_draft.taluka_name else "")
+            or taluka_hint
+        ),
+    }
+    if existing_draft is not None:
+        return existing_draft.model_copy(update=updates)
+    return PrefilledGrievanceDraft(**updates)  # type: ignore[arg-type]

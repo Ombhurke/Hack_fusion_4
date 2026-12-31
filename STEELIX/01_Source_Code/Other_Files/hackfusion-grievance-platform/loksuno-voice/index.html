@@ -1,0 +1,1189 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LokSuno Voice · Outbound, Clarification & Verification Console</title>
+<style>
+*{box-sizing:border-box}
+body{background:#eff5f3;color:#173932;font:15px/1.55 system-ui,-apple-system,sans-serif;margin:32px auto;padding:0 20px;max-width:880px}
+header,section,.row{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+header b{font:bold 26px Georgia,serif;letter-spacing:-0.01em}
+small{font-size:14px;color:#486760}
+main,article.card{background:#fff;padding:clamp(16px,3vw,28px);border:1px solid #cee0db;border-radius:12px;margin:16px 0}
+h1{font:bold 28px/1.2 Georgia,serif;margin:0 0 8px}
+h2{font:600 18px/1.3 Georgia,serif;margin:0}
+h3{font-size:14px;font-weight:600;margin:0 0 8px;color:#2c524a}
+p{margin:8px 0;overflow-wrap:anywhere}
+button{min-height:44px;font:inherit;font-size:14px;font-weight:600;background:#10634f;color:#fff;border:0;border-radius:8px;padding:10px 16px;cursor:pointer}
+button.secondary{background:#eff5f3;color:#173932;border:1px solid #9ab8b0}
+button.compact{min-height:44px;padding:8px 14px}
+button:disabled{opacity:.5;cursor:default}
+label.consent{display:flex;align-items:flex-start;gap:10px;cursor:pointer;font-size:14px}
+label.field{display:block;font-size:14px;font-weight:600;color:#2c524a;margin:0 0 4px}
+input[type=text],input[type=number],textarea,select{width:100%;min-height:44px;padding:8px 12px;border:1px solid #a8c3bc;border-radius:8px;font:inherit;font-size:14px;color:#173932;background:#fff}
+textarea{min-height:76px;resize:vertical}
+input[type=checkbox]{width:20px;height:20px;margin-top:2px;flex-shrink:0}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.checks{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;margin-top:8px}
+.checks label{display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer;padding:4px 0}
+.seg{display:inline-flex;border:1px solid #9ab8b0;border-radius:8px;overflow:hidden;margin-bottom:12px}
+.seg button{border-radius:0;background:#eff5f3;color:#173932;padding:8px 16px;min-height:44px;border:0}
+.seg button.active{background:#10634f;color:#fff}
+hr{border:0;border-top:1px solid #dbe5e2;margin:20px 0}
+strong{color:#12634c}
+.pills{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.pill{font-size:14px;font-weight:600;padding:4px 10px;border-radius:999px;border:1px solid #cee0db;background:#f4f9f7;color:#173932}
+.pill.warn{border-color:#e6c08a;background:#fff7e8;color:#8a4f0a}
+.pill.ok{border-color:#9bc9bc;background:#ebf6f2;color:#0f5745}
+.pill.err{border-color:#e0b0a4;background:#fdf1ee;color:#8e341a}
+#message,#objMessage{color:#963c20;font-size:14px}
+.list{list-style:none;padding:0;margin:12px 0 0;border-top:1px solid #e6eeeb}
+.list li{padding:12px 0;border-bottom:1px solid #e6eeeb;font-size:14px}
+.list .meta{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;color:#486760;align-items:center}
+.list .sum{margin-top:4px;color:#173932;overflow-wrap:anywhere}
+.obj-active{background:#f4f9f7;padding:12px;border-radius:8px;border:1px solid #a8c3bc}
+.kv{margin:8px 0 0;display:grid;grid-template-columns:max-content 1fr;gap:4px 12px;font-size:14px}
+.kv dt{color:#486760;font-weight:600}
+.kv dd{margin:0;color:#173932;overflow-wrap:anywhere}
+.preview-box{margin-top:12px;padding:12px;border:1px solid #a8c3bc;border-radius:8px;background:#f4f9f7}
+.mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:13px;word-break:break-all}
+.split-status{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:8px}
+.stat-cell{border:1px solid #dbe5e2;border-radius:8px;padding:12px;background:#fbfdfc}
+.stat-cell .k{font-size:13px;color:#486760;display:block}
+.stat-cell .v{font-size:15px;font-weight:600;color:#173932;margin-top:4px;display:block}
+.subhead{margin:16px 0 4px;font-size:14px;font-weight:600;color:#2c524a}
+</style>
+<header>
+  <b>LokSuno Voice</b>
+  <div class="pills">
+    <span class="pill" id="toolStatus">Tools: Checking</span>
+    <small>Private console · Local only</small>
+  </div>
+</header>
+
+<main>
+  <h1>Outbound call &amp; review console</h1>
+  <p>Run deliberate test calls for Stage 2 clarification or Stage 3 citizen resolution verification. Selected objective variables are injected automatically on dial. A completed call never counts as confirmation or closes a grievance.</p>
+  <section style="margin-top:12px">
+    <small>Destination: <strong id="target">Checking</strong></small>
+    <span class="pill" id="quota">Calls today: —</span>
+  </section>
+  <hr>
+  <label class="consent"><input type="checkbox" id="agree"> <span>This is my test number. I give fresh consent for one paid call and provider processing of this conversation.</span></label>
+  <div class="row" style="margin-top:12px;justify-content:flex-start">
+    <button id="dial" disabled>Call my phone</button>
+    <span id="gateNote" class="pill warn" hidden></span>
+  </div>
+  <hr>
+  <section><h2>Latest call outcome</h2><small id="latestCase"></small></section>
+  <div class="split-status">
+    <div class="stat-cell">
+      <span class="k">Conversation / transport status</span>
+      <span class="v" id="state" role="status">Connecting</span>
+    </div>
+    <div class="stat-cell">
+      <span class="k" id="taskStateLabel">Objective outcome status</span>
+      <span class="v" id="taskState">—</span>
+    </div>
+  </div>
+  <p id="detail"></p>
+  <small id="source"></small>
+  <div class="row" style="margin-top:12px;justify-content:flex-start">
+    <button hidden class="secondary" id="lookup">Check provider</button>
+    <button hidden class="secondary" id="reconcileUnknown">I checked provider — mark reconciled</button>
+  </div>
+  <p id="message" role="alert"></p>
+</main>
+
+<article class="card">
+  <section>
+    <h2>Call objectives</h2>
+    <small id="activeObjLabel">None selected</small>
+  </section>
+  <p><small>Create a local fictional clarification or resolution-verification objective. Selected objectives are automatically bound to the next call with zero manual ElevenLabs variable entry.</small></p>
+
+  <div class="seg" role="tablist" aria-label="Objective type">
+    <button type="button" id="tabClar" class="active" role="tab" aria-selected="true">Clarification (Stage 2)</button>
+    <button type="button" id="tabVer" role="tab" aria-selected="false">Resolution verification (Stage 3)</button>
+  </div>
+
+  <form id="objForm">
+    <div class="grid2">
+      <div>
+        <label class="field" for="objCaseRef">Case reference</label>
+        <input type="text" id="objCaseRef" placeholder="LS-2026-DEMO01" required>
+      </div>
+      <div>
+        <label class="field" for="objVersion">Case version</label>
+        <input type="number" id="objVersion" min="1" value="1" required>
+      </div>
+    </div>
+
+    <div id="clarFields">
+      <div style="margin-top:12px">
+        <label class="field" for="objSummary">Short summary</label>
+        <input type="text" id="objSummary" placeholder="Streetlight outage near Dharampeth market reported for 3 nights.">
+      </div>
+      <div style="margin-top:12px">
+        <label class="field" for="objKnown">Known facts (one key: value per line, or JSON object)</label>
+        <textarea id="objKnown" placeholder="category: Streetlight&#10;taluka: Nanded&#10;reported_duration: 3 nights"></textarea>
+      </div>
+      <div style="margin-top:12px">
+        <h3>Missing fields to ask about</h3>
+        <div class="checks" id="missingChecks"></div>
+      </div>
+    </div>
+
+    <div id="verFields" hidden>
+      <div class="grid2" style="margin-top:12px">
+        <div>
+          <label class="field" for="verCycleId">Verification cycle ID</label>
+          <input type="text" id="verCycleId" placeholder="cyc-LS-2026-DEMO01-v2-01">
+        </div>
+        <div>
+          <label class="field" for="verDeadline">Deadline (ISO-8601 UTC)</label>
+          <input type="text" id="verDeadline" placeholder="2026-12-31T18:00:00Z">
+        </div>
+      </div>
+      <div style="margin-top:12px">
+        <label class="field" for="verProblem">Reported problem</label>
+        <textarea id="verProblem" placeholder="Low water pressure during morning supply near Ganesh Nagar lane 3."></textarea>
+      </div>
+      <div style="margin-top:12px">
+        <label class="field" for="verAction">Reported corrective action</label>
+        <textarea id="verAction" placeholder="Replaced faulty gate valve and flushed the branch supply line."></textarea>
+      </div>
+      <div style="margin-top:12px">
+        <label class="field" for="verEvidence">Permitted evidence summary (citizen-safe)</label>
+        <textarea id="verEvidence" placeholder="Pressure reading recorded at 1.4 bar after valve replacement."></textarea>
+      </div>
+      <div style="margin-top:12px">
+        <label class="field" for="verQuestions">Verification questions (optional, one per line)</label>
+        <textarea id="verQuestions" placeholder="Leave blank to generate grounded questions from the problem and corrective action."></textarea>
+      </div>
+    </div>
+
+    <div class="row" style="margin-top:12px;justify-content:flex-start">
+      <button type="submit" class="secondary">Save &amp; select objective</button>
+    </div>
+    <p id="objMessage" role="alert"></p>
+  </form>
+
+  <div id="previewBox" class="preview-box" hidden>
+    <section>
+      <h3>Browser preview session token</h3>
+      <button type="button" class="secondary compact" id="hidePreview">Hide token</button>
+    </section>
+    <p><small id="previewMeta"></small></p>
+    <p class="mono" id="previewCap"></p>
+    <p><small>Paste into ElevenLabs browser preview secret dynamic variable <code>secret__voice_tool_cap</code> (header only — never in prompt or logs). Expires in 15 minutes; held in memory only.</small></p>
+  </div>
+
+  <hr>
+  <section><h3>Saved objectives</h3><small id="objCount">0 saved</small></section>
+  <ul id="objectives" class="list"></ul>
+</article>
+
+<article class="card">
+  <section><h2>Pending-review verification responses</h2><small id="verCount">0 recorded</small></section>
+  <p><small>Saved for officer review only. Does not override email/WhatsApp feedback or close any grievance. Late responses are kept strictly separate from timely outcomes.</small></p>
+  <div class="subhead">Timely responses</div>
+  <ul id="verTimely" class="list"></ul>
+  <div class="subhead">Late responses (kept separate)</div>
+  <ul id="verLate" class="list"></ul>
+</article>
+
+<article class="card">
+  <section><h2>Pending-review clarifications</h2><small id="clarCount">0 recorded</small></section>
+  <p><small>Confirmed answers, caller corrections, unconfirmed items, and unresolved fields are stored separately. Nothing modifies the canonical grievance.</small></p>
+  <ul id="clarifications" class="list"></ul>
+</article>
+
+<article class="card">
+  <section><h2>Call history</h2><small id="histCount">0 recorded</small></section>
+  <ul id="history" class="list"></ul>
+</article>
+
+<article class="card">
+  <section>
+    <h2>Stage 4 · Inbound &amp; browser voice</h2>
+    <div class="pills">
+      <span class="pill" id="inbStatus">Inbound: Checking</span>
+      <span class="pill" id="brwStatus">Browser: Checking</span>
+    </div>
+  </section>
+  <p><small>Both PSTN inbound calls and ElevenLabs browser voice share the same authenticated <code>VoiceSession</code>, policy gates, Nanded-only draft store, and single-use status verification. Disabled by default; API keys never leave the server.</small></p>
+
+  <hr>
+  <h3>Live browser voice call (ElevenLabs SDK)</h3>
+  <form id="brwForm">
+    <div class="grid2">
+      <div>
+        <label class="field" for="brwMode">Mode</label>
+        <select id="brwMode">
+          <option value="inbound_intake">Inbound intake / status enquiry</option>
+          <option value="clarification">Selected Stage 2 clarification objective</option>
+          <option value="resolution_verification">Selected Stage 3 verification objective</option>
+        </select>
+      </div>
+      <div>
+        <label class="field" for="brwPhone">Optional test phone scope (E.164)</label>
+        <input type="text" id="brwPhone" placeholder="+910000000000">
+      </div>
+    </div>
+    <label class="consent" style="margin-top:10px"><input type="checkbox" id="brwConsent"> <span>I give fresh consent for one browser voice conversation using the same agent and policy gates. Microphone access is requested only after you click Start voice call.</span></label>
+    <div class="row" style="margin-top:10px;justify-content:flex-start">
+      <button type="submit" id="brwStart" disabled>Start voice call</button>
+      <button type="button" class="secondary" id="brwEnd" disabled>End call</button>
+      <span class="pill" id="brwCallState" role="status">Idle</span>
+    </div>
+    <p id="brwMessage" style="color:#486760;font-size:14px" role="status"></p>
+  </form>
+  <p><small>Signed URLs and scoped capabilities stay inside the live SDK session only — never shown, copied, or saved to browser storage. The signed provider callback remains the authoritative terminal outcome.</small></p>
+
+  <hr>
+  <section><h3>Offline status cases &amp; single-use grants</h3><small id="inbGrantCount">0 grants</small></section>
+  <form id="statusCaseForm" style="margin-top:8px">
+    <div class="grid2">
+      <div><label class="field" for="scRef">Case ref</label><input type="text" id="scRef" placeholder="LS-2026-DEMO01" required></div>
+      <div><label class="field" for="scAcct">Account ID</label><input type="text" id="scAcct" placeholder="acct_local_1" required></div>
+      <div><label class="field" for="scPhone">Authorized phone (E.164)</label><input type="text" id="scPhone" placeholder="+910000000000" required></div>
+      <div><label class="field" for="scLabel">Citizen-safe status</label><input type="text" id="scLabel" placeholder="In progress" required></div>
+    </div>
+    <div style="margin-top:8px"><label class="field" for="scSummary">Citizen-safe summary</label><input type="text" id="scSummary" placeholder="Field inspection scheduled; no internal notes included." required></div>
+    <div class="row" style="margin-top:8px;justify-content:flex-start">
+      <button type="submit" class="secondary">Save local status case</button>
+      <button type="button" class="secondary" id="mintGrantBtn">Issue single-use grant</button>
+    </div>
+    <p id="scMessage" style="color:#963c20;font-size:14px" role="alert"></p>
+  </form>
+  <div id="grantBox" class="preview-box" hidden>
+    <section><h3>One-time status authorization grant</h3><button type="button" class="secondary compact" id="hideGrant">Hide</button></section>
+    <p><small id="grantMeta"></small></p>
+    <p class="mono" id="grantCode"></p>
+  </div>
+  <ul id="inbGrants" class="list"></ul>
+
+  <hr>
+  <section><h3>Inbound &amp; browser calls</h3><small id="inbCallCount">0 recorded</small></section>
+  <ul id="inbCalls" class="list"></ul>
+
+  <hr>
+  <section><h3>Pending-review intake drafts (Nanded only)</h3><small id="inbDraftCount">0 drafts</small></section>
+  <p><small>Local drafts only — no canonical grievance or ticket number is ever created here.</small></p>
+  <ul id="inbDrafts" class="list"></ul>
+
+  <hr>
+  <section><h3>Inbound &amp; browser tool audit</h3><small id="inbAuditCount">0 events</small></section>
+  <ul id="inbAudit" class="list"></ul>
+</article>
+
+<article class="card">
+  <section>
+    <h2>Stage 5 · Voice &amp; WhatsApp handoff (grouped by case)</h2>
+    <span class="pill warn" id="waModePill">Offline adapter · No sends</span>
+  </section>
+  <p><small>Pending Meta Cloud WhatsApp handoff intents proposed from PSTN or browser voice sessions. Requires explicit channel consent, verified opt-in number, allowlist, 24h service window or approved template, and budget. No real WhatsApp messages are sent in Stage 5.</small></p>
+  <div id="waGrouped"></div>
+  <p id="waMessage" style="color:#963c20;font-size:14px" role="alert"></p>
+</article>
+
+<article class="card">
+  <section>
+    <h2>Stage 6 · Call planner queue &amp; unified voice budget</h2>
+    <div class="pills">
+      <span class="pill warn">Offline executor only · No live calls</span>
+      <span class="pill" id="plnBudget">Budget: —</span>
+      <span class="pill" id="plnHours">Hours: —</span>
+    </div>
+  </section>
+  <p><small>Deterministic justification queue shared across PSTN outbound, inbound, and browser voice. Revalidates case version, consent, opt-out, deadline, and IST calling hours (09:00–20:00 IST) before execution. Never auto-closes grievances.</small></p>
+  <div class="row" style="margin-top:8px;justify-content:flex-start">
+    <button type="button" class="secondary compact" id="plnRunOffline">Simulate next due (answered)</button>
+    <button type="button" class="secondary compact" id="plnRecover">Recover stale leases</button>
+  </div>
+  <p id="plnMessage" style="color:#486760;font-size:14px" role="status"></p>
+  <ul id="plnQueue" class="list"></ul>
+</article>
+
+<article class="card">
+  <section><h2>Tool audit trace</h2><small id="auditCount">0 events</small></section>
+  <p><small>Sanitized requests and outcomes from port 8766 tool endpoints. Raw secrets and unnecessary PII are excluded.</small></p>
+  <ul id="audit" class="list"></ul>
+</article>
+
+<small>Deliberate calls only · fresh consent per attempt · 60-second cooldown · no automatic redial · officer review required.</small>
+
+<script>
+const el=id=>document.getElementById(id)
+const key=location.hash.slice(1)||sessionStorage.getItem('voice')
+if(key)sessionStorage.setItem('voice',key)
+history.replaceState(null,'','/')
+let session,latestCallId=null,latestSid=null,canCall=false,busy=false,activeObjectiveId=null,formMode='clarification'
+
+const ALLOWED_FIELDS=[
+  ['landmark','Landmark'],
+  ['locality','Locality / area'],
+  ['duration','Duration'],
+  ['access_note','Access note'],
+  ['severity_detail','Severity detail'],
+  ['preferred_visit_window','Preferred visit window'],
+  ['additional_context','Additional context'],
+]
+
+const STATE_LABELS={
+  ready:'Ready for a deliberate call',
+  accepted:'Accepted · awaiting terminal result',
+  unknown:'Uncertain · check ElevenLabs & Twilio',
+  ended:'Conversation ended',
+  'no-answer':'No answer',
+  busy:'Busy',
+  failed:'Failed',
+  rejected:'Request rejected',
+  transport_unverified:'Transport ended — conversation unverified',
+  initiating:'Sending request',
+}
+
+const CLAR_LABELS={
+  not_started:'No clarification recorded (call ended ≠ clarified)',
+  no_clarification:'No answers submitted',
+  unconfirmed_pending_review:'Unconfirmed answers only — needs confirmation',
+  partial_pending_review:'Partial clarification — pending review',
+  clarified_pending_review:'All missing fields confirmed — pending review',
+}
+
+const VER_LABELS={
+  not_started:'No verification recorded (call ended ≠ confirmed)',
+  needs_confirmation:'Unconfirmed response — needs confirmation',
+  irrelevant_pending_review:'Irrelevant / unrelated speech — officer review',
+  contradiction_pending_review:'Contradictory response — flagged for officer review',
+  verified_resolved_pending_review:'Citizen confirmed resolved — officer review only',
+  verified_not_resolved_pending_review:'Citizen reported not resolved — officer review',
+  verified_unsure_pending_review:'Citizen unsure — officer review',
+  verified_declined_pending_review:'Citizen declined to answer — officer review',
+  late_reply_pending_review:'Late response received after deadline — kept separate',
+}
+
+function setFormMode(mode){
+  formMode=mode
+  const isVer=mode==='resolution_verification'
+  el('clarFields').hidden=isVer
+  el('verFields').hidden=!isVer
+  el('tabClar').className=isVer?'':'active'
+  el('tabClar').setAttribute('aria-selected',String(!isVer))
+  el('tabVer').className=isVer?'active':''
+  el('tabVer').setAttribute('aria-selected',String(isVer))
+  el('objMessage').textContent=''
+}
+el('tabClar').onclick=()=>setFormMode('clarification')
+el('tabVer').onclick=()=>setFormMode('resolution_verification')
+
+function buildMissingCheckboxes(){
+  const host=el('missingChecks')
+  for(const [val,label] of ALLOWED_FIELDS){
+    const lbl=document.createElement('label')
+    const cb=document.createElement('input')
+    cb.type='checkbox'
+    cb.value=val
+    cb.name='missing_field'
+    if(val==='landmark'||val==='preferred_visit_window')cb.checked=true
+    const span=document.createElement('span')
+    span.textContent=label
+    lbl.append(cb,span)
+    host.appendChild(lbl)
+  }
+}
+buildMissingCheckboxes()
+
+function sourceLabel(kind){
+  if(kind==='lookup')return 'Provider lookup · webhook unconfirmed'
+  if(kind==='manual_reconcile')return 'Manually reconciled by operator'
+  if(kind)return 'Signed webhook received'
+  return ''
+}
+
+function fmtTime(sec){
+  return sec?new Date(sec*1000).toLocaleString():''
+}
+
+function makePill(text,cls=''){
+  const span=document.createElement('span')
+  span.className='pill'+(cls?' '+cls:'')
+  span.textContent=text
+  return span
+}
+
+function enable(){
+  el('dial').disabled=!canCall||busy||!el('agree').checked
+}
+
+function addKv(dl,k,v){
+  const dt=document.createElement('dt');dt.textContent=k
+  const dd=document.createElement('dd');dd.textContent=v
+  dl.append(dt,dd)
+}
+
+function renderObjectives(items,toolConfigured){
+  const list=el('objectives')
+  list.innerHTML=''
+  el('objCount').textContent=`${items.length} saved`
+  const activeObj=items.find(o=>o.objective_id===activeObjectiveId)
+  el('activeObjLabel').textContent=activeObj
+    ?`Active: ${activeObj.case_ref} v${activeObj.case_version} (${activeObj.objective_type==='resolution_verification'?'verification':'clarification'})`
+    :'None selected'
+  if(!items.length){
+    const li=document.createElement('li')
+    li.textContent='No objectives saved yet.'
+    list.appendChild(li)
+    return
+  }
+  for(const o of items){
+    const isVer=o.objective_type==='resolution_verification'
+    const li=document.createElement('li')
+    if(o.objective_id===activeObjectiveId)li.className='obj-active'
+    const meta=document.createElement('div')
+    meta.className='meta'
+    const left=document.createElement('strong')
+    left.textContent=`${o.case_ref} · v${o.case_version}`+(isVer&&o.cycle_id?` · ${o.cycle_id}`:'')
+    const right=document.createElement('div')
+    right.className='pills'
+    right.appendChild(makePill(isVer?'Verification':'Clarification',isVer?'ok':''))
+    if(o.objective_id===activeObjectiveId)right.appendChild(makePill('Active for next call','ok'))
+    if(isVer){
+      if(o.is_deadline_expired)right.appendChild(makePill('Deadline passed','warn'))
+      if(o.effective_timely_outcome)right.appendChild(makePill('Timely: '+o.effective_timely_outcome.replace(/_/g,' '),'ok'))
+      if(o.late_submission_count)right.appendChild(makePill(`${o.late_submission_count} late`,'warn'))
+    }else{
+      right.appendChild(makePill(`${o.unresolved_fields.length} unresolved`,o.unresolved_fields.length?'warn':'ok'))
+    }
+    meta.append(left,right)
+    const sum=document.createElement('div')
+    sum.className='sum'
+    sum.textContent=o.summary
+    const kv=document.createElement('dl')
+    kv.className='kv'
+    if(isVer){
+      addKv(kv,'Corrective action',o.reported_corrective_action||'—')
+      addKv(kv,'Evidence summary',o.permitted_evidence_summary||'—')
+      addKv(kv,'Deadline (UTC)',o.deadline_at||'—')
+      const uq=Array.isArray(o.unresolved_questions)?o.unresolved_questions:[]
+      addKv(kv,'Unresolved questions',uq.length?uq.join(' | '):'All timely questions answered (officer review)')
+    }else{
+      const knownText=Object.entries(o.known_facts||{}).map(([k,v])=>`${k}: ${v}`).join('; ')
+      addKv(kv,'Known facts',knownText||'None')
+      addKv(kv,'Missing',o.missing_fields.join(', ')||'None')
+      addKv(kv,'Unresolved',o.unresolved_fields.join(', ')||'All confirmed (pending review)')
+      const confirmedEntries=Object.entries(o.confirmed_answers||{})
+      if(confirmedEntries.length)addKv(kv,'Confirmed',confirmedEntries.map(([k,v])=>`${k}: ${v}`).join('; '))
+    }
+    const actions=document.createElement('div')
+    actions.className='row'
+    actions.style.marginTop='10px'
+    actions.style.justifyContent='flex-start'
+    const selBtn=document.createElement('button')
+    selBtn.type='button'
+    selBtn.className='secondary compact'
+    selBtn.textContent=o.objective_id===activeObjectiveId?'Selected':'Select for next call'
+    selBtn.disabled=busy||o.objective_id===activeObjectiveId
+    selBtn.onclick=()=>run('objectives/'+encodeURIComponent(o.objective_id)+'/select')
+    const prevBtn=document.createElement('button')
+    prevBtn.type='button'
+    prevBtn.className='secondary compact'
+    prevBtn.textContent='Browser preview token'
+    prevBtn.disabled=busy||!toolConfigured
+    prevBtn.onclick=()=>createPreview(o.objective_id)
+    actions.append(selBtn,prevBtn)
+    li.append(meta,sum,kv,actions)
+    list.appendChild(li)
+  }
+}
+
+function renderVerList(hostId,items,emptyText){
+  const list=el(hostId)
+  list.innerHTML=''
+  if(!items.length){
+    const li=document.createElement('li')
+    li.textContent=emptyText
+    list.appendChild(li)
+    return
+  }
+  for(const v of items){
+    const li=document.createElement('li')
+    const meta=document.createElement('div')
+    meta.className='meta'
+    const left=document.createElement('strong')
+    left.textContent=`${v.case_ref} · v${v.case_version} · ${v.cycle_id} · ${v.source}`
+    const right=document.createElement('div')
+    right.className='pills'
+    const cls=v.contradiction_detected||v.is_late?'warn':v.explicitly_confirmed&&v.is_relevant?'ok':''
+    right.appendChild(makePill(v.effective_outcome.replace(/_/g,' '),cls))
+    if(v.contradiction_detected)right.appendChild(makePill('Contradiction','err'))
+    if(v.is_late)right.appendChild(makePill('Late','warn'))
+    right.appendChild(makePill(v.review_status.replace(/_/g,' ')))
+    const ts=document.createElement('span')
+    ts.textContent=fmtTime(v.created_at)
+    right.appendChild(ts)
+    meta.append(left,right)
+    const kv=document.createElement('dl')
+    kv.className='kv'
+    addKv(kv,'Claimed / confirmed',`${v.claimed_outcome} · explicitly confirmed: ${v.explicitly_confirmed?'yes':'no'} · relevant: ${v.is_relevant?'yes':'no'}`)
+    if(v.explanation)addKv(kv,'Explanation',v.explanation)
+    if(Array.isArray(v.corrections)&&v.corrections.length){
+      addKv(kv,'Corrections',v.corrections.map(x=>`${x.previous_submission_id}: ${x.previous_outcome} → ${x.new_outcome}`).join('; '))
+    }
+    const uq=Array.isArray(v.unresolved_questions)?v.unresolved_questions:[]
+    addKv(kv,'Unresolved questions',uq.length?uq.join(' | '):'None')
+    addKv(kv,'Deadline (UTC)',v.deadline_at||'—')
+    if(v.conversation)addKv(kv,'Conversation',v.conversation)
+    li.append(meta,kv)
+    list.appendChild(li)
+  }
+}
+
+function renderVerifications(items){
+  el('verCount').textContent=`${items.length} recorded`
+  const timely=items.filter(v=>!v.is_late)
+  const late=items.filter(v=>v.is_late)
+  renderVerList('verTimely',timely,'No timely verification responses recorded yet.')
+  renderVerList('verLate',late,'No late responses recorded.')
+}
+
+function renderClarifications(items){
+  const list=el('clarifications')
+  list.innerHTML=''
+  el('clarCount').textContent=`${items.length} recorded`
+  if(!items.length){
+    const li=document.createElement('li')
+    li.textContent='No clarification submissions yet.'
+    list.appendChild(li)
+    return
+  }
+  for(const c of items){
+    const li=document.createElement('li')
+    const meta=document.createElement('div')
+    meta.className='meta'
+    const left=document.createElement('strong')
+    left.textContent=`${c.case_ref} · v${c.case_version} · ${c.source}`
+    const badgeCls=c.review_status==='pending_review'?'ok':c.review_status==='needs_confirmation'?'warn':''
+    const right=document.createElement('div')
+    right.className='pills'
+    right.appendChild(makePill(c.review_status.replace(/_/g,' '),badgeCls))
+    const ts=document.createElement('span')
+    ts.textContent=fmtTime(c.created_at)
+    right.appendChild(ts)
+    meta.append(left,right)
+    const kv=document.createElement('dl')
+    kv.className='kv'
+    const ans=Object.entries(c.answers||{})
+    addKv(kv,'Confirmed',ans.length?ans.map(([k,v])=>`${k}: ${v}`).join('; '):'None')
+    const unc=Object.entries(c.unconfirmed||{})
+    if(unc.length)addKv(kv,'Unconfirmed',unc.map(([k,v])=>`${k}: ${v}`).join('; '))
+    if(Array.isArray(c.corrections)&&c.corrections.length){
+      addKv(kv,'Corrections',c.corrections.map(x=>`${x.field}: "${x.previous}" → "${x.new}"`).join('; '))
+    }
+    addKv(kv,'Unresolved',Array.isArray(c.unresolved_fields)&&c.unresolved_fields.length?c.unresolved_fields.join(', '):'None')
+    if(c.conversation)addKv(kv,'Conversation',c.conversation)
+    li.append(meta,kv)
+    list.appendChild(li)
+  }
+}
+
+function renderHistory(items){
+  const list=el('history')
+  list.innerHTML=''
+  el('histCount').textContent=`${items.length} recorded`
+  if(!items.length){
+    const li=document.createElement('li')
+    li.textContent='No calls recorded yet.'
+    list.appendChild(li)
+    return
+  }
+  for(const item of items){
+    const li=document.createElement('li')
+    const meta=document.createElement('div')
+    meta.className='meta'
+    const left=document.createElement('strong')
+    left.textContent=STATE_LABELS[item.state]||item.state
+    const right=document.createElement('span')
+    right.textContent=[fmtTime(item.created),item.duration!=null?item.duration+'s':'',sourceLabel(item.kind)].filter(Boolean).join(' · ')
+    meta.append(left,right)
+    li.appendChild(meta)
+    if(item.objective_case_ref){
+      const sub=document.createElement('div')
+      sub.className='sum'
+      if(item.objective_type==='resolution_verification'){
+        const verText=VER_LABELS[item.verification_status]||item.verification_status||'Not started'
+        sub.textContent=`Verification ${item.objective_case_ref} v${item.objective_case_version||1}${item.objective_cycle_id?' · '+item.objective_cycle_id:''} · ${verText}`
+      }else{
+        const clarText=CLAR_LABELS[item.clarification_status]||item.clarification_status||'Not started'
+        sub.textContent=`Clarification ${item.objective_case_ref} v${item.objective_case_version||1} · ${clarText}`
+      }
+      li.appendChild(sub)
+    }
+    if(item.summary){
+      const sum=document.createElement('div')
+      sum.className='sum'
+      sum.textContent=item.summary
+      li.appendChild(sum)
+    }
+    list.appendChild(li)
+  }
+}
+
+function renderAudit(items){
+  const list=el('audit')
+  list.innerHTML=''
+  el('auditCount').textContent=`${items.length} events`
+  if(!items.length){
+    const li=document.createElement('li')
+    li.textContent='No tool requests recorded yet.'
+    list.appendChild(li)
+    return
+  }
+  for(const a of items){
+    const li=document.createElement('li')
+    const meta=document.createElement('div')
+    meta.className='meta'
+    const left=document.createElement('strong')
+    left.textContent=`${a.tool_name} · ${a.outcome}`
+    const right=document.createElement('div')
+    right.className='pills'
+    right.appendChild(makePill('HTTP '+a.http_status,a.http_status>=400?'err':'ok'))
+    const ts=document.createElement('span')
+    ts.textContent=fmtTime(a.received_at)
+    right.appendChild(ts)
+    meta.append(left,right)
+    const sum=document.createElement('div')
+    sum.className='sum'
+    sum.textContent=[a.case_ref||'',a.conversation||'',a.detail||''].filter(Boolean).join(' · ')
+    li.append(meta,sum)
+    list.appendChild(li)
+  }
+}
+
+function applyPayload(d){
+  if(d.session)session=d.session
+  if(d.destination)el('target').textContent=d.destination
+  canCall=Boolean(d.can_call)
+  latestCallId=d.id||null;latestSid=d.sid||null
+  activeObjectiveId=d.active_objective_id||null
+  const toolConfigured=Boolean(d.tool_configured)
+  const tp=el('toolStatus')
+  tp.textContent=toolConfigured?'Tools: Configured':'Tools: VOICE_TOOL_SECRET missing'
+  tp.className='pill '+(toolConfigured?'ok':'warn')
+  el('quota').textContent=`Calls today: ${d.calls_today??0} / ${d.daily_cap??3}`
+  const note=el('gateNote')
+  if(!canCall&&d.blocked_reason){note.textContent=d.blocked_reason;note.hidden=false}
+  else{note.hidden=true;note.textContent=''}
+  el('state').textContent=STATE_LABELS[d.state]||d.state
+  el('latestCase').textContent=d.objective_case_ref
+    ?`${d.objective_case_ref} v${d.objective_case_version||1}`+(d.objective_cycle_id?` · ${d.objective_cycle_id}`:'')
+    :'No linked objective'
+  if(d.objective_type==='resolution_verification'){
+    el('taskStateLabel').textContent='Verification status'
+    el('taskState').textContent=VER_LABELS[d.verification_status]||d.verification_status||'Not started'
+  }else if(d.objective_id){
+    el('taskStateLabel').textContent='Clarification status'
+    el('taskState').textContent=CLAR_LABELS[d.clarification_status]||d.clarification_status||'Not started'
+  }else{
+    el('taskStateLabel').textContent='Objective outcome status'
+    el('taskState').textContent='No objective linked'
+  }
+  el('detail').textContent=d.summary||''
+  el('source').textContent=[d.duration!=null?d.duration+' seconds':'',sourceLabel(d.kind)].filter(Boolean).join(' · ')
+  el('lookup').hidden=!((d.state==='accepted'||d.state==='unknown')&&d.conversation)
+  el('reconcileUnknown').hidden=!(d.manual_reconcile_available&&latestCallId)
+  if(Array.isArray(d.objectives))renderObjectives(d.objectives,toolConfigured)
+  if(Array.isArray(d.verifications))renderVerifications(d.verifications)
+  if(Array.isArray(d.clarifications))renderClarifications(d.clarifications)
+  if(Array.isArray(d.history))renderHistory(d.history)
+  if(Array.isArray(d.tool_audit))renderAudit(d.tool_audit)
+}
+
+async function run(action,extraHeaders={},jsonBody=null){
+  if(busy)return
+  busy=true;enable();el('message').textContent=''
+  try{
+    const method=action==='readiness'?'GET':'POST'
+    const hdrs={Authorization:'Bearer '+key,...extraHeaders}
+    if(action==='calls'){
+      hdrs['X-Confirm-Call']=session||''
+      hdrs['X-Consent-Checked']=el('agree').checked?'true':'false'
+    }
+    const opts={method,headers:hdrs}
+    if(jsonBody!==null){
+      hdrs['Content-Type']='application/json'
+      opts.body=JSON.stringify(jsonBody)
+    }
+    const r=await fetch('/voice/'+action,opts)
+    if(!r.ok){
+      const err=await r.json().catch(()=>({}))
+      throw Error(err.detail||(r.status===429?'Cooldown or daily cap active.':r.status===401?'Open the console from the launcher.':'Request blocked. Check provider status before retrying.'))
+    }
+    const d=await r.json()
+    if(action==='calls')el('agree').checked=false
+    applyPayload(d)
+  }catch(e){
+    canCall=false
+    el('message').textContent=e.message
+  }finally{
+    busy=false;enable()
+  }
+}
+
+async function createPreview(objectiveId){
+  if(busy)return
+  busy=true;enable();el('objMessage').textContent=''
+  try{
+    const r=await fetch('/voice/objectives/'+encodeURIComponent(objectiveId)+'/preview-session',{
+      method:'POST',
+      headers:{Authorization:'Bearer '+key},
+    })
+    if(!r.ok){
+      const err=await r.json().catch(()=>({}))
+      throw Error(err.detail||'Could not create browser preview token.')
+    }
+    const d=await r.json()
+    const cycle=d.cycle_id?` · cycle ${d.cycle_id}`:''
+    el('previewMeta').textContent=`${d.objective_type} · ${d.case_ref} v${d.case_version}${cycle} · expires ${fmtTime(d.expires_at)} · destination ${d.destination}`
+    el('previewCap').textContent=d.secret__voice_tool_cap
+    el('previewBox').hidden=false
+  }catch(e){
+    el('objMessage').textContent=e.message
+  }finally{
+    busy=false;enable()
+  }
+}
+
+function parseKnownFacts(raw){
+  const text=(raw||'').trim()
+  if(!text)return {}
+  if(text.startsWith('{')){
+    const parsed=JSON.parse(text)
+    if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw Error('Known facts JSON must be an object.')
+    return parsed
+  }
+  const out={}
+  for(const line of text.split(/\r?\n/)){
+    const trimmed=line.trim()
+    if(!trimmed)continue
+    const idx=trimmed.indexOf(':')
+    if(idx<=0)throw Error(`Use "key: value" on line: ${trimmed}`)
+    out[trimmed.slice(0,idx).trim()]=trimmed.slice(idx+1).trim()
+  }
+  return out
+}
+
+el('hidePreview').onclick=()=>{
+  el('previewCap').textContent=''
+  el('previewBox').hidden=true
+}
+
+el('objForm').onsubmit=async ev=>{
+  ev.preventDefault()
+  el('objMessage').textContent=''
+  try{
+    const version=Number.parseInt(el('objVersion').value,10)
+    const case_version=Number.isFinite(version)&&version>0?version:1
+    const case_ref=el('objCaseRef').value.trim()
+    if(formMode==='resolution_verification'){
+      const qLines=el('verQuestions').value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)
+      await run('objectives',{},{
+        objective_type:'resolution_verification',
+        case_ref,
+        case_version,
+        cycle_id:el('verCycleId').value.trim(),
+        deadline_at:el('verDeadline').value.trim(),
+        reported_problem:el('verProblem').value.trim(),
+        reported_corrective_action:el('verAction').value.trim(),
+        permitted_evidence_summary:el('verEvidence').value.trim(),
+        verification_questions:qLines.length?qLines:null,
+      })
+    }else{
+      const known_facts=parseKnownFacts(el('objKnown').value)
+      const missing_fields=[...document.querySelectorAll('input[name="missing_field"]:checked')].map(x=>x.value)
+      if(!missing_fields.length)throw Error('Select at least one missing field.')
+      await run('objectives',{},{
+        objective_type:'clarification',
+        case_ref,
+        case_version,
+        summary:el('objSummary').value.trim(),
+        known_facts,
+        missing_fields,
+      })
+    }
+  }catch(e){
+    el('objMessage').textContent=e.message
+  }
+}
+
+el('agree').onchange=enable
+el('dial').onclick=()=>{
+  if(canCall&&el('agree').checked&&confirm('Start one paid outbound call now?')){
+    run('calls')
+  }
+}
+el('lookup').onclick=()=>run('reconcile')
+el('reconcileUnknown').onclick=()=>{
+  if(!latestCallId)return
+  const sid=prompt('Check the exact Call SID in Twilio Console. Enter that SID'+(latestSid?' (expected '+latestSid+')':' (leave blank only if no matching call exists).'), '')
+  if(sid===null)return
+  const status=prompt('Enter verified Twilio status: completed, no-answer, busy, failed, canceled'+(!latestSid?' or not_found if both providers show no matching call.':'.'),'')
+  if(status===null)return
+  const note=prompt('Short factual note (ASCII): for example, Twilio completed 13s; ElevenLabs no conversation.','')
+  if(!note)return
+  if(!confirm('I checked the exact attempt in Twilio and ElevenLabs, verified no call remains active, and understand this does not prove the AI conversation succeeded.'))return
+  el('agree').checked=false
+  run('reconcile-unknown',{'X-Confirm-Reconcile':latestCallId,'X-Twilio-Sid':sid.trim(),'X-Twilio-Status':status.trim().toLowerCase(),'X-Provider-Checked':'true','X-Reconcile-Note':note.trim()})
+}
+async function refreshInbound(){
+  try{
+    const r=await fetch('/voice/inbound/state',{headers:{Authorization:'Bearer '+key}})
+    if(!r.ok)return
+    const d=await r.json()
+    renderInboundState(d)
+  }catch(_){}
+}
+
+function renderInboundState(d){
+  const meta=d.readiness||{}
+  const ip=el('inbStatus')
+  ip.textContent=meta.configured?'Inbound: Configured':meta.enabled?'Inbound: Incomplete':'Inbound: Disabled'
+  ip.className='pill '+(meta.configured?'ok':'warn')
+  const bp=el('brwStatus')
+  bp.textContent=meta.browser_enabled?'Browser: Enabled':'Browser: Disabled'
+  bp.className='pill '+(meta.browser_enabled?'ok':'warn')
+
+  const gList=el('inbGrants');gList.innerHTML=''
+  const grants=d.status_grants||[]
+  el('inbGrantCount').textContent=`${grants.length} grants`
+  if(!grants.length){const li=document.createElement('li');li.textContent='No status authorization grants issued.';gList.appendChild(li)}
+  for(const g of grants){
+    const li=document.createElement('li')
+    const m=document.createElement('div');m.className='meta'
+    const l=document.createElement('strong');l.textContent=`${g.case_ref} · ${g.account_id} · ${g.authorized_phone}`
+    const r=document.createElement('div');r.className='pills'
+    r.appendChild(makePill(g.state,g.state==='active'?'ok':'warn'))
+    if(g.state==='active'){
+      const btn=document.createElement('button');btn.type='button';btn.className='secondary compact';btn.textContent='Revoke'
+      btn.onclick=async()=>{
+        await fetch('/voice/inbound/status-grants/'+encodeURIComponent(g.grant_id)+'/revoke',{method:'POST',headers:{Authorization:'Bearer '+key}})
+        refreshInbound()
+      }
+      r.appendChild(btn)
+    }
+    m.append(l,r);li.appendChild(m);gList.appendChild(li)
+  }
+
+  const cList=el('inbCalls');cList.innerHTML=''
+  const calls=d.calls||[]
+  el('inbCallCount').textContent=`${calls.length} recorded`
+  if(!calls.length){const li=document.createElement('li');li.textContent='No inbound or browser sessions recorded.';cList.appendChild(li)}
+  for(const c of calls){
+    const li=document.createElement('li')
+    const m=document.createElement('div');m.className='meta'
+    const l=document.createElement('strong');l.textContent=`${c.transport==='browser_voice'?'Browser voice':'PSTN phone'} · ${c.state}`
+    const r=document.createElement('div');r.className='pills'
+    r.appendChild(makePill(c.identity_scope))
+    if(c.intent)r.appendChild(makePill(c.intent.replace(/_/g,' '),'ok'))
+    const ts=document.createElement('span');ts.textContent=fmtTime(c.initiated_at);r.appendChild(ts)
+    m.append(l,r)
+    const s=document.createElement('div');s.className='sum'
+    s.textContent=[c.caller,c.conversation_id||'conv pending',c.duration!=null?c.duration+'s':'',c.summary||''].filter(Boolean).join(' · ')
+    li.append(m,s);cList.appendChild(li)
+  }
+
+  const dList=el('inbDrafts');dList.innerHTML=''
+  const drafts=d.drafts||[]
+  el('inbDraftCount').textContent=`${drafts.length} drafts`
+  if(!drafts.length){const li=document.createElement('li');li.textContent='No local intake drafts recorded.';dList.appendChild(li)}
+  for(const dr of drafts){
+    const li=document.createElement('li')
+    const m=document.createElement('div');m.className='meta'
+    const l=document.createElement('strong');l.textContent=`${dr.draft_id} · rev ${dr.revision} · ${dr.transport}`
+    const r=document.createElement('div');r.className='pills'
+    r.appendChild(makePill(dr.status.replace(/_/g,' '),dr.status==='pending_review'?'ok':dr.status==='abandoned'?'warn':''))
+    r.appendChild(makePill(dr.taluka||'taluka missing'))
+    m.append(l,r)
+    const kv=document.createElement('dl');kv.className='kv'
+    addKv(kv,'Description',dr.description||'—')
+    addKv(kv,'Location',[dr.taluka,dr.locality,dr.landmark].filter(Boolean).join(', ')||'—')
+    addKv(kv,'Category / urgency',`${dr.category||'unclassified'} · ${dr.urgency}`)
+    addKv(kv,'Confirmed',dr.explicitly_confirmed?'Yes (pending officer review only)':'No')
+    if(Array.isArray(dr.missing_details)&&dr.missing_details.length)addKv(kv,'Missing',dr.missing_details.join(', '))
+    li.append(m,kv);dList.appendChild(li)
+  }
+
+  const aList=el('inbAudit');aList.innerHTML=''
+  const audit=d.audit||[]
+  el('inbAuditCount').textContent=`${audit.length} events`
+  if(!audit.length){const li=document.createElement('li');li.textContent='No inbound/browser audit events recorded.';aList.appendChild(li)}
+  for(const a of audit){
+    const li=document.createElement('li')
+    const m=document.createElement('div');m.className='meta'
+    const l=document.createElement('strong');l.textContent=`${a.tool_name} · ${a.outcome}`
+    const r=document.createElement('div');r.className='pills'
+    if(a.transport)r.appendChild(makePill(a.transport))
+    r.appendChild(makePill('HTTP '+a.http_status,a.http_status>=400?'err':'ok'))
+    const ts=document.createElement('span');ts.textContent=fmtTime(a.received_at);r.appendChild(ts)
+    m.append(l,r)
+    const s=document.createElement('div');s.className='sum'
+    s.textContent=[a.conversation_id||'',a.detail||''].filter(Boolean).join(' · ')
+    li.append(m,s);aList.appendChild(li)
+  }
+}
+
+el('hideGrant').onclick=()=>{el('grantCode').textContent='';el('grantBox').hidden=true}
+
+const BRW_STATE_LABELS={
+  idle:'Idle',
+  connecting:'Connecting',
+  listening:'Listening',
+  speaking:'Speaking',
+  ending:'Ending',
+  ended:'Ended',
+  error:'Error',
+}
+let browserVoiceCtrl=null
+function syncBrwButtons(s){
+  const active=Boolean(s&&s.active)
+  const busyNow=Boolean(s&&s.busy)
+  el('brwStart').disabled=active||busyNow||!el('brwConsent').checked
+  el('brwEnd').disabled=!active&&!(s&&s.state==='connecting')
+  const badge=el('brwCallState')
+  badge.textContent=BRW_STATE_LABELS[s&&s.state||'idle']||'Idle'
+  badge.className='pill '+((s&&s.state==='listening'||s&&s.state==='speaking')?'ok':(s&&s.state==='error')?'err':(s&&s.state==='connecting'||s&&s.state==='ending')?'warn':'')
+  if(s&&typeof s.detail==='string'){
+    el('brwMessage').textContent=s.detail
+    el('brwMessage').style.color=(s.state==='error')?'#963c20':'#486760'
+  }
+}
+el('brwConsent').onchange=()=>{
+  if(browserVoiceCtrl&&browserVoiceCtrl.isActive())return
+  el('brwStart').disabled=!el('brwConsent').checked
+}
+async function ensureBrowserVoiceCtrl(){
+  if(browserVoiceCtrl)return browserVoiceCtrl
+  const mod=await import('/browser-voice.js')
+  browserVoiceCtrl=mod.createBrowserVoiceController({
+    getAuthToken:()=>key,
+    getOptions:()=>{
+      const mode=el('brwMode').value
+      return{
+        mode,
+        consentConfirmed:el('brwConsent').checked,
+        objectiveId:mode==='inbound_intake'?null:activeObjectiveId,
+        authorizedPhone:el('brwPhone').value.trim()||null,
+      }
+    },
+    onState:syncBrwButtons,
+    onAfterChange:()=>{
+      el('brwConsent').checked=false
+      refreshInbound()
+    },
+  })
+  return browserVoiceCtrl
+}
+el('brwForm').onsubmit=async ev=>{
+  ev.preventDefault()
+  try{
+    const ctrl=await ensureBrowserVoiceCtrl()
+    await ctrl.start()
+  }catch(_){
+    syncBrwButtons({state:'error',detail:'Browser voice module failed to load.',active:false,busy:false})
+  }
+}
+el('brwEnd').onclick=async()=>{
+  if(browserVoiceCtrl)await browserVoiceCtrl.end()
+}
+window.addEventListener('pagehide',()=>{
+  if(browserVoiceCtrl&&browserVoiceCtrl.isActive())void browserVoiceCtrl.end({keepalive:true})
+})
+
+el('statusCaseForm').onsubmit=async ev=>{
+  ev.preventDefault();el('scMessage').textContent=''
+  try{
+    const r=await fetch('/voice/inbound/status-cases',{
+      method:'POST',
+      headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
+      body:JSON.stringify({
+        case_ref:el('scRef').value.trim(),
+        account_id:el('scAcct').value.trim(),
+        authorized_phone:el('scPhone').value.trim(),
+        status_label:el('scLabel').value.trim(),
+        safe_summary:el('scSummary').value.trim(),
+      }),
+    })
+    const d=await r.json().catch(()=>({}))
+    if(!r.ok)throw Error(d.detail||'Could not save status case.')
+    renderInboundState(d)
+  }catch(e){el('scMessage').textContent=e.message}
+}
+
+el('mintGrantBtn').onclick=async()=>{
+  el('scMessage').textContent=''
+  try{
+    const r=await fetch('/voice/inbound/status-grants',{
+      method:'POST',
+      headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
+      body:JSON.stringify({
+        case_ref:el('scRef').value.trim(),
+        account_id:el('scAcct').value.trim(),
+        authorized_phone:el('scPhone').value.trim(),
+      }),
+    })
+    const d=await r.json().catch(()=>({}))
+    if(!r.ok)throw Error(d.detail||'Could not issue grant.')
+    el('grantMeta').textContent=`${d.case_ref} · ${d.account_id} · expires ${fmtTime(d.expires_at)} (single use)`
+    el('grantCode').textContent=d.auth_grant_code
+    el('grantBox').hidden=false
+    if(d.state)renderInboundState(d.state)
+  }catch(e){el('scMessage').textContent=e.message}
+}
+
+async function refreshWhatsapp(){
+  try{
+    const r=await fetch('/voice/whatsapp/state',{headers:{Authorization:'Bearer '+key}})
+    if(!r.ok)return
+    const d=await r.json()
+    renderWhatsappState(d)
+  }catch(_){}
+}
+
+function renderWhatsappState(d){
+  const host=el('waGrouped')
+  host.innerHTML=''
+  const groups=d.grouped_by_case||[]
+  if(!groups.length){
+    const p=document.createElement('p')
+    p.style.color='#486760'
+    p.style.fontSize='14px'
+    p.textContent='No WhatsApp handoff intents recorded yet.'
+    host.appendChild(p)
+    return
+  }
+  for(const g of groups){
+    const box=document.createElement('div')
+    box.className='preview-box'
+    const h=document.createElement('h3')
+    h.textContent=g.target_ref
+    box.appendChild(h)
+    const ul=document.createElement('ul')
+    ul.className='list'
+    for(const it of (g.intents||[])){
+      const li=document.createElement('li')
+      const m=document.createElement('div');m.className='meta'
+      const l=document.createElement('strong');l.textContent=`${it.flow_kind.replace(/_/g,' ')} · ${it.transport}`
+      const r=document.createElement('div');r.className='pills'
+      r.appendChild(makePill(it.review_state.replace(/_/g,' '),it.review_state==='pending_officer_review'||it.review_state==='officer_approved_no_send'?'ok':'warn'))
+      r.appendChild(makePill('Delivery: '+it.delivery_status))
+      if(it.latest_response_outcome)r.appendChild(makePill('Reply: '+it.latest_response_outcome.replace(/_/g,' '),'warn'))
+      m.append(l,r)
+      const kv=document.createElement('dl');kv.className='kv'
+      addKv(kv,'Purpose',it.purpose)
+      addKv(kv,'Channel consent',it.explicit_channel_consent?'Explicitly granted':'Not granted')
+      addKv(kv,'Policy',`${it.policy_state} (${it.delivery_mode})${it.recipient_masked?' · '+it.recipient_masked:''}`)
+      addKv(kv,'Dispatch status','No message sent in Stage 5 · proof_verified: false · auto_close: false')
+      addKv(kv,'Idempotency key',it.idempotency_key)
+      if(Array.isArray(it.events)&&it.events.length){
+        addKv(kv,'Provenance',it.events.slice(0,4).map(e=>`${e.event_category}:${e.event_status}${e.is_late?' (late)':''}`).join(' · '))
+      }
+      li.append(m,kv)
+      if(it.review_state==='pending_officer_review'){
+        const row=document.createElement('div');row.className='row';row.style.marginTop='8px';row.style.justifyContent='flex-start'
+        const appBtn=document.createElement('button');appBtn.type='button';appBtn.className='secondary compact';appBtn.textContent='Approve (no send)'
+        appBtn.onclick=async()=>{
+          el('waMessage').textContent=''
+          const rr=await fetch('/voice/whatsapp/intents/'+encodeURIComponent(it.intent_id)+'/review',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({action:'approve_pending_adapter'})})
+          if(!rr.ok){const e=await rr.json().catch(()=>({}));el('waMessage').textContent=e.detail||'Could not approve.'}
+          refreshWhatsapp()
+        }
+        const rejBtn=document.createElement('button');rejBtn.type='button';rejBtn.className='secondary compact';rejBtn.textContent='Reject'
+        rejBtn.onclick=async()=>{
+          await fetch('/voice/whatsapp/intents/'+encodeURIComponent(it.intent_id)+'/review',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({action:'reject'})})
+          refreshWhatsapp()
+        }
+        row.append(appBtn,rejBtn)
+        li.appendChild(row)
+      }
+      ul.appendChild(li)
+    }
+    box.appendChild(ul)
+    host.appendChild(box)
+  }
+}
+
+async function refreshPlanner(){
+  try{
+    const r=await fetch('/voice/planner/state',{headers:{Authorization:'Bearer '+key}})
+    if(!r.ok)return
+    const d=await r.json()
+    renderPlannerState(d)
+  }catch(_){}
+}
+
+function renderPlannerState(d){
+  const b=d.budget||{}
+  el('plnBudget').textContent=`Unified budget: ${b.used_today??0}/${b.daily_cap??3} used (${b.remaining_today??0} left · active ${b.active_now??0})`
+  const hp=el('plnHours')
+  hp.textContent=d.within_calling_hours?'IST hours: Open':`IST hours: Quiet (${d.calling_hours_ist||'09:00-20:00 IST'})`
+  hp.className='pill '+(d.within_calling_hours?'ok':'warn')
+  const list=el('plnQueue');list.innerHTML=''
+  const items=d.intents||[]
+  if(!items.length){const li=document.createElement('li');li.textContent='No planned call intents in queue.';list.appendChild(li);return}
+  for(const it of items){
+    const li=document.createElement('li')
+    const m=document.createElement('div');m.className='meta'
+    const l=document.createElement('strong');l.textContent=`${it.case_ref} v${it.case_version} · ${it.event_kind.replace(/_/g,' ')} (prio ${it.priority})`
+    const r=document.createElement('div');r.className='pills'
+    const cls=it.status==='scheduled'||it.status==='completed_offline'?'ok':it.status==='blocked_reconcile'||it.status==='requires_officer_review'?'warn':''
+    r.appendChild(makePill(it.status.replace(/_/g,' '),cls))
+    r.appendChild(makePill(`attempts ${it.attempt_count}/${it.max_attempts}`))
+    m.append(l,r)
+    const kv=document.createElement('dl');kv.className='kv'
+    addKv(kv,'Decision / reason',`${it.decision} · ${it.reason_code} — ${it.reason_summary}`)
+    addKv(kv,'Recipient',it.recipient_masked||'None (officer review required)')
+    addKv(kv,'Scheduled',fmtTime(it.scheduled_at))
+    if(it.last_outcome||it.last_error)addKv(kv,'Last result',[it.last_outcome,it.last_error].filter(Boolean).join(' · '))
+    li.append(m,kv)
+    if(it.status==='pending_approval'||it.status==='requires_officer_review'||it.status==='scheduled'||it.status==='retry_scheduled'){
+      const row=document.createElement('div');row.className='row';row.style.marginTop='8px';row.style.justifyContent='flex-start'
+      if(it.status==='pending_approval'||it.status==='requires_officer_review'){
+        const ab=document.createElement('button');ab.type='button';ab.className='secondary compact';ab.textContent='Approve'
+        ab.onclick=async()=>{
+          el('plnMessage').textContent=''
+          const rr=await fetch('/voice/planner/intents/'+encodeURIComponent(it.intent_id)+'/approve',{method:'POST',headers:{Authorization:'Bearer '+key}})
+          if(!rr.ok){const e=await rr.json().catch(()=>({}));el('plnMessage').textContent=e.detail||'Could not approve.'}
+          refreshPlanner()
+        }
+        row.appendChild(ab)
+      }
+      const cb=document.createElement('button');cb.type='button';cb.className='secondary compact';cb.textContent='Cancel'
+      cb.onclick=async()=>{
+        await fetch('/voice/planner/intents/'+encodeURIComponent(it.intent_id)+'/cancel',{method:'POST',headers:{Authorization:'Bearer '+key}})
+        refreshPlanner()
+      }
+      row.appendChild(cb)
+      li.appendChild(row)
+    }
+    list.appendChild(li)
+  }
+}
+
+el('plnRunOffline').onclick=async()=>{
+  const r=await fetch('/voice/planner/execute-offline',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({simulated_outcome:'answered'})})
+  const d=await r.json().catch(()=>({}))
+  el('plnMessage').textContent=d.executed?`Offline simulation: ${d.outcome} -> ${d.status} (no real call placed).`:`Not executed: ${d.reason||'none due'}`
+  refreshPlanner()
+}
+el('plnRecover').onclick=async()=>{
+  const r=await fetch('/voice/planner/recover',{method:'POST',headers:{Authorization:'Bearer '+key}})
+  const d=await r.json().catch(()=>({}))
+  el('plnMessage').textContent=`Recovered leases: ${d.leases&&d.leases.requeued||0} requeued, ${d.leases&&d.leases.blocked_for_reconciliation||0} blocked for reconciliation, ${d.stale_reservations_recovered||0} stale reservations.`
+  refreshPlanner()
+}
+
+run('readiness')
+refreshInbound()
+refreshWhatsapp()
+refreshPlanner()
+setInterval(()=>{if(session&&!busy){run('readiness');refreshInbound();refreshWhatsapp();refreshPlanner()}},3000)
+</script></html>

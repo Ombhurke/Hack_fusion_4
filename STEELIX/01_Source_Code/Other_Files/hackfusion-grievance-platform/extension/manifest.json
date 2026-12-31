@@ -1,0 +1,46 @@
+{
+  "manifest_version": 3,
+  "name": "LokSuno Form Assistant",
+  "version": "1.1.0",
+  "description": "Fills civic forms from details you keep in this browser. You approve each fill and submit the form yourself.",
+  "permissions": [
+    "sidePanel",
+    "storage",
+    "activeTab",
+    "scripting"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:8000/*"
+  ],
+  "action": {
+    "default_title": "Open LokSuno Assistant",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "minimum_chrome_version": "116",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvc11O9OXsX+rdp3LZDczc1WCPh5QWBC9C5vrsYirETXhvA8Z5DwiYVWbsIlW8a/b2MO8kR8ENL+4n21qf4IVXcFR4Xke/80/EI9s+4Kq6iKazcH4mPAfx0+vciHomkYPFwZHkzYDfscqN831nMQdnNICRYeNDYpS4hy5Sv9e16LXSZPu8UvIs0TuNCUlXdxaYSacdc57GHL7UDqk/5RHsBOHiJdzYwzoyHx2Breg9Ypi1N1YnNEgPyw1C51bbsvSLTM2c2fWjQ4rW6QOM8ti2anNYAYQb8Xfhk4ONGyJBLU1sm69Sg2qFw4EaK0q9789qVfIBDveHQVi1X/AQanruwIDAQAB",
+  "externally_connectable": {
+    "matches": [
+      "http://127.0.0.1:5173/*",
+      "http://localhost:5173/*"
+    ]
+  },
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src http://127.0.0.1:8000; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'"
+  }
+}

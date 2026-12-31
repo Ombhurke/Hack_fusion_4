@@ -1,0 +1,143 @@
+[
+  {
+    "id": "ROAD-01",
+    "version": "V1",
+    "category": "C001",
+    "taluka": "Nanded",
+    "submitted": "2026-12-29",
+    "answers": {},
+    "expected": {
+      "department": "D001",
+      "days": 5,
+      "review": false,
+      "follow_up": false
+    }
+  },
+  {
+    "id": "ROAD-01",
+    "version": "V2",
+    "category": "C001",
+    "taluka": "Nanded",
+    "submitted": "2026-12-29",
+    "answers": {},
+    "expected": {
+      "department": "D021",
+      "days": 4,
+      "review": false,
+      "follow_up": true
+    }
+  },
+  {
+    "id": "ROAD-01",
+    "version": "V3",
+    "category": "C001",
+    "taluka": "Nanded",
+    "submitted": "2026-12-29",
+    "answers": {},
+    "expected": {
+      "department": "D021",
+      "days": 2,
+      "review": false,
+      "follow_up": true
+    }
+  },
+  {
+    "id": "ROAD-01",
+    "version": "V4",
+    "category": "C001",
+    "taluka": "Nanded",
+    "submitted": "2026-12-29",
+    "answers": {},
+    "expected": {
+      "department": "D021",
+      "days": 3,
+      "review": false,
+      "follow_up": true
+    }
+  },
+  {
+    "id": "WATER-01",
+    "version": "V4",
+    "category": "C004",
+    "taluka": "Nanded",
+    "submitted": "2026-12-29",
+    "answers": {
+      "impact": "street",
+      "landmark": "Market gate"
+    },
+    "expected": {
+      "department": "D002",
+      "days": 2,
+      "review": false,
+      "follow_up": false
+    }
+  },
+  {
+    "id": "WATER-02",
+    "version": "V4",
+    "category": "C004",
+    "taluka": "Kinwat",
+    "submitted": "2026-12-29",
+    "answers": {
+      "impact": "street",
+      "landmark": "Market gate"
+    },
+    "expected": {
+      "department": "D022",
+      "days": 1,
+      "review": true,
+      "follow_up": false
+    }
+  },
+  {
+    "id": "WATER-03",
+    "version": "V4",
+    "category": "C004",
+    "taluka": "Mukhed",
+    "submitted": "2026-12-29",
+    "answers": {
+      "impact": "street",
+      "landmark": "Market gate"
+    },
+    "expected": {
+      "department": "D022",
+      "days": 1,
+      "review": false,
+      "follow_up": false
+    }
+  },
+  {
+    "id": "QUALITY-01",
+    "version": "V4",
+    "category": "C005",
+    "taluka": "Nanded",
+    "submitted": "2026-12-29",
+    "answers": {
+      "time_band": "morning",
+      "affected_sites": 2
+    },
+    "expected": {
+      "department": "D002",
+      "days": 2,
+      "review": true,
+      "follow_up": false
+    }
+  },
+  {
+    "id": "QUALITY-02",
+    "version": "V4",
+    "category": "C005",
+    "taluka": "Nanded",
+    "submitted": "2026-12-29",
+    "answers": {
+      "time_band": "morning",
+      "affected_sites": 101
+    },
+    "expected": {
+      "department": "D002",
+      "days": 2,
+      "review": true,
+      "follow_up": true
+    }
+  }
+]

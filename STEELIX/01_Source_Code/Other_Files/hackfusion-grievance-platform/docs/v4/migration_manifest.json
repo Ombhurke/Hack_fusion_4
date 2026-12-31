@@ -1,0 +1,105 @@
+{
+  "manifest_version": "4.1.0",
+  "owner": "Developer A (Jaykrishna)",
+  "contract_version": "v4.1.0",
+  "rollback_policy": {
+    "disable_feature_flags": [
+      "V4_DECISIONS_ENABLED=false",
+      "DISPUTE_POLICY_PROFILE=municipality",
+      "V4_EXTERNAL_TRACE_EXPORT=false"
+    ],
+    "procedure": "Disable feature flags first, drain or reconcile in-flight durable waits/outbox jobs, verify zero pending UNCERTAIN sends, restore approved configuration, and re-run impacted backend pytest + frontend build suites."
+  },
+  "migrations": [
+    {
+      "version": "20261226000100",
+      "ticket": "A02",
+      "file": "supabase/migrations/20261226000100_v4_a02_durable_workflow_runtime.sql",
+      "rls_forced": true
+    },
+    {
+      "version": "20261226000200",
+      "ticket": "A03",
+      "file": "supabase/migrations/20261226000200_v4_a03_investigation_and_ownership.sql",
+      "rls_forced": true
+    },
+    {
+      "version": "20261226000300",
+      "ticket": "A04",
+      "file": "supabase/migrations/20261226000300_v4_a04_shared_incidents.sql",
+      "rls_forced": true
+    },
+    {
+      "version": "20261226000400",
+      "ticket": "A05",
+      "file": "supabase/migrations/20261226000400_v4_a05_contractor_eligibility.sql",
+      "rls_forced": true
+    },
+    {
+      "version": "20261226000500",
+      "ticket": "A06",
+      "file": "supabase/migrations/20261226000500_v4_a06_work_orders_and_dependencies.sql",
+      "rls_forced": true
+    },
+    {
+      "version": "20261226000600",
+      "ticket": "A07",
+      "file": "supabase/migrations/20261226000600_v4_a07_dispatch_and_replies.sql",
+      "rls_forced": true
+    },
+    {
+      "version": "20261226000700",
+      "ticket": "A08",
+      "file": "supabase/migrations/20261226000700_v4_a08_canonical_decision_engine.sql",
+      "rls_forced": true
+    },
+    {
+      "version": "20261226000800",
+      "ticket": "A09",
+      "file": "supabase/migrations/20261226000800_v4_a09_disputes_and_reassignment.sql",
+      "rls_forced": true
+    },
+    {
+      "version": "20261226000900",
+      "ticket": "A10",
+      "file": "supabase/migrations/20261226000900_v4_a10_trace_export_and_telemetry.sql",
+      "rls_forced": true
+    },
+    {
+      "version": "20261226001000",
+      "ticket": "B02",
+      "file": "supabase/migrations/20261226001000_v4_b02_proof_packages.sql",
+      "rls_forced": true
+    },
+    {
+      "version": "20261226001100",
+      "ticket": "B04",
+      "file": "supabase/migrations/20261226001100_v4_b04_milestone_notices.sql",
+      "rls_forced": true
+    },
+    {
+      "version": "20261226001200",
+      "ticket": "B05",
+      "file": "supabase/migrations/20261226001200_v4_b05_citizen_consultation.sql",
+      "rls_forced": true
+    },
+    {
+      "version": "20261226001300",
+      "ticket": "B06",
+      "file": "supabase/migrations/20261226001300_v4_b06_coverage_snapshots.sql",
+      "rls_forced": true
+    },
+    {
+      "version": "20261226001400",
+      "ticket": "B07",
+      "file": "supabase/migrations/20261226001400_v4_b07_independent_review.sql",
+      "rls_forced": true
+    },
+    {
+      "version": "20261226001500",
+      "ticket": "B08",
+      "file": "supabase/migrations/20261226001500_v4_b08_recurrence_watch.sql",
+      "rls_forced": true
+    }
+  ]
+}

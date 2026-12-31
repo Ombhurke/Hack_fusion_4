@@ -1,0 +1,205 @@
+{
+  "id": "NtKJKYk8BwwpcFmr",
+  "name": "LokSuno - Phone & AI Voice Delivery",
+  "active": false,
+  "publicationStatus": {
+    "status": "not_published",
+    "versionId": null,
+    "liveVersionId": null,
+    "pendingVersionId": null,
+    "triggers": [],
+    "errorMessage": null
+  },
+  "isArchived": false,
+  "versionId": "e34c588e-d909-4763-95c2-b41cb245e6ae",
+  "activeVersionId": null,
+  "triggerCount": 0,
+  "nodeCount": 6,
+  "createdAt": "2026-12-29T14:08:50.914Z",
+  "updatedAt": "2026-12-30T18:16:18.305Z",
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false,
+    "availableInMCP": true,
+    "errorWorkflow": "PC6tRjVuwOOkIwH8"
+  },
+  "tags": [],
+  "parentFolderId": null,
+  "description": "Modular ElevenLabs+Twilio AI voice sub-workflow. Strictly blocks citizens, enforces backend eligibility, calling hours, and sandbox suppression.",
+  "canExecute": true,
+  "connections": {
+    "When Called by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Validate Voice Policy & Sandbox Gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Voice Policy & Sandbox Gate": {
+      "main": [
+        [
+          {
+            "node": "Is Live & Voice Eligible?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Live & Voice Eligible?": {
+      "main": [
+        [
+          {
+            "node": "Initiate ElevenLabs Outbound Call",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Suppressed Voice Receipt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Initiate ElevenLabs Outbound Call": {
+      "main": [
+        [
+          {
+            "node": "Redact Voice Receipt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "nodes": [
+    {
+      "id": "b8ecd0f9-5dc3-442d-a81c-2257f1a9c8ad",
+      "name": "When Called by Another Workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        96
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "630471e9-d09a-46cc-9350-385a0a5ad5b2",
+      "name": "Validate Voice Policy & Sandbox Gate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        96
+      ],
+      "parameters": {
+        "jsCode": "const input = $input.first().json || {};\nconst audience = String(input.audience || '').toLowerCase();\nconst channel = String(input.channel || '').toLowerCase();\nconst mode = String(input.delivery_mode || 'sandbox').toLowerCase();\nif (audience === 'citizen') {\n  return [{ json: { status: 'blocked_citizen_voice_forbidden', reason: 'citizens_never_receive_automated_calls', event_id: input.event_id || null } }];\n}\nif (channel && channel !== 'voice_call') {\n  return [{ json: { status: 'blocked_policy', reason: 'invalid_channel_for_voice_workflow', event_id: input.event_id || null } }];\n}\nif (!input.allowed) {\n  return [{ json: { status: 'blocked_policy', reason: 'backend_voice_not_eligible', event_id: input.event_id || null } }];\n}\nif (input.can_initiate_voice_call === false) {\n  return [{ json: { status: 'blocked_policy', reason: 'voice_call_window_or_state_ineligible', event_id: input.event_id || null } }];\n}\nconst phone = String(input.recipient_phone_e164 || '').trim();\nif (!/^\\+[1-9]\\d{7,14}$/.test(phone)) {\n  return [{ json: { status: 'skipped', reason: 'invalid_e164_phone', event_id: input.event_id || null } }];\n}\nif (mode !== 'live') {\n  return [{ json: { status: 'sandbox_suppressed', provider: 'elevenlabs_twilio_voice', reason: 'sandbox_mode_active', event_id: input.event_id || null, correlation_id: input.correlation_id || null } }];\n}\nif (!input.agent_id || !input.agent_phone_number_id) {\n  return [{ json: { status: 'blocked_config', provider: 'elevenlabs_twilio_voice', reason: 'missing_elevenlabs_agent_or_phone_id', event_id: input.event_id || null } }];\n}\nconst dyn = {\n  assignment_id: String(input.assignment_id || ''),\n  work_order_id: String(input.work_order_number || ''),\n  scheduled_visit: String(input.visit_window || 'TBD'),\n  completion_deadline: String(input.deadline_at || 'TBD'),\n  voice_case_ref: String(input.voice_case_ref || input.work_order_number || input.assignment_id || 'UNASSIGNED'),\n  voice_case_version: String(input.voice_case_version || '1'),\n  voice_cycle_id: String(input.voice_cycle_id || input.event_id || 'default'),\n  voice_objective_type: String(input.voice_objective_type || 'contractor_acknowledgement'),\n  voice_request_id: String(input.voice_request_id || input.event_id || 'unassigned')\n};\nreturn [{ json: { status: 'ready', payload: { agent_id: String(input.agent_id), agent_phone_number_id: String(input.agent_phone_number_id), to_number: phone, conversation_initiation_client_data: { dynamic_variables: dyn } }, event_id: input.event_id || null, correlation_id: input.correlation_id || null } }];"
+      }
+    },
+    {
+      "id": "41441690-f825-415b-92ea-ebc11a259fc8",
+      "name": "Is Live & Voice Eligible?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        448,
+        96
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.status }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "ready"
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "f81c5c4b-c2ca-4802-8220-ba7a7ca37907",
+      "name": "Initiate ElevenLabs Outbound Call",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        672,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.elevenlabs.io/v1/convai/twilio/outbound-call",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.payload) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "tdoBQ5YUmdYUTJ7V",
+          "name": "LokSuno ElevenLabs"
+        }
+      }
+    },
+    {
+      "id": "5ba6262c-0018-4506-92c5-c3a9b0cbcb6e",
+      "name": "Redact Voice Receipt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const res = $input.first().json || {};\nconst g = $('Validate Voice Policy & Sandbox Gate').first().json || {};\nreturn [{ json: { status: (res.callSid || res.conversation_id) ? 'initiated' : 'failed', provider: 'elevenlabs_twilio_voice', call_sid: res.callSid || null, conversation_id: res.conversation_id || null, event_id: g.event_id || null, correlation_id: g.correlation_id || null } }];"
+      }
+    },
+    {
+      "id": "f7c3499e-5465-46ed-8bab-a60079bef4da",
+      "name": "Return Suppressed Voice Receipt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        192
+      ],
+      "parameters": {
+        "jsCode": "const p = $input.first().json || {};\nreturn [{ json: { status: p.status || 'blocked', provider: 'elevenlabs_twilio_voice', reason: p.reason || 'suppressed', event_id: p.event_id || null, correlation_id: p.correlation_id || null } }];"
+      }
+    }
+  ],
+  "nodeGroups": [],
+  "activeVersion": null,
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "pinData": {}
+}

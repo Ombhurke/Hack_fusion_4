@@ -1,0 +1,6 @@
+case_id,segment,reported_on,locality,event,comparison
+MKT-01,M1,2026-08-01,Market Gate,Leak reported,First report
+MKT-02,M1,2026-08-01,Market Gate,Water across road,Shared incident candidate with MKT-01
+MKT-01,M1,2026-08-05,Market Gate,Repair recorded,Start a 120-day demonstration watch
+MKT-03,M1,2026-10-15,Market Gate,Leak reported,Possible recurrence after repair
+MKT-04,M2,2026-10-15,Market Gate East,Leak reported,Adjacent segment control

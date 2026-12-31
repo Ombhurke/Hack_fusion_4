@@ -1,0 +1,4 @@
+version_tag,total_rows,local_rule_hit_count,requires_human_review_count,sensitive_count,identity_hiding_count
+V2,8000,2000,3602,1600,2200
+V3,8000,2000,4190,2080,2720
+V4,8000,1990,4210,2134,2801

@@ -1,0 +1,3580 @@
+{
+  "metadata": {
+    "dataset_id": "maharashtra-subdistricts-lgd-v1",
+    "state_name": "Maharashtra",
+    "state_lgd_code": "27",
+    "source_name": "Local Government Directory (LGD) via planemad/india-local-government-directory (OGDL-India)",
+    "source_url": "https://github.com/planemad/india-local-government-directory/blob/main/administrative/3-subdistrict.csv",
+    "source_snapshot_date": "2022-03-11",
+    "updated_on": "2026-12-23",
+    "license": "Government Open Data License - India (OGDL-India)",
+    "count": 355,
+    "districts_covered": 34,
+    "duplicate_names_across_districts": [
+      "akola",
+      "ashti",
+      "kalamb",
+      "karanja",
+      "karjat",
+      "khed",
+      "malegaon"
+    ],
+    "notes": "All 355 official LGD rural/subdistrict entries across 34 districts. Parent district names reflect post-2022 official renames (Ahilyanagar 466, Chhatrapati Sambhajinagar 469, Dharashiv 488). Mumbai City (482) and Mumbai Suburban (483) have no rural subdistrict rows in this LGD administrative extract."
+  },
+  "subdistricts": [
+    {
+      "lgd_code": "4201",
+      "code": "SUBDIST-MH-4201",
+      "name": "Akola",
+      "parent_district_lgd_code": "466",
+      "parent_district_code": "DIST-MH-466",
+      "parent_district_name": "Ahilyanagar",
+      "census_2011_code": "04201",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4202",
+      "code": "SUBDIST-MH-4202",
+      "name": "Sangamner",
+      "parent_district_lgd_code": "466",
+      "parent_district_code": "DIST-MH-466",
+      "parent_district_name": "Ahilyanagar",
+      "census_2011_code": "04202",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4203",
+      "code": "SUBDIST-MH-4203",
+      "name": "Kopargaon",
+      "parent_district_lgd_code": "466",
+      "parent_district_code": "DIST-MH-466",
+      "parent_district_name": "Ahilyanagar",
+      "census_2011_code": "04203",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4204",
+      "code": "SUBDIST-MH-4204",
+      "name": "Rahta",
+      "parent_district_lgd_code": "466",
+      "parent_district_code": "DIST-MH-466",
+      "parent_district_name": "Ahilyanagar",
+      "census_2011_code": "04204",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4205",
+      "code": "SUBDIST-MH-4205",
+      "name": "Shrirampur",
+      "parent_district_lgd_code": "466",
+      "parent_district_code": "DIST-MH-466",
+      "parent_district_name": "Ahilyanagar",
+      "census_2011_code": "04205",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4206",
+      "code": "SUBDIST-MH-4206",
+      "name": "Nevasa",
+      "parent_district_lgd_code": "466",
+      "parent_district_code": "DIST-MH-466",
+      "parent_district_name": "Ahilyanagar",
+      "census_2011_code": "04206",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4207",
+      "code": "SUBDIST-MH-4207",
+      "name": "Shevgaon",
+      "parent_district_lgd_code": "466",
+      "parent_district_code": "DIST-MH-466",
+      "parent_district_name": "Ahilyanagar",
+      "census_2011_code": "04207",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4208",
+      "code": "SUBDIST-MH-4208",
+      "name": "Pathardi",
+      "parent_district_lgd_code": "466",
+      "parent_district_code": "DIST-MH-466",
+      "parent_district_name": "Ahilyanagar",
+      "census_2011_code": "04208",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4209",
+      "code": "SUBDIST-MH-4209",
+      "name": "Nagar",
+      "parent_district_lgd_code": "466",
+      "parent_district_code": "DIST-MH-466",
+      "parent_district_name": "Ahilyanagar",
+      "census_2011_code": "04209",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4210",
+      "code": "SUBDIST-MH-4210",
+      "name": "Rahuri",
+      "parent_district_lgd_code": "466",
+      "parent_district_code": "DIST-MH-466",
+      "parent_district_name": "Ahilyanagar",
+      "census_2011_code": "04210",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4211",
+      "code": "SUBDIST-MH-4211",
+      "name": "Parner",
+      "parent_district_lgd_code": "466",
+      "parent_district_code": "DIST-MH-466",
+      "parent_district_name": "Ahilyanagar",
+      "census_2011_code": "04211",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4212",
+      "code": "SUBDIST-MH-4212",
+      "name": "Shrigonda",
+      "parent_district_lgd_code": "466",
+      "parent_district_code": "DIST-MH-466",
+      "parent_district_name": "Ahilyanagar",
+      "census_2011_code": "04212",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4213",
+      "code": "SUBDIST-MH-4213",
+      "name": "Karjat",
+      "parent_district_lgd_code": "466",
+      "parent_district_code": "DIST-MH-466",
+      "parent_district_name": "Ahilyanagar",
+      "census_2011_code": "04213",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4214",
+      "code": "SUBDIST-MH-4214",
+      "name": "Jamkhed",
+      "parent_district_lgd_code": "466",
+      "parent_district_code": "DIST-MH-466",
+      "parent_district_name": "Ahilyanagar",
+      "census_2011_code": "04214",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3988",
+      "code": "SUBDIST-MH-3988",
+      "name": "Telhara",
+      "parent_district_lgd_code": "467",
+      "parent_district_code": "DIST-MH-467",
+      "parent_district_name": "Akola",
+      "census_2011_code": "03988",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3989",
+      "code": "SUBDIST-MH-3989",
+      "name": "Akot",
+      "parent_district_lgd_code": "467",
+      "parent_district_code": "DIST-MH-467",
+      "parent_district_name": "Akola",
+      "census_2011_code": "03989",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3990",
+      "code": "SUBDIST-MH-3990",
+      "name": "Balapur",
+      "parent_district_lgd_code": "467",
+      "parent_district_code": "DIST-MH-467",
+      "parent_district_name": "Akola",
+      "census_2011_code": "03990",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3991",
+      "code": "SUBDIST-MH-3991",
+      "name": "Akola",
+      "parent_district_lgd_code": "467",
+      "parent_district_code": "DIST-MH-467",
+      "parent_district_name": "Akola",
+      "census_2011_code": "03991",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3992",
+      "code": "SUBDIST-MH-3992",
+      "name": "Murtijapur",
+      "parent_district_lgd_code": "467",
+      "parent_district_code": "DIST-MH-467",
+      "parent_district_name": "Akola",
+      "census_2011_code": "03992",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3993",
+      "code": "SUBDIST-MH-3993",
+      "name": "Patur",
+      "parent_district_lgd_code": "467",
+      "parent_district_code": "DIST-MH-467",
+      "parent_district_name": "Akola",
+      "census_2011_code": "03993",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3994",
+      "code": "SUBDIST-MH-3994",
+      "name": "Barshitakli",
+      "parent_district_lgd_code": "467",
+      "parent_district_code": "DIST-MH-467",
+      "parent_district_name": "Akola",
+      "census_2011_code": "03994",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4001",
+      "code": "SUBDIST-MH-4001",
+      "name": "Dharni",
+      "parent_district_lgd_code": "468",
+      "parent_district_code": "DIST-MH-468",
+      "parent_district_name": "Amravati",
+      "census_2011_code": "04001",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4002",
+      "code": "SUBDIST-MH-4002",
+      "name": "Chikhaldara",
+      "parent_district_lgd_code": "468",
+      "parent_district_code": "DIST-MH-468",
+      "parent_district_name": "Amravati",
+      "census_2011_code": "04002",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4003",
+      "code": "SUBDIST-MH-4003",
+      "name": "Anjangaon Surji",
+      "parent_district_lgd_code": "468",
+      "parent_district_code": "DIST-MH-468",
+      "parent_district_name": "Amravati",
+      "census_2011_code": "04003",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4004",
+      "code": "SUBDIST-MH-4004",
+      "name": "Achalpur",
+      "parent_district_lgd_code": "468",
+      "parent_district_code": "DIST-MH-468",
+      "parent_district_name": "Amravati",
+      "census_2011_code": "04004",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4005",
+      "code": "SUBDIST-MH-4005",
+      "name": "Chandurbazar",
+      "parent_district_lgd_code": "468",
+      "parent_district_code": "DIST-MH-468",
+      "parent_district_name": "Amravati",
+      "census_2011_code": "04005",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4006",
+      "code": "SUBDIST-MH-4006",
+      "name": "Morshi",
+      "parent_district_lgd_code": "468",
+      "parent_district_code": "DIST-MH-468",
+      "parent_district_name": "Amravati",
+      "census_2011_code": "04006",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4007",
+      "code": "SUBDIST-MH-4007",
+      "name": "Warud",
+      "parent_district_lgd_code": "468",
+      "parent_district_code": "DIST-MH-468",
+      "parent_district_name": "Amravati",
+      "census_2011_code": "04007",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4008",
+      "code": "SUBDIST-MH-4008",
+      "name": "Teosa",
+      "parent_district_lgd_code": "468",
+      "parent_district_code": "DIST-MH-468",
+      "parent_district_name": "Amravati",
+      "census_2011_code": "04008",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4009",
+      "code": "SUBDIST-MH-4009",
+      "name": "Amravati",
+      "parent_district_lgd_code": "468",
+      "parent_district_code": "DIST-MH-468",
+      "parent_district_name": "Amravati",
+      "census_2011_code": "04009",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4010",
+      "code": "SUBDIST-MH-4010",
+      "name": "Bhatkuli",
+      "parent_district_lgd_code": "468",
+      "parent_district_code": "DIST-MH-468",
+      "parent_district_name": "Amravati",
+      "census_2011_code": "04010",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4011",
+      "code": "SUBDIST-MH-4011",
+      "name": "Daryapur",
+      "parent_district_lgd_code": "468",
+      "parent_district_code": "DIST-MH-468",
+      "parent_district_name": "Amravati",
+      "census_2011_code": "04011",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4012",
+      "code": "SUBDIST-MH-4012",
+      "name": "Nandgaon-Khandeshwar",
+      "parent_district_lgd_code": "468",
+      "parent_district_code": "DIST-MH-468",
+      "parent_district_name": "Amravati",
+      "census_2011_code": "04012",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4013",
+      "code": "SUBDIST-MH-4013",
+      "name": "Chandur Railway",
+      "parent_district_lgd_code": "468",
+      "parent_district_code": "DIST-MH-468",
+      "parent_district_name": "Amravati",
+      "census_2011_code": "04013",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4014",
+      "code": "SUBDIST-MH-4014",
+      "name": "Dhamangaon Railway",
+      "parent_district_lgd_code": "468",
+      "parent_district_code": "DIST-MH-468",
+      "parent_district_name": "Amravati",
+      "census_2011_code": "04014",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4133",
+      "code": "SUBDIST-MH-4133",
+      "name": "Kannad",
+      "parent_district_lgd_code": "469",
+      "parent_district_code": "DIST-MH-469",
+      "parent_district_name": "Chhatrapati Sambhajinagar",
+      "census_2011_code": "04133",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4134",
+      "code": "SUBDIST-MH-4134",
+      "name": "Soegaon",
+      "parent_district_lgd_code": "469",
+      "parent_district_code": "DIST-MH-469",
+      "parent_district_name": "Chhatrapati Sambhajinagar",
+      "census_2011_code": "04134",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4135",
+      "code": "SUBDIST-MH-4135",
+      "name": "Sillod",
+      "parent_district_lgd_code": "469",
+      "parent_district_code": "DIST-MH-469",
+      "parent_district_name": "Chhatrapati Sambhajinagar",
+      "census_2011_code": "04135",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4136",
+      "code": "SUBDIST-MH-4136",
+      "name": "Phulambri",
+      "parent_district_lgd_code": "469",
+      "parent_district_code": "DIST-MH-469",
+      "parent_district_name": "Chhatrapati Sambhajinagar",
+      "census_2011_code": "04136",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4137",
+      "code": "SUBDIST-MH-4137",
+      "name": "Aurangabad",
+      "parent_district_lgd_code": "469",
+      "parent_district_code": "DIST-MH-469",
+      "parent_district_name": "Chhatrapati Sambhajinagar",
+      "census_2011_code": "04137",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4138",
+      "code": "SUBDIST-MH-4138",
+      "name": "Khuldabad",
+      "parent_district_lgd_code": "469",
+      "parent_district_code": "DIST-MH-469",
+      "parent_district_name": "Chhatrapati Sambhajinagar",
+      "census_2011_code": "04138",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4139",
+      "code": "SUBDIST-MH-4139",
+      "name": "Vaijapur",
+      "parent_district_lgd_code": "469",
+      "parent_district_code": "DIST-MH-469",
+      "parent_district_name": "Chhatrapati Sambhajinagar",
+      "census_2011_code": "04139",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4140",
+      "code": "SUBDIST-MH-4140",
+      "name": "Gangapur",
+      "parent_district_lgd_code": "469",
+      "parent_district_code": "DIST-MH-469",
+      "parent_district_name": "Chhatrapati Sambhajinagar",
+      "census_2011_code": "04140",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4141",
+      "code": "SUBDIST-MH-4141",
+      "name": "Paithan",
+      "parent_district_lgd_code": "469",
+      "parent_district_code": "DIST-MH-469",
+      "parent_district_name": "Chhatrapati Sambhajinagar",
+      "census_2011_code": "04141",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4215",
+      "code": "SUBDIST-MH-4215",
+      "name": "Ashti",
+      "parent_district_lgd_code": "470",
+      "parent_district_code": "DIST-MH-470",
+      "parent_district_name": "Beed",
+      "census_2011_code": "04215",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4216",
+      "code": "SUBDIST-MH-4216",
+      "name": "Patoda",
+      "parent_district_lgd_code": "470",
+      "parent_district_code": "DIST-MH-470",
+      "parent_district_name": "Beed",
+      "census_2011_code": "04216",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4217",
+      "code": "SUBDIST-MH-4217",
+      "name": "Shirur (Kasar)",
+      "parent_district_lgd_code": "470",
+      "parent_district_code": "DIST-MH-470",
+      "parent_district_name": "Beed",
+      "census_2011_code": "04217",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4218",
+      "code": "SUBDIST-MH-4218",
+      "name": "Georai",
+      "parent_district_lgd_code": "470",
+      "parent_district_code": "DIST-MH-470",
+      "parent_district_name": "Beed",
+      "census_2011_code": "04218",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4219",
+      "code": "SUBDIST-MH-4219",
+      "name": "Manjlegaon",
+      "parent_district_lgd_code": "470",
+      "parent_district_code": "DIST-MH-470",
+      "parent_district_name": "Beed",
+      "census_2011_code": "04219",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4220",
+      "code": "SUBDIST-MH-4220",
+      "name": "Wadwani",
+      "parent_district_lgd_code": "470",
+      "parent_district_code": "DIST-MH-470",
+      "parent_district_name": "Beed",
+      "census_2011_code": "04220",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4221",
+      "code": "SUBDIST-MH-4221",
+      "name": "Bid",
+      "parent_district_lgd_code": "470",
+      "parent_district_code": "DIST-MH-470",
+      "parent_district_name": "Beed",
+      "census_2011_code": "04221",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4222",
+      "code": "SUBDIST-MH-4222",
+      "name": "Kaij",
+      "parent_district_lgd_code": "470",
+      "parent_district_code": "DIST-MH-470",
+      "parent_district_name": "Beed",
+      "census_2011_code": "04222",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4223",
+      "code": "SUBDIST-MH-4223",
+      "name": "Dharur",
+      "parent_district_lgd_code": "470",
+      "parent_district_code": "DIST-MH-470",
+      "parent_district_name": "Beed",
+      "census_2011_code": "04223",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4224",
+      "code": "SUBDIST-MH-4224",
+      "name": "Parli",
+      "parent_district_lgd_code": "470",
+      "parent_district_code": "DIST-MH-470",
+      "parent_district_name": "Beed",
+      "census_2011_code": "04224",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4225",
+      "code": "SUBDIST-MH-4225",
+      "name": "Ambejogai",
+      "parent_district_lgd_code": "470",
+      "parent_district_code": "DIST-MH-470",
+      "parent_district_name": "Beed",
+      "census_2011_code": "04225",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4037",
+      "code": "SUBDIST-MH-4037",
+      "name": "Tumsar",
+      "parent_district_lgd_code": "471",
+      "parent_district_code": "DIST-MH-471",
+      "parent_district_name": "Bhandara",
+      "census_2011_code": "04037",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4038",
+      "code": "SUBDIST-MH-4038",
+      "name": "Mohadi",
+      "parent_district_lgd_code": "471",
+      "parent_district_code": "DIST-MH-471",
+      "parent_district_name": "Bhandara",
+      "census_2011_code": "04038",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4039",
+      "code": "SUBDIST-MH-4039",
+      "name": "Bhandara",
+      "parent_district_lgd_code": "471",
+      "parent_district_code": "DIST-MH-471",
+      "parent_district_name": "Bhandara",
+      "census_2011_code": "04039",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4040",
+      "code": "SUBDIST-MH-4040",
+      "name": "Sakoli",
+      "parent_district_lgd_code": "471",
+      "parent_district_code": "DIST-MH-471",
+      "parent_district_name": "Bhandara",
+      "census_2011_code": "04040",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4041",
+      "code": "SUBDIST-MH-4041",
+      "name": "Lakhani",
+      "parent_district_lgd_code": "471",
+      "parent_district_code": "DIST-MH-471",
+      "parent_district_name": "Bhandara",
+      "census_2011_code": "04041",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4042",
+      "code": "SUBDIST-MH-4042",
+      "name": "Pauni",
+      "parent_district_lgd_code": "471",
+      "parent_district_code": "DIST-MH-471",
+      "parent_district_name": "Bhandara",
+      "census_2011_code": "04042",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4043",
+      "code": "SUBDIST-MH-4043",
+      "name": "Lakhandur",
+      "parent_district_lgd_code": "471",
+      "parent_district_code": "DIST-MH-471",
+      "parent_district_name": "Bhandara",
+      "census_2011_code": "04043",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3975",
+      "code": "SUBDIST-MH-3975",
+      "name": "Jalgaon (Jamod)",
+      "parent_district_lgd_code": "472",
+      "parent_district_code": "DIST-MH-472",
+      "parent_district_name": "Buldhana",
+      "census_2011_code": "03975",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3976",
+      "code": "SUBDIST-MH-3976",
+      "name": "Sangrampur",
+      "parent_district_lgd_code": "472",
+      "parent_district_code": "DIST-MH-472",
+      "parent_district_name": "Buldhana",
+      "census_2011_code": "03976",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3977",
+      "code": "SUBDIST-MH-3977",
+      "name": "Shegaon",
+      "parent_district_lgd_code": "472",
+      "parent_district_code": "DIST-MH-472",
+      "parent_district_name": "Buldhana",
+      "census_2011_code": "03977",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3978",
+      "code": "SUBDIST-MH-3978",
+      "name": "Nandura",
+      "parent_district_lgd_code": "472",
+      "parent_district_code": "DIST-MH-472",
+      "parent_district_name": "Buldhana",
+      "census_2011_code": "03978",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3979",
+      "code": "SUBDIST-MH-3979",
+      "name": "Malkapur",
+      "parent_district_lgd_code": "472",
+      "parent_district_code": "DIST-MH-472",
+      "parent_district_name": "Buldhana",
+      "census_2011_code": "03979",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3980",
+      "code": "SUBDIST-MH-3980",
+      "name": "Motala",
+      "parent_district_lgd_code": "472",
+      "parent_district_code": "DIST-MH-472",
+      "parent_district_name": "Buldhana",
+      "census_2011_code": "03980",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3981",
+      "code": "SUBDIST-MH-3981",
+      "name": "Khamgaon",
+      "parent_district_lgd_code": "472",
+      "parent_district_code": "DIST-MH-472",
+      "parent_district_name": "Buldhana",
+      "census_2011_code": "03981",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3982",
+      "code": "SUBDIST-MH-3982",
+      "name": "Mehkar",
+      "parent_district_lgd_code": "472",
+      "parent_district_code": "DIST-MH-472",
+      "parent_district_name": "Buldhana",
+      "census_2011_code": "03982",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3983",
+      "code": "SUBDIST-MH-3983",
+      "name": "Chikhli",
+      "parent_district_lgd_code": "472",
+      "parent_district_code": "DIST-MH-472",
+      "parent_district_name": "Buldhana",
+      "census_2011_code": "03983",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3984",
+      "code": "SUBDIST-MH-3984",
+      "name": "Buldana",
+      "parent_district_lgd_code": "472",
+      "parent_district_code": "DIST-MH-472",
+      "parent_district_name": "Buldhana",
+      "census_2011_code": "03984",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3985",
+      "code": "SUBDIST-MH-3985",
+      "name": "Deolgaon Raja",
+      "parent_district_lgd_code": "472",
+      "parent_district_code": "DIST-MH-472",
+      "parent_district_name": "Buldhana",
+      "census_2011_code": "03985",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3986",
+      "code": "SUBDIST-MH-3986",
+      "name": "Sindkhed Raja",
+      "parent_district_lgd_code": "472",
+      "parent_district_code": "DIST-MH-472",
+      "parent_district_name": "Buldhana",
+      "census_2011_code": "03986",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3987",
+      "code": "SUBDIST-MH-3987",
+      "name": "Lonar",
+      "parent_district_lgd_code": "472",
+      "parent_district_code": "DIST-MH-472",
+      "parent_district_name": "Buldhana",
+      "census_2011_code": "03987",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4064",
+      "code": "SUBDIST-MH-4064",
+      "name": "Warora",
+      "parent_district_lgd_code": "473",
+      "parent_district_code": "DIST-MH-473",
+      "parent_district_name": "Chandrapur",
+      "census_2011_code": "04064",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4065",
+      "code": "SUBDIST-MH-4065",
+      "name": "Chimur",
+      "parent_district_lgd_code": "473",
+      "parent_district_code": "DIST-MH-473",
+      "parent_district_name": "Chandrapur",
+      "census_2011_code": "04065",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4066",
+      "code": "SUBDIST-MH-4066",
+      "name": "Nagbhir",
+      "parent_district_lgd_code": "473",
+      "parent_district_code": "DIST-MH-473",
+      "parent_district_name": "Chandrapur",
+      "census_2011_code": "04066",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4067",
+      "code": "SUBDIST-MH-4067",
+      "name": "Brahmapuri",
+      "parent_district_lgd_code": "473",
+      "parent_district_code": "DIST-MH-473",
+      "parent_district_name": "Chandrapur",
+      "census_2011_code": "04067",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4068",
+      "code": "SUBDIST-MH-4068",
+      "name": "Sawali",
+      "parent_district_lgd_code": "473",
+      "parent_district_code": "DIST-MH-473",
+      "parent_district_name": "Chandrapur",
+      "census_2011_code": "04068",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4069",
+      "code": "SUBDIST-MH-4069",
+      "name": "Sindewahi",
+      "parent_district_lgd_code": "473",
+      "parent_district_code": "DIST-MH-473",
+      "parent_district_name": "Chandrapur",
+      "census_2011_code": "04069",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4070",
+      "code": "SUBDIST-MH-4070",
+      "name": "Bhadravati",
+      "parent_district_lgd_code": "473",
+      "parent_district_code": "DIST-MH-473",
+      "parent_district_name": "Chandrapur",
+      "census_2011_code": "04070",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4071",
+      "code": "SUBDIST-MH-4071",
+      "name": "Chandrapur",
+      "parent_district_lgd_code": "473",
+      "parent_district_code": "DIST-MH-473",
+      "parent_district_name": "Chandrapur",
+      "census_2011_code": "04071",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4072",
+      "code": "SUBDIST-MH-4072",
+      "name": "Mul",
+      "parent_district_lgd_code": "473",
+      "parent_district_code": "DIST-MH-473",
+      "parent_district_name": "Chandrapur",
+      "census_2011_code": "04072",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4073",
+      "code": "SUBDIST-MH-4073",
+      "name": "Pombhurna",
+      "parent_district_lgd_code": "473",
+      "parent_district_code": "DIST-MH-473",
+      "parent_district_name": "Chandrapur",
+      "census_2011_code": "04073",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4074",
+      "code": "SUBDIST-MH-4074",
+      "name": "Ballarpur",
+      "parent_district_lgd_code": "473",
+      "parent_district_code": "DIST-MH-473",
+      "parent_district_name": "Chandrapur",
+      "census_2011_code": "04074",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4075",
+      "code": "SUBDIST-MH-4075",
+      "name": "Korpana",
+      "parent_district_lgd_code": "473",
+      "parent_district_code": "DIST-MH-473",
+      "parent_district_name": "Chandrapur",
+      "census_2011_code": "04075",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4076",
+      "code": "SUBDIST-MH-4076",
+      "name": "Jiwati",
+      "parent_district_lgd_code": "473",
+      "parent_district_code": "DIST-MH-473",
+      "parent_district_name": "Chandrapur",
+      "census_2011_code": "04076",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4077",
+      "code": "SUBDIST-MH-4077",
+      "name": "Rajura",
+      "parent_district_lgd_code": "473",
+      "parent_district_code": "DIST-MH-473",
+      "parent_district_name": "Chandrapur",
+      "census_2011_code": "04077",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4078",
+      "code": "SUBDIST-MH-4078",
+      "name": "Gondpipri",
+      "parent_district_lgd_code": "473",
+      "parent_district_code": "DIST-MH-473",
+      "parent_district_name": "Chandrapur",
+      "census_2011_code": "04078",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3956",
+      "code": "SUBDIST-MH-3956",
+      "name": "Shirpur",
+      "parent_district_lgd_code": "474",
+      "parent_district_code": "DIST-MH-474",
+      "parent_district_name": "Dhule",
+      "census_2011_code": "03956",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3957",
+      "code": "SUBDIST-MH-3957",
+      "name": "Sindkhede",
+      "parent_district_lgd_code": "474",
+      "parent_district_code": "DIST-MH-474",
+      "parent_district_name": "Dhule",
+      "census_2011_code": "03957",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3958",
+      "code": "SUBDIST-MH-3958",
+      "name": "Sakri",
+      "parent_district_lgd_code": "474",
+      "parent_district_code": "DIST-MH-474",
+      "parent_district_name": "Dhule",
+      "census_2011_code": "03958",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3959",
+      "code": "SUBDIST-MH-3959",
+      "name": "Dhule",
+      "parent_district_lgd_code": "474",
+      "parent_district_code": "DIST-MH-474",
+      "parent_district_name": "Dhule",
+      "census_2011_code": "03959",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4052",
+      "code": "SUBDIST-MH-4052",
+      "name": "Desaiganj (Vadasa)",
+      "parent_district_lgd_code": "475",
+      "parent_district_code": "DIST-MH-475",
+      "parent_district_name": "Gadchiroli",
+      "census_2011_code": "04052",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4053",
+      "code": "SUBDIST-MH-4053",
+      "name": "Armori",
+      "parent_district_lgd_code": "475",
+      "parent_district_code": "DIST-MH-475",
+      "parent_district_name": "Gadchiroli",
+      "census_2011_code": "04053",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4054",
+      "code": "SUBDIST-MH-4054",
+      "name": "Kurkheda",
+      "parent_district_lgd_code": "475",
+      "parent_district_code": "DIST-MH-475",
+      "parent_district_name": "Gadchiroli",
+      "census_2011_code": "04054",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4055",
+      "code": "SUBDIST-MH-4055",
+      "name": "Korchi",
+      "parent_district_lgd_code": "475",
+      "parent_district_code": "DIST-MH-475",
+      "parent_district_name": "Gadchiroli",
+      "census_2011_code": "04055",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4056",
+      "code": "SUBDIST-MH-4056",
+      "name": "Dhanora",
+      "parent_district_lgd_code": "475",
+      "parent_district_code": "DIST-MH-475",
+      "parent_district_name": "Gadchiroli",
+      "census_2011_code": "04056",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4057",
+      "code": "SUBDIST-MH-4057",
+      "name": "Gadchiroli",
+      "parent_district_lgd_code": "475",
+      "parent_district_code": "DIST-MH-475",
+      "parent_district_name": "Gadchiroli",
+      "census_2011_code": "04057",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4058",
+      "code": "SUBDIST-MH-4058",
+      "name": "Chamorshi",
+      "parent_district_lgd_code": "475",
+      "parent_district_code": "DIST-MH-475",
+      "parent_district_name": "Gadchiroli",
+      "census_2011_code": "04058",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4059",
+      "code": "SUBDIST-MH-4059",
+      "name": "Mulchera",
+      "parent_district_lgd_code": "475",
+      "parent_district_code": "DIST-MH-475",
+      "parent_district_name": "Gadchiroli",
+      "census_2011_code": "04059",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4060",
+      "code": "SUBDIST-MH-4060",
+      "name": "Etapalli",
+      "parent_district_lgd_code": "475",
+      "parent_district_code": "DIST-MH-475",
+      "parent_district_name": "Gadchiroli",
+      "census_2011_code": "04060",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4061",
+      "code": "SUBDIST-MH-4061",
+      "name": "Bhamragad",
+      "parent_district_lgd_code": "475",
+      "parent_district_code": "DIST-MH-475",
+      "parent_district_name": "Gadchiroli",
+      "census_2011_code": "04061",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4062",
+      "code": "SUBDIST-MH-4062",
+      "name": "Aheri",
+      "parent_district_lgd_code": "475",
+      "parent_district_code": "DIST-MH-475",
+      "parent_district_name": "Gadchiroli",
+      "census_2011_code": "04062",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4063",
+      "code": "SUBDIST-MH-4063",
+      "name": "Sironcha",
+      "parent_district_lgd_code": "475",
+      "parent_district_code": "DIST-MH-475",
+      "parent_district_name": "Gadchiroli",
+      "census_2011_code": "04063",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4044",
+      "code": "SUBDIST-MH-4044",
+      "name": "Tirora",
+      "parent_district_lgd_code": "476",
+      "parent_district_code": "DIST-MH-476",
+      "parent_district_name": "Gondia",
+      "census_2011_code": "04044",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4045",
+      "code": "SUBDIST-MH-4045",
+      "name": "Goregaon",
+      "parent_district_lgd_code": "476",
+      "parent_district_code": "DIST-MH-476",
+      "parent_district_name": "Gondia",
+      "census_2011_code": "04045",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4046",
+      "code": "SUBDIST-MH-4046",
+      "name": "Gondiya",
+      "parent_district_lgd_code": "476",
+      "parent_district_code": "DIST-MH-476",
+      "parent_district_name": "Gondia",
+      "census_2011_code": "04046",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4047",
+      "code": "SUBDIST-MH-4047",
+      "name": "Amgaon",
+      "parent_district_lgd_code": "476",
+      "parent_district_code": "DIST-MH-476",
+      "parent_district_name": "Gondia",
+      "census_2011_code": "04047",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4048",
+      "code": "SUBDIST-MH-4048",
+      "name": "Salekasa",
+      "parent_district_lgd_code": "476",
+      "parent_district_code": "DIST-MH-476",
+      "parent_district_name": "Gondia",
+      "census_2011_code": "04048",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4049",
+      "code": "SUBDIST-MH-4049",
+      "name": "Sadak-Arjuni",
+      "parent_district_lgd_code": "476",
+      "parent_district_code": "DIST-MH-476",
+      "parent_district_name": "Gondia",
+      "census_2011_code": "04049",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4050",
+      "code": "SUBDIST-MH-4050",
+      "name": "Arjuni Morgaon",
+      "parent_district_lgd_code": "476",
+      "parent_district_code": "DIST-MH-476",
+      "parent_district_name": "Gondia",
+      "census_2011_code": "04050",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4051",
+      "code": "SUBDIST-MH-4051",
+      "name": "Deori",
+      "parent_district_lgd_code": "476",
+      "parent_district_code": "DIST-MH-476",
+      "parent_district_name": "Gondia",
+      "census_2011_code": "04051",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4111",
+      "code": "SUBDIST-MH-4111",
+      "name": "Sengaon",
+      "parent_district_lgd_code": "477",
+      "parent_district_code": "DIST-MH-477",
+      "parent_district_name": "Hingoli",
+      "census_2011_code": "04111",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4112",
+      "code": "SUBDIST-MH-4112",
+      "name": "Hingoli",
+      "parent_district_lgd_code": "477",
+      "parent_district_code": "DIST-MH-477",
+      "parent_district_name": "Hingoli",
+      "census_2011_code": "04112",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4113",
+      "code": "SUBDIST-MH-4113",
+      "name": "Aundha (Nagnath)",
+      "parent_district_lgd_code": "477",
+      "parent_district_code": "DIST-MH-477",
+      "parent_district_name": "Hingoli",
+      "census_2011_code": "04113",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4114",
+      "code": "SUBDIST-MH-4114",
+      "name": "Kalamnuri",
+      "parent_district_lgd_code": "477",
+      "parent_district_code": "DIST-MH-477",
+      "parent_district_name": "Hingoli",
+      "census_2011_code": "04114",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4115",
+      "code": "SUBDIST-MH-4115",
+      "name": "Basmath",
+      "parent_district_lgd_code": "477",
+      "parent_district_code": "DIST-MH-477",
+      "parent_district_name": "Hingoli",
+      "census_2011_code": "04115",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3960",
+      "code": "SUBDIST-MH-3960",
+      "name": "Chopda",
+      "parent_district_lgd_code": "478",
+      "parent_district_code": "DIST-MH-478",
+      "parent_district_name": "Jalgaon",
+      "census_2011_code": "03960",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3961",
+      "code": "SUBDIST-MH-3961",
+      "name": "Yawal",
+      "parent_district_lgd_code": "478",
+      "parent_district_code": "DIST-MH-478",
+      "parent_district_name": "Jalgaon",
+      "census_2011_code": "03961",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3962",
+      "code": "SUBDIST-MH-3962",
+      "name": "Raver",
+      "parent_district_lgd_code": "478",
+      "parent_district_code": "DIST-MH-478",
+      "parent_district_name": "Jalgaon",
+      "census_2011_code": "03962",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3963",
+      "code": "SUBDIST-MH-3963",
+      "name": "Muktainagar (Edlabad)",
+      "parent_district_lgd_code": "478",
+      "parent_district_code": "DIST-MH-478",
+      "parent_district_name": "Jalgaon",
+      "census_2011_code": "03963",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3964",
+      "code": "SUBDIST-MH-3964",
+      "name": "Bodvad",
+      "parent_district_lgd_code": "478",
+      "parent_district_code": "DIST-MH-478",
+      "parent_district_name": "Jalgaon",
+      "census_2011_code": "03964",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3965",
+      "code": "SUBDIST-MH-3965",
+      "name": "Bhusawal",
+      "parent_district_lgd_code": "478",
+      "parent_district_code": "DIST-MH-478",
+      "parent_district_name": "Jalgaon",
+      "census_2011_code": "03965",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3966",
+      "code": "SUBDIST-MH-3966",
+      "name": "Jalgaon",
+      "parent_district_lgd_code": "478",
+      "parent_district_code": "DIST-MH-478",
+      "parent_district_name": "Jalgaon",
+      "census_2011_code": "03966",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3967",
+      "code": "SUBDIST-MH-3967",
+      "name": "Erandol",
+      "parent_district_lgd_code": "478",
+      "parent_district_code": "DIST-MH-478",
+      "parent_district_name": "Jalgaon",
+      "census_2011_code": "03967",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3968",
+      "code": "SUBDIST-MH-3968",
+      "name": "Dharangaon",
+      "parent_district_lgd_code": "478",
+      "parent_district_code": "DIST-MH-478",
+      "parent_district_name": "Jalgaon",
+      "census_2011_code": "03968",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3969",
+      "code": "SUBDIST-MH-3969",
+      "name": "Amalner",
+      "parent_district_lgd_code": "478",
+      "parent_district_code": "DIST-MH-478",
+      "parent_district_name": "Jalgaon",
+      "census_2011_code": "03969",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3970",
+      "code": "SUBDIST-MH-3970",
+      "name": "Parola",
+      "parent_district_lgd_code": "478",
+      "parent_district_code": "DIST-MH-478",
+      "parent_district_name": "Jalgaon",
+      "census_2011_code": "03970",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3971",
+      "code": "SUBDIST-MH-3971",
+      "name": "Bhadgaon",
+      "parent_district_lgd_code": "478",
+      "parent_district_code": "DIST-MH-478",
+      "parent_district_name": "Jalgaon",
+      "census_2011_code": "03971",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3972",
+      "code": "SUBDIST-MH-3972",
+      "name": "Chalisgaon",
+      "parent_district_lgd_code": "478",
+      "parent_district_code": "DIST-MH-478",
+      "parent_district_name": "Jalgaon",
+      "census_2011_code": "03972",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3973",
+      "code": "SUBDIST-MH-3973",
+      "name": "Pachora",
+      "parent_district_lgd_code": "478",
+      "parent_district_code": "DIST-MH-478",
+      "parent_district_name": "Jalgaon",
+      "census_2011_code": "03973",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3974",
+      "code": "SUBDIST-MH-3974",
+      "name": "Jamner",
+      "parent_district_lgd_code": "478",
+      "parent_district_code": "DIST-MH-478",
+      "parent_district_name": "Jalgaon",
+      "census_2011_code": "03974",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4125",
+      "code": "SUBDIST-MH-4125",
+      "name": "Bhokardan",
+      "parent_district_lgd_code": "479",
+      "parent_district_code": "DIST-MH-479",
+      "parent_district_name": "Jalna",
+      "census_2011_code": "04125",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4126",
+      "code": "SUBDIST-MH-4126",
+      "name": "Jafferabad",
+      "parent_district_lgd_code": "479",
+      "parent_district_code": "DIST-MH-479",
+      "parent_district_name": "Jalna",
+      "census_2011_code": "04126",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4127",
+      "code": "SUBDIST-MH-4127",
+      "name": "Jalna",
+      "parent_district_lgd_code": "479",
+      "parent_district_code": "DIST-MH-479",
+      "parent_district_name": "Jalna",
+      "census_2011_code": "04127",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4128",
+      "code": "SUBDIST-MH-4128",
+      "name": "Badnapur",
+      "parent_district_lgd_code": "479",
+      "parent_district_code": "DIST-MH-479",
+      "parent_district_name": "Jalna",
+      "census_2011_code": "04128",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4129",
+      "code": "SUBDIST-MH-4129",
+      "name": "Ambad",
+      "parent_district_lgd_code": "479",
+      "parent_district_code": "DIST-MH-479",
+      "parent_district_name": "Jalna",
+      "census_2011_code": "04129",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4130",
+      "code": "SUBDIST-MH-4130",
+      "name": "Ghansawangi",
+      "parent_district_lgd_code": "479",
+      "parent_district_code": "DIST-MH-479",
+      "parent_district_name": "Jalna",
+      "census_2011_code": "04130",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4131",
+      "code": "SUBDIST-MH-4131",
+      "name": "Partur",
+      "parent_district_lgd_code": "479",
+      "parent_district_code": "DIST-MH-479",
+      "parent_district_name": "Jalna",
+      "census_2011_code": "04131",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4132",
+      "code": "SUBDIST-MH-4132",
+      "name": "Mantha",
+      "parent_district_lgd_code": "479",
+      "parent_district_code": "DIST-MH-479",
+      "parent_district_name": "Jalna",
+      "census_2011_code": "04132",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4283",
+      "code": "SUBDIST-MH-4283",
+      "name": "Shahuwadi",
+      "parent_district_lgd_code": "480",
+      "parent_district_code": "DIST-MH-480",
+      "parent_district_name": "Kolhapur",
+      "census_2011_code": "04283",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4284",
+      "code": "SUBDIST-MH-4284",
+      "name": "Panhala",
+      "parent_district_lgd_code": "480",
+      "parent_district_code": "DIST-MH-480",
+      "parent_district_name": "Kolhapur",
+      "census_2011_code": "04284",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4285",
+      "code": "SUBDIST-MH-4285",
+      "name": "Hatkanangle",
+      "parent_district_lgd_code": "480",
+      "parent_district_code": "DIST-MH-480",
+      "parent_district_name": "Kolhapur",
+      "census_2011_code": "04285",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4286",
+      "code": "SUBDIST-MH-4286",
+      "name": "Shirol",
+      "parent_district_lgd_code": "480",
+      "parent_district_code": "DIST-MH-480",
+      "parent_district_name": "Kolhapur",
+      "census_2011_code": "04286",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4287",
+      "code": "SUBDIST-MH-4287",
+      "name": "Karvir",
+      "parent_district_lgd_code": "480",
+      "parent_district_code": "DIST-MH-480",
+      "parent_district_name": "Kolhapur",
+      "census_2011_code": "04287",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4288",
+      "code": "SUBDIST-MH-4288",
+      "name": "Bavda",
+      "parent_district_lgd_code": "480",
+      "parent_district_code": "DIST-MH-480",
+      "parent_district_name": "Kolhapur",
+      "census_2011_code": "04288",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4289",
+      "code": "SUBDIST-MH-4289",
+      "name": "Radhanagari",
+      "parent_district_lgd_code": "480",
+      "parent_district_code": "DIST-MH-480",
+      "parent_district_name": "Kolhapur",
+      "census_2011_code": "04289",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4290",
+      "code": "SUBDIST-MH-4290",
+      "name": "Kagal",
+      "parent_district_lgd_code": "480",
+      "parent_district_code": "DIST-MH-480",
+      "parent_district_name": "Kolhapur",
+      "census_2011_code": "04290",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4291",
+      "code": "SUBDIST-MH-4291",
+      "name": "Bhudargad",
+      "parent_district_lgd_code": "480",
+      "parent_district_code": "DIST-MH-480",
+      "parent_district_name": "Kolhapur",
+      "census_2011_code": "04291",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4292",
+      "code": "SUBDIST-MH-4292",
+      "name": "Ajra",
+      "parent_district_lgd_code": "480",
+      "parent_district_code": "DIST-MH-480",
+      "parent_district_name": "Kolhapur",
+      "census_2011_code": "04292",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4293",
+      "code": "SUBDIST-MH-4293",
+      "name": "Gadhinglaj",
+      "parent_district_lgd_code": "480",
+      "parent_district_code": "DIST-MH-480",
+      "parent_district_name": "Kolhapur",
+      "census_2011_code": "04293",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4294",
+      "code": "SUBDIST-MH-4294",
+      "name": "Chandgad",
+      "parent_district_lgd_code": "480",
+      "parent_district_code": "DIST-MH-480",
+      "parent_district_name": "Kolhapur",
+      "census_2011_code": "04294",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4226",
+      "code": "SUBDIST-MH-4226",
+      "name": "Latur",
+      "parent_district_lgd_code": "481",
+      "parent_district_code": "DIST-MH-481",
+      "parent_district_name": "Latur",
+      "census_2011_code": "04226",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4227",
+      "code": "SUBDIST-MH-4227",
+      "name": "Renapur",
+      "parent_district_lgd_code": "481",
+      "parent_district_code": "DIST-MH-481",
+      "parent_district_name": "Latur",
+      "census_2011_code": "04227",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4228",
+      "code": "SUBDIST-MH-4228",
+      "name": "Ahmadpur",
+      "parent_district_lgd_code": "481",
+      "parent_district_code": "DIST-MH-481",
+      "parent_district_name": "Latur",
+      "census_2011_code": "04228",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4229",
+      "code": "SUBDIST-MH-4229",
+      "name": "Jalkot",
+      "parent_district_lgd_code": "481",
+      "parent_district_code": "DIST-MH-481",
+      "parent_district_name": "Latur",
+      "census_2011_code": "04229",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4230",
+      "code": "SUBDIST-MH-4230",
+      "name": "Chakur",
+      "parent_district_lgd_code": "481",
+      "parent_district_code": "DIST-MH-481",
+      "parent_district_name": "Latur",
+      "census_2011_code": "04230",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4231",
+      "code": "SUBDIST-MH-4231",
+      "name": "Shirur-Anantpal",
+      "parent_district_lgd_code": "481",
+      "parent_district_code": "DIST-MH-481",
+      "parent_district_name": "Latur",
+      "census_2011_code": "04231",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4232",
+      "code": "SUBDIST-MH-4232",
+      "name": "Ausa",
+      "parent_district_lgd_code": "481",
+      "parent_district_code": "DIST-MH-481",
+      "parent_district_name": "Latur",
+      "census_2011_code": "04232",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4233",
+      "code": "SUBDIST-MH-4233",
+      "name": "Nilanga",
+      "parent_district_lgd_code": "481",
+      "parent_district_code": "DIST-MH-481",
+      "parent_district_name": "Latur",
+      "census_2011_code": "04233",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4234",
+      "code": "SUBDIST-MH-4234",
+      "name": "Deoni",
+      "parent_district_lgd_code": "481",
+      "parent_district_code": "DIST-MH-481",
+      "parent_district_name": "Latur",
+      "census_2011_code": "04234",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4235",
+      "code": "SUBDIST-MH-4235",
+      "name": "Udgir",
+      "parent_district_lgd_code": "481",
+      "parent_district_code": "DIST-MH-481",
+      "parent_district_name": "Latur",
+      "census_2011_code": "04235",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4023",
+      "code": "SUBDIST-MH-4023",
+      "name": "Narkhed",
+      "parent_district_lgd_code": "484",
+      "parent_district_code": "DIST-MH-484",
+      "parent_district_name": "Nagpur",
+      "census_2011_code": "04023",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4024",
+      "code": "SUBDIST-MH-4024",
+      "name": "Katol",
+      "parent_district_lgd_code": "484",
+      "parent_district_code": "DIST-MH-484",
+      "parent_district_name": "Nagpur",
+      "census_2011_code": "04024",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4025",
+      "code": "SUBDIST-MH-4025",
+      "name": "Kalameshwar",
+      "parent_district_lgd_code": "484",
+      "parent_district_code": "DIST-MH-484",
+      "parent_district_name": "Nagpur",
+      "census_2011_code": "04025",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4026",
+      "code": "SUBDIST-MH-4026",
+      "name": "Savner",
+      "parent_district_lgd_code": "484",
+      "parent_district_code": "DIST-MH-484",
+      "parent_district_name": "Nagpur",
+      "census_2011_code": "04026",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4027",
+      "code": "SUBDIST-MH-4027",
+      "name": "Parseoni",
+      "parent_district_lgd_code": "484",
+      "parent_district_code": "DIST-MH-484",
+      "parent_district_name": "Nagpur",
+      "census_2011_code": "04027",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4028",
+      "code": "SUBDIST-MH-4028",
+      "name": "Ramtek",
+      "parent_district_lgd_code": "484",
+      "parent_district_code": "DIST-MH-484",
+      "parent_district_name": "Nagpur",
+      "census_2011_code": "04028",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4029",
+      "code": "SUBDIST-MH-4029",
+      "name": "Mauda",
+      "parent_district_lgd_code": "484",
+      "parent_district_code": "DIST-MH-484",
+      "parent_district_name": "Nagpur",
+      "census_2011_code": "04029",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4030",
+      "code": "SUBDIST-MH-4030",
+      "name": "Kamptee",
+      "parent_district_lgd_code": "484",
+      "parent_district_code": "DIST-MH-484",
+      "parent_district_name": "Nagpur",
+      "census_2011_code": "04030",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4031",
+      "code": "SUBDIST-MH-4031",
+      "name": "Nagpur (Rural)",
+      "parent_district_lgd_code": "484",
+      "parent_district_code": "DIST-MH-484",
+      "parent_district_name": "Nagpur",
+      "census_2011_code": "04031",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4032",
+      "code": "SUBDIST-MH-4032",
+      "name": "Nagpur (Urban)",
+      "parent_district_lgd_code": "484",
+      "parent_district_code": "DIST-MH-484",
+      "parent_district_name": "Nagpur",
+      "census_2011_code": "04032",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4033",
+      "code": "SUBDIST-MH-4033",
+      "name": "Hingna",
+      "parent_district_lgd_code": "484",
+      "parent_district_code": "DIST-MH-484",
+      "parent_district_name": "Nagpur",
+      "census_2011_code": "04033",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4034",
+      "code": "SUBDIST-MH-4034",
+      "name": "Umred",
+      "parent_district_lgd_code": "484",
+      "parent_district_code": "DIST-MH-484",
+      "parent_district_name": "Nagpur",
+      "census_2011_code": "04034",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4035",
+      "code": "SUBDIST-MH-4035",
+      "name": "Kuhi",
+      "parent_district_lgd_code": "484",
+      "parent_district_code": "DIST-MH-484",
+      "parent_district_name": "Nagpur",
+      "census_2011_code": "04035",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4036",
+      "code": "SUBDIST-MH-4036",
+      "name": "Bhiwapur",
+      "parent_district_lgd_code": "484",
+      "parent_district_code": "DIST-MH-484",
+      "parent_district_name": "Nagpur",
+      "census_2011_code": "04036",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4095",
+      "code": "SUBDIST-MH-4095",
+      "name": "Mahoor",
+      "parent_district_lgd_code": "485",
+      "parent_district_code": "DIST-MH-485",
+      "parent_district_name": "Nanded",
+      "census_2011_code": "04095",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4096",
+      "code": "SUBDIST-MH-4096",
+      "name": "Kinwat",
+      "parent_district_lgd_code": "485",
+      "parent_district_code": "DIST-MH-485",
+      "parent_district_name": "Nanded",
+      "census_2011_code": "04096",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4097",
+      "code": "SUBDIST-MH-4097",
+      "name": "Himayatnagar",
+      "parent_district_lgd_code": "485",
+      "parent_district_code": "DIST-MH-485",
+      "parent_district_name": "Nanded",
+      "census_2011_code": "04097",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4098",
+      "code": "SUBDIST-MH-4098",
+      "name": "Hadgaon",
+      "parent_district_lgd_code": "485",
+      "parent_district_code": "DIST-MH-485",
+      "parent_district_name": "Nanded",
+      "census_2011_code": "04098",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4099",
+      "code": "SUBDIST-MH-4099",
+      "name": "Ardhapur",
+      "parent_district_lgd_code": "485",
+      "parent_district_code": "DIST-MH-485",
+      "parent_district_name": "Nanded",
+      "census_2011_code": "04099",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4100",
+      "code": "SUBDIST-MH-4100",
+      "name": "Nanded",
+      "parent_district_lgd_code": "485",
+      "parent_district_code": "DIST-MH-485",
+      "parent_district_name": "Nanded",
+      "census_2011_code": "04100",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4101",
+      "code": "SUBDIST-MH-4101",
+      "name": "Mudkhed",
+      "parent_district_lgd_code": "485",
+      "parent_district_code": "DIST-MH-485",
+      "parent_district_name": "Nanded",
+      "census_2011_code": "04101",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4102",
+      "code": "SUBDIST-MH-4102",
+      "name": "Bhokar",
+      "parent_district_lgd_code": "485",
+      "parent_district_code": "DIST-MH-485",
+      "parent_district_name": "Nanded",
+      "census_2011_code": "04102",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4103",
+      "code": "SUBDIST-MH-4103",
+      "name": "Umri",
+      "parent_district_lgd_code": "485",
+      "parent_district_code": "DIST-MH-485",
+      "parent_district_name": "Nanded",
+      "census_2011_code": "04103",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4104",
+      "code": "SUBDIST-MH-4104",
+      "name": "Dharmabad",
+      "parent_district_lgd_code": "485",
+      "parent_district_code": "DIST-MH-485",
+      "parent_district_name": "Nanded",
+      "census_2011_code": "04104",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4105",
+      "code": "SUBDIST-MH-4105",
+      "name": "Biloli",
+      "parent_district_lgd_code": "485",
+      "parent_district_code": "DIST-MH-485",
+      "parent_district_name": "Nanded",
+      "census_2011_code": "04105",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4106",
+      "code": "SUBDIST-MH-4106",
+      "name": "Naigaon (Khairgaon)",
+      "parent_district_lgd_code": "485",
+      "parent_district_code": "DIST-MH-485",
+      "parent_district_name": "Nanded",
+      "census_2011_code": "04106",
+      "aliases": [
+        "naigaon"
+      ]
+    },
+    {
+      "lgd_code": "4107",
+      "code": "SUBDIST-MH-4107",
+      "name": "Loha",
+      "parent_district_lgd_code": "485",
+      "parent_district_code": "DIST-MH-485",
+      "parent_district_name": "Nanded",
+      "census_2011_code": "04107",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4108",
+      "code": "SUBDIST-MH-4108",
+      "name": "Kandhar",
+      "parent_district_lgd_code": "485",
+      "parent_district_code": "DIST-MH-485",
+      "parent_district_name": "Nanded",
+      "census_2011_code": "04108",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4109",
+      "code": "SUBDIST-MH-4109",
+      "name": "Mukhed",
+      "parent_district_lgd_code": "485",
+      "parent_district_code": "DIST-MH-485",
+      "parent_district_name": "Nanded",
+      "census_2011_code": "04109",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4110",
+      "code": "SUBDIST-MH-4110",
+      "name": "Deglur",
+      "parent_district_lgd_code": "485",
+      "parent_district_code": "DIST-MH-485",
+      "parent_district_name": "Nanded",
+      "census_2011_code": "04110",
+      "aliases": [
+        "degloor"
+      ]
+    },
+    {
+      "lgd_code": "3950",
+      "code": "SUBDIST-MH-3950",
+      "name": "Akkalkuwa",
+      "parent_district_lgd_code": "486",
+      "parent_district_code": "DIST-MH-486",
+      "parent_district_name": "Nandurbar",
+      "census_2011_code": "03950",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3951",
+      "code": "SUBDIST-MH-3951",
+      "name": "Akrani",
+      "parent_district_lgd_code": "486",
+      "parent_district_code": "DIST-MH-486",
+      "parent_district_name": "Nandurbar",
+      "census_2011_code": "03951",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3952",
+      "code": "SUBDIST-MH-3952",
+      "name": "Talode",
+      "parent_district_lgd_code": "486",
+      "parent_district_code": "DIST-MH-486",
+      "parent_district_name": "Nandurbar",
+      "census_2011_code": "03952",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3953",
+      "code": "SUBDIST-MH-3953",
+      "name": "Shahade",
+      "parent_district_lgd_code": "486",
+      "parent_district_code": "DIST-MH-486",
+      "parent_district_name": "Nandurbar",
+      "census_2011_code": "03953",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3954",
+      "code": "SUBDIST-MH-3954",
+      "name": "Nandurbar",
+      "parent_district_lgd_code": "486",
+      "parent_district_code": "DIST-MH-486",
+      "parent_district_name": "Nandurbar",
+      "census_2011_code": "03954",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3955",
+      "code": "SUBDIST-MH-3955",
+      "name": "Nawapur",
+      "parent_district_lgd_code": "486",
+      "parent_district_code": "DIST-MH-486",
+      "parent_district_name": "Nandurbar",
+      "census_2011_code": "03955",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4142",
+      "code": "SUBDIST-MH-4142",
+      "name": "Surgana",
+      "parent_district_lgd_code": "487",
+      "parent_district_code": "DIST-MH-487",
+      "parent_district_name": "Nashik",
+      "census_2011_code": "04142",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4143",
+      "code": "SUBDIST-MH-4143",
+      "name": "Kalwan",
+      "parent_district_lgd_code": "487",
+      "parent_district_code": "DIST-MH-487",
+      "parent_district_name": "Nashik",
+      "census_2011_code": "04143",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4144",
+      "code": "SUBDIST-MH-4144",
+      "name": "Deola",
+      "parent_district_lgd_code": "487",
+      "parent_district_code": "DIST-MH-487",
+      "parent_district_name": "Nashik",
+      "census_2011_code": "04144",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4145",
+      "code": "SUBDIST-MH-4145",
+      "name": "Baglan",
+      "parent_district_lgd_code": "487",
+      "parent_district_code": "DIST-MH-487",
+      "parent_district_name": "Nashik",
+      "census_2011_code": "04145",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4146",
+      "code": "SUBDIST-MH-4146",
+      "name": "Malegaon",
+      "parent_district_lgd_code": "487",
+      "parent_district_code": "DIST-MH-487",
+      "parent_district_name": "Nashik",
+      "census_2011_code": "04146",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4147",
+      "code": "SUBDIST-MH-4147",
+      "name": "Nandgaon",
+      "parent_district_lgd_code": "487",
+      "parent_district_code": "DIST-MH-487",
+      "parent_district_name": "Nashik",
+      "census_2011_code": "04147",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4148",
+      "code": "SUBDIST-MH-4148",
+      "name": "Chandvad",
+      "parent_district_lgd_code": "487",
+      "parent_district_code": "DIST-MH-487",
+      "parent_district_name": "Nashik",
+      "census_2011_code": "04148",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4149",
+      "code": "SUBDIST-MH-4149",
+      "name": "Dindori",
+      "parent_district_lgd_code": "487",
+      "parent_district_code": "DIST-MH-487",
+      "parent_district_name": "Nashik",
+      "census_2011_code": "04149",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4150",
+      "code": "SUBDIST-MH-4150",
+      "name": "Peth",
+      "parent_district_lgd_code": "487",
+      "parent_district_code": "DIST-MH-487",
+      "parent_district_name": "Nashik",
+      "census_2011_code": "04150",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4151",
+      "code": "SUBDIST-MH-4151",
+      "name": "Trimbakeshwar",
+      "parent_district_lgd_code": "487",
+      "parent_district_code": "DIST-MH-487",
+      "parent_district_name": "Nashik",
+      "census_2011_code": "04151",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4152",
+      "code": "SUBDIST-MH-4152",
+      "name": "Nashik",
+      "parent_district_lgd_code": "487",
+      "parent_district_code": "DIST-MH-487",
+      "parent_district_name": "Nashik",
+      "census_2011_code": "04152",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4153",
+      "code": "SUBDIST-MH-4153",
+      "name": "Igatpuri",
+      "parent_district_lgd_code": "487",
+      "parent_district_code": "DIST-MH-487",
+      "parent_district_name": "Nashik",
+      "census_2011_code": "04153",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4154",
+      "code": "SUBDIST-MH-4154",
+      "name": "Sinnar",
+      "parent_district_lgd_code": "487",
+      "parent_district_code": "DIST-MH-487",
+      "parent_district_name": "Nashik",
+      "census_2011_code": "04154",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4155",
+      "code": "SUBDIST-MH-4155",
+      "name": "Niphad",
+      "parent_district_lgd_code": "487",
+      "parent_district_code": "DIST-MH-487",
+      "parent_district_name": "Nashik",
+      "census_2011_code": "04155",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4156",
+      "code": "SUBDIST-MH-4156",
+      "name": "Yevla",
+      "parent_district_lgd_code": "487",
+      "parent_district_code": "DIST-MH-487",
+      "parent_district_name": "Nashik",
+      "census_2011_code": "04156",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4236",
+      "code": "SUBDIST-MH-4236",
+      "name": "Paranda",
+      "parent_district_lgd_code": "488",
+      "parent_district_code": "DIST-MH-488",
+      "parent_district_name": "Dharashiv",
+      "census_2011_code": "04236",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4237",
+      "code": "SUBDIST-MH-4237",
+      "name": "Bhum",
+      "parent_district_lgd_code": "488",
+      "parent_district_code": "DIST-MH-488",
+      "parent_district_name": "Dharashiv",
+      "census_2011_code": "04237",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4238",
+      "code": "SUBDIST-MH-4238",
+      "name": "Washi",
+      "parent_district_lgd_code": "488",
+      "parent_district_code": "DIST-MH-488",
+      "parent_district_name": "Dharashiv",
+      "census_2011_code": "04238",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4239",
+      "code": "SUBDIST-MH-4239",
+      "name": "Kalamb",
+      "parent_district_lgd_code": "488",
+      "parent_district_code": "DIST-MH-488",
+      "parent_district_name": "Dharashiv",
+      "census_2011_code": "04239",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4240",
+      "code": "SUBDIST-MH-4240",
+      "name": "Osmanabad",
+      "parent_district_lgd_code": "488",
+      "parent_district_code": "DIST-MH-488",
+      "parent_district_name": "Dharashiv",
+      "census_2011_code": "04240",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4241",
+      "code": "SUBDIST-MH-4241",
+      "name": "Tuljapur",
+      "parent_district_lgd_code": "488",
+      "parent_district_code": "DIST-MH-488",
+      "parent_district_name": "Dharashiv",
+      "census_2011_code": "04241",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4242",
+      "code": "SUBDIST-MH-4242",
+      "name": "Lohara",
+      "parent_district_lgd_code": "488",
+      "parent_district_code": "DIST-MH-488",
+      "parent_district_name": "Dharashiv",
+      "census_2011_code": "04242",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4243",
+      "code": "SUBDIST-MH-4243",
+      "name": "Umarga",
+      "parent_district_lgd_code": "488",
+      "parent_district_code": "DIST-MH-488",
+      "parent_district_name": "Dharashiv",
+      "census_2011_code": "04243",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4116",
+      "code": "SUBDIST-MH-4116",
+      "name": "Sailu",
+      "parent_district_lgd_code": "489",
+      "parent_district_code": "DIST-MH-489",
+      "parent_district_name": "Parbhani",
+      "census_2011_code": "04116",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4117",
+      "code": "SUBDIST-MH-4117",
+      "name": "Jintur",
+      "parent_district_lgd_code": "489",
+      "parent_district_code": "DIST-MH-489",
+      "parent_district_name": "Parbhani",
+      "census_2011_code": "04117",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4118",
+      "code": "SUBDIST-MH-4118",
+      "name": "Parbhani",
+      "parent_district_lgd_code": "489",
+      "parent_district_code": "DIST-MH-489",
+      "parent_district_name": "Parbhani",
+      "census_2011_code": "04118",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4119",
+      "code": "SUBDIST-MH-4119",
+      "name": "Manwath",
+      "parent_district_lgd_code": "489",
+      "parent_district_code": "DIST-MH-489",
+      "parent_district_name": "Parbhani",
+      "census_2011_code": "04119",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4120",
+      "code": "SUBDIST-MH-4120",
+      "name": "Pathri",
+      "parent_district_lgd_code": "489",
+      "parent_district_code": "DIST-MH-489",
+      "parent_district_name": "Parbhani",
+      "census_2011_code": "04120",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4121",
+      "code": "SUBDIST-MH-4121",
+      "name": "Sonpeth",
+      "parent_district_lgd_code": "489",
+      "parent_district_code": "DIST-MH-489",
+      "parent_district_name": "Parbhani",
+      "census_2011_code": "04121",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4122",
+      "code": "SUBDIST-MH-4122",
+      "name": "Gangakhed",
+      "parent_district_lgd_code": "489",
+      "parent_district_code": "DIST-MH-489",
+      "parent_district_name": "Parbhani",
+      "census_2011_code": "04122",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4123",
+      "code": "SUBDIST-MH-4123",
+      "name": "Palam",
+      "parent_district_lgd_code": "489",
+      "parent_district_code": "DIST-MH-489",
+      "parent_district_name": "Parbhani",
+      "census_2011_code": "04123",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4124",
+      "code": "SUBDIST-MH-4124",
+      "name": "Purna",
+      "parent_district_lgd_code": "489",
+      "parent_district_code": "DIST-MH-489",
+      "parent_district_name": "Parbhani",
+      "census_2011_code": "04124",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4187",
+      "code": "SUBDIST-MH-4187",
+      "name": "Junnar",
+      "parent_district_lgd_code": "490",
+      "parent_district_code": "DIST-MH-490",
+      "parent_district_name": "Pune",
+      "census_2011_code": "04187",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4188",
+      "code": "SUBDIST-MH-4188",
+      "name": "Ambegaon",
+      "parent_district_lgd_code": "490",
+      "parent_district_code": "DIST-MH-490",
+      "parent_district_name": "Pune",
+      "census_2011_code": "04188",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4189",
+      "code": "SUBDIST-MH-4189",
+      "name": "Shirur",
+      "parent_district_lgd_code": "490",
+      "parent_district_code": "DIST-MH-490",
+      "parent_district_name": "Pune",
+      "census_2011_code": "04189",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4190",
+      "code": "SUBDIST-MH-4190",
+      "name": "Khed",
+      "parent_district_lgd_code": "490",
+      "parent_district_code": "DIST-MH-490",
+      "parent_district_name": "Pune",
+      "census_2011_code": "04190",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4191",
+      "code": "SUBDIST-MH-4191",
+      "name": "Mawal",
+      "parent_district_lgd_code": "490",
+      "parent_district_code": "DIST-MH-490",
+      "parent_district_name": "Pune",
+      "census_2011_code": "04191",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4192",
+      "code": "SUBDIST-MH-4192",
+      "name": "Mulshi",
+      "parent_district_lgd_code": "490",
+      "parent_district_code": "DIST-MH-490",
+      "parent_district_name": "Pune",
+      "census_2011_code": "04192",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4193",
+      "code": "SUBDIST-MH-4193",
+      "name": "Haveli",
+      "parent_district_lgd_code": "490",
+      "parent_district_code": "DIST-MH-490",
+      "parent_district_name": "Pune",
+      "census_2011_code": "04193",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4194",
+      "code": "SUBDIST-MH-4194",
+      "name": "Pune City",
+      "parent_district_lgd_code": "490",
+      "parent_district_code": "DIST-MH-490",
+      "parent_district_name": "Pune",
+      "census_2011_code": "04194",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4195",
+      "code": "SUBDIST-MH-4195",
+      "name": "Daund",
+      "parent_district_lgd_code": "490",
+      "parent_district_code": "DIST-MH-490",
+      "parent_district_name": "Pune",
+      "census_2011_code": "04195",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4196",
+      "code": "SUBDIST-MH-4196",
+      "name": "Purandhar",
+      "parent_district_lgd_code": "490",
+      "parent_district_code": "DIST-MH-490",
+      "parent_district_name": "Pune",
+      "census_2011_code": "04196",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4197",
+      "code": "SUBDIST-MH-4197",
+      "name": "Velhe",
+      "parent_district_lgd_code": "490",
+      "parent_district_code": "DIST-MH-490",
+      "parent_district_name": "Pune",
+      "census_2011_code": "04197",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4198",
+      "code": "SUBDIST-MH-4198",
+      "name": "Bhor",
+      "parent_district_lgd_code": "490",
+      "parent_district_code": "DIST-MH-490",
+      "parent_district_name": "Pune",
+      "census_2011_code": "04198",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4199",
+      "code": "SUBDIST-MH-4199",
+      "name": "Baramati",
+      "parent_district_lgd_code": "490",
+      "parent_district_code": "DIST-MH-490",
+      "parent_district_name": "Pune",
+      "census_2011_code": "04199",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4200",
+      "code": "SUBDIST-MH-4200",
+      "name": "Indapur",
+      "parent_district_lgd_code": "490",
+      "parent_district_code": "DIST-MH-490",
+      "parent_district_name": "Pune",
+      "census_2011_code": "04200",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4172",
+      "code": "SUBDIST-MH-4172",
+      "name": "Uran",
+      "parent_district_lgd_code": "491",
+      "parent_district_code": "DIST-MH-491",
+      "parent_district_name": "Raigad",
+      "census_2011_code": "04172",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4173",
+      "code": "SUBDIST-MH-4173",
+      "name": "Panvel",
+      "parent_district_lgd_code": "491",
+      "parent_district_code": "DIST-MH-491",
+      "parent_district_name": "Raigad",
+      "census_2011_code": "04173",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4174",
+      "code": "SUBDIST-MH-4174",
+      "name": "Karjat",
+      "parent_district_lgd_code": "491",
+      "parent_district_code": "DIST-MH-491",
+      "parent_district_name": "Raigad",
+      "census_2011_code": "04174",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4175",
+      "code": "SUBDIST-MH-4175",
+      "name": "Khalapur",
+      "parent_district_lgd_code": "491",
+      "parent_district_code": "DIST-MH-491",
+      "parent_district_name": "Raigad",
+      "census_2011_code": "04175",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4176",
+      "code": "SUBDIST-MH-4176",
+      "name": "Pen",
+      "parent_district_lgd_code": "491",
+      "parent_district_code": "DIST-MH-491",
+      "parent_district_name": "Raigad",
+      "census_2011_code": "04176",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4177",
+      "code": "SUBDIST-MH-4177",
+      "name": "Alibag",
+      "parent_district_lgd_code": "491",
+      "parent_district_code": "DIST-MH-491",
+      "parent_district_name": "Raigad",
+      "census_2011_code": "04177",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4178",
+      "code": "SUBDIST-MH-4178",
+      "name": "Murud",
+      "parent_district_lgd_code": "491",
+      "parent_district_code": "DIST-MH-491",
+      "parent_district_name": "Raigad",
+      "census_2011_code": "04178",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4179",
+      "code": "SUBDIST-MH-4179",
+      "name": "Roha",
+      "parent_district_lgd_code": "491",
+      "parent_district_code": "DIST-MH-491",
+      "parent_district_name": "Raigad",
+      "census_2011_code": "04179",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4180",
+      "code": "SUBDIST-MH-4180",
+      "name": "Sudhagad",
+      "parent_district_lgd_code": "491",
+      "parent_district_code": "DIST-MH-491",
+      "parent_district_name": "Raigad",
+      "census_2011_code": "04180",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4181",
+      "code": "SUBDIST-MH-4181",
+      "name": "Mangaon",
+      "parent_district_lgd_code": "491",
+      "parent_district_code": "DIST-MH-491",
+      "parent_district_name": "Raigad",
+      "census_2011_code": "04181",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4182",
+      "code": "SUBDIST-MH-4182",
+      "name": "Tala",
+      "parent_district_lgd_code": "491",
+      "parent_district_code": "DIST-MH-491",
+      "parent_district_name": "Raigad",
+      "census_2011_code": "04182",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4183",
+      "code": "SUBDIST-MH-4183",
+      "name": "Shrivardhan",
+      "parent_district_lgd_code": "491",
+      "parent_district_code": "DIST-MH-491",
+      "parent_district_name": "Raigad",
+      "census_2011_code": "04183",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4184",
+      "code": "SUBDIST-MH-4184",
+      "name": "Mhasla",
+      "parent_district_lgd_code": "491",
+      "parent_district_code": "DIST-MH-491",
+      "parent_district_name": "Raigad",
+      "census_2011_code": "04184",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4185",
+      "code": "SUBDIST-MH-4185",
+      "name": "Mahad",
+      "parent_district_lgd_code": "491",
+      "parent_district_code": "DIST-MH-491",
+      "parent_district_name": "Raigad",
+      "census_2011_code": "04185",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4186",
+      "code": "SUBDIST-MH-4186",
+      "name": "Poladpur",
+      "parent_district_lgd_code": "491",
+      "parent_district_code": "DIST-MH-491",
+      "parent_district_name": "Raigad",
+      "census_2011_code": "04186",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4266",
+      "code": "SUBDIST-MH-4266",
+      "name": "Mandangad",
+      "parent_district_lgd_code": "492",
+      "parent_district_code": "DIST-MH-492",
+      "parent_district_name": "Ratnagiri",
+      "census_2011_code": "04266",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4267",
+      "code": "SUBDIST-MH-4267",
+      "name": "Dapoli",
+      "parent_district_lgd_code": "492",
+      "parent_district_code": "DIST-MH-492",
+      "parent_district_name": "Ratnagiri",
+      "census_2011_code": "04267",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4268",
+      "code": "SUBDIST-MH-4268",
+      "name": "Khed",
+      "parent_district_lgd_code": "492",
+      "parent_district_code": "DIST-MH-492",
+      "parent_district_name": "Ratnagiri",
+      "census_2011_code": "04268",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4269",
+      "code": "SUBDIST-MH-4269",
+      "name": "Chiplun",
+      "parent_district_lgd_code": "492",
+      "parent_district_code": "DIST-MH-492",
+      "parent_district_name": "Ratnagiri",
+      "census_2011_code": "04269",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4270",
+      "code": "SUBDIST-MH-4270",
+      "name": "Guhagar",
+      "parent_district_lgd_code": "492",
+      "parent_district_code": "DIST-MH-492",
+      "parent_district_name": "Ratnagiri",
+      "census_2011_code": "04270",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4271",
+      "code": "SUBDIST-MH-4271",
+      "name": "Ratnagiri",
+      "parent_district_lgd_code": "492",
+      "parent_district_code": "DIST-MH-492",
+      "parent_district_name": "Ratnagiri",
+      "census_2011_code": "04271",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4272",
+      "code": "SUBDIST-MH-4272",
+      "name": "Sangameshwar",
+      "parent_district_lgd_code": "492",
+      "parent_district_code": "DIST-MH-492",
+      "parent_district_name": "Ratnagiri",
+      "census_2011_code": "04272",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4273",
+      "code": "SUBDIST-MH-4273",
+      "name": "Lanja",
+      "parent_district_lgd_code": "492",
+      "parent_district_code": "DIST-MH-492",
+      "parent_district_name": "Ratnagiri",
+      "census_2011_code": "04273",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4274",
+      "code": "SUBDIST-MH-4274",
+      "name": "Rajapur",
+      "parent_district_lgd_code": "492",
+      "parent_district_code": "DIST-MH-492",
+      "parent_district_name": "Ratnagiri",
+      "census_2011_code": "04274",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4295",
+      "code": "SUBDIST-MH-4295",
+      "name": "Shirala",
+      "parent_district_lgd_code": "493",
+      "parent_district_code": "DIST-MH-493",
+      "parent_district_name": "Sangli",
+      "census_2011_code": "04295",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4296",
+      "code": "SUBDIST-MH-4296",
+      "name": "Walwa",
+      "parent_district_lgd_code": "493",
+      "parent_district_code": "DIST-MH-493",
+      "parent_district_name": "Sangli",
+      "census_2011_code": "04296",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4297",
+      "code": "SUBDIST-MH-4297",
+      "name": "Palus",
+      "parent_district_lgd_code": "493",
+      "parent_district_code": "DIST-MH-493",
+      "parent_district_name": "Sangli",
+      "census_2011_code": "04297",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4298",
+      "code": "SUBDIST-MH-4298",
+      "name": "Kadegaon",
+      "parent_district_lgd_code": "493",
+      "parent_district_code": "DIST-MH-493",
+      "parent_district_name": "Sangli",
+      "census_2011_code": "04298",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4299",
+      "code": "SUBDIST-MH-4299",
+      "name": "Khanapur",
+      "parent_district_lgd_code": "493",
+      "parent_district_code": "DIST-MH-493",
+      "parent_district_name": "Sangli",
+      "census_2011_code": "04299",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4300",
+      "code": "SUBDIST-MH-4300",
+      "name": "Atpadi",
+      "parent_district_lgd_code": "493",
+      "parent_district_code": "DIST-MH-493",
+      "parent_district_name": "Sangli",
+      "census_2011_code": "04300",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4301",
+      "code": "SUBDIST-MH-4301",
+      "name": "Tasgaon",
+      "parent_district_lgd_code": "493",
+      "parent_district_code": "DIST-MH-493",
+      "parent_district_name": "Sangli",
+      "census_2011_code": "04301",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4302",
+      "code": "SUBDIST-MH-4302",
+      "name": "Miraj",
+      "parent_district_lgd_code": "493",
+      "parent_district_code": "DIST-MH-493",
+      "parent_district_name": "Sangli",
+      "census_2011_code": "04302",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4303",
+      "code": "SUBDIST-MH-4303",
+      "name": "Kavathemahankal",
+      "parent_district_lgd_code": "493",
+      "parent_district_code": "DIST-MH-493",
+      "parent_district_name": "Sangli",
+      "census_2011_code": "04303",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4304",
+      "code": "SUBDIST-MH-4304",
+      "name": "Jat",
+      "parent_district_lgd_code": "493",
+      "parent_district_code": "DIST-MH-493",
+      "parent_district_name": "Sangli",
+      "census_2011_code": "04304",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4255",
+      "code": "SUBDIST-MH-4255",
+      "name": "Mahabaleshwar",
+      "parent_district_lgd_code": "494",
+      "parent_district_code": "DIST-MH-494",
+      "parent_district_name": "Satara",
+      "census_2011_code": "04255",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4256",
+      "code": "SUBDIST-MH-4256",
+      "name": "Wai",
+      "parent_district_lgd_code": "494",
+      "parent_district_code": "DIST-MH-494",
+      "parent_district_name": "Satara",
+      "census_2011_code": "04256",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4257",
+      "code": "SUBDIST-MH-4257",
+      "name": "Khandala",
+      "parent_district_lgd_code": "494",
+      "parent_district_code": "DIST-MH-494",
+      "parent_district_name": "Satara",
+      "census_2011_code": "04257",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4258",
+      "code": "SUBDIST-MH-4258",
+      "name": "Phaltan",
+      "parent_district_lgd_code": "494",
+      "parent_district_code": "DIST-MH-494",
+      "parent_district_name": "Satara",
+      "census_2011_code": "04258",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4259",
+      "code": "SUBDIST-MH-4259",
+      "name": "Man",
+      "parent_district_lgd_code": "494",
+      "parent_district_code": "DIST-MH-494",
+      "parent_district_name": "Satara",
+      "census_2011_code": "04259",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4260",
+      "code": "SUBDIST-MH-4260",
+      "name": "Khatav",
+      "parent_district_lgd_code": "494",
+      "parent_district_code": "DIST-MH-494",
+      "parent_district_name": "Satara",
+      "census_2011_code": "04260",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4261",
+      "code": "SUBDIST-MH-4261",
+      "name": "Koregaon",
+      "parent_district_lgd_code": "494",
+      "parent_district_code": "DIST-MH-494",
+      "parent_district_name": "Satara",
+      "census_2011_code": "04261",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4262",
+      "code": "SUBDIST-MH-4262",
+      "name": "Satara",
+      "parent_district_lgd_code": "494",
+      "parent_district_code": "DIST-MH-494",
+      "parent_district_name": "Satara",
+      "census_2011_code": "04262",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4263",
+      "code": "SUBDIST-MH-4263",
+      "name": "Jaoli",
+      "parent_district_lgd_code": "494",
+      "parent_district_code": "DIST-MH-494",
+      "parent_district_name": "Satara",
+      "census_2011_code": "04263",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4264",
+      "code": "SUBDIST-MH-4264",
+      "name": "Patan",
+      "parent_district_lgd_code": "494",
+      "parent_district_code": "DIST-MH-494",
+      "parent_district_name": "Satara",
+      "census_2011_code": "04264",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4265",
+      "code": "SUBDIST-MH-4265",
+      "name": "Karad",
+      "parent_district_lgd_code": "494",
+      "parent_district_code": "DIST-MH-494",
+      "parent_district_name": "Satara",
+      "census_2011_code": "04265",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4275",
+      "code": "SUBDIST-MH-4275",
+      "name": "Devgad",
+      "parent_district_lgd_code": "495",
+      "parent_district_code": "DIST-MH-495",
+      "parent_district_name": "Sindhudurg",
+      "census_2011_code": "04275",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4276",
+      "code": "SUBDIST-MH-4276",
+      "name": "Vaibhavvadi",
+      "parent_district_lgd_code": "495",
+      "parent_district_code": "DIST-MH-495",
+      "parent_district_name": "Sindhudurg",
+      "census_2011_code": "04276",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4277",
+      "code": "SUBDIST-MH-4277",
+      "name": "Kankavli",
+      "parent_district_lgd_code": "495",
+      "parent_district_code": "DIST-MH-495",
+      "parent_district_name": "Sindhudurg",
+      "census_2011_code": "04277",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4278",
+      "code": "SUBDIST-MH-4278",
+      "name": "Malwan",
+      "parent_district_lgd_code": "495",
+      "parent_district_code": "DIST-MH-495",
+      "parent_district_name": "Sindhudurg",
+      "census_2011_code": "04278",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4279",
+      "code": "SUBDIST-MH-4279",
+      "name": "Vengurla",
+      "parent_district_lgd_code": "495",
+      "parent_district_code": "DIST-MH-495",
+      "parent_district_name": "Sindhudurg",
+      "census_2011_code": "04279",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4280",
+      "code": "SUBDIST-MH-4280",
+      "name": "Kudal",
+      "parent_district_lgd_code": "495",
+      "parent_district_code": "DIST-MH-495",
+      "parent_district_name": "Sindhudurg",
+      "census_2011_code": "04280",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4281",
+      "code": "SUBDIST-MH-4281",
+      "name": "Sawantwadi",
+      "parent_district_lgd_code": "495",
+      "parent_district_code": "DIST-MH-495",
+      "parent_district_name": "Sindhudurg",
+      "census_2011_code": "04281",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4282",
+      "code": "SUBDIST-MH-4282",
+      "name": "Dodamarg",
+      "parent_district_lgd_code": "495",
+      "parent_district_code": "DIST-MH-495",
+      "parent_district_name": "Sindhudurg",
+      "census_2011_code": "04282",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4244",
+      "code": "SUBDIST-MH-4244",
+      "name": "Karmala",
+      "parent_district_lgd_code": "496",
+      "parent_district_code": "DIST-MH-496",
+      "parent_district_name": "Solapur",
+      "census_2011_code": "04244",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4245",
+      "code": "SUBDIST-MH-4245",
+      "name": "Madha",
+      "parent_district_lgd_code": "496",
+      "parent_district_code": "DIST-MH-496",
+      "parent_district_name": "Solapur",
+      "census_2011_code": "04245",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4246",
+      "code": "SUBDIST-MH-4246",
+      "name": "Barshi",
+      "parent_district_lgd_code": "496",
+      "parent_district_code": "DIST-MH-496",
+      "parent_district_name": "Solapur",
+      "census_2011_code": "04246",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4247",
+      "code": "SUBDIST-MH-4247",
+      "name": "Solapur North",
+      "parent_district_lgd_code": "496",
+      "parent_district_code": "DIST-MH-496",
+      "parent_district_name": "Solapur",
+      "census_2011_code": "04247",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4248",
+      "code": "SUBDIST-MH-4248",
+      "name": "Mohol",
+      "parent_district_lgd_code": "496",
+      "parent_district_code": "DIST-MH-496",
+      "parent_district_name": "Solapur",
+      "census_2011_code": "04248",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4249",
+      "code": "SUBDIST-MH-4249",
+      "name": "Pandharpur",
+      "parent_district_lgd_code": "496",
+      "parent_district_code": "DIST-MH-496",
+      "parent_district_name": "Solapur",
+      "census_2011_code": "04249",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4250",
+      "code": "SUBDIST-MH-4250",
+      "name": "Malshiras",
+      "parent_district_lgd_code": "496",
+      "parent_district_code": "DIST-MH-496",
+      "parent_district_name": "Solapur",
+      "census_2011_code": "04250",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4251",
+      "code": "SUBDIST-MH-4251",
+      "name": "Sangole",
+      "parent_district_lgd_code": "496",
+      "parent_district_code": "DIST-MH-496",
+      "parent_district_name": "Solapur",
+      "census_2011_code": "04251",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4252",
+      "code": "SUBDIST-MH-4252",
+      "name": "Mangalvedhe",
+      "parent_district_lgd_code": "496",
+      "parent_district_code": "DIST-MH-496",
+      "parent_district_name": "Solapur",
+      "census_2011_code": "04252",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4253",
+      "code": "SUBDIST-MH-4253",
+      "name": "Solapur South",
+      "parent_district_lgd_code": "496",
+      "parent_district_code": "DIST-MH-496",
+      "parent_district_name": "Solapur",
+      "census_2011_code": "04253",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4254",
+      "code": "SUBDIST-MH-4254",
+      "name": "Akkalkot",
+      "parent_district_lgd_code": "496",
+      "parent_district_code": "DIST-MH-496",
+      "parent_district_name": "Solapur",
+      "census_2011_code": "04254",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4165",
+      "code": "SUBDIST-MH-4165",
+      "name": "Thane",
+      "parent_district_lgd_code": "497",
+      "parent_district_code": "DIST-MH-497",
+      "parent_district_name": "Thane",
+      "census_2011_code": "04165",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4166",
+      "code": "SUBDIST-MH-4166",
+      "name": "Bhiwandi",
+      "parent_district_lgd_code": "497",
+      "parent_district_code": "DIST-MH-497",
+      "parent_district_name": "Thane",
+      "census_2011_code": "04166",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4167",
+      "code": "SUBDIST-MH-4167",
+      "name": "Shahapur",
+      "parent_district_lgd_code": "497",
+      "parent_district_code": "DIST-MH-497",
+      "parent_district_name": "Thane",
+      "census_2011_code": "04167",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4168",
+      "code": "SUBDIST-MH-4168",
+      "name": "Kalyan",
+      "parent_district_lgd_code": "497",
+      "parent_district_code": "DIST-MH-497",
+      "parent_district_name": "Thane",
+      "census_2011_code": "04168",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4169",
+      "code": "SUBDIST-MH-4169",
+      "name": "Ulhasnagar",
+      "parent_district_lgd_code": "497",
+      "parent_district_code": "DIST-MH-497",
+      "parent_district_name": "Thane",
+      "census_2011_code": "04169",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4170",
+      "code": "SUBDIST-MH-4170",
+      "name": "Ambarnath",
+      "parent_district_lgd_code": "497",
+      "parent_district_code": "DIST-MH-497",
+      "parent_district_name": "Thane",
+      "census_2011_code": "04170",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4171",
+      "code": "SUBDIST-MH-4171",
+      "name": "Murbad",
+      "parent_district_lgd_code": "497",
+      "parent_district_code": "DIST-MH-497",
+      "parent_district_name": "Thane",
+      "census_2011_code": "04171",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4015",
+      "code": "SUBDIST-MH-4015",
+      "name": "Ashti",
+      "parent_district_lgd_code": "498",
+      "parent_district_code": "DIST-MH-498",
+      "parent_district_name": "Wardha",
+      "census_2011_code": "04015",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4016",
+      "code": "SUBDIST-MH-4016",
+      "name": "Karanja",
+      "parent_district_lgd_code": "498",
+      "parent_district_code": "DIST-MH-498",
+      "parent_district_name": "Wardha",
+      "census_2011_code": "04016",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4017",
+      "code": "SUBDIST-MH-4017",
+      "name": "Arvi",
+      "parent_district_lgd_code": "498",
+      "parent_district_code": "DIST-MH-498",
+      "parent_district_name": "Wardha",
+      "census_2011_code": "04017",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4018",
+      "code": "SUBDIST-MH-4018",
+      "name": "Seloo",
+      "parent_district_lgd_code": "498",
+      "parent_district_code": "DIST-MH-498",
+      "parent_district_name": "Wardha",
+      "census_2011_code": "04018",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4019",
+      "code": "SUBDIST-MH-4019",
+      "name": "Wardha",
+      "parent_district_lgd_code": "498",
+      "parent_district_code": "DIST-MH-498",
+      "parent_district_name": "Wardha",
+      "census_2011_code": "04019",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4020",
+      "code": "SUBDIST-MH-4020",
+      "name": "Deoli",
+      "parent_district_lgd_code": "498",
+      "parent_district_code": "DIST-MH-498",
+      "parent_district_name": "Wardha",
+      "census_2011_code": "04020",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4021",
+      "code": "SUBDIST-MH-4021",
+      "name": "Hinganghat",
+      "parent_district_lgd_code": "498",
+      "parent_district_code": "DIST-MH-498",
+      "parent_district_name": "Wardha",
+      "census_2011_code": "04021",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4022",
+      "code": "SUBDIST-MH-4022",
+      "name": "Samudrapur",
+      "parent_district_lgd_code": "498",
+      "parent_district_code": "DIST-MH-498",
+      "parent_district_name": "Wardha",
+      "census_2011_code": "04022",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3995",
+      "code": "SUBDIST-MH-3995",
+      "name": "Malegaon",
+      "parent_district_lgd_code": "499",
+      "parent_district_code": "DIST-MH-499",
+      "parent_district_name": "Washim",
+      "census_2011_code": "03995",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3996",
+      "code": "SUBDIST-MH-3996",
+      "name": "Mangrulpir",
+      "parent_district_lgd_code": "499",
+      "parent_district_code": "DIST-MH-499",
+      "parent_district_name": "Washim",
+      "census_2011_code": "03996",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3997",
+      "code": "SUBDIST-MH-3997",
+      "name": "Karanja",
+      "parent_district_lgd_code": "499",
+      "parent_district_code": "DIST-MH-499",
+      "parent_district_name": "Washim",
+      "census_2011_code": "03997",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3998",
+      "code": "SUBDIST-MH-3998",
+      "name": "Manora",
+      "parent_district_lgd_code": "499",
+      "parent_district_code": "DIST-MH-499",
+      "parent_district_name": "Washim",
+      "census_2011_code": "03998",
+      "aliases": []
+    },
+    {
+      "lgd_code": "3999",
+      "code": "SUBDIST-MH-3999",
+      "name": "Washim",
+      "parent_district_lgd_code": "499",
+      "parent_district_code": "DIST-MH-499",
+      "parent_district_name": "Washim",
+      "census_2011_code": "03999",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4000",
+      "code": "SUBDIST-MH-4000",
+      "name": "Risod",
+      "parent_district_lgd_code": "499",
+      "parent_district_code": "DIST-MH-499",
+      "parent_district_name": "Washim",
+      "census_2011_code": "04000",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4079",
+      "code": "SUBDIST-MH-4079",
+      "name": "Ner",
+      "parent_district_lgd_code": "500",
+      "parent_district_code": "DIST-MH-500",
+      "parent_district_name": "Yavatmal",
+      "census_2011_code": "04079",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4080",
+      "code": "SUBDIST-MH-4080",
+      "name": "Babulgaon",
+      "parent_district_lgd_code": "500",
+      "parent_district_code": "DIST-MH-500",
+      "parent_district_name": "Yavatmal",
+      "census_2011_code": "04080",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4081",
+      "code": "SUBDIST-MH-4081",
+      "name": "Kalamb",
+      "parent_district_lgd_code": "500",
+      "parent_district_code": "DIST-MH-500",
+      "parent_district_name": "Yavatmal",
+      "census_2011_code": "04081",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4082",
+      "code": "SUBDIST-MH-4082",
+      "name": "Yavatmal",
+      "parent_district_lgd_code": "500",
+      "parent_district_code": "DIST-MH-500",
+      "parent_district_name": "Yavatmal",
+      "census_2011_code": "04082",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4083",
+      "code": "SUBDIST-MH-4083",
+      "name": "Darwha",
+      "parent_district_lgd_code": "500",
+      "parent_district_code": "DIST-MH-500",
+      "parent_district_name": "Yavatmal",
+      "census_2011_code": "04083",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4084",
+      "code": "SUBDIST-MH-4084",
+      "name": "Digras",
+      "parent_district_lgd_code": "500",
+      "parent_district_code": "DIST-MH-500",
+      "parent_district_name": "Yavatmal",
+      "census_2011_code": "04084",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4085",
+      "code": "SUBDIST-MH-4085",
+      "name": "Pusad",
+      "parent_district_lgd_code": "500",
+      "parent_district_code": "DIST-MH-500",
+      "parent_district_name": "Yavatmal",
+      "census_2011_code": "04085",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4086",
+      "code": "SUBDIST-MH-4086",
+      "name": "Umarkhed",
+      "parent_district_lgd_code": "500",
+      "parent_district_code": "DIST-MH-500",
+      "parent_district_name": "Yavatmal",
+      "census_2011_code": "04086",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4087",
+      "code": "SUBDIST-MH-4087",
+      "name": "Mahagaon",
+      "parent_district_lgd_code": "500",
+      "parent_district_code": "DIST-MH-500",
+      "parent_district_name": "Yavatmal",
+      "census_2011_code": "04087",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4088",
+      "code": "SUBDIST-MH-4088",
+      "name": "Arni",
+      "parent_district_lgd_code": "500",
+      "parent_district_code": "DIST-MH-500",
+      "parent_district_name": "Yavatmal",
+      "census_2011_code": "04088",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4089",
+      "code": "SUBDIST-MH-4089",
+      "name": "Ghatanji",
+      "parent_district_lgd_code": "500",
+      "parent_district_code": "DIST-MH-500",
+      "parent_district_name": "Yavatmal",
+      "census_2011_code": "04089",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4090",
+      "code": "SUBDIST-MH-4090",
+      "name": "Kelapur",
+      "parent_district_lgd_code": "500",
+      "parent_district_code": "DIST-MH-500",
+      "parent_district_name": "Yavatmal",
+      "census_2011_code": "04090",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4091",
+      "code": "SUBDIST-MH-4091",
+      "name": "Ralegaon",
+      "parent_district_lgd_code": "500",
+      "parent_district_code": "DIST-MH-500",
+      "parent_district_name": "Yavatmal",
+      "census_2011_code": "04091",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4092",
+      "code": "SUBDIST-MH-4092",
+      "name": "Maregaon",
+      "parent_district_lgd_code": "500",
+      "parent_district_code": "DIST-MH-500",
+      "parent_district_name": "Yavatmal",
+      "census_2011_code": "04092",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4093",
+      "code": "SUBDIST-MH-4093",
+      "name": "Zari-Jamani",
+      "parent_district_lgd_code": "500",
+      "parent_district_code": "DIST-MH-500",
+      "parent_district_name": "Yavatmal",
+      "census_2011_code": "04093",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4094",
+      "code": "SUBDIST-MH-4094",
+      "name": "Wani",
+      "parent_district_lgd_code": "500",
+      "parent_district_code": "DIST-MH-500",
+      "parent_district_name": "Yavatmal",
+      "census_2011_code": "04094",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4157",
+      "code": "SUBDIST-MH-4157",
+      "name": "Talasari",
+      "parent_district_lgd_code": "665",
+      "parent_district_code": "DIST-MH-665",
+      "parent_district_name": "Palghar",
+      "census_2011_code": "04157",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4158",
+      "code": "SUBDIST-MH-4158",
+      "name": "Dahanu",
+      "parent_district_lgd_code": "665",
+      "parent_district_code": "DIST-MH-665",
+      "parent_district_name": "Palghar",
+      "census_2011_code": "04158",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4159",
+      "code": "SUBDIST-MH-4159",
+      "name": "Vikramgad",
+      "parent_district_lgd_code": "665",
+      "parent_district_code": "DIST-MH-665",
+      "parent_district_name": "Palghar",
+      "census_2011_code": "04159",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4160",
+      "code": "SUBDIST-MH-4160",
+      "name": "Jawhar",
+      "parent_district_lgd_code": "665",
+      "parent_district_code": "DIST-MH-665",
+      "parent_district_name": "Palghar",
+      "census_2011_code": "04160",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4161",
+      "code": "SUBDIST-MH-4161",
+      "name": "Mokhada",
+      "parent_district_lgd_code": "665",
+      "parent_district_code": "DIST-MH-665",
+      "parent_district_name": "Palghar",
+      "census_2011_code": "04161",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4162",
+      "code": "SUBDIST-MH-4162",
+      "name": "Vada",
+      "parent_district_lgd_code": "665",
+      "parent_district_code": "DIST-MH-665",
+      "parent_district_name": "Palghar",
+      "census_2011_code": "04162",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4163",
+      "code": "SUBDIST-MH-4163",
+      "name": "Palghar",
+      "parent_district_lgd_code": "665",
+      "parent_district_code": "DIST-MH-665",
+      "parent_district_name": "Palghar",
+      "census_2011_code": "04163",
+      "aliases": []
+    },
+    {
+      "lgd_code": "4164",
+      "code": "SUBDIST-MH-4164",
+      "name": "Vasai",
+      "parent_district_lgd_code": "665",
+      "parent_district_code": "DIST-MH-665",
+      "parent_district_name": "Palghar",
+      "census_2011_code": "04164",
+      "aliases": []
+    }
+  ]
+}

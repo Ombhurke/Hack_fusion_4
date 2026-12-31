@@ -491,7 +491,7 @@ def main() -> int:
                 "uvicorn",
                 "app.main:app",
                 "--host",
-                BACKEND_HOST,
+                os.environ.get("LOKSUNO_BACKEND_BIND_HOST", "0.0.0.0"),
                 "--port",
                 str(BACKEND_PORT),
             ]

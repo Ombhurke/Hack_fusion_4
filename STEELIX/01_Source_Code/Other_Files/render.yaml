@@ -1,0 +1,73 @@
+# Render Blueprint for LokSuno FastAPI backend
+# Place at the Git repository root. Frontend is deployed separately (e.g. Vercel).
+# Docs: https://render.com/docs/blueprint-spec
+
+services:
+  - type: web
+    name: loksuno-api
+    runtime: docker
+    rootDir: hackfusion-grievance-platform
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    region: singapore
+    plan: free
+    healthCheckPath: /health
+    autoDeployTrigger: commit
+    envVars:
+      # --- Non-secret production defaults ---
+      - key: APP_ENV
+        value: production
+      - key: APP_LOG_LEVEL
+        value: INFO
+      - key: HACKFUSION_STRICT_PROFILE
+        value: "true"
+      - key: TRUST_PROXY_HEADERS
+        value: "true"
+      - key: FORWARDED_ALLOW_IPS
+        value: "*"
+      # Keep python orchestrator until n8n HTTPS URLs & secrets are fully configured
+      - key: COMMUNICATION_ORCHESTRATOR_MODE
+        value: python
+      # Fail-closed outbound defaults (enable deliberately in Render dashboard when ready)
+      - key: EMAIL_DELIVERY_MODE
+        value: disabled
+      - key: WHATSAPP_ENABLED
+        value: "false"
+      - key: WHATSAPP_SEND_ENABLED
+        value: "false"
+      - key: PHONE_OTP_ENABLED
+        value: "false"
+      - key: PHONE_OTP_SEND_ENABLED
+        value: "false"
+      - key: VOICE_INTEGRATION_ENABLED
+        value: "false"
+      - key: VOICE_LIVE_CALLS_ENABLED
+        value: "false"
+      - key: CITIZEN_PHONE_VERIFICATION_POLICY
+        value: optional
+
+      # --- Required values set in Render Dashboard (never commit real secrets) ---
+      - key: DATABASE_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
+      # Exact deployed frontend origin(s), comma-separated, no trailing slash required
+      - key: CORS_ORIGINS
+        sync: false
+      # Deployed frontend HTTPS URL (e.g. https://your-app.vercel.app)
+      - key: PUBLIC_APP_BASE_URL
+        sync: false
+      # Deployed Render backend HTTPS URL (e.g. https://loksuno-api.onrender.com)
+      - key: PUBLIC_API_BASE_URL
+        sync: false
+      # Core AI runtime (also reused by Citizen Support AI)
+      - key: LLM_PROVIDER
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_MODEL
+        sync: false

@@ -1,0 +1,83 @@
+{
+  "model_name": "resolution_duration_regressor",
+  "model_version": "resolution-days-demo-v1",
+  "selected_candidate": "gradient_boosting_reg",
+  "source_kind": "SYNTHETIC_DEMO",
+  "label_version": "calendar_days_duration_v1",
+  "feature_schema_version": "1",
+  "allowed_features": [
+    "category_id",
+    "subcategory",
+    "department_id",
+    "broad_location_taluka",
+    "broad_location_locality",
+    "priority",
+    "submission_weekday",
+    "submission_month",
+    "submission_season",
+    "sla_days"
+  ],
+  "is_calibrated": false,
+  "sample_size_train": 297,
+  "sample_size_validation": 99,
+  "sample_size_test": 100,
+  "trained_at": "2026-12-30T17:15:39.426245+00:00",
+  "artifact_file": "model.joblib",
+  "artifact_sha256": "8fa04309791d95668fad7cd81d8aea754290edffba87b106d92ecae5d2442ae5",
+  "metrics_summary": {
+    "mae_days": 3.287,
+    "rmse_days": 3.799,
+    "r2": -0.0195,
+    "p75_abs_error_days": 4.361
+  },
+  "baselines_summary": {
+    "median_mae_days": 3.18,
+    "category_median_mae_days": 3.53
+  },
+  "validation_benchmarks": {
+    "ridge_alpha10": {
+      "mae_days": 3.085,
+      "rmse_days": 3.817,
+      "r2": 0.1092,
+      "p75_abs_error_days": 4.602
+    },
+    "gradient_boosting_reg": {
+      "mae_days": 3.027,
+      "rmse_days": 3.743,
+      "r2": 0.1436,
+      "p75_abs_error_days": 4.202
+    }
+  },
+  "test_benchmarks": {
+    "median_baseline": {
+      "mae_days": 3.18,
+      "rmse_days": 3.763,
+      "r2": -0.0001,
+      "p75_abs_error_days": 5.0
+    },
+    "category_median_baseline": {
+      "mae_days": 3.53,
+      "rmse_days": 4.071,
+      "r2": -0.1703,
+      "p75_abs_error_days": 5.0
+    },
+    "ridge_alpha10": {
+      "mae_days": 3.252,
+      "rmse_days": 3.803,
+      "r2": -0.0212,
+      "p75_abs_error_days": 4.294
+    },
+    "gradient_boosting_reg": {
+      "mae_days": 3.287,
+      "rmse_days": 3.799,
+      "r2": -0.0195,
+      "p75_abs_error_days": 4.361
+    }
+  },
+  "enabled_in_demo": true,
+  "enabled_for_production": false,
+  "limitations": [
+    "SYNTHETIC_DEMO ONLY \u2014 trained on 496 completed V1 rows (304 open rows excluded).",
+    "Advisory duration estimate only; does not alter official SLA due dates."
+  ]
+}
