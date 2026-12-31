@@ -26,19 +26,19 @@ import threading
 import time
 import uuid
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from app.core.config import Settings
 from app.core.database import open_backend_service_transaction
+from app.core.paths import resolve_repo_root
 
 logger = logging.getLogger("loksuno.live_local_dispatch")
 
 GMAIL_WF_ID = "WsnEGsqvdS8xW9T4"
 META_WA_WF_ID = "VAXIJj8vHouny688"
-from app.core.paths import resolve_repo_root
+DIRECT_DELIVERY_PATH = "/webhook/loksuno-direct-delivery"
 
 REPO_ROOT = resolve_repo_root()
 WF_DIR = REPO_ROOT / "n8n" / "workflows"
@@ -296,28 +296,470 @@ def _norm_phone(raw: str | None) -> str | None:
     return None
 
 
+def _safe_public_https_url(u: Any) -> str:
+    from urllib.parse import urlparse
+
+    s = str(u or "").strip()
+    if not s.lower().startswith("https://"):
+        return ""
+    host = (urlparse(s).hostname or "").strip().lower()
+    if not host or "." not in host or host.startswith("127.") or host == "0.0.0.0" or host.endswith(".local"):
+        return ""
+    return s
+
+
+def _safe_http_url(u: Any) -> str:
+    s = str(u or "").strip()
+    return s if re.match(r"^https?://", s, flags=re.IGNORECASE) else ""
+
+
+def _clean_text(v: Any, limit: int = 400) -> str:
+    return re.sub(r"\s+", " ", str("" if v is None else v)).strip()[:limit]
+
+
+def _render_citizen_email_py(r: dict[str, Any], trig: dict[str, Any]) -> dict[str, Any]:
+    import html as _html
+
+    esc = _html.escape
+    ev = trig.get("event") or trig
+    ref = str(r.get("tracking_ref") or r.get("grievance_id") or "N/A")
+    event_type = str(ev.get("event_type") or "grievance.status_changed")
+    raw_status = str(r.get("status") or (ev.get("safe_payload") or {}).get("to_status") or "").upper()
+    is_submitted = event_type == "grievance.submitted" or raw_status in {"REPORTED", "SUBMITTED"}
+    is_resolved = event_type == "grievance.resolved" or raw_status in {"RESOLVED", "CLOSED"}
+    status_label = raw_status or ("REPORTED" if is_submitted else ("RESOLVED" if is_resolved else "UPDATED"))
+    citizen_name = str(r.get("recipient_name") or "Citizen").strip() or "Citizen"
+    dept = str(r.get("department_name") or "Concerned Municipal Department")
+    summary = str(r.get("safe_summary") or f"Official status update regarding grievance {ref}.")
+    updated_at = str(r.get("updated_at") or ev.get("occurred_at") or "")
+    links = ev.get("action_links") or {}
+    track_url = _safe_http_url(r.get("track_url") or links.get("track"))
+    receipt_url = _safe_http_url(r.get("receipt_url") or links.get("receipt"))
+    primary_url = (receipt_url or track_url) if is_resolved else track_url
+    primary_label = "VIEW RESOLUTION &amp; CONFIRM" if (is_resolved and receipt_url) else "TRACK GRIEVANCE"
+    plain_label = "VIEW RESOLUTION & CONFIRM" if (is_resolved and receipt_url) else "TRACK GRIEVANCE"
+    if is_resolved and receipt_url:
+        context_msg = "Open your signed receipt link to confirm resolution and rate the work."
+    elif is_submitted:
+        context_msg = "Your grievance has been registered and routed for departmental review."
+    else:
+        context_msg = "Your grievance status has progressed. Check the portal for latest details."
+    subject = f"LokSuno Update \u2013 Grievance {ref}"
+    button_block = (
+        f'<p style="margin:24px 0"><a href="{esc(primary_url)}" style="display:inline-block;background:#0f2a4a;color:#ffffff;text-decoration:none;font-weight:700;letter-spacing:0.03em;padding:12px 24px;border-radius:6px">{primary_label}</a></p>'
+        f'<p style="font-size:12px;color:#52606d;word-break:break-all">Direct link: <a href="{esc(primary_url)}" style="color:#0f2a4a">{esc(primary_url)}</a></p>'
+        if primary_url
+        else ""
+    )
+    updated_row = (
+        f'<tr><td style="padding:10px 12px;background:#f0f4f8;font-weight:600;border-bottom:1px solid #d9e2ec">Last Updated</td><td style="padding:10px 12px;border-bottom:1px solid #d9e2ec">{esc(updated_at)}</td></tr>'
+        if updated_at
+        else ""
+    )
+    html = (
+        '<div style="font-family:Segoe UI,Arial,sans-serif;max-width:620px;margin:0 auto;border:1px solid #d9e2ec;border-radius:8px;overflow:hidden;color:#102a43;background:#ffffff">'
+        '<div style="background:#0f2a4a;color:#ffffff;padding:18px 24px">'
+        '<div style="font-size:11px;letter-spacing:0.08em;text-transform:uppercase;opacity:0.85">LokSuno Civic Grievance Redressal Portal</div>'
+        f'<h2 style="margin:6px 0 0;font-size:19px;font-weight:600">{esc(subject)}</h2>'
+        "</div>"
+        '<div style="padding:24px;line-height:1.6;font-size:14px">'
+        f'<p style="margin-top:0">Dear {esc(citizen_name)},</p>'
+        f"<p>LokSuno update for grievance <strong>{esc(ref)}</strong>: Current status is <strong>{esc(status_label)}</strong>. {esc(context_msg)} Please check the LokSuno portal for details.</p>"
+        '<table style="width:100%;border-collapse:collapse;margin:18px 0;font-size:13px;border:1px solid #d9e2ec">'
+        f'<tr><td style="padding:10px 12px;background:#f0f4f8;font-weight:600;width:36%;border-bottom:1px solid #d9e2ec">Grievance ID</td><td style="padding:10px 12px;border-bottom:1px solid #d9e2ec"><strong>{esc(ref)}</strong></td></tr>'
+        f'<tr><td style="padding:10px 12px;background:#f0f4f8;font-weight:600;border-bottom:1px solid #d9e2ec">Current Status</td><td style="padding:10px 12px;border-bottom:1px solid #d9e2ec">{esc(status_label)}</td></tr>'
+        f'<tr><td style="padding:10px 12px;background:#f0f4f8;font-weight:600;border-bottom:1px solid #d9e2ec">Department</td><td style="padding:10px 12px;border-bottom:1px solid #d9e2ec">{esc(dept)}</td></tr>'
+        f"{updated_row}"
+        f'<tr><td style="padding:10px 12px;background:#f0f4f8;font-weight:600;vertical-align:top">Issue Description</td><td style="padding:10px 12px">{esc(summary)}</td></tr>'
+        "</table>"
+        f"{button_block}"
+        '<p style="margin-bottom:0">Yours sincerely,<br/><strong>LokSuno Grievance Redressal Cell</strong></p>'
+        "</div>"
+        '<div style="background:#f8fafc;border-top:1px solid #d9e2ec;padding:12px 24px;font-size:11px;color:#627d98">'
+        "Automated official notification from LokSuno. Please retain your Grievance ID for future correspondence."
+        "</div></div>"
+    )
+    text_lines = [
+        "LokSuno Civic Grievance Redressal Portal",
+        subject,
+        "",
+        f"Dear {citizen_name},",
+        f"LokSuno update for grievance {ref}: Current status is {status_label}. {context_msg} Please check the LokSuno portal for details.",
+        "",
+        f"Grievance ID: {ref}",
+        f"Current Status: {status_label}",
+        f"Department: {dept}",
+    ]
+    if updated_at:
+        text_lines.append(f"Last Updated: {updated_at}")
+    text_lines.append(f"Issue Description: {summary}")
+    if primary_url:
+        text_lines.append(f"{plain_label}: {primary_url}")
+    text_lines.extend(["", "Yours sincerely,", "LokSuno Grievance Redressal Cell"])
+    return {
+        "to": r.get("recipient_email"),
+        "subject": subject,
+        "html": html,
+        "text": "\n".join(text_lines),
+        "delivery_mode": ev.get("delivery_mode") or "sandbox",
+        "sandbox_allowlist": [r["recipient_email"]] if r.get("recipient_email") else [],
+        "event_id": ev.get("event_id") or f"citizen-email-{ref}",
+        "correlation_id": ev.get("correlation_id"),
+        "grievance_id": r.get("grievance_id") or (ev.get("safe_payload") or {}).get("grievance_id"),
+        "recipient_id": r.get("recipient_id"),
+        "is_resolved": is_resolved,
+        "track_url": track_url or None,
+        "receipt_url": receipt_url or None,
+    }
+
+
+def _render_citizen_wa_py(r: dict[str, Any], trig: dict[str, Any]) -> dict[str, Any]:
+    ev = trig.get("event") or trig
+    ref = _clean_text(r.get("tracking_ref") or r.get("grievance_id") or "N/A", 64)
+    citizen_name = _clean_text(r.get("recipient_name") or "Citizen", 80) or "Citizen"
+    dept = _clean_text(r.get("department_name") or "Concerned Municipal Department", 120)
+    event_type = str(ev.get("event_type") or "grievance.status_changed").lower()
+    raw_status = _clean_text(r.get("status") or (ev.get("safe_payload") or {}).get("to_status") or "", 40).upper()
+    is_resolved = event_type == "grievance.resolved" or raw_status in {"RESOLVED", "CLOSED"}
+    is_registered = event_type == "grievance.submitted" or raw_status in {"SUBMITTED", "REPORTED"}
+    is_assigned = event_type == "grievance.assigned" or raw_status == "ASSIGNED"
+    is_inspection = "inspection" in event_type or raw_status == "INSPECTION_COMPLETED"
+    is_work_done = raw_status == "RESOLUTION_PENDING_REVIEW" or "work_completed" in event_type
+    status_label = raw_status or (
+        "REPORTED" if is_registered else ("RESOLVED" if is_resolved else ("ASSIGNED" if is_assigned else "IN_PROGRESS"))
+    )
+    short_issue = _clean_text(r.get("issue_title") or r.get("safe_summary") or f"Grievance {ref}", 140)
+    default_prog = (
+        f"Logged and forwarded to {dept} for review."
+        if is_registered
+        else (
+            f"Assigned to {dept} for action."
+            if is_assigned
+            else (
+                "Site inspection has been completed."
+                if is_inspection
+                else ("Field work completed and awaiting officer verification." if is_work_done else f"Update recorded by {dept}.")
+            )
+        )
+    )
+    progress_update = _clean_text(r.get("progress_update") or r.get("safe_summary") or default_prog, 280)
+    intro_line = (
+        "Your grievance has been successfully registered."
+        if is_registered
+        else (
+            f"Your grievance has been assigned to {dept}."
+            if is_assigned
+            else (
+                "An inspection update has been recorded for your grievance."
+                if is_inspection
+                else (
+                    "Work on your grievance has been completed and is under officer review."
+                    if is_work_done
+                    else "There is a new update on your grievance."
+                )
+            )
+        )
+    )
+    links = ev.get("action_links") or {}
+    public_track = _safe_public_https_url(r.get("track_url") or links.get("track"))
+    public_receipt = _safe_public_https_url(r.get("receipt_url") or links.get("receipt"))
+    provided = r.get("template_body_params")
+    if isinstance(provided, list) and len(provided) >= 3:
+        params = [_clean_text(v, 900) for v in provided[:3]]
+    else:
+        tpl_action = (
+            (f"Confirm resolution: {public_receipt}" if public_receipt else "Please sign in to LokSuno to confirm resolution.")
+            if is_resolved
+            else (f"Track status: {public_track}" if public_track else "Please sign in to LokSuno to view progress.")
+        )
+        params = [ref, status_label, _clean_text(f"{progress_update} {tpl_action}", 900)]
+    tpl = f"{r['template_name']}|{r['template_language']}" if r.get("template_name") and r.get("template_language") else ""
+    body_lines = (
+        [
+            "*LOKSUNO | GRIEVANCE RESOLVED*",
+            "",
+            "Your grievance has been successfully resolved!",
+            "",
+            f"*Grievance ID:* {ref}",
+            f"*Resolution:* {progress_update}",
+            "",
+            "Please review the resolution and confirm whether the issue has been fixed.",
+            "",
+            "*View Resolution & Confirm:*",
+            public_receipt or "Open your LokSuno portal to view the signed receipt and confirm.",
+            "",
+            "Thank you for using LokSuno!",
+            "",
+            "_LokSuno Grievance Redressal Cell_",
+        ]
+        if is_resolved
+        else [
+            "*LOKSUNO | GRIEVANCE UPDATE*",
+            "",
+            f"Dear {citizen_name},",
+            "",
+            intro_line,
+            "",
+            f"*Grievance ID:* {ref}",
+            f"*Issue:* {short_issue}",
+            f"*Current Status:* {status_label}",
+            "",
+            "*Latest Update:*",
+            progress_update,
+            "",
+            "*Track Your Grievance:*",
+            public_track or "Open your LokSuno portal to track live status.",
+            "",
+            "Thank you for helping us improve civic services.",
+            "",
+            "_LokSuno Grievance Redressal Cell_",
+        ]
+    )
+    return {
+        "delivery_mode": ev.get("delivery_mode") or "sandbox",
+        "allowed": bool(r.get("allowed")),
+        "channel": "whatsapp",
+        "whatsapp_opt_in": r.get("allowed") is True,
+        "recipient_phone_e164": r.get("recipient_phone_e164") or "",
+        "phone_number_id": r.get("phone_number_id") or "",
+        "template": tpl,
+        "template_approved": r.get("template_approved") is True,
+        "template_body_params": params,
+        "within_24h_window": (r.get("within_24h_window") is True) or (ev.get("within_24h_window") is True),
+        "text_body": "\n".join(body_lines),
+        "event_id": ev.get("event_id") or f"citizen-wa-{r.get('grievance_id') or 'case'}",
+        "correlation_id": ev.get("correlation_id"),
+    }
+
+
+def _render_contractor_email_py(r: dict[str, Any], trig: dict[str, Any]) -> dict[str, Any]:
+    import html as _html
+
+    esc = _html.escape
+    ev = trig.get("event") or trig
+    links = r.get("action_links") or {}
+    accept_url = _safe_http_url(links.get("accept"))
+    decline_url = _safe_http_url(links.get("decline"))
+    clarify_url = _safe_http_url(links.get("clarify"))
+    map_url = _safe_http_url(r.get("map_url"))
+    portal_url = _safe_http_url(r.get("portal_url"))
+    contractor_name = str(r.get("recipient_name") or "Contractor").strip() or "Contractor"
+    ref = str(r.get("tracking_ref") or r.get("grievance_id") or "N/A")
+    assign_id = str(r.get("assignment_id") or ev.get("assignment_id") or "N/A")
+    wo = str(r.get("work_order_number") or ev.get("work_order_id") or ref)
+    dept = str(r.get("department_name") or "Municipal Department")
+    loc_text = str(r.get("location_text") or "See portal / map link")
+    req_action = str(
+        r.get("required_action")
+        or "Confirm assignment (ACCEPT / DECLINE / CLARIFY) within 2 hours and upload BEFORE/AFTER completion photos (150 m EXIF GPS verification)."
+    )
+    summary = str(r.get("safe_summary") or "A civic grievance work order has been assigned for site inspection and resolution.")
+    subject = f"LokSuno Work Assignment \u2013 {wo}"
+    rows = [
+        ("Grievance ID", ref),
+        ("Assignment ID", assign_id),
+        ("Work Order ID", wo),
+        ("Department", dept),
+        ("Work Description", summary),
+        ("Location", loc_text),
+    ]
+    if r.get("visit_window"):
+        rows.append(("Scheduled Visit", str(r["visit_window"])))
+    if r.get("deadline_at"):
+        rows.append(("Completion Deadline", str(r["deadline_at"])))
+    rows.append(("Required Action", req_action))
+    table_rows_html = "".join(
+        f'<tr><td style="padding:10px 12px;background:#f0f4f8;font-weight:600;width:36%;border-bottom:1px solid #d9e2ec;vertical-align:top">{esc(k)}</td>'
+        f'<td style="padding:10px 12px;border-bottom:1px solid #d9e2ec">{esc(v)}</td></tr>'
+        for k, v in rows
+    )
+    map_row_html = (
+        f'<tr><td style="padding:10px 12px;background:#f0f4f8;font-weight:600;border-bottom:1px solid #d9e2ec">Google Maps</td><td style="padding:10px 12px;border-bottom:1px solid #d9e2ec"><a href="{esc(map_url)}" style="color:#0f2a4a;font-weight:600">Open Exact Location in Google Maps</a></td></tr>'
+        if map_url
+        else ""
+    )
+    portal_block = (
+        f'<p style="margin:24px 0"><a href="{esc(portal_url)}" style="display:inline-block;background:#0f2a4a;color:#ffffff;text-decoration:none;font-weight:700;letter-spacing:0.03em;padding:12px 24px;border-radius:6px">OPEN CONTRACTOR PORTAL</a></p>'
+        f'<p style="font-size:12px;color:#52606d;word-break:break-all">Direct portal link: <a href="{esc(portal_url)}" style="color:#0f2a4a">{esc(portal_url)}</a></p>'
+        '<p style="font-size:12px;color:#52606d">Use this authenticated portal to accept/decline/clarify and upload <strong>BEFORE</strong> and <strong>AFTER</strong> geo-tagged photos (verified within <strong>150 metres EXIF GPS</strong> of the site).</p>'
+        if portal_url
+        else ""
+    )
+    btns = [
+        f'<a href="{esc(accept_url)}" style="display:inline-block;background:#1f6f43;color:#ffffff;text-decoration:none;font-weight:600;padding:9px 15px;border-radius:5px;margin-right:8px">Accept</a>' if accept_url else "",
+        f'<a href="{esc(decline_url)}" style="display:inline-block;background:#9b2c2c;color:#ffffff;text-decoration:none;font-weight:600;padding:9px 15px;border-radius:5px;margin-right:8px">Decline</a>' if decline_url else "",
+        f'<a href="{esc(clarify_url)}" style="display:inline-block;background:#486581;color:#ffffff;text-decoration:none;font-weight:600;padding:9px 15px;border-radius:5px">Request Clarification</a>' if clarify_url else "",
+    ]
+    action_buttons = "".join(b for b in btns if b)
+    action_block = f'<p style="margin:18px 0">Quick decision links: {action_buttons}</p>' if action_buttons else ""
+    html = (
+        '<div style="font-family:Segoe UI,Arial,sans-serif;max-width:620px;margin:0 auto;border:1px solid #d9e2ec;border-radius:8px;overflow:hidden;color:#102a43;background:#ffffff">'
+        '<div style="background:#0f2a4a;color:#ffffff;padding:18px 24px">'
+        '<div style="font-size:11px;letter-spacing:0.08em;text-transform:uppercase;opacity:0.85">LokSuno Civic Grievance Redressal Portal</div>'
+        f'<h2 style="margin:6px 0 0;font-size:19px;font-weight:600">{esc(subject)}</h2>'
+        "</div>"
+        '<div style="padding:24px;line-height:1.6;font-size:14px">'
+        f'<p style="margin-top:0">Dear {esc(contractor_name)},</p>'
+        f"<p>LokSuno field task update for case <strong>{esc(ref)}</strong>. Assignment ID: <strong>{esc(assign_id)}</strong>. Please review the details below and respond within <strong>2 hours</strong>.</p>"
+        f'<table style="width:100%;border-collapse:collapse;margin:18px 0;font-size:13px;border:1px solid #d9e2ec">{table_rows_html}{map_row_html}</table>'
+        f"{portal_block}{action_block}"
+        '<p style="font-size:13px;color:#334e68">If no response is received within 2 hours, this assignment escalates to the concerned officer for manual follow-up. Officer verification remains mandatory before closure.</p>'
+        '<p style="margin-bottom:0">Regards,<br/><strong>LokSuno Operations &amp; Works Cell</strong></p>'
+        "</div>"
+        '<div style="background:#f8fafc;border-top:1px solid #d9e2ec;padding:12px 24px;font-size:11px;color:#627d98">'
+        "Official automated work-order assignment from LokSuno."
+        "</div></div>"
+    )
+    text_lines = [
+        "LokSuno Civic Grievance Redressal Portal",
+        subject,
+        "",
+        f"Dear {contractor_name},",
+        f"LokSuno field task update for case {ref}. Assignment ID: {assign_id}. Required action: {req_action}. Please open your LokSuno contractor link to confirm or upload completion proof.",
+        "",
+        *[f"{k}: {v}" for k, v in rows],
+    ]
+    if map_url:
+        text_lines.append(f"Google Maps: {map_url}")
+    if portal_url:
+        text_lines.append(f"OPEN CONTRACTOR PORTAL: {portal_url}")
+    if accept_url:
+        text_lines.append(f"Accept: {accept_url}")
+    if decline_url:
+        text_lines.append(f"Decline: {decline_url}")
+    if clarify_url:
+        text_lines.append(f"Request Clarification: {clarify_url}")
+    text_lines.extend(
+        ["", "Respond within 2 hours. Unanswered assignments escalate to the officer.", "Regards,", "LokSuno Operations & Works Cell"]
+    )
+    return {
+        "to": r.get("recipient_email"),
+        "subject": subject,
+        "html": html,
+        "text": "\n".join(text_lines),
+        "delivery_mode": ev.get("delivery_mode") or "sandbox",
+        "sandbox_allowlist": [r["recipient_email"]] if r.get("recipient_email") else [],
+        "event_id": ev.get("event_id") or f"assign-email-{r.get('assignment_id') or ref}",
+        "correlation_id": ev.get("correlation_id"),
+        "assignment_id": r.get("assignment_id") or ev.get("assignment_id"),
+        "work_order_id": r.get("work_order_number") or ev.get("work_order_id"),
+        "grievance_id": r.get("grievance_id") or ev.get("grievance_id"),
+        "recipient_id": r.get("recipient_id"),
+        "portal_url": portal_url or None,
+        "map_url": map_url or None,
+    }
+
+
+def _render_contractor_wa_py(r: dict[str, Any], trig: dict[str, Any]) -> dict[str, Any]:
+    ev = trig.get("event") or trig
+    contractor_name = _clean_text(r.get("recipient_name") or "Contractor", 80) or "Contractor"
+    ref = _clean_text(r.get("tracking_ref") or r.get("grievance_id") or "N/A", 64)
+    assign_id = _clean_text(r.get("assignment_id") or ev.get("assignment_id") or "N/A", 80)
+    work_order = _clean_text(r.get("work_order_number") or ev.get("work_order_id") or "Assigned on acceptance", 64)
+    task_desc = _clean_text(r.get("safe_summary") or "Civic maintenance work order assigned for site inspection and repair.", 260)
+    loc_text = _clean_text(r.get("location_text") or "See Google Maps link below", 160)
+    map_url = _safe_public_https_url(r.get("map_url"))
+    visit_window = _clean_text(r.get("visit_window") or "As per department schedule", 80)
+    deadline_at = _clean_text(r.get("deadline_at") or "See contractor portal", 80)
+    portal_url = _safe_public_https_url(r.get("portal_url"))
+    provided = r.get("template_body_params")
+    if isinstance(provided, list) and len(provided) >= 3:
+        params = [_clean_text(v, 900) for v in provided[:3]]
+    else:
+        tpl_parts = [
+            "Accept, decline or clarify within 2 hours",
+            f"Work: {task_desc}",
+            f"Location: {loc_text}",
+            f"Map: {map_url}" if map_url else "",
+            f"Portal: {portal_url}" if portal_url else "",
+        ]
+        params = [ref, assign_id, _clean_text(" | ".join(p for p in tpl_parts if p), 900)]
+    tpl = f"{r['template_name']}|{r['template_language']}" if r.get("template_name") and r.get("template_language") else ""
+    body_lines = [
+        "*LOKSUNO | NEW WORK ASSIGNMENT*",
+        "",
+        f"Namaste {contractor_name},",
+        "",
+        "A new civic maintenance assignment has been assigned to you.",
+        "",
+        "*WORK DETAILS*",
+        f"Grievance ID: {ref}",
+        f"Assignment ID: {assign_id}",
+        f"Work Order: {work_order}",
+        "",
+        "*TASK DESCRIPTION*",
+        task_desc,
+        "",
+        "*LOCATION*",
+        loc_text,
+    ]
+    if map_url:
+        body_lines.extend(["", "\U0001f4cd *Google Maps:*", map_url])
+    body_lines.extend(
+        [
+            "",
+            "*WORK SCHEDULE*",
+            f"Visit: {visit_window}",
+            f"Deadline: {deadline_at}",
+            "",
+            "*ACTION REQUIRED*",
+            "Please accept, decline or request clarification within *2 HOURS*.",
+            "",
+            "*OPEN YOUR CONTRACTOR PORTAL*",
+            portal_url or "Check your official assignment email for your authenticated portal link.",
+            "",
+            "After accepting the assignment, upload BEFORE and AFTER photographs upon completion. The photographs will undergo 150-metre EXIF GPS location verification.",
+            "",
+            "_LokSuno Operations & Works Cell_",
+        ]
+    )
+    return {
+        "delivery_mode": ev.get("delivery_mode") or "sandbox",
+        "allowed": bool(r.get("allowed")),
+        "channel": "whatsapp",
+        "whatsapp_opt_in": r.get("allowed") is True,
+        "recipient_phone_e164": r.get("recipient_phone_e164") or "",
+        "phone_number_id": r.get("phone_number_id") or "",
+        "template": tpl,
+        "template_approved": r.get("template_approved") is True,
+        "template_body_params": params,
+        "within_24h_window": (r.get("within_24h_window") is True) or (ev.get("within_24h_window") is True),
+        "text_body": "\n".join(body_lines),
+        "event_id": ev.get("event_id") or f"contractor-wa-{r.get('assignment_id') or 'task'}",
+        "correlation_id": ev.get("correlation_id"),
+    }
+
+
 def _render_n8n_js_node(
     wf_filename: str,
     node_name: str,
     input_json: dict[str, Any],
     trig_json: dict[str, Any],
 ) -> dict[str, Any]:
-    """Execute the EXACT frozen n8n workflow Code node so formats stay 100% identical."""
-    if not _has_node():
-        raise RuntimeError("Node.js runtime unavailable for frozen template rendering.")
+    """Render the EXACT frozen Email/WhatsApp template via Node.js locally or pure Python on Render."""
     wf_path = WF_DIR / wf_filename
-    wf = json.loads(wf_path.read_text(encoding="utf-8"))
-    js = next(n["parameters"]["jsCode"] for n in wf["nodes"] if n["name"] == node_name)
-    harness = (
-        f"const $input={{first:()=>({{json:{json.dumps(input_json)}}})}};"
-        f"const $=(_)=>({{first:()=>({{json:{json.dumps(trig_json)}}})}});"
-        f"const res=(()=>{{{js}}})();"
-        f"console.log(JSON.stringify(res[0].json));"
-    )
-    proc = subprocess.run(
-        ["node", "-e", harness], capture_output=True, text=True, timeout=10, check=True
-    )
-    return json.loads(proc.stdout)
+    if _has_node() and wf_path.exists():
+        wf = json.loads(wf_path.read_text(encoding="utf-8"))
+        js = next(n["parameters"]["jsCode"] for n in wf["nodes"] if n["name"] == node_name)
+        harness = (
+            f"const $input={{first:()=>({{json:{json.dumps(input_json)}}})}};"
+            f"const $=(_)=>({{first:()=>({{json:{json.dumps(trig_json)}}})}});"
+            f"const res=(()=>{{{js}}})();"
+            f"console.log(JSON.stringify(res[0].json));"
+        )
+        proc = subprocess.run(
+            ["node", "-e", harness], capture_output=True, text=True, timeout=10, check=True
+        )
+        return json.loads(proc.stdout)
+    if wf_filename == "02_citizen_email_notifications.json":
+        if "Template" in node_name:
+            return _render_citizen_email_py(input_json, trig_json)
+        return _render_citizen_wa_py(input_json, trig_json)
+    if wf_filename == "03_worker_assignment_email.json":
+        return _render_contractor_email_py(input_json, trig_json)
+    if wf_filename == "04_contractor_communication_orchestrator.json":
+        return _render_contractor_wa_py(input_json, trig_json)
+    raise RuntimeError(f"No renderer available for {wf_filename} :: {node_name}")
 
 
 class _N8nMcpRunner:
@@ -385,13 +827,88 @@ class _N8nMcpRunner:
         return None
 
 
+def _load_direct_webhook_config(settings: Settings) -> tuple[str, str, str] | None:
+    """Return `(webhook_url, header_secret, hmac_secret)` for n8n Direct Delivery Bridge."""
+    base = (getattr(settings, "n8n_base_url", None) or os.getenv("N8N_BASE_URL") or "").strip().rstrip("/")
+    header_secret = (
+        getattr(settings, "n8n_dispatcher_header_secret", None)
+        or os.getenv("N8N_DISPATCHER_HEADER_SECRET")
+        or ""
+    ).strip()
+    hmac_secret = (
+        getattr(settings, "n8n_webhook_secret", None)
+        or os.getenv("N8N_WEBHOOK_SECRET")
+        or ""
+    ).strip()
+    if base and base.lower().startswith("https://") and header_secret and len(hmac_secret) >= 16:
+        return f"{base}{DIRECT_DELIVERY_PATH}", header_secret, hmac_secret
+    return None
+
+
+class _N8nDirectWebhookRunner:
+    """Calls published n8n Cloud Direct Delivery Bridge over HTTPS (zero MCP/Node needed)."""
+
+    def __init__(self, webhook_url: str, header_secret: str, hmac_secret: str) -> None:
+        self._url = webhook_url
+        self._header_secret = header_secret
+        self._hmac_secret = hmac_secret
+
+    def execute_subworkflow(self, workflow_id: str, inputs: dict[str, Any]) -> str | None:
+        from app.features.communications.security import sign_n8n_webhook_payload
+
+        if workflow_id == GMAIL_WF_ID:
+            channel = "email"
+        elif workflow_id == META_WA_WF_ID:
+            channel = "whatsapp"
+        else:
+            raise ValueError(f"Unsupported direct delivery workflow ID: {workflow_id}")
+        body_bytes = json.dumps(
+            {"channel": channel, "payload": inputs}, separators=(",", ":")
+        ).encode("utf-8")
+        sig = sign_n8n_webhook_payload(
+            secret=self._hmac_secret,
+            raw_body=body_bytes,
+            timestamp=str(int(time.time())),
+        )
+        req = Request(
+            self._url,
+            data=body_bytes,
+            headers={
+                "Content-Type": "application/json",
+                "X-HackFusion-Webhook-Secret": self._header_secret,
+                "X-LokSuno-Signature": sig,
+            },
+            method="POST",
+        )
+        with urlopen(req, timeout=25) as resp:
+            raw = resp.read().decode("utf-8", "replace")
+            try:
+                data = json.loads(raw)
+                return str(data.get("execution_id") or data.get("message_id") or "") or None
+            except ValueError:
+                return None
+
+
+def _create_n8n_runner(settings: Settings) -> Any | None:
+    """Prefer MCP runner when local MCP creds are set; otherwise use HTTPS webhook bridge."""
+    url, auth = _load_n8n_mcp_credentials()
+    if url and auth:
+        return _N8nMcpRunner(url, auth)
+    wh_cfg = _load_direct_webhook_config(settings)
+    if wh_cfg is not None:
+        return _N8nDirectWebhookRunner(*wh_cfg)
+    return None
+
+
 def _should_run_bridge(settings: Settings) -> bool:
     if (settings.app_env or "").strip().lower() == "test":
         return False
     if (settings.communication_orchestrator_mode or "python").strip().lower() == "n8n":
         return False
     url, auth = _load_n8n_mcp_credentials()
-    return bool(url and auth)
+    if url and auth:
+        return True
+    return _load_direct_webhook_config(settings) is not None
 
 
 def _claim_once(key: str) -> bool:
@@ -567,9 +1084,8 @@ def _dispatch_citizen_sync(
     known_citizen_email: str | None = None,
 ) -> dict[str, Any]:
     """Fetch citizen & grievance from DB and trigger frozen n8n Email + WhatsApp workflows."""
-    url, auth = _load_n8n_mcp_credentials()
-    if not url or not auth:
-        return {"skipped": "n8n_mcp_unconfigured"}
+    if _create_n8n_runner(settings) is None:
+        return {"skipped": "n8n_unconfigured"}
 
     with open_backend_service_transaction(settings) as conn:
         row = conn.execute(
@@ -749,7 +1265,9 @@ def _dispatch_citizen_sync(
         "within_24h_window": cit_within_24h,
     }
 
-    runner = _N8nMcpRunner(url, auth)
+    runner = _create_n8n_runner(settings)
+    if runner is None:
+        return {"skipped": "n8n_unconfigured"}
     results: dict[str, Any] = {"tracking_ref": str(tracking_ref), "status": eff_status}
 
     email_allow = _email_allowlist(settings)
@@ -839,9 +1357,8 @@ def _dispatch_worker_sync(
     note: str | None = None,
 ) -> dict[str, Any]:
     """Dynamically resolve department worker(s) and dispatch frozen Email + WhatsApp."""
-    url, auth = _load_n8n_mcp_credentials()
-    if not url or not auth:
-        return {"skipped": "n8n_mcp_unconfigured"}
+    if _create_n8n_runner(settings) is None:
+        return {"skipped": "n8n_unconfigured"}
 
     from app.features.contractor_automation.safety_helpers import build_google_maps_url
     from app.features.contractor_automation.service import (
@@ -973,7 +1490,9 @@ def _dispatch_worker_sync(
             is_local_dev,
         )
 
-    runner = _N8nMcpRunner(url, auth)
+    runner = _create_n8n_runner(settings)
+    if runner is None:
+        return {"skipped": "n8n_unconfigured"}
     email_allow = _email_allowlist(settings)
     em_mode = (getattr(settings, "email_delivery_mode", "disabled") or "disabled").strip().lower()
     wa_allowed_nums = _phone_allowlist(settings)
@@ -1614,9 +2133,8 @@ def _dispatch_worker_accepted_sync(
     assignment_id: uuid.UUID,
 ) -> dict[str, Any]:
     """Send post-ACCEPT confirmation Email + WhatsApp with portal & verify-work links."""
-    url, auth = _load_n8n_mcp_credentials()
-    if not url or not auth:
-        return {"skipped": "n8n_mcp_unconfigured"}
+    if _create_n8n_runner(settings) is None:
+        return {"skipped": "n8n_unconfigured"}
 
     from app.features.contractor_automation.safety_helpers import build_google_maps_url
     from app.features.contractor_automation.service import (
@@ -1724,7 +2242,9 @@ def _dispatch_worker_accepted_sync(
         verify_url=verify_url,
     )
 
-    runner = _N8nMcpRunner(url, auth)
+    runner = _create_n8n_runner(settings)
+    if runner is None:
+        return {"skipped": "n8n_unconfigured"}
     email_allow = _email_allowlist(settings)
     em_mode = (getattr(settings, "email_delivery_mode", "disabled") or "disabled").strip().lower()
     wa_allowed_nums = _phone_allowlist(settings)
