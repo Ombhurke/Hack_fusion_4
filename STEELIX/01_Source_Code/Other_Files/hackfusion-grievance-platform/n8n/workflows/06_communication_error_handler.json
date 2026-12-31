@@ -95,7 +95,7 @@
       ],
       "parameters": {
         "method": "POST",
-        "url": "https://REPLACE_WITH_PUBLIC_API_BASE_URL/internal/communications/escalation",
+        "url": "https://loksuno-api.onrender.com/internal/communications/escalation",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,

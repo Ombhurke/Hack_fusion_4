@@ -238,7 +238,7 @@
       ],
       "parameters": {
         "method": "GET",
-        "url": "={{ 'https://REPLACE_WITH_PUBLIC_API_BASE_URL/api/v1/communications/worker-action?token=' + encodeURIComponent(($json.query && $json.query.token) || '') }}",
+        "url": "={{ 'https://loksuno-api.onrender.com/api/v1/communications/worker-action?token=' + encodeURIComponent(($json.query && $json.query.token) || '') }}",
         "options": {
           "timeout": 10000
         }
@@ -303,7 +303,7 @@
       ],
       "parameters": {
         "method": "POST",
-        "url": "https://REPLACE_WITH_PUBLIC_API_BASE_URL/api/v1/communications/webhooks/twilio/whatsapp",
+        "url": "https://loksuno-api.onrender.com/api/v1/communications/webhooks/twilio/whatsapp",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
@@ -402,7 +402,7 @@
       ],
       "parameters": {
         "method": "POST",
-        "url": "https://REPLACE_WITH_PUBLIC_API_BASE_URL/api/v1/communications/webhooks/twilio/status",
+        "url": "https://loksuno-api.onrender.com/api/v1/communications/webhooks/twilio/status",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
@@ -484,7 +484,7 @@
       ],
       "parameters": {
         "method": "POST",
-        "url": "https://REPLACE_WITH_PUBLIC_API_BASE_URL/api/v1/communications/webhooks/elevenlabs/decision",
+        "url": "https://loksuno-api.onrender.com/api/v1/communications/webhooks/elevenlabs/decision",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
@@ -566,7 +566,7 @@
       ],
       "parameters": {
         "method": "POST",
-        "url": "https://REPLACE_WITH_PUBLIC_API_BASE_URL/api/v1/communications/webhooks/elevenlabs/post-call",
+        "url": "https://loksuno-api.onrender.com/api/v1/communications/webhooks/elevenlabs/post-call",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
@@ -616,7 +616,7 @@
       ],
       "parameters": {
         "method": "GET",
-        "url": "={{ 'https://REPLACE_WITH_PUBLIC_API_BASE_URL/api/v1/whatsapp/webhooks/meta?hub.mode=' + encodeURIComponent(($json.query && $json.query['hub.mode']) || '') + '&hub.verify_token=' + encodeURIComponent(($json.query && $json.query['hub.verify_token']) || '') + '&hub.challenge=' + encodeURIComponent(($json.query && $json.query['hub.challenge']) || '') }}",
+        "url": "={{ 'https://loksuno-api.onrender.com/api/v1/whatsapp/webhooks/meta?hub.mode=' + encodeURIComponent(($json.query && $json.query['hub.mode']) || '') + '&hub.verify_token=' + encodeURIComponent(($json.query && $json.query['hub.verify_token']) || '') + '&hub.challenge=' + encodeURIComponent(($json.query && $json.query['hub.challenge']) || '') }}",
         "options": {
           "timeout": 10000,
           "response": {
@@ -703,7 +703,7 @@
       ],
       "parameters": {
         "method": "POST",
-        "url": "https://REPLACE_WITH_PUBLIC_API_BASE_URL/api/v1/whatsapp/webhooks/meta",
+        "url": "https://loksuno-api.onrender.com/api/v1/whatsapp/webhooks/meta",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [

@@ -252,7 +252,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "https://REPLACE_WITH_PUBLIC_API_BASE_URL/internal/communications/verify-webhook",
+        "url": "https://loksuno-api.onrender.com/internal/communications/verify-webhook",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,

@@ -285,7 +285,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "https://REPLACE_WITH_PUBLIC_API_BASE_URL/internal/communications/resolve-dispatch",
+        "url": "https://loksuno-api.onrender.com/internal/communications/resolve-dispatch",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
@@ -374,7 +374,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "https://REPLACE_WITH_PUBLIC_API_BASE_URL/internal/communications/resolve-dispatch",
+        "url": "https://loksuno-api.onrender.com/internal/communications/resolve-dispatch",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
@@ -426,7 +426,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "https://REPLACE_WITH_PUBLIC_API_BASE_URL/internal/communications/escalation",
+        "url": "https://loksuno-api.onrender.com/internal/communications/escalation",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
@@ -482,7 +482,7 @@
     },
     {
       "parameters": {
-        "url": "={{ 'https://REPLACE_WITH_PUBLIC_API_BASE_URL/internal/assignments/' + encodeURIComponent(($('Execute Workflow Trigger').item.json.event || $('Execute Workflow Trigger').item.json).assignment_id || 'none') + '/communication-state' }}",
+        "url": "={{ 'https://loksuno-api.onrender.com/internal/assignments/' + encodeURIComponent(($('Execute Workflow Trigger').item.json.event || $('Execute Workflow Trigger').item.json).assignment_id || 'none') + '/communication-state' }}",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "options": {
@@ -555,7 +555,7 @@
     },
     {
       "parameters": {
-        "url": "={{ 'https://REPLACE_WITH_PUBLIC_API_BASE_URL/internal/assignments/' + encodeURIComponent(($('Execute Workflow Trigger').item.json.event || $('Execute Workflow Trigger').item.json).assignment_id || 'none') + '/communication-state' }}",
+        "url": "={{ 'https://loksuno-api.onrender.com/internal/assignments/' + encodeURIComponent(($('Execute Workflow Trigger').item.json.event || $('Execute Workflow Trigger').item.json).assignment_id || 'none') + '/communication-state' }}",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "options": {

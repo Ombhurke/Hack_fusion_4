@@ -108,7 +108,7 @@
       ],
       "parameters": {
         "method": "POST",
-        "url": "https://REPLACE_WITH_PUBLIC_API_BASE_URL/internal/communications/resolve-dispatch",
+        "url": "https://loksuno-api.onrender.com/internal/communications/resolve-dispatch",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
