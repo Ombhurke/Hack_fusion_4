@@ -1,4 +1,5 @@
 import React, { useId, useRef } from 'react'
+import { cn } from '../../lib/cn'
 import { CloseIcon } from '../Icons'
 import { IconButton } from './Button'
 import { useFocusTrap } from './useFocusTrap'
@@ -10,6 +11,7 @@ export interface DrawerProps {
   onClose: () => void
   title: string
   description?: string
+  icon?: React.ReactNode
   side?: 'left' | 'right'
   size?: DrawerSize
   closeLabel?: string
@@ -29,6 +31,7 @@ export const Drawer: React.FC<DrawerProps> = ({
   onClose,
   title,
   description,
+  icon,
   side = 'right',
   size = 'lg',
   closeLabel = 'Close panel',
@@ -51,9 +54,10 @@ export const Drawer: React.FC<DrawerProps> = ({
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex bg-black/45 ${
-        side === 'left' ? 'justify-start' : 'justify-end'
-      }`}
+      className={cn(
+        'fixed inset-0 z-50 flex bg-black/50',
+        side === 'left' ? 'justify-start' : 'justify-end',
+      )}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) {
           onClose()
@@ -69,22 +73,31 @@ export const Drawer: React.FC<DrawerProps> = ({
         aria-describedby={description ? descId : undefined}
         tabIndex={-1}
         style={{ boxShadow: 'var(--ls-shadow-dialog)' }}
-        className={`flex h-full w-full flex-col bg-[var(--ls-surface)] text-[var(--ls-ink)] transition-transform duration-[var(--ls-duration-panel)] ease-[var(--ls-ease-standard)] focus:outline-none ${
+        className={cn(
+          'flex h-full w-full flex-col bg-[var(--ls-surface-elevated)] text-[var(--ls-ink)] focus:outline-none',
           side === 'left'
-            ? 'border-r border-[var(--ls-divider)]'
-            : 'border-l border-[var(--ls-divider)]'
-        } ${WIDTH_CLASSES[size]}`}
+            ? 'border-r border-[var(--ls-border)]'
+            : 'border-l border-[var(--ls-border)]',
+          WIDTH_CLASSES[size],
+        )}
       >
         <div className="flex items-start justify-between gap-3 border-b border-[var(--ls-divider)] px-5 py-4">
-          <div className="min-w-0">
-            <h2 id={titleId} className="text-base font-semibold leading-snug text-[var(--ls-ink)]">
-              {title}
-            </h2>
-            {description && (
-              <p id={descId} className="mt-1 text-xs leading-relaxed text-[var(--ls-muted)]">
-                {description}
-              </p>
+          <div className="flex min-w-0 items-start gap-2.5">
+            {icon && (
+              <span aria-hidden="true" className="mt-0.5 inline-flex shrink-0 text-[var(--ls-ink-secondary)]">
+                {icon}
+              </span>
             )}
+            <div className="min-w-0">
+              <h2 id={titleId} className="text-base font-semibold leading-snug text-[var(--ls-heading)]">
+                {title}
+              </h2>
+              {description && (
+                <p id={descId} className="mt-1 text-xs leading-relaxed text-[var(--ls-muted)]">
+                  {description}
+                </p>
+              )}
+            </div>
           </div>
           <IconButton
             label={closeLabel}
@@ -94,7 +107,7 @@ export const Drawer: React.FC<DrawerProps> = ({
           />
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">{children}</div>
 
         {footer && (
           <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-5 py-3">

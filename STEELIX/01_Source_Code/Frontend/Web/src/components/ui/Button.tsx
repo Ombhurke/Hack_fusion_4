@@ -1,4 +1,5 @@
 import React from 'react'
+import { cn } from '../../lib/cn'
 import { SpinnerIcon } from '../Icons'
 
 export type ButtonVariant = 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger'
@@ -16,21 +17,21 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary:
-    'border border-transparent bg-[var(--ls-brand)] text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]',
+    'border border-transparent bg-[var(--ls-brand)] text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] active:bg-[var(--ls-brand-active)]',
   secondary:
-    'border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]',
+    'border border-[var(--ls-secondary-border)] bg-[var(--ls-secondary-bg)] text-[var(--ls-secondary-fg)] hover:bg-[var(--ls-secondary-hover)] hover:border-[var(--ls-border-strong)] active:bg-[var(--ls-active)]',
   outline:
-    'border border-[var(--ls-border-strong)] bg-transparent text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]',
+    'border border-[var(--ls-border-strong)] bg-transparent text-[var(--ls-ink)] hover:bg-[var(--ls-hover)] hover:border-[var(--ls-border-interactive)] active:bg-[var(--ls-active)]',
   ghost:
-    'border border-transparent bg-transparent text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)]',
+    'border border-transparent bg-transparent text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)] active:bg-[var(--ls-active)]',
   danger:
-    'border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-fg)] text-white hover:opacity-90',
+    'border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-fg)] text-white dark:text-[var(--ls-neutral-950)] hover:opacity-90 active:opacity-85',
 }
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
-  sm: 'min-h-[44px] gap-2 px-3.5 py-2 text-sm font-medium rounded-[var(--ls-radius-control)]',
-  md: 'min-h-[44px] gap-2 px-4 py-2 text-sm font-medium rounded-[var(--ls-radius-control)]',
-  lg: 'min-h-[48px] gap-2.5 px-5 py-2.5 text-base font-medium rounded-[var(--ls-radius-control)]',
+  sm: 'min-h-8 gap-1.5 px-3 py-1.5 text-[13px] leading-4 font-medium rounded-[var(--ls-radius-button)]',
+  md: 'min-h-9 gap-2 px-3.5 py-2 text-sm leading-5 font-medium rounded-[var(--ls-radius-button)]',
+  lg: 'min-h-11 gap-2 px-5 py-2.5 text-sm leading-5 font-medium rounded-[var(--ls-radius-button)]',
 }
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
@@ -58,19 +59,27 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         type={type}
         disabled={isDisabled}
         aria-busy={loading || undefined}
-        className={`inline-flex items-center justify-center whitespace-nowrap transition-colors duration-[var(--ls-duration-hover)] ease-[var(--ls-ease-standard)] disabled:cursor-not-allowed disabled:opacity-55 ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${
-          fullWidth ? 'w-full' : ''
-        } ${className}`}
+        className={cn(
+          'inline-flex items-center justify-center whitespace-nowrap select-none ls-transition-color disabled:cursor-not-allowed disabled:opacity-50',
+          VARIANT_CLASSES[variant],
+          SIZE_CLASSES[size],
+          fullWidth && 'w-full',
+          className,
+        )}
         {...props}
       >
         {loading ? (
-          <SpinnerIcon className="h-4 w-4 shrink-0" />
+          <SpinnerIcon className={size === 'sm' ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
         ) : leadingIcon ? (
-          <span className="inline-flex shrink-0 items-center">{leadingIcon}</span>
+          <span className="inline-flex shrink-0 items-center" aria-hidden="true">
+            {leadingIcon}
+          </span>
         ) : null}
         <span>{loading && loadingText ? loadingText : children}</span>
         {!loading && trailingIcon ? (
-          <span className="inline-flex shrink-0 items-center">{trailingIcon}</span>
+          <span className="inline-flex shrink-0 items-center" aria-hidden="true">
+            {trailingIcon}
+          </span>
         ) : null}
       </button>
     )
@@ -90,9 +99,9 @@ export interface IconButtonProps
 }
 
 const ICON_SIZE_CLASSES: Record<ButtonSize, string> = {
-  sm: 'h-8 w-8 rounded-[var(--ls-radius-control)]',
-  md: 'h-9 w-9 rounded-[var(--ls-radius-control)]',
-  lg: 'h-11 w-11 rounded-[var(--ls-radius-control)]',
+  sm: 'h-8 w-8 rounded-[var(--ls-radius-button)]',
+  md: 'h-9 w-9 rounded-[var(--ls-radius-button)]',
+  lg: 'h-11 w-11 rounded-[var(--ls-radius-button)]',
 }
 
 export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(
@@ -120,10 +129,21 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(
         aria-label={label}
         title={tooltip ?? label}
         aria-busy={loading || undefined}
-        className={`inline-flex shrink-0 items-center justify-center transition-colors duration-[var(--ls-duration-hover)] ease-[var(--ls-ease-standard)] disabled:cursor-not-allowed disabled:opacity-55 ${VARIANT_CLASSES[variant]} ${ICON_SIZE_CLASSES[size]} ${className}`}
+        className={cn(
+          'inline-flex shrink-0 items-center justify-center select-none ls-transition-color disabled:cursor-not-allowed disabled:opacity-50',
+          VARIANT_CLASSES[variant],
+          ICON_SIZE_CLASSES[size],
+          className,
+        )}
         {...props}
       >
-        {loading ? <SpinnerIcon className="h-4 w-4" /> : icon}
+        {loading ? (
+          <SpinnerIcon className={size === 'sm' ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
+        ) : (
+          <span className="inline-flex shrink-0 items-center" aria-hidden="true">
+            {icon}
+          </span>
+        )}
       </button>
     )
   },

@@ -213,59 +213,62 @@ const RouteLoadingFallback = () => {
       aria-label="Loading page"
       className="min-h-screen bg-[var(--ls-canvas)] text-[var(--ls-ink)]"
     >
-      <header className="relative z-30 border-b border-[var(--ls-divider)] bg-[var(--ls-surface)]">
+      <header className="relative z-30 border-b border-[var(--ls-divider)] bg-[var(--ls-surface)] lg:hidden">
         <div className="flex min-h-14 items-center justify-between px-4 py-2 sm:px-6">
-          <span className="ls-serif text-xl font-semibold text-[var(--ls-brand)]">LokSuno</span>
+          <span className="text-[18px] font-semibold tracking-[-0.025em] text-[var(--ls-heading)]">
+            Lok<span className="text-[var(--ls-ink-secondary)]">Suno</span>
+          </span>
         </div>
       </header>
-      <div className="flex min-h-[calc(100vh-3.6rem)]">
-        <aside className="hidden w-60 shrink-0 border-r border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-3 py-4 lg:block">
+      <div className="flex min-h-[calc(100vh-3.5rem)] lg:min-h-screen">
+        <aside className="hidden w-[248px] shrink-0 border-r border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 py-3 lg:block">
           <div className="space-y-4">
-            <div className="border-b border-[var(--ls-divider)] px-2 pb-2.5">
-              <p className="text-xs font-semibold text-[var(--ls-ink)]">
+            <div className="border-b border-[var(--ls-divider)] px-2 pb-3">
+              <span className="text-[18px] font-semibold tracking-[-0.025em] text-[var(--ls-heading)]">
+                Lok<span className="text-[var(--ls-ink-secondary)]">Suno</span>
+              </span>
+              <p className="mt-1 text-[11px] font-medium text-[var(--ls-muted)]">
                 {isOfficer ? 'OFFICER WORKSPACE' : 'CITIZEN WORKSPACE'}
-              </p>
-              <p className="mt-0.5 text-[11px] text-[var(--ls-muted)]">
-                Maharashtra Civic Redressal
               </p>
             </div>
             {isOfficer ? (
-              <nav className="space-y-1 text-sm font-medium">
+              <nav className="space-y-0.5 text-sm">
                 {officerNavItems.map((item) => (
                   <div
                     key={item.id}
-                    className={`rounded-[var(--ls-radius-control)] border-l-[3px] px-3 py-2 ${
+                    className={`flex min-h-9 items-center gap-2.5 rounded-[var(--ls-radius-button)] px-2.5 py-2 ${
                       item.active
-                        ? 'border-[var(--ls-brand)] bg-[var(--ls-selected)] font-semibold text-[var(--ls-ink)]'
-                        : 'border-transparent text-[var(--ls-ink-secondary)]'
+                        ? 'bg-[var(--ls-selected)] font-medium text-[var(--ls-heading)]'
+                        : 'text-[var(--ls-ink-secondary)]'
                     }`}
                   >
-                    {item.label}
+                    {item.icon ? <span className="shrink-0 opacity-75">{item.icon}</span> : null}
+                    <span className="truncate">{item.label}</span>
                   </div>
                 ))}
               </nav>
             ) : (
               <>
-                <nav className="space-y-1 text-sm font-medium">
-                  <div className="rounded-[var(--ls-radius-control)] px-3 py-2 text-[var(--ls-ink-secondary)]">Home</div>
-                  <div className="rounded-[var(--ls-radius-control)] px-3 py-2 text-[var(--ls-ink-secondary)]">Report an issue</div>
-                  <div className="rounded-[var(--ls-radius-control)] px-3 py-2 text-[var(--ls-ink-secondary)]">My grievances</div>
+                <nav className="space-y-0.5 text-sm">
+                  <div className="rounded-[var(--ls-radius-button)] px-2.5 py-2 text-[var(--ls-ink-secondary)]">Home</div>
+                  <div className="rounded-[var(--ls-radius-button)] px-2.5 py-2 text-[var(--ls-ink-secondary)]">Report an issue</div>
+                  <div className="rounded-[var(--ls-radius-button)] px-2.5 py-2 text-[var(--ls-ink-secondary)]">My grievances</div>
                 </nav>
-                <div className="space-y-1 border-t border-[var(--ls-divider)] pt-3 text-sm font-medium">
+                <div className="space-y-0.5 border-t border-[var(--ls-divider)] pt-3 text-sm">
                   <div
-                    className={`rounded-[var(--ls-radius-control)] border-l-[3px] px-3 py-2 ${
+                    className={`rounded-[var(--ls-radius-button)] px-2.5 py-2 ${
                       isAssistant
-                        ? 'border-[var(--ls-brand)] bg-[var(--ls-selected)] font-semibold text-[var(--ls-ink)]'
-                        : 'border-transparent text-[var(--ls-ink-secondary)]'
+                        ? 'bg-[var(--ls-selected)] font-medium text-[var(--ls-heading)]'
+                        : 'text-[var(--ls-ink-secondary)]'
                     }`}
                   >
                     AI Assistant
                   </div>
                   <div
-                    className={`rounded-[var(--ls-radius-control)] border-l-[3px] px-3 py-2 ${
+                    className={`rounded-[var(--ls-radius-button)] px-2.5 py-2 ${
                       isMap
-                        ? 'border-[var(--ls-brand)] bg-[var(--ls-selected)] font-semibold text-[var(--ls-ink)]'
-                        : 'border-transparent text-[var(--ls-ink-secondary)]'
+                        ? 'bg-[var(--ls-selected)] font-medium text-[var(--ls-heading)]'
+                        : 'text-[var(--ls-ink-secondary)]'
                     }`}
                   >
                     Map View
@@ -277,7 +280,7 @@ const RouteLoadingFallback = () => {
         </aside>
         <main className="ls-workspace-pattern-bg min-w-0 flex-1 px-4 py-5 sm:px-6 lg:px-8">
           <div className="motion-safe:animate-pulse mx-auto max-w-[1360px] space-y-6">
-            <div className="h-24 space-y-3 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-6">
+            <div className="h-24 space-y-3 rounded-[var(--ls-radius-card)] border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6">
               <div className="h-3 w-28 rounded bg-[var(--ls-hover)]" />
               <div className="h-6 w-56 rounded bg-[var(--ls-hover)]" />
             </div>

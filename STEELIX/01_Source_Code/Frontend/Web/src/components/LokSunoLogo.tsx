@@ -79,14 +79,14 @@ export const LokSunoWordmark: React.FC<{
 }> = ({ inverted = false, size = 'md' }) => (
   <span
     translate="no"
-    className={`notranslate ls-serif inline-flex shrink-0 items-baseline leading-none tracking-tight ${
-      size === 'sm' ? 'text-[19px]' : 'text-xl sm:text-2xl'
+    className={`notranslate inline-flex shrink-0 items-baseline font-semibold leading-none tracking-[-0.025em] ${
+      size === 'sm' ? 'text-[18px]' : 'text-[19px] sm:text-xl'
     }`}
   >
-    <span className={`font-semibold ${inverted ? 'text-white' : 'text-[var(--ls-ink)]'}`}>
+    <span className={inverted ? 'text-white' : 'text-[var(--ls-heading)]'}>
       Lok
     </span>
-    <span className={`font-semibold ${inverted ? 'text-sky-200' : 'text-[var(--ls-brand)]'}`}>
+    <span className={inverted ? 'text-white/80' : 'text-[var(--ls-ink-secondary)]'}>
       Suno
     </span>
   </span>

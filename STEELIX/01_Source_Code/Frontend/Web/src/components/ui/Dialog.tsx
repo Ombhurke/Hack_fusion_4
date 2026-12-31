@@ -1,5 +1,8 @@
 import React, { useId, useRef, useState } from 'react'
+import { Trash2, TriangleAlert } from 'lucide-react'
+import { cn } from '../../lib/cn'
 import { CloseIcon } from '../Icons'
+import { DEFAULT_ICON_STROKE } from '../icons/iconSizes'
 import { Button, IconButton } from './Button'
 import { FormField, Textarea } from './FormField'
 import { useFocusTrap } from './useFocusTrap'
@@ -11,6 +14,7 @@ export interface ModalDialogProps {
   onClose: () => void
   title: string
   description?: string
+  icon?: React.ReactNode
   closeLabel?: string
   size?: DialogSize
   dismissible?: boolean
@@ -30,6 +34,7 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
   onClose,
   title,
   description,
+  icon,
   closeLabel = 'Close dialog',
   size = 'md',
   dismissible = true,
@@ -56,7 +61,7 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
       onMouseDown={(event) => {
         if (dismissible && event.target === event.currentTarget) {
           onClose()
@@ -72,18 +77,31 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
         aria-describedby={description ? descId : undefined}
         tabIndex={-1}
         style={{ boxShadow: 'var(--ls-shadow-dialog)' }}
-        className={`flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-[var(--ls-radius-dialog)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink)] transition-opacity duration-[var(--ls-duration-dialog)] ease-[var(--ls-ease-standard)] focus:outline-none ${SIZE_CLASSES[size]}`}
+        className={cn(
+          'ls-overlay-enter flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-[var(--ls-radius-dialog)] border border-[var(--ls-border)] bg-[var(--ls-surface-elevated)] text-[var(--ls-ink)] focus:outline-none',
+          SIZE_CLASSES[size],
+        )}
       >
         <div className="flex items-start justify-between gap-3 border-b border-[var(--ls-divider)] px-5 py-4">
-          <div className="min-w-0">
-            <h2 id={titleId} className="text-base font-semibold leading-snug text-[var(--ls-ink)]">
-              {title}
-            </h2>
-            {description && (
-              <p id={descId} className="mt-1 text-xs leading-relaxed text-[var(--ls-muted)]">
-                {description}
-              </p>
+          <div className="flex min-w-0 items-start gap-3">
+            {icon && (
+              <span
+                aria-hidden="true"
+                className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--ls-radius-button)] border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink)]"
+              >
+                {icon}
+              </span>
             )}
+            <div className="min-w-0">
+              <h2 id={titleId} className="text-base font-semibold leading-snug text-[var(--ls-heading)]">
+                {title}
+              </h2>
+              {description && (
+                <p id={descId} className="mt-1 text-xs leading-relaxed text-[var(--ls-muted)]">
+                  {description}
+                </p>
+              )}
+            </div>
           </div>
           {dismissible && (
             <IconButton
@@ -95,7 +113,7 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
           )}
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">{children}</div>
 
         {footer && (
           <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-5 py-3">
@@ -138,7 +156,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   loading = false,
   requireRationale = false,
   rationaleLabel = 'Reason for action',
-  rationalePlaceholder = 'Enter a concise explanation',
+  rationalePlaceholder = 'Enter a concise explanation…',
   rationaleMinLength = 5,
   rationaleErrorText,
 }) => {
@@ -166,12 +184,20 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
     setRationale('')
   }
 
+  const headerIcon =
+    confirmVariant === 'danger' ? (
+      <Trash2 size={16} strokeWidth={DEFAULT_ICON_STROKE} className="text-[var(--ls-state-danger-fg)]" />
+    ) : consequenceText ? (
+      <TriangleAlert size={16} strokeWidth={DEFAULT_ICON_STROKE} className="text-[var(--ls-state-warning-fg)]" />
+    ) : undefined
+
   return (
     <ModalDialog
       open={open}
       onClose={handleClose}
       title={title}
       description={description}
+      icon={headerIcon}
       size="sm"
       dismissible={!loading}
       footer={
@@ -192,16 +218,13 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
     >
       <div className="space-y-4">
         {consequenceText && (
-          <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--ls-state-warning-fg)]">
-            {consequenceText}
+          <div className="flex items-start gap-2.5 rounded-[var(--ls-radius-card)] border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--ls-state-warning-fg)]">
+            <TriangleAlert size={14} strokeWidth={DEFAULT_ICON_STROKE} aria-hidden="true" className="mt-0.5 shrink-0" />
+            <span>{consequenceText}</span>
           </div>
         )}
         {requireRationale && (
-          <FormField
-            label={rationaleLabel}
-            required
-            error={submittedError}
-          >
+          <FormField label={rationaleLabel} required error={submittedError}>
             {(controlProps) => (
               <Textarea
                 {...controlProps}

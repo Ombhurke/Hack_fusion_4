@@ -26,6 +26,11 @@ const ThemeProviderRoot: React.FC<{
   useEffect(() => {
     if (typeof document === 'undefined') return
     document.documentElement.dataset.theme = theme
+    document.documentElement.style.colorScheme = theme === 'graphite' ? 'dark' : 'light'
+    const themeColorMeta = document.querySelector('meta[name="theme-color"]')
+    if (themeColorMeta) {
+      themeColorMeta.setAttribute('content', theme === 'graphite' ? '#000000' : '#fafafa')
+    }
   }, [theme])
 
   const setPreference = useCallback((next: ThemePreference) => {

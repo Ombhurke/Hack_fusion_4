@@ -1,4 +1,7 @@
 import React, { useEffect } from 'react'
+import { CircleAlert, CircleCheck, RefreshCw, WifiOff, X } from 'lucide-react'
+import { DEFAULT_ICON_STROKE } from '../../components/icons/iconSizes'
+import { Button, IconButton } from '../../components/ui'
 import type { ConnectivityStatus } from './offlineConnectivity'
 
 export interface OfflineStatusNoticeProps {
@@ -19,45 +22,6 @@ export interface OfflineStatusNoticeProps {
   onOpenDraft?: () => void
   onDismissSyncNotice?: () => void
 }
-
-const WifiOffIcon: React.FC = () => (
-  <svg
-    width="16"
-    height="16"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="1.5"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    aria-hidden="true"
-  >
-    <line x1="2" y1="2" x2="22" y2="22" />
-    <path d="M8.5 16.5a5 5 0 0 1 7 0" />
-    <path d="M5 12.859a10 10 0 0 1 5.17-2.69" />
-    <path d="M19 12.859a10 10 0 0 0-2.007-1.523" />
-    <path d="M2 8.82a15 15 0 0 1 4.177-2.643" />
-    <path d="M22 8.82a15 15 0 0 0-11.288-3.764" />
-    <circle cx="12" cy="20" r="1" fill="currentColor" />
-  </svg>
-)
-
-const CloseIcon: React.FC = () => (
-  <svg
-    width="16"
-    height="16"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="1.5"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    aria-hidden="true"
-  >
-    <line x1="18" y1="6" x2="6" y2="18" />
-    <line x1="6" y1="6" x2="18" y2="18" />
-  </svg>
-)
 
 export const OfflineStatusNotice: React.FC<OfflineStatusNoticeProps> = ({
   status,
@@ -92,12 +56,12 @@ export const OfflineStatusNotice: React.FC<OfflineStatusNoticeProps> = ({
         <div
           role="status"
           aria-live="polite"
-          className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950"
+          className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-[var(--ls-radius-card)] border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-4 py-2.5 text-xs text-[var(--ls-state-warning-fg)]"
         >
           <div className="flex min-w-0 items-center gap-2">
-            <span className="h-2 w-2 shrink-0 rounded-full bg-amber-600" aria-hidden="true" />
+            <WifiOff size={14} strokeWidth={DEFAULT_ICON_STROKE} aria-hidden="true" className="shrink-0" />
             <span className="font-medium">Offline</span>
-            <span className="text-amber-900">
+            <span className="opacity-90">
               {hasQueuedDraft
                 ? 'One draft is queued to send once connection returns.'
                 : hasIncompleteDraft
@@ -107,22 +71,20 @@ export const OfflineStatusNotice: React.FC<OfflineStatusNoticeProps> = ({
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {showManualFormAction && onOpenManualForm ? (
-              <button
-                type="button"
-                onClick={onOpenManualForm}
-                className="rounded-md border border-amber-400 bg-white px-3 py-1.5 text-xs font-medium text-amber-950 transition-colors hover:bg-amber-100"
-              >
+              <Button size="sm" variant="secondary" onClick={onOpenManualForm}>
                 Open manual form
-              </button>
+              </Button>
             ) : null}
-            <button
-              type="button"
+            <Button
+              size="sm"
+              variant="secondary"
+              loading={status === 'checking'}
+              loadingText="Checking…"
+              leadingIcon={<RefreshCw size={13} strokeWidth={DEFAULT_ICON_STROKE} />}
               onClick={onCheckConnection}
-              disabled={status === 'checking'}
-              className="rounded-md border border-amber-300 bg-white px-3 py-1.5 text-xs font-medium text-amber-950 transition-colors hover:bg-amber-100 disabled:opacity-60"
             >
-              {status === 'checking' ? 'Checking...' : 'Check connection'}
-            </button>
+              Check connection
+            </Button>
           </div>
         </div>
       ) : null}
@@ -131,51 +93,42 @@ export const OfflineStatusNotice: React.FC<OfflineStatusNoticeProps> = ({
         <div
           role={syncNotice.kind === 'error' || syncNotice.kind === 'auth_required' ? 'alert' : 'status'}
           aria-live="polite"
-          className={`mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-2.5 text-xs ${
+          className={`mb-4 flex flex-wrap items-center justify-between gap-3 rounded-[var(--ls-radius-card)] border px-4 py-2.5 text-xs ${
             syncNotice.kind === 'synced'
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
+              ? 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]'
               : syncNotice.kind === 'error' || syncNotice.kind === 'auth_required'
-                ? 'border-red-200 bg-red-50 text-red-950'
-                : 'border-[var(--ls-divider)] bg-white text-[var(--ls-ink)]'
+                ? 'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)]'
+                : 'border-[var(--ls-border)] bg-[var(--ls-surface)] text-[var(--ls-ink)]'
           }`}
         >
           <div className="flex min-w-0 items-center gap-2">
-            <span
-              className={`h-2 w-2 shrink-0 rounded-full ${
-                syncNotice.kind === 'synced'
-                  ? 'bg-emerald-600'
-                  : syncNotice.kind === 'error' || syncNotice.kind === 'auth_required'
-                    ? 'bg-red-600'
-                    : 'bg-[#24586D]'
-              }`}
-              aria-hidden="true"
-            />
+            {syncNotice.kind === 'synced' ? (
+              <CircleCheck size={14} strokeWidth={DEFAULT_ICON_STROKE} aria-hidden="true" className="shrink-0" />
+            ) : syncNotice.kind === 'error' || syncNotice.kind === 'auth_required' ? (
+              <CircleAlert size={14} strokeWidth={DEFAULT_ICON_STROKE} aria-hidden="true" className="shrink-0" />
+            ) : (
+              <RefreshCw size={14} strokeWidth={DEFAULT_ICON_STROKE} aria-hidden="true" className="shrink-0 motion-safe:animate-spin" />
+            )}
             <span className="truncate">{syncNotice.message}</span>
             {syncNotice.trackingRef ? (
-              <span className="font-mono text-[11px] font-medium tabular-nums">
+              <span className="ls-mono font-medium">
                 {syncNotice.trackingRef}
               </span>
             ) : null}
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {onOpenDraft && (syncNotice.kind === 'error' || syncNotice.kind === 'auth_required') ? (
-              <button
-                type="button"
-                onClick={onOpenDraft}
-                className="rounded-md border border-current/25 bg-white px-3 py-1 text-xs font-medium transition-colors hover:bg-black/5"
-              >
+              <Button size="sm" variant="secondary" onClick={onOpenDraft}>
                 Review draft
-              </button>
+              </Button>
             ) : null}
             {onDismissSyncNotice ? (
-              <button
-                type="button"
+              <IconButton
+                label="Dismiss notification"
+                size="sm"
+                icon={<X size={14} strokeWidth={DEFAULT_ICON_STROKE} />}
                 onClick={onDismissSyncNotice}
-                aria-label="Dismiss notification"
-                className="rounded-md p-1 text-current/70 transition-colors hover:bg-black/5 hover:text-current"
-              >
-                <CloseIcon />
-              </button>
+              />
             ) : null}
           </div>
         </div>
@@ -187,17 +140,18 @@ export const OfflineStatusNotice: React.FC<OfflineStatusNoticeProps> = ({
           aria-modal="false"
           aria-labelledby="loksuno-offline-dialog-title"
           aria-describedby="loksuno-offline-dialog-desc"
-          className="fixed bottom-4 left-4 right-4 z-50 mx-auto max-w-md rounded-xl border border-amber-300 bg-white p-5 shadow-lg sm:left-auto sm:right-6 sm:bottom-6 sm:mx-0"
+          style={{ boxShadow: 'var(--ls-shadow-floating)' }}
+          className="ls-overlay-enter fixed bottom-4 left-4 right-4 z-50 mx-auto max-w-md rounded-[var(--ls-radius-dialog)] border border-[var(--ls-state-warning-border)] bg-[var(--ls-surface-elevated)] p-5 text-[var(--ls-ink)] sm:left-auto sm:right-6 sm:bottom-6 sm:mx-0"
         >
           <div className="flex items-start justify-between gap-3">
             <div className="flex min-w-0 items-start gap-3">
-              <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-amber-200 bg-amber-50 text-amber-900">
-                <WifiOffIcon />
+              <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--ls-radius-button)] border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]">
+                <WifiOff size={16} strokeWidth={DEFAULT_ICON_STROKE} aria-hidden="true" />
               </div>
               <div className="min-w-0 space-y-1">
                 <h2
                   id="loksuno-offline-dialog-title"
-                  className="text-sm font-medium text-[var(--ls-ink)]"
+                  className="text-sm font-medium text-[var(--ls-heading)]"
                 >
                   No network connection
                 </h2>
@@ -211,44 +165,40 @@ export const OfflineStatusNotice: React.FC<OfflineStatusNoticeProps> = ({
                 </p>
               </div>
             </div>
-            <button
-              type="button"
+            <IconButton
+              label="Close offline notice"
+              size="sm"
+              icon={<X size={15} strokeWidth={DEFAULT_ICON_STROKE} />}
               onClick={onDismissPopup}
-              aria-label="Close offline notice"
-              className="rounded-md p-1 text-[var(--ls-muted)] transition-colors hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)]"
-            >
-              <CloseIcon />
-            </button>
+            />
           </div>
 
           <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
-            <button
-              type="button"
+            <Button
+              size="sm"
+              variant="secondary"
+              loading={status === 'checking'}
+              loadingText="Checking…"
+              leadingIcon={<RefreshCw size={13} strokeWidth={DEFAULT_ICON_STROKE} />}
               onClick={onCheckConnection}
-              disabled={status === 'checking'}
-              className="min-h-9 rounded-lg border border-[var(--ls-divider)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] transition-colors hover:bg-[var(--ls-hover)] disabled:opacity-60"
             >
-              {status === 'checking' ? 'Checking...' : 'Check again'}
-            </button>
+              Check again
+            </Button>
             {showManualFormAction && onOpenManualForm ? (
-              <button
-                type="button"
+              <Button
+                size="sm"
+                variant="primary"
                 onClick={() => {
                   onDismissPopup()
                   onOpenManualForm()
                 }}
-                className="min-h-9 rounded-lg bg-[#24586D] px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#1E4B5D]"
               >
                 Open manual form
-              </button>
+              </Button>
             ) : (
-              <button
-                type="button"
-                onClick={onDismissPopup}
-                className="min-h-9 rounded-lg bg-[#24586D] px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#1E4B5D]"
-              >
+              <Button size="sm" variant="primary" onClick={onDismissPopup}>
                 Continue offline
-              </button>
+              </Button>
             )}
           </div>
         </div>

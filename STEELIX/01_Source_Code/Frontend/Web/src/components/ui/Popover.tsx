@@ -1,4 +1,7 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { ChevronDown } from 'lucide-react'
+import { cn } from '../../lib/cn'
+import { DEFAULT_ICON_STROKE } from '../icons/iconSizes'
 
 export interface PopoverProps {
   trigger: (props: {
@@ -73,9 +76,11 @@ export const Popover: React.FC<PopoverProps> = ({
           role="dialog"
           aria-label={ariaLabel}
           style={{ boxShadow: 'var(--ls-shadow-popover)' }}
-          className={`absolute top-full z-40 mt-1.5 min-w-56 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-2 text-[var(--ls-ink)] transition-opacity duration-[var(--ls-duration-menu)] ease-[var(--ls-ease-standard)] ${
-            align === 'right' ? 'right-0' : 'left-0'
-          } ${panelClassName}`}
+          className={cn(
+            'ls-overlay-enter absolute top-full z-40 mt-1.5 min-w-56 rounded-[var(--ls-radius-dropdown)] border border-[var(--ls-border)] bg-[var(--ls-surface-elevated)] p-2 text-[var(--ls-ink)]',
+            align === 'right' ? 'right-0' : 'left-0',
+            panelClassName,
+          )}
         >
           {children({ close: closeFromUser })}
         </div>
@@ -91,6 +96,7 @@ export interface ActionMenuItem {
   disabled?: boolean
   destructive?: boolean
   icon?: React.ReactNode
+  separatorBefore?: boolean
 }
 
 export interface ActionMenuProps {
@@ -214,9 +220,15 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
           aria-controls={menuId}
           onClick={() => setOpen((prev) => !prev)}
           onKeyDown={handleTriggerKeyDown}
-          className="inline-flex min-h-9 items-center gap-1.5 rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-1.5 text-sm font-medium text-[var(--ls-ink)] transition-colors duration-[var(--ls-duration-hover)] hover:bg-[var(--ls-hover)]"
+          className="inline-flex min-h-9 items-center gap-1.5 rounded-[var(--ls-radius-button)] border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-sm font-medium text-[var(--ls-ink)] ls-transition-color hover:border-[var(--ls-border-strong)] hover:bg-[var(--ls-hover)]"
         >
-          {triggerLabel}
+          <span>{triggerLabel}</span>
+          <ChevronDown
+            size={14}
+            strokeWidth={DEFAULT_ICON_STROKE}
+            aria-hidden="true"
+            className={cn('shrink-0 text-[var(--ls-muted)] ls-transition-interactive', open && 'rotate-180')}
+          />
         </button>
       )}
 
@@ -228,29 +240,39 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
           aria-label={menuLabel}
           onKeyDown={handleMenuKeyDown}
           style={{ boxShadow: 'var(--ls-shadow-popover)' }}
-          className={`absolute top-full z-40 mt-1.5 min-w-48 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] py-1 text-[var(--ls-ink)] ${
-            align === 'right' ? 'right-0' : 'left-0'
-          }`}
+          className={cn(
+            'ls-overlay-enter absolute top-full z-40 mt-1.5 min-w-48 rounded-[var(--ls-radius-dropdown)] border border-[var(--ls-border)] bg-[var(--ls-surface-elevated)] p-1 text-[var(--ls-ink)]',
+            align === 'right' ? 'right-0' : 'left-0',
+          )}
         >
           {items.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              role="menuitem"
-              disabled={item.disabled}
-              onClick={() => {
-                closeMenu(true)
-                item.onSelect()
-              }}
-              className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors duration-[var(--ls-duration-hover)] disabled:cursor-not-allowed disabled:opacity-50 ${
-                item.destructive
-                  ? 'text-[var(--ls-state-danger-fg)] hover:bg-[var(--ls-state-danger-bg)] focus:bg-[var(--ls-state-danger-bg)]'
-                  : 'text-[var(--ls-ink)] hover:bg-[var(--ls-hover)] focus:bg-[var(--ls-hover)]'
-              }`}
-            >
-              {item.icon ? <span className="shrink-0">{item.icon}</span> : null}
-              <span className="truncate">{item.label}</span>
-            </button>
+            <React.Fragment key={item.id}>
+              {item.separatorBefore && (
+                <div role="separator" className="my-1 border-t border-[var(--ls-divider)]" />
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                disabled={item.disabled}
+                onClick={() => {
+                  closeMenu(true)
+                  item.onSelect()
+                }}
+                className={cn(
+                  'flex w-full items-center gap-2.5 rounded-[var(--ls-radius-xs)] px-2.5 py-2 text-left text-sm ls-transition-color disabled:cursor-not-allowed disabled:opacity-50',
+                  item.destructive
+                    ? 'text-[var(--ls-state-danger-fg)] hover:bg-[var(--ls-state-danger-bg)] focus-visible:bg-[var(--ls-state-danger-bg)]'
+                    : 'text-[var(--ls-ink)] hover:bg-[var(--ls-hover)] focus-visible:bg-[var(--ls-hover)]',
+                )}
+              >
+                {item.icon ? (
+                  <span aria-hidden="true" className="inline-flex shrink-0 items-center text-current opacity-85">
+                    {item.icon}
+                  </span>
+                ) : null}
+                <span className="truncate">{item.label}</span>
+              </button>
+            </React.Fragment>
           ))}
         </div>
       )}
@@ -292,8 +314,8 @@ export const Tooltip: React.FC<TooltipProps> = ({ content, children }) => {
         <span
           id={tooltipId}
           role="tooltip"
-          style={{ boxShadow: 'var(--ls-shadow-popover)' }}
-          className="pointer-events-none absolute bottom-full left-1/2 z-50 mb-1.5 -translate-x-1/2 whitespace-nowrap rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)]"
+          style={{ boxShadow: 'var(--ls-shadow-sm)' }}
+          className="pointer-events-none absolute bottom-full left-1/2 z-50 mb-1.5 -translate-x-1/2 whitespace-nowrap rounded-[var(--ls-radius-tooltip)] border border-[var(--ls-border)] bg-[var(--ls-neutral-900)] px-2.5 py-1 text-xs font-medium text-white dark:bg-[var(--ls-neutral-100)] dark:text-[var(--ls-neutral-950)]"
         >
           {content}
         </span>

@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import { ChevronDown } from 'lucide-react'
 import type { OfficerQueueCaseCardItem } from '../../types/officer'
 import { useCaseDate } from './caseDates'
 
@@ -71,7 +72,7 @@ export const CaseSection: React.FC<{ title: string; hint?: string; defaultOpen?:
         <span className="block text-base font-semibold text-[var(--ls-ink)]">{title}</span>
         {hint ? <span className="block text-sm text-[var(--ls-muted)]">{hint}</span> : null}
       </span>
-      <svg viewBox="0 0 20 20" className="h-5 w-5 shrink-0 text-[var(--ls-muted)] transition-transform group-open:rotate-180" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden="true"><path d="m5 8 5 5 5-5" /></svg>
+      <ChevronDown size={18} strokeWidth={1.75} aria-hidden="true" className="shrink-0 text-[var(--ls-muted)] transition-transform group-open:rotate-180" />
     </summary>
     <div className="border-t border-[var(--ls-divider)] p-4">{children}</div>
   </details>

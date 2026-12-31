@@ -1,0 +1,190 @@
+/*
+ * LokSuno Geist Design System — Layer 1: Primitive Design Tokens
+ * Pure grayscale neutral scale, functional color ramps, spacing,
+ * border radii, and motion curves. Semantic roles live in src/index.css.
+ */
+
+:root {
+  /* ==========================================================================
+     Primitive Neutral Scale (Vercel Geist-inspired, pure achromatic)
+     ========================================================================== */
+  --ls-neutral-0: #ffffff;
+  --ls-neutral-50: #fafafa;
+  --ls-neutral-100: #f5f5f5;
+  --ls-neutral-150: #f0f0f0;
+  --ls-neutral-200: #eaeaea;
+  --ls-neutral-250: #e5e5e5;
+  --ls-neutral-300: #d4d4d4;
+  --ls-neutral-400: #a3a3a3;
+  --ls-neutral-500: #737373;
+  --ls-neutral-600: #666666;
+  --ls-neutral-700: #404040;
+  --ls-neutral-750: #333333;
+  --ls-neutral-775: #292929;
+  --ls-neutral-800: #262626;
+  --ls-neutral-850: #1f1f1f;
+  --ls-neutral-875: #1a1a1a;
+  --ls-neutral-900: #171717;
+  --ls-neutral-925: #111111;
+  --ls-neutral-950: #0a0a0a;
+  --ls-neutral-1000: #000000;
+
+  /* Additional surface steps used by Geist light/dark semantic layers */
+  --ls-neutral-hover-light: #f2f2f2;
+  --ls-neutral-active-light: #ebebeb;
+  --ls-neutral-ink-dark: #ededed;
+  --ls-neutral-secondary-dark: #a1a1a1;
+
+  /* ==========================================================================
+     Functional Color Scales (used strictly for semantic status & analytics)
+     ========================================================================== */
+
+  /* Blue — info, active processes, links, focus */
+  --ls-blue-50: #eaf3ff;
+  --ls-blue-100: #cce4ff;
+  --ls-blue-200: #b9d8ff;
+  --ls-blue-300: #7ac1ff;
+  --ls-blue-400: #52a8ff;
+  --ls-blue-500: #0070f3;
+  --ls-blue-600: #0068d6;
+  --ls-blue-700: #0057b8;
+  --ls-blue-900: #1a3b5d;
+  --ls-blue-950: #0b1d33;
+
+  /* Green — resolved grievances, successful operations */
+  --ls-green-50: #eaf8ef;
+  --ls-green-200: #b7e4c7;
+  --ls-green-300: #6ee7a0;
+  --ls-green-400: #4ade80;
+  --ls-green-600: #16a34a;
+  --ls-green-700: #137333;
+  --ls-green-950: #0c2116;
+
+  /* Amber — warnings, approaching SLA deadlines */
+  --ls-amber-50: #fff5df;
+  --ls-amber-200: #f4d39a;
+  --ls-amber-300: #fcd37d;
+  --ls-amber-400: #fbbf24;
+  --ls-amber-600: #d97706;
+  --ls-amber-800: #92400e;
+  --ls-amber-950: #271b08;
+
+  /* Red — errors, overdue grievances, critical actions */
+  --ls-red-50: #feecec;
+  --ls-red-200: #f5b9b9;
+  --ls-red-300: #ff9a9a;
+  --ls-red-400: #f87171;
+  --ls-red-600: #dc2626;
+  --ls-red-700: #b42318;
+  --ls-red-950: #2a1010;
+
+  /* Purple — analytics series & external reply differentiation only */
+  --ls-purple-50: #f5f3ff;
+  --ls-purple-200: #ddd6fe;
+  --ls-purple-300: #c4b5fd;
+  --ls-purple-400: #a78bfa;
+  --ls-purple-600: #7c3aed;
+  --ls-purple-700: #6d28d9;
+  --ls-purple-950: #1f1533;
+
+  /* ==========================================================================
+     Spacing Scale (base 4px grid with 2px & 6px fine adjustments)
+     ========================================================================== */
+  --ls-space-0: 0px;
+  --ls-space-0-5: 2px;
+  --ls-space-1: 4px;
+  --ls-space-1-5: 6px;
+  --ls-space-2: 8px;
+  --ls-space-3: 12px;
+  --ls-space-4: 16px;
+  --ls-space-5: 20px;
+  --ls-space-6: 24px;
+  --ls-space-8: 32px;
+  --ls-space-10: 40px;
+  --ls-space-12: 48px;
+  --ls-space-16: 64px;
+  --ls-space-20: 80px;
+  --ls-space-24: 96px;
+
+  /* Semantic Spacing Tokens */
+  --ls-space-page-x: 16px;
+  --ls-space-page-y: 16px;
+  --ls-space-section-gap: 20px;
+  --ls-space-card-p: 16px;
+  --ls-space-card-gap: 16px;
+  --ls-space-form-gap: 16px;
+  --ls-space-input-x: 12px;
+  --ls-space-input-y: 8px;
+  --ls-space-btn-x: 14px;
+  --ls-space-btn-y: 8px;
+  --ls-space-table-x: 12px;
+  --ls-space-table-y: 10px;
+  --ls-space-nav-gap: 4px;
+  --ls-space-icon-gap: 8px;
+  --ls-space-dialog-p: 20px;
+  --ls-space-drawer-p: 20px;
+
+  /* ==========================================================================
+     Border Radius Scale
+     ========================================================================== */
+  --ls-radius-none: 0px;
+  --ls-radius-xs: 4px;
+  --ls-radius-sm: 6px;
+  --ls-radius-md: 8px;
+  --ls-radius-lg: 10px;
+  --ls-radius-xl: 12px;
+  --ls-radius-full: 9999px;
+
+  /* Semantic Radius Assignments */
+  --ls-radius-button: var(--ls-radius-sm);
+  --ls-radius-input: var(--ls-radius-sm);
+  --ls-radius-badge: var(--ls-radius-sm);
+  --ls-radius-tooltip: var(--ls-radius-sm);
+  --ls-radius-dropdown: var(--ls-radius-md);
+  --ls-radius-card: var(--ls-radius-lg);
+  --ls-radius-dialog: var(--ls-radius-xl);
+
+  /* Legacy radius compatibility aliases */
+  --ls-radius-control: var(--ls-radius-button);
+  --ls-radius-panel: var(--ls-radius-card);
+
+  /* ==========================================================================
+     Motion Duration & Easing Tokens
+     ========================================================================== */
+  --ls-duration-instant: 0ms;
+  --ls-duration-fast: 100ms;
+  --ls-duration-standard: 150ms;
+  --ls-duration-moderate: 200ms;
+  --ls-duration-slow: 250ms;
+  --ls-duration-extended: 300ms;
+
+  --ls-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ls-ease-enter: cubic-bezier(0, 0, 0.2, 1);
+  --ls-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+
+  /* Legacy motion duration compatibility aliases */
+  --ls-duration-hover: var(--ls-duration-fast);
+  --ls-duration-menu: 120ms;
+  --ls-duration-dialog: var(--ls-duration-standard);
+  --ls-duration-sidebar: 180ms;
+  --ls-duration-panel: var(--ls-duration-moderate);
+}
+
+@media (min-width: 768px) {
+  :root {
+    --ls-space-page-x: 24px;
+    --ls-space-page-y: 24px;
+    --ls-space-section-gap: 24px;
+    --ls-space-card-p: 20px;
+    --ls-space-dialog-p: 24px;
+    --ls-space-drawer-p: 24px;
+  }
+}
+
+@media (min-width: 1280px) {
+  :root {
+    --ls-space-page-x: 32px;
+    --ls-space-section-gap: 32px;
+    --ls-space-card-p: 24px;
+  }
+}

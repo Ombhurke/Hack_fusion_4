@@ -1,4 +1,7 @@
 import React, { useId } from 'react'
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown } from 'lucide-react'
+import { cn } from '../../lib/cn'
+import { DEFAULT_ICON_STROKE } from '../icons/iconSizes'
 
 export type SortDirection = 'asc' | 'desc' | null
 
@@ -55,7 +58,7 @@ export function DataTable<Row>({
       role="region"
       aria-label={ariaLabel}
       tabIndex={0}
-      className="w-full min-w-0 overflow-x-auto rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] focus:outline-none"
+      className="w-full min-w-0 overflow-x-auto rounded-[var(--ls-radius-card)] border border-[var(--ls-border)] bg-[var(--ls-surface)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ls-focus-ring)]"
     >
       <table className="w-full border-collapse text-left text-sm">
         <thead className="border-b border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)]">
@@ -75,20 +78,31 @@ export function DataTable<Row>({
                   key={col.id}
                   scope="col"
                   aria-sort={ariaSort}
-                  className={`px-3.5 py-2.5 text-xs font-medium text-[var(--ls-muted)] ${
-                    col.align === 'right' ? 'text-right' : 'text-left'
-                  } ${col.widthClassName ?? ''}`}
+                  className={cn(
+                    'px-4 py-2.5 text-xs font-medium text-[var(--ls-muted)] whitespace-nowrap',
+                    col.align === 'right' ? 'text-right' : 'text-left',
+                    col.widthClassName,
+                  )}
                 >
                   {col.sortable && onSortChange ? (
                     <button
                       type="button"
                       onClick={() => onSortChange(col.id)}
-                      className="inline-flex items-center gap-1 rounded px-1 py-0.5 font-medium text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)]"
+                      className={cn(
+                        'inline-flex items-center gap-1 rounded-[var(--ls-radius-xs)] px-1.5 py-0.5 text-xs font-medium ls-transition-color hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)]',
+                        isSorted ? 'text-[var(--ls-ink)]' : 'text-[var(--ls-muted)]',
+                      )}
                     >
                       <span>{col.header}</span>
-                      <span aria-hidden="true" className="text-[11px]">
-                        {isSorted ? (sortDirection === 'asc' ? '↑' : '↓') : '↕'}
-                      </span>
+                      {isSorted ? (
+                        sortDirection === 'asc' ? (
+                          <ArrowUp size={13} strokeWidth={DEFAULT_ICON_STROKE} aria-hidden="true" className="shrink-0" />
+                        ) : (
+                          <ArrowDown size={13} strokeWidth={DEFAULT_ICON_STROKE} aria-hidden="true" className="shrink-0" />
+                        )
+                      ) : (
+                        <ArrowUpDown size={13} strokeWidth={DEFAULT_ICON_STROKE} aria-hidden="true" className="shrink-0 opacity-65" />
+                      )}
                     </button>
                   ) : (
                     col.header
@@ -122,20 +136,20 @@ export function DataTable<Row>({
                     onRowActivate(row)
                   }
                 }}
-                className={`transition-colors duration-[var(--ls-duration-hover)] ${
-                  onRowActivate ? 'cursor-pointer' : ''
-                } ${
-                  isSelected
-                    ? 'bg-[var(--ls-selected)]'
-                    : 'hover:bg-[var(--ls-hover)]'
-                }`}
+                className={cn(
+                  'ls-transition-color',
+                  onRowActivate && 'cursor-pointer',
+                  isSelected ? 'bg-[var(--ls-selected)]' : 'hover:bg-[var(--ls-hover)]',
+                )}
               >
                 {columns.map((col) => (
                   <td
                     key={col.id}
-                    className={`px-3.5 ${rowPadClass} align-middle text-[var(--ls-ink)] ${
-                      col.align === 'right' ? 'text-right ls-tabular' : 'text-left'
-                    }`}
+                    className={cn(
+                      'px-4 align-middle text-[var(--ls-ink)]',
+                      rowPadClass,
+                      col.align === 'right' ? 'text-right ls-tabular' : 'text-left',
+                    )}
                   >
                     {col.renderCell(row)}
                   </td>
@@ -158,7 +172,10 @@ export interface ToolbarProps {
 
 export const Toolbar: React.FC<ToolbarProps> = ({ title, leading, actions, className = '' }) => (
   <div
-    className={`flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--ls-divider)] bg-[var(--ls-surface)] px-4 py-3 sm:px-5 ${className}`}
+    className={cn(
+      'flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--ls-divider)] bg-[var(--ls-surface)] px-4 py-3 sm:px-5',
+      className,
+    )}
   >
     <div className="flex min-w-0 flex-wrap items-center gap-3">
       {title ? <div className="min-w-0">{title}</div> : null}
@@ -171,6 +188,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({ title, leading, actions, class
 export interface ContextualOption {
   value: string
   label: string
+  icon?: React.ReactNode
   disabled?: boolean
 }
 
@@ -198,7 +216,10 @@ export const ContextualSelector: React.FC<ContextualSelectorProps> = ({
       <div
         role="radiogroup"
         aria-label={label}
-        className={`inline-flex flex-wrap items-center gap-1 rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] p-1 ${className}`}
+        className={cn(
+          'inline-flex flex-wrap items-center gap-0.5 rounded-[var(--ls-radius-button)] border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-0.5',
+          className,
+        )}
       >
         {options.map((opt) => {
           const checked = opt.value === value
@@ -210,13 +231,19 @@ export const ContextualSelector: React.FC<ContextualSelectorProps> = ({
               aria-checked={checked}
               disabled={opt.disabled}
               onClick={() => onChange(opt.value)}
-              className={`min-h-8 rounded-[4px] px-3 py-1 text-xs font-medium transition-colors duration-[var(--ls-duration-hover)] disabled:cursor-not-allowed disabled:opacity-50 ${
+              className={cn(
+                'inline-flex min-h-8 items-center gap-1.5 rounded-[5px] px-3 py-1 text-xs font-medium ls-transition-color disabled:cursor-not-allowed disabled:opacity-50',
                 checked
-                  ? 'bg-[var(--ls-surface)] text-[var(--ls-ink)] shadow-2xs ring-1 ring-[var(--ls-divider)]'
-                  : 'text-[var(--ls-muted)] hover:text-[var(--ls-ink)]'
-              }`}
+                  ? 'bg-[var(--ls-surface)] text-[var(--ls-ink)] ring-1 ring-[var(--ls-border)]'
+                  : 'text-[var(--ls-muted)] hover:text-[var(--ls-ink)]',
+              )}
             >
-              {opt.label}
+              {opt.icon ? (
+                <span aria-hidden="true" className="inline-flex shrink-0 items-center">
+                  {opt.icon}
+                </span>
+              ) : null}
+              <span>{opt.label}</span>
             </button>
           )
         })}
@@ -225,7 +252,7 @@ export const ContextualSelector: React.FC<ContextualSelectorProps> = ({
   }
 
   return (
-    <div className={`inline-flex min-w-0 items-center gap-2 ${className}`}>
+    <div className={cn('relative inline-flex min-w-0 items-center', className)}>
       <label htmlFor={selectId} className="sr-only">
         {label}
       </label>
@@ -234,7 +261,7 @@ export const ContextualSelector: React.FC<ContextualSelectorProps> = ({
         aria-label={label}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="min-h-9 rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-1.5 text-sm font-medium text-[var(--ls-ink)] hover:border-[var(--ls-ink)]"
+        className="min-h-9 appearance-none rounded-[var(--ls-radius-input)] border border-[var(--ls-border)] bg-[var(--ls-surface)] pl-3 pr-8 py-1.5 text-sm font-medium text-[var(--ls-ink)] ls-transition-color hover:border-[var(--ls-border-interactive)]"
       >
         {options.map((opt) => (
           <option key={opt.value} value={opt.value} disabled={opt.disabled}>
@@ -242,6 +269,12 @@ export const ContextualSelector: React.FC<ContextualSelectorProps> = ({
           </option>
         ))}
       </select>
+      <ChevronDown
+        size={15}
+        strokeWidth={DEFAULT_ICON_STROKE}
+        aria-hidden="true"
+        className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--ls-muted)]"
+      />
     </div>
   )
 }

@@ -1,0 +1,113 @@
+/*
+ * LokSuno Geist Design System — Motion & Global Interaction Utilities
+ * Zero `transition: all`. Compositor-friendly and reduced-motion aware.
+ */
+
+/* ==========================================================================
+   Restrained Motion Utilities
+   ========================================================================== */
+
+.ls-transition-color {
+  transition-property: color, background-color, border-color;
+  transition-duration: var(--ls-duration-standard);
+  transition-timing-function: var(--ls-ease-standard);
+}
+
+.ls-transition-surface {
+  transition-property: background-color, border-color, box-shadow;
+  transition-duration: var(--ls-duration-standard);
+  transition-timing-function: var(--ls-ease-standard);
+}
+
+.ls-transition-opacity {
+  transition-property: opacity;
+  transition-duration: var(--ls-duration-standard);
+  transition-timing-function: var(--ls-ease-standard);
+}
+
+.ls-transition-interactive {
+  transition-property: color, background-color, border-color, box-shadow, opacity, transform;
+  transition-duration: var(--ls-duration-fast);
+  transition-timing-function: var(--ls-ease-standard);
+}
+
+.ls-overlay-enter {
+  animation: ls-overlay-fade-in var(--ls-duration-standard) var(--ls-ease-enter) both;
+}
+
+.ls-overlay-exit {
+  animation: ls-overlay-fade-out var(--ls-duration-fast) var(--ls-ease-exit) both;
+}
+
+@keyframes ls-overlay-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ls-overlay-fade-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(2px) scale(0.99);
+  }
+}
+
+/* ==========================================================================
+   Global Browser Interaction Styling
+   ========================================================================== */
+
+::selection {
+  background-color: var(--ls-selection-bg);
+  color: var(--ls-selection-fg);
+}
+
+:where(input, textarea, select) {
+  caret-color: var(--ls-ink);
+}
+
+:where(input, textarea)::placeholder {
+  color: var(--ls-muted);
+  opacity: 1;
+}
+
+/* Native <select> colors in dark theme (prevents white-on-white options on Windows) */
+html[data-theme="graphite"] :where(select, option, optgroup) {
+  background-color: var(--ls-surface);
+  color: var(--ls-ink);
+}
+
+/* Understated accessible scrollbars (never hidden) */
+html {
+  scrollbar-color: var(--ls-scrollbar-thumb) var(--ls-scrollbar-track);
+  scrollbar-width: thin;
+}
+
+@supports selector(::-webkit-scrollbar) {
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: var(--ls-scrollbar-track);
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background-color: var(--ls-scrollbar-thumb);
+    border-radius: var(--ls-radius-full);
+    border: 2px solid var(--ls-scrollbar-track);
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--ls-scrollbar-thumb-hover);
+  }
+}

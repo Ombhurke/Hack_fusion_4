@@ -1,8 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { LogOut, Shield } from 'lucide-react'
 import { AgentCallButton } from '../components/AgentCallButton'
 import { EmergencyCallButton } from '../components/EmergencyCallButton'
+import { DEFAULT_ICON_STROKE } from '../components/icons/iconSizes'
 import { LanguageSelector } from '../components/LanguageSelector'
 import { LokSunoLogo } from '../components/LokSunoLogo'
+import { ThemeToggle } from '../components/ThemeToggle'
+import { InlineNotice } from '../components/ui/Toast'
 import { getCitizenPortalIcon } from '../features/citizen-portal/citizenNav'
 import { navigateSpa } from '../features/ai-support/tourEngine'
 import { useMediaQuery } from '../hooks/useMediaQuery'
@@ -125,38 +129,43 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
     }
   }, [userMenuOpen])
 
-  const primaryNavItems: Array<{ id: PortalRoute; supportId: string; label: string; iconKey: 'dashboard' | 'new_grievance' | 'my_grievances'; active: boolean }> =
-    showNavigation
-      ? [
-          {
-            id: 'dashboard',
-            supportId: 'dashboard',
-            label: t('nav.dashboard'),
-            iconKey: 'dashboard',
-            active: activeRoute === 'dashboard',
-          },
-          {
-            id: 'new_grievance',
-            supportId: 'new_grievance',
-            label: t('nav.newGrievance'),
-            iconKey: 'new_grievance',
-            active: activeRoute === 'new_grievance',
-          },
-          {
-            id: 'my_grievances',
-            supportId: 'my_grievances',
-            label: t('nav.myGrievances'),
-            iconKey: 'my_grievances',
-            active: activeRoute === 'my_grievances' || activeRoute === 'grievance_detail',
-          },
-        ]
-      : []
+  const primaryNavItems: Array<{
+    id: PortalRoute
+    supportId: string
+    label: string
+    iconKey: 'dashboard' | 'new_grievance' | 'my_grievances'
+    active: boolean
+  }> = showNavigation
+    ? [
+        {
+          id: 'dashboard',
+          supportId: 'dashboard',
+          label: t('nav.dashboard'),
+          iconKey: 'dashboard',
+          active: activeRoute === 'dashboard',
+        },
+        {
+          id: 'new_grievance',
+          supportId: 'new_grievance',
+          label: t('nav.newGrievance'),
+          iconKey: 'new_grievance',
+          active: activeRoute === 'new_grievance',
+        },
+        {
+          id: 'my_grievances',
+          supportId: 'my_grievances',
+          label: t('nav.myGrievances'),
+          iconKey: 'my_grievances',
+          active: activeRoute === 'my_grievances' || activeRoute === 'grievance_detail',
+        },
+      ]
+    : []
 
   return (
     <div className="flex min-h-screen flex-col bg-[var(--ls-canvas)] text-[var(--ls-ink)]">
-      {/* Citizen Civic Modern Horizontal Top Header */}
+      {/* Citizen Geist Top Header */}
       <header className="sticky top-0 z-30 shrink-0 border-b border-[var(--ls-divider)] bg-[var(--ls-surface)]">
-        <div className="mx-auto flex min-h-14 w-full max-w-[1440px] flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-6 lg:px-8">
+        <div className="mx-auto flex min-h-14 w-full max-w-[1440px] flex-wrap items-center justify-between gap-2 px-4 py-2 sm:px-6 lg:px-8">
           <div className="flex min-w-0 items-center gap-4 lg:gap-6">
             <a
               href="/portal"
@@ -173,7 +182,7 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
                   handleNavigate('dashboard')
                 }
               }}
-              className="shrink-0 focus:outline-none"
+              className="shrink-0 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ls-focus-ring)]"
             >
               <LokSunoLogo />
             </a>
@@ -185,6 +194,7 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
               <EmergencyCallButton size="sm" variant="outline" label="112" />
             </div>
             <LanguageSelector compact />
+            <ThemeToggle />
 
             {(userLabel || showNavigation || onSignOut) && (
               <div ref={userMenuRef} className="relative">
@@ -196,7 +206,7 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
                   aria-expanded={userMenuOpen}
                   aria-label={t('common.userMenuAria')}
                   title={userLabel || t('common.userLabel')}
-                  className="inline-flex h-8 w-8 items-center justify-center overflow-hidden rounded-full border border-[var(--ls-divider)] bg-[var(--ls-brand)] text-[11px] font-semibold text-[var(--ls-on-brand)] transition-opacity hover:opacity-90"
+                  className="inline-flex h-8 w-8 items-center justify-center overflow-hidden rounded-full border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] text-[11px] font-semibold text-[var(--ls-heading)] ls-transition-color hover:border-[var(--ls-border-strong)] hover:bg-[var(--ls-hover)]"
                 >
                   {avatarUrl ? (
                     <img src={avatarUrl} alt="" className="h-full w-full object-cover" />
@@ -210,14 +220,12 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
                     role="menu"
                     aria-label={t('common.userOptionsAria')}
                     style={{ boxShadow: 'var(--ls-shadow-popover)' }}
-                    className="absolute right-0 z-50 mt-2 w-56 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] py-1.5 text-[var(--ls-ink)]"
+                    className="ls-overlay-enter absolute right-0 z-50 mt-2 w-60 rounded-[var(--ls-radius-dropdown)] border border-[var(--ls-border)] bg-[var(--ls-surface-elevated)] p-1 text-[var(--ls-ink)]"
                   >
                     {userLabel ? (
-                      <div className="border-b border-[var(--ls-divider)] px-3.5 py-2">
-                        <p className="text-[11px] font-medium text-[var(--ls-muted)]">
-                          {'Signed in as'}
-                        </p>
-                        <p className="truncate text-xs font-semibold text-[var(--ls-ink)]">
+                      <div className="mb-1 border-b border-[var(--ls-divider)] px-2.5 py-2">
+                        <p className="text-[11px] text-[var(--ls-muted)]">Signed in as</p>
+                        <p className="truncate text-xs font-medium text-[var(--ls-heading)]">
                           {userLabel}
                         </p>
                       </div>
@@ -233,9 +241,11 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
                             setUserMenuOpen(false)
                             handleNavigate('profile')
                           }}
-                          className="flex min-h-[44px] w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+                          className="flex min-h-10 w-full items-center gap-2.5 rounded-[var(--ls-radius-xs)] px-2.5 py-2 text-left text-sm text-[var(--ls-ink)] ls-transition-color hover:bg-[var(--ls-hover)]"
                         >
-                          <span className="shrink-0">{getCitizenPortalIcon('profile')}</span>
+                          <span className="shrink-0 text-[var(--ls-muted)]">
+                            {getCitizenPortalIcon('profile')}
+                          </span>
                           <span>{t('nav.profile')}</span>
                         </button>
                         <button
@@ -246,24 +256,20 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
                             setUserMenuOpen(false)
                             navigateSpa('/portal/settings?section=privacy')
                           }}
-                          className="flex min-h-[44px] w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+                          className="flex min-h-10 w-full items-center gap-2.5 rounded-[var(--ls-radius-xs)] px-2.5 py-2 text-left text-sm text-[var(--ls-ink)] ls-transition-color hover:bg-[var(--ls-hover)]"
                         >
-                          <svg
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth={1.75}
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            className="h-4 w-4 shrink-0"
+                          <Shield
+                            size={16}
+                            strokeWidth={DEFAULT_ICON_STROKE}
                             aria-hidden="true"
-                          >
-                            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
-                          </svg>
+                            className="shrink-0 text-[var(--ls-muted)]"
+                          />
                           <span>Settings &amp; Privacy</span>
                         </button>
                       </div>
                     ) : null}
+
+                    <ThemeToggle variant="menu-item" onToggle={() => setUserMenuOpen(false)} />
 
                     {onSignOut ? (
                       <div className={showNavigation ? 'mt-1 border-t border-[var(--ls-divider)] pt-1' : ''}>
@@ -274,8 +280,14 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
                             setUserMenuOpen(false)
                             onSignOut()
                           }}
-                          className="flex min-h-[44px] w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm font-medium text-[var(--ls-danger)] hover:bg-red-50"
+                          className="flex min-h-10 w-full items-center gap-2.5 rounded-[var(--ls-radius-xs)] px-2.5 py-2 text-left text-sm font-medium text-[var(--ls-state-danger-fg)] ls-transition-color hover:bg-[var(--ls-state-danger-bg)]"
                         >
+                          <LogOut
+                            size={16}
+                            strokeWidth={DEFAULT_ICON_STROKE}
+                            aria-hidden="true"
+                            className="shrink-0"
+                          />
                           <span>{t('nav.signOut')}</span>
                         </button>
                       </div>
@@ -300,7 +312,7 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
         <div className="mx-auto w-full max-w-[1440px] min-w-0 space-y-5">
           <a
             href="#main-content"
-            className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded focus:bg-[var(--ls-brand-800)] focus:px-3 focus:py-2 focus:text-xs focus:font-medium focus:text-white"
+            className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-[var(--ls-radius-button)] focus:bg-[var(--ls-brand)] focus:px-3 focus:py-2 focus:text-xs focus:font-medium focus:text-[var(--ls-on-brand)]"
           >
             {t('nav.skipToContent')}
           </a>
@@ -310,42 +322,34 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
           </p>
 
           {preferenceError ? (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-red-300 bg-[#FDECEC] px-4 py-2.5 text-xs text-red-900"
-            >
-              <span>{preferenceError}</span>
-              <button
-                type="button"
-                onClick={clearPreferenceError}
-                className="rounded border border-red-300 bg-white px-2.5 py-1 text-xs font-medium text-red-900 hover:bg-red-100"
-              >
-                {t('common.cancel')}
-              </button>
-            </div>
+            <InlineNotice
+              tone="danger"
+              description={preferenceError}
+              actionLabel={t('common.cancel')}
+              onAction={clearPreferenceError}
+            />
           ) : null}
 
           {isGoogleTranslated ? (
-            <p
-              role="status"
-              aria-live="polite"
-              className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3.5 py-2 text-xs text-[var(--ls-muted)]"
-            >
-              {googleTranslateUnavailable
-                ? t('languageSelector.googleTranslateUnavailable')
-                : t('languageSelector.googleTranslateActive')}
-            </p>
+            <InlineNotice
+              tone="neutral"
+              description={
+                googleTranslateUnavailable
+                  ? t('languageSelector.googleTranslateUnavailable')
+                  : t('languageSelector.googleTranslateActive')
+              }
+            />
           ) : null}
 
           {children}
         </div>
       </main>
 
-      {/* Mobile Bottom Navigation (renders INSTEAD of desktop nav below 768px) */}
+      {/* Mobile Bottom Navigation */}
       {showNavigation && !isDesktop ? (
         <nav
           aria-label={t('nav.ariaLabel')}
-          className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-[var(--ls-divider)] bg-[var(--ls-surface)] px-1 py-1.5 shadow-sm"
+          className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-[var(--ls-divider)] bg-[var(--ls-surface)] px-1 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))]"
         >
           {primaryNavItems.map((item) => (
             <button
@@ -354,10 +358,10 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
               data-support-target={`citizen.nav.${item.supportId}`}
               aria-current={item.active ? 'page' : undefined}
               onClick={() => handleNavigate(item.id)}
-              className={`flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-[var(--ls-radius-control)] px-2 py-1 text-[11px] transition-colors ${
+              className={`flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-[var(--ls-radius-button)] px-2 py-1 text-[11px] ls-transition-color ${
                 item.active
-                  ? 'font-semibold text-[var(--ls-brand)]'
-                  : 'font-medium text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)]'
+                  ? 'bg-[var(--ls-selected)] font-medium text-[var(--ls-heading)]'
+                  : 'font-normal text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)]'
               }`}
             >
               <span className="shrink-0 [&>svg]:h-5 [&>svg]:w-5">

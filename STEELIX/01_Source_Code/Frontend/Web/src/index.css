@@ -1,4 +1,81 @@
 @import "tailwindcss";
+@import "./styles/tokens.css";
+@import "./styles/typography.css";
+@import "./styles/utilities.css";
+
+/* Bind Tailwind v4 `dark:` variant to LokSuno's existing Graphite theme */
+@custom-variant dark (&:where([data-theme="graphite"], [data-theme="graphite"] *));
+
+/*
+ * Tailwind CSS v4 Semantic Token Integration
+ * Exposes Geist-inspired semantic utilities without overriding default
+ * Tailwind color, spacing, or utility namespaces (e.g. bg-white / bg-black).
+ */
+@theme inline {
+  --font-sans: var(--ls-font-sans);
+  --font-mono: var(--ls-font-mono);
+  --font-serif: var(--ls-font-serif);
+
+  /* Surfaces */
+  --color-canvas: var(--ls-canvas);
+  --color-surface: var(--ls-surface);
+  --color-surface-elevated: var(--ls-surface-elevated);
+  --color-surface-secondary: var(--ls-surface-secondary);
+  --color-surface-subtle: var(--ls-surface-subtle);
+  --color-surface-muted: var(--ls-surface-muted);
+  --color-surface-hover: var(--ls-hover);
+  --color-surface-active: var(--ls-active);
+  --color-surface-selected: var(--ls-selected);
+
+  /* Text */
+  --color-foreground: var(--ls-ink);
+  --color-heading: var(--ls-heading);
+  --color-secondary: var(--ls-ink-secondary);
+  --color-muted: var(--ls-muted);
+  --color-disabled: var(--ls-disabled-fg);
+  --color-inverse: var(--ls-inverse-fg);
+  --color-brand: var(--ls-brand);
+  --color-link: var(--ls-link);
+
+  /* Borders */
+  --color-border-default: var(--ls-border);
+  --color-border-subtle: var(--ls-divider);
+  --color-border-strong: var(--ls-border-strong);
+  --color-border-interactive: var(--ls-border-interactive);
+
+  /* Actions */
+  --color-primary: var(--ls-brand);
+  --color-primary-hover: var(--ls-brand-hover);
+  --color-primary-active: var(--ls-brand-active);
+  --color-primary-foreground: var(--ls-on-brand);
+
+  /* Semantic Statuses */
+  --color-success: var(--ls-state-success-fg);
+  --color-success-bg: var(--ls-state-success-bg);
+  --color-success-border: var(--ls-state-success-border);
+  --color-info: var(--ls-state-info-fg);
+  --color-info-bg: var(--ls-state-info-bg);
+  --color-info-border: var(--ls-state-info-border);
+  --color-warning: var(--ls-state-warning-fg);
+  --color-warning-bg: var(--ls-state-warning-bg);
+  --color-warning-border: var(--ls-state-warning-border);
+  --color-danger: var(--ls-state-danger-fg);
+  --color-danger-bg: var(--ls-state-danger-bg);
+  --color-danger-border: var(--ls-state-danger-border);
+
+  /* Radii */
+  --radius-control: var(--ls-radius-control);
+  --radius-card: var(--ls-radius-card);
+  --radius-dialog: var(--ls-radius-dialog);
+  --radius-dropdown: var(--ls-radius-dropdown);
+
+  /* Shadows */
+  --shadow-ls-xs: var(--ls-shadow-xs);
+  --shadow-ls-sm: var(--ls-shadow-sm);
+  --shadow-ls-md: var(--ls-shadow-md);
+  --shadow-ls-dropdown: var(--ls-shadow-popover);
+  --shadow-ls-dialog: var(--ls-shadow-dialog);
+}
 
 @keyframes ls-sidebar-enter {
   from { transform: translateX(-100%); opacity: 0; }
@@ -7,179 +84,327 @@
 
 /*
  * LokSuno Unified Design System Tokens (DESIGN.md)
- * Supports three cohesive appearances via `html[data-theme]`:
- *   - "staff" (default / Linear Neutral): crisp neutral operational workspace
- *   - "citizen" (Civic Modern): warm paper canvas for public & citizen tasks
- *   - "graphite" (Dark Graphite): low-glare dark workspace surfaces
+ * Layer 2 (Semantic Tokens) & Layer 3 (Legacy Compatibility Aliases)
  *
- * Legacy `--ls-*` variables map cleanly onto the same semantic system so
- * existing portals stay cohesive with zero parallel theme definitions.
+ * Supports three cohesive appearances via `html[data-theme]`:
+ *   - "staff" (default): monochromatic Geist-inspired light workspace
+ *   - "citizen": shared Geist light identity tuned for citizen clarity
+ *   - "graphite": monochromatic Geist-inspired dark workspace
  */
 :root,
 html[data-theme="staff"] {
   color-scheme: light;
 
-  /* Core Surfaces & Neutrals (Alice Blue #F0F8FF theme) */
-  --ls-canvas: #f0f8ff;
-  --ls-surface: #f7fbff;
-  --ls-surface-subtle: #e4f0fb;
-  --ls-hover: #dbeaf8;
-  --ls-selected: #cde1f4;
-  --ls-ink: #12263a;
-  --ls-ink-secondary: #2e4a66;
-  --ls-muted: #526f8c;
-  --ls-divider: #cde0f2;
-  --ls-border-strong: #7fa2c2;
+  /* Application Surfaces */
+  --ls-canvas: var(--ls-neutral-50);
+  --ls-surface: var(--ls-neutral-0);
+  --ls-surface-elevated: var(--ls-neutral-0);
+  --ls-surface-secondary: var(--ls-neutral-50);
+  --ls-surface-subtle: var(--ls-neutral-100);
+  --ls-surface-muted: var(--ls-neutral-150);
+  --ls-hover: var(--ls-neutral-hover-light);
+  --ls-active: var(--ls-neutral-active-light);
+  --ls-selected: var(--ls-neutral-active-light);
+  --ls-disabled-bg: var(--ls-neutral-100);
 
-  /* Brand & Action Roles (Deep Coastal Blue-Teal standing out on Alice Blue) */
-  --ls-brand: #1d5b79;
-  --ls-brand-hover: #15465e;
-  --ls-on-brand: #f0f8ff;
-  --ls-focus-ring: #1d5b79;
+  /* Text */
+  --ls-ink: var(--ls-neutral-900);
+  --ls-heading: var(--ls-neutral-950);
+  --ls-ink-secondary: var(--ls-neutral-600);
+  /* Adjusted from #737373 to #6B6B6B so muted text meets WCAG 4.5:1 on #F5F5F5 as well as #FAFAFA/#FFFFFF */
+  --ls-muted: #6b6b6b;
+  --ls-disabled-fg: var(--ls-neutral-400);
+  --ls-inverse-fg: var(--ls-neutral-0);
 
-  /* Semantic State Tokens (Light, WCAG >= 4.5:1 text / >= 3:1 boundary) */
-  --ls-state-neutral-fg: #2e4a66;
-  --ls-state-neutral-bg: #e6f0fa;
-  --ls-state-neutral-border: #c2d7ec;
+  /* Borders */
+  --ls-divider: var(--ls-neutral-200);
+  --ls-border: var(--ls-neutral-250);
+  --ls-border-strong: var(--ls-neutral-300);
+  /* Adjusted from #A3A3A3 to #8A8A8A so interactive boundaries pass WCAG 1.4.11 (>= 3:1) on light surfaces */
+  --ls-border-interactive: #8a8a8a;
 
-  --ls-state-info-fg: #1d5b79;
-  --ls-state-info-bg: #e1eff9;
-  --ls-state-info-border: #a8cce3;
+  /* Primary Actions (Near-black Monochrome) */
+  --ls-brand: var(--ls-neutral-900);
+  --ls-brand-hover: #383838;
+  --ls-brand-active: var(--ls-neutral-1000);
+  --ls-on-brand: var(--ls-neutral-0);
 
-  --ls-state-success-fg: #206444;
-  --ls-state-success-bg: #e8f4ec;
-  --ls-state-success-border: #aed8be;
+  /* Secondary Actions */
+  --ls-secondary-bg: var(--ls-neutral-0);
+  --ls-secondary-hover: var(--ls-neutral-100);
+  --ls-secondary-fg: var(--ls-neutral-900);
+  --ls-secondary-border: var(--ls-neutral-250);
 
-  --ls-state-warning-fg: #8a5415;
-  --ls-state-warning-bg: #fff3dc;
-  --ls-state-warning-border: #e9cc92;
+  /* Interactions */
+  --ls-focus-ring: var(--ls-blue-500);
+  --ls-link: var(--ls-blue-600);
+  --ls-selection-bg: var(--ls-blue-100);
+  --ls-selection-fg: var(--ls-neutral-950);
 
-  --ls-state-danger-fg: #a52a32;
-  --ls-state-danger-bg: #fcebed;
-  --ls-state-danger-border: #edb4ba;
+  /* Scrollbars */
+  --ls-scrollbar-track: transparent;
+  --ls-scrollbar-thumb: rgb(23 23 23 / 0.18);
+  --ls-scrollbar-thumb-hover: rgb(23 23 23 / 0.34);
 
-  --ls-external-reply-fg: #5b21b6;
+  /* Shadows & Elevation (use borders first; shadows for floating layers only) */
+  --ls-shadow-none: none;
+  --ls-shadow-xs: 0 1px 2px rgb(0 0 0 / 0.04);
+  --ls-shadow-sm: 0 2px 4px rgb(0 0 0 / 0.05);
+  --ls-shadow-md: 0 4px 12px rgb(0 0 0 / 0.08);
+  --ls-shadow-popover: 0 4px 16px rgb(0 0 0 / 0.08), 0 0 0 1px var(--ls-divider);
+  --ls-shadow-dialog: 0 16px 48px rgb(0 0 0 / 0.15), 0 0 0 1px var(--ls-divider);
+  --ls-shadow-floating: 0 12px 32px rgb(0 0 0 / 0.12), 0 0 0 1px var(--ls-divider);
 
-  /* Legacy Variable Compatibility Aliases */
+  /* Semantic State Tokens (Light, WCAG >= 4.5:1 fg/bg) */
+  --ls-state-neutral-fg: #525252;
+  --ls-state-neutral-bg: var(--ls-neutral-100);
+  --ls-state-neutral-border: var(--ls-neutral-250);
+  --ls-state-neutral-icon: #525252;
+  --ls-state-neutral-hover-bg: var(--ls-neutral-150);
+
+  --ls-state-info-fg: var(--ls-blue-700);
+  --ls-state-info-bg: var(--ls-blue-50);
+  --ls-state-info-border: var(--ls-blue-200);
+  --ls-state-info-icon: var(--ls-blue-600);
+  --ls-state-info-hover-bg: #dbeaff;
+
+  --ls-state-success-fg: var(--ls-green-700);
+  --ls-state-success-bg: var(--ls-green-50);
+  --ls-state-success-border: var(--ls-green-200);
+  --ls-state-success-icon: var(--ls-green-700);
+  --ls-state-success-hover-bg: #d9f3e2;
+
+  --ls-state-warning-fg: var(--ls-amber-800);
+  --ls-state-warning-bg: var(--ls-amber-50);
+  --ls-state-warning-border: var(--ls-amber-200);
+  --ls-state-warning-icon: var(--ls-amber-800);
+  --ls-state-warning-hover-bg: #fcebc4;
+
+  --ls-state-danger-fg: var(--ls-red-700);
+  --ls-state-danger-bg: var(--ls-red-50);
+  --ls-state-danger-border: var(--ls-red-200);
+  --ls-state-danger-icon: var(--ls-red-700);
+  --ls-state-danger-hover-bg: #fbd8d8;
+
+  /* Domain Status Aliases (share meaning cleanly without inflating palettes) */
+  --ls-status-pending-fg: var(--ls-state-neutral-fg);
+  --ls-status-pending-bg: var(--ls-state-neutral-bg);
+  --ls-status-pending-border: var(--ls-state-neutral-border);
+  --ls-status-pending-icon: var(--ls-state-neutral-icon);
+  --ls-status-pending-hover-bg: var(--ls-state-neutral-hover-bg);
+
+  --ls-status-in-progress-fg: var(--ls-state-info-fg);
+  --ls-status-in-progress-bg: var(--ls-state-info-bg);
+  --ls-status-in-progress-border: var(--ls-state-info-border);
+  --ls-status-in-progress-icon: var(--ls-state-info-icon);
+  --ls-status-in-progress-hover-bg: var(--ls-state-info-hover-bg);
+
+  --ls-status-resolved-fg: var(--ls-state-success-fg);
+  --ls-status-resolved-bg: var(--ls-state-success-bg);
+  --ls-status-resolved-border: var(--ls-state-success-border);
+  --ls-status-resolved-icon: var(--ls-state-success-icon);
+  --ls-status-resolved-hover-bg: var(--ls-state-success-hover-bg);
+
+  --ls-status-overdue-fg: var(--ls-state-danger-fg);
+  --ls-status-overdue-bg: var(--ls-state-danger-bg);
+  --ls-status-overdue-border: var(--ls-state-danger-border);
+  --ls-status-overdue-icon: var(--ls-state-danger-icon);
+  --ls-status-overdue-hover-bg: var(--ls-state-danger-hover-bg);
+
+  --ls-status-critical-fg: var(--ls-state-danger-fg);
+  --ls-status-critical-bg: var(--ls-state-danger-bg);
+  --ls-status-critical-border: var(--ls-state-danger-border);
+  --ls-status-critical-icon: var(--ls-state-danger-icon);
+  --ls-status-critical-hover-bg: var(--ls-state-danger-hover-bg);
+
+  --ls-status-escalated-fg: var(--ls-state-warning-fg);
+  --ls-status-escalated-bg: var(--ls-state-warning-bg);
+  --ls-status-escalated-border: var(--ls-state-warning-border);
+  --ls-status-escalated-icon: var(--ls-state-warning-icon);
+  --ls-status-escalated-hover-bg: var(--ls-state-warning-hover-bg);
+
+  --ls-external-reply-fg: var(--ls-purple-700);
+  --ls-external-reply-bg: var(--ls-purple-50);
+  --ls-external-reply-border: var(--ls-purple-200);
+
+  /* Data Visualization Tokens (Light — monochrome primary, restrained comparisons) */
+  --ls-chart-series-1: #171717;
+  --ls-chart-series-2: #0070f3;
+  --ls-chart-series-3: #16a34a;
+  --ls-chart-series-4: #d97706;
+  --ls-chart-series-5: #7c3aed;
+  --ls-chart-series-6: #dc2626;
+  --ls-chart-positive: var(--ls-green-600);
+  --ls-chart-negative: var(--ls-red-600);
+  --ls-chart-warning: var(--ls-amber-600);
+  --ls-chart-grid: var(--ls-neutral-200);
+  --ls-chart-axis: var(--ls-neutral-300);
+  --ls-chart-label: var(--ls-neutral-600);
+  --ls-chart-tooltip-bg: var(--ls-neutral-0);
+  --ls-chart-tooltip-fg: var(--ls-neutral-900);
+  --ls-chart-tooltip-border: var(--ls-neutral-250);
+  --ls-chart-tooltip-shadow: var(--ls-shadow-md);
+  --ls-chart-legend: var(--ls-neutral-600);
+  --ls-chart-area-fill: rgb(23 23 23 / 0.08);
+  --ls-chart-reference: var(--ls-neutral-400);
+
+  /* Layer 3 — Legacy Variable Compatibility Aliases */
   --ls-surface-paper: var(--ls-surface-subtle);
-  --ls-border: var(--ls-divider);
+  --ls-surface-alt: var(--ls-surface-subtle);
+  --ls-panel: var(--ls-surface-elevated);
+  --ls-ink-muted: var(--ls-muted);
+  --ls-focus: var(--ls-focus-ring);
   --ls-brand-900: var(--ls-ink);
-  --ls-brand-800: #1d5b79;
-  --ls-brand-700: #15465e;
-  --ls-brand-600: #1d5b79;
+  --ls-brand-800: var(--ls-brand);
+  --ls-brand-700: var(--ls-brand-hover);
+  --ls-brand-600: var(--ls-brand);
   --ls-brand-100: var(--ls-selected);
   --ls-brand-50: var(--ls-hover);
   --ls-warning: var(--ls-state-warning-fg);
   --ls-danger: var(--ls-state-danger-fg);
+  --ls-danger-fg: var(--ls-state-danger-fg);
+  --ls-danger-soft: var(--ls-state-danger-bg);
   --ls-info: var(--ls-state-info-fg);
-  --ls-accent-gold: #8a5415;
-
-  /* Typography */
-  --ls-font-sans: "Inter", "Inter Tight", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Nirmala UI", "Noto Sans Devanagari", "Kohinoor Devanagari", sans-serif;
-  --ls-font-serif: "Newsreader", Georgia, "Noto Serif", "Noto Serif Devanagari", "Times New Roman", serif;
-  --ls-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-
-  /* 4px Spacing Scale */
-  --ls-space-1: 4px;
-  --ls-space-2: 8px;
-  --ls-space-3: 12px;
-  --ls-space-4: 16px;
-  --ls-space-5: 20px;
-  --ls-space-6: 24px;
-  --ls-space-8: 32px;
-  --ls-space-10: 40px;
-  --ls-space-12: 48px;
-  --ls-space-16: 64px;
-
-  /* Geometry & Radii */
-  --ls-radius-control: 6px;
-  --ls-radius-panel: 8px;
-  --ls-radius-dialog: 12px;
-  --ls-radius-full: 9999px;
-
-  /* Elevation & Outlines */
-  --ls-shadow-none: none;
-  --ls-shadow-popover: 0 8px 24px -4px rgb(15 23 42 / 0.1), 0 0 0 1px var(--ls-divider);
-  --ls-shadow-dialog: 0 20px 44px -8px rgb(15 23 42 / 0.18), 0 0 0 1px var(--ls-divider);
-
-  /* Motion */
-  --ls-ease-standard: cubic-bezier(0.2, 0, 0, 1);
-  --ls-duration-hover: 100ms;
-  --ls-duration-menu: 120ms;
-  --ls-duration-dialog: 150ms;
-  --ls-duration-sidebar: 180ms;
-  --ls-duration-panel: 200ms;
+  --ls-accent-gold: var(--ls-state-warning-fg);
 
   background-color: var(--ls-canvas);
   color: var(--ls-ink);
   font-family: var(--ls-font-sans);
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
-/* Alice Blue Light Appearance (Public & Citizen) */
+/*
+ * Citizen Light Appearance
+ * Shares the exact monochromatic Geist identity with staff, providing a
+ * comfortable control-height token for public & mobile touch targets.
+ */
 html[data-theme="citizen"] {
   color-scheme: light;
-  --ls-canvas: #f0f8ff;
-  --ls-surface: #f7fbff;
-  --ls-surface-subtle: #e4f0fb;
-  --ls-hover: #dbeaf8;
-  --ls-selected: #cde1f4;
-  --ls-ink: #12263a;
-  --ls-ink-secondary: #2e4a66;
-  --ls-muted: #526f8c;
-  --ls-divider: #cde0f2;
-  --ls-border-strong: #7fa2c2;
-  --ls-brand: #1d5b79;
-  --ls-brand-hover: #15465e;
-  --ls-on-brand: #f0f8ff;
-  --ls-focus-ring: #1d5b79;
-  --ls-shadow-popover: 0 10px 26px -4px rgb(18 38 58 / 0.12), 0 0 0 1px var(--ls-divider);
-  --ls-shadow-dialog: 0 22px 48px -8px rgb(18 38 58 / 0.18), 0 0 0 1px var(--ls-divider);
+  --ls-control-min-height: 44px;
+  --ls-shadow-popover: 0 4px 16px rgb(0 0 0 / 0.09), 0 0 0 1px var(--ls-divider);
+  --ls-shadow-dialog: 0 16px 48px rgb(0 0 0 / 0.16), 0 0 0 1px var(--ls-divider);
 }
 
-/* Graphite Dark Appearance (Optional Low-Glare Operational Theme) */
+/*
+ * Graphite Dark Appearance
+ * Pure achromatic dark surfaces — zero navy, purple, or blue-gray tint.
+ */
 html[data-theme="graphite"] {
   color-scheme: dark;
-  --ls-canvas: #17191c;
-  --ls-surface: #1e2125;
-  --ls-surface-subtle: #22262b;
-  --ls-hover: #2b3036;
-  --ls-selected: #303f46;
-  --ls-ink: #f0f2f4;
-  --ls-ink-secondary: #b9c1c8;
-  --ls-muted: #a0aab4;
-  --ls-divider: #343a41;
-  --ls-border-strong: #77848e;
-  --ls-brand: #8ac7d7;
-  --ls-brand-hover: #a3dde8;
-  --ls-on-brand: #15272e;
-  --ls-focus-ring: #a3dde8;
 
-  /* Dark Semantic States */
-  --ls-state-neutral-fg: #c4cbd2;
-  --ls-state-neutral-bg: #2c3137;
-  --ls-state-neutral-border: #49515b;
+  /* Application Surfaces */
+  --ls-canvas: var(--ls-neutral-1000);
+  --ls-surface: var(--ls-neutral-950);
+  --ls-surface-elevated: var(--ls-neutral-925);
+  --ls-surface-secondary: var(--ls-neutral-925);
+  --ls-surface-subtle: var(--ls-neutral-900);
+  --ls-surface-muted: var(--ls-neutral-875);
+  --ls-hover: var(--ls-neutral-850);
+  --ls-active: var(--ls-neutral-800);
+  --ls-selected: var(--ls-neutral-800);
+  --ls-disabled-bg: var(--ls-neutral-900);
 
-  --ls-state-info-fg: #9ad1e1;
-  --ls-state-info-bg: #213640;
-  --ls-state-info-border: #385a68;
+  /* Text */
+  --ls-ink: var(--ls-neutral-ink-dark);
+  --ls-heading: var(--ls-neutral-0);
+  --ls-ink-secondary: var(--ls-neutral-secondary-dark);
+  --ls-muted: var(--ls-neutral-secondary-dark);
+  --ls-disabled-fg: var(--ls-neutral-500);
+  --ls-inverse-fg: var(--ls-neutral-950);
 
-  --ls-state-success-fg: #8ed7aa;
-  --ls-state-success-bg: #20372b;
-  --ls-state-success-border: #345c46;
+  /* Borders */
+  --ls-divider: var(--ls-neutral-800);
+  --ls-border: var(--ls-neutral-775);
+  --ls-border-strong: var(--ls-neutral-700);
+  --ls-border-interactive: var(--ls-neutral-600);
 
-  --ls-state-warning-fg: #f4ce83;
-  --ls-state-warning-bg: #3c3020;
-  --ls-state-warning-border: #664f2d;
+  /* Primary Actions (Inverted Monochrome) */
+  --ls-brand: var(--ls-neutral-ink-dark);
+  --ls-brand-hover: var(--ls-neutral-300);
+  --ls-brand-active: var(--ls-neutral-0);
+  --ls-on-brand: var(--ls-neutral-950);
 
-  --ls-state-danger-fg: #ffadb4;
-  --ls-state-danger-bg: #41282d;
-  --ls-state-danger-border: #703d46;
+  /* Secondary Actions */
+  --ls-secondary-bg: var(--ls-neutral-950);
+  --ls-secondary-hover: var(--ls-neutral-850);
+  --ls-secondary-fg: var(--ls-neutral-ink-dark);
+  --ls-secondary-border: var(--ls-neutral-750);
 
-  --ls-external-reply-fg: #c4b5fd;
+  /* Interactions */
+  --ls-focus-ring: var(--ls-blue-400);
+  --ls-link: var(--ls-blue-400);
+  --ls-selection-bg: var(--ls-blue-900);
+  --ls-selection-fg: var(--ls-neutral-0);
 
-  --ls-shadow-popover: 0 12px 28px -6px rgb(0 0 0 / 0.45), 0 0 0 1px var(--ls-divider);
-  --ls-shadow-dialog: 0 24px 52px -8px rgb(0 0 0 / 0.6), 0 0 0 1px var(--ls-divider);
+  /* Scrollbars */
+  --ls-scrollbar-track: transparent;
+  --ls-scrollbar-thumb: rgb(255 255 255 / 0.2);
+  --ls-scrollbar-thumb-hover: rgb(255 255 255 / 0.36);
+
+  /* Shadows & Elevation (dark-safe depth anchored by hairline borders) */
+  --ls-shadow-xs: 0 1px 2px rgb(0 0 0 / 0.4);
+  --ls-shadow-sm: 0 2px 4px rgb(0 0 0 / 0.45);
+  --ls-shadow-md: 0 6px 16px rgb(0 0 0 / 0.55);
+  --ls-shadow-popover: 0 8px 24px rgb(0 0 0 / 0.65), 0 0 0 1px var(--ls-border);
+  --ls-shadow-dialog: 0 20px 56px rgb(0 0 0 / 0.78), 0 0 0 1px var(--ls-border-strong);
+  --ls-shadow-floating: 0 16px 40px rgb(0 0 0 / 0.7), 0 0 0 1px var(--ls-border);
+
+  /* Semantic State Tokens (Dark, WCAG >= 4.5:1 fg/bg) */
+  --ls-state-neutral-fg: #cfcfcf;
+  --ls-state-neutral-bg: #1c1c1c;
+  --ls-state-neutral-border: var(--ls-neutral-750);
+  --ls-state-neutral-icon: #b5b5b5;
+  --ls-state-neutral-hover-bg: var(--ls-neutral-800);
+
+  --ls-state-info-fg: var(--ls-blue-300);
+  --ls-state-info-bg: var(--ls-blue-950);
+  --ls-state-info-border: #1e426e;
+  --ls-state-info-icon: var(--ls-blue-400);
+  --ls-state-info-hover-bg: #102947;
+
+  --ls-state-success-fg: var(--ls-green-300);
+  --ls-state-success-bg: var(--ls-green-950);
+  --ls-state-success-border: #1c4a30;
+  --ls-state-success-icon: var(--ls-green-400);
+  --ls-state-success-hover-bg: #123120;
+
+  --ls-state-warning-fg: var(--ls-amber-300);
+  --ls-state-warning-bg: var(--ls-amber-950);
+  --ls-state-warning-border: #5a3e11;
+  --ls-state-warning-icon: var(--ls-amber-400);
+  --ls-state-warning-hover-bg: #36260b;
+
+  --ls-state-danger-fg: var(--ls-red-300);
+  --ls-state-danger-bg: var(--ls-red-950);
+  --ls-state-danger-border: #632323;
+  --ls-state-danger-icon: var(--ls-red-400);
+  --ls-state-danger-hover-bg: #3b1717;
+
+  --ls-external-reply-fg: var(--ls-purple-300);
+  --ls-external-reply-bg: var(--ls-purple-950);
+  --ls-external-reply-border: #4c3575;
+
+  /* Data Visualization Tokens (Dark) */
+  --ls-chart-series-1: var(--ls-neutral-ink-dark);
+  --ls-chart-series-2: var(--ls-blue-400);
+  --ls-chart-series-3: var(--ls-green-400);
+  --ls-chart-series-4: var(--ls-amber-400);
+  --ls-chart-series-5: var(--ls-purple-400);
+  --ls-chart-series-6: var(--ls-red-400);
+  --ls-chart-positive: var(--ls-green-400);
+  --ls-chart-negative: var(--ls-red-400);
+  --ls-chart-warning: var(--ls-amber-400);
+  --ls-chart-grid: var(--ls-neutral-800);
+  --ls-chart-axis: var(--ls-neutral-700);
+  --ls-chart-label: var(--ls-neutral-secondary-dark);
+  --ls-chart-tooltip-bg: var(--ls-neutral-925);
+  --ls-chart-tooltip-fg: var(--ls-neutral-ink-dark);
+  --ls-chart-tooltip-border: var(--ls-neutral-750);
+  --ls-chart-tooltip-shadow: var(--ls-shadow-md);
+  --ls-chart-legend: var(--ls-neutral-secondary-dark);
+  --ls-chart-area-fill: rgb(237 237 237 / 0.08);
+  --ls-chart-reference: var(--ls-neutral-600);
 }
 
 /* Text-size scaling (adapts rem proportions cleanly across English, Hindi, and Marathi) */
@@ -221,16 +446,6 @@ body {
 .ls-readable :is(.text-\[11px\], .text-\[10px\]) {
   font-size: 0.875rem;
   line-height: 1.45;
-}
-
-/* Tabular figures for tracking IDs, counts, timestamps, and metrics */
-.ls-tabular {
-  font-variant-numeric: tabular-nums;
-}
-
-/* Editorial civic serif reserved for intentional display headings */
-.ls-serif {
-  font-family: var(--ls-font-serif);
 }
 
 /* Clear, unmistakable keyboard focus indicators not obscured by sticky bars */
@@ -281,15 +496,23 @@ html[data-reduced-motion="true"] *::after {
 html[data-high-contrast="true"] {
   --ls-canvas: #ffffff;
   --ls-surface: #ffffff;
+  --ls-surface-elevated: #ffffff;
+  --ls-surface-secondary: #ffffff;
   --ls-surface-subtle: #ffffff;
+  --ls-surface-muted: #ffffff;
   --ls-hover: #f0f2f4;
+  --ls-active: #000000;
   --ls-selected: #000000;
   --ls-ink: #000000;
+  --ls-heading: #000000;
   --ls-ink-secondary: #000000;
   --ls-muted: #111827;
   --ls-divider: #000000;
+  --ls-border: #000000;
   --ls-border-strong: #000000;
+  --ls-border-interactive: #000000;
   --ls-focus-ring: #000000;
+  --ls-link: #000080;
 }
 
 html[data-high-contrast="true"] body {
@@ -400,8 +623,7 @@ html[data-high-contrast="true"] :where(a, button, input, select, textarea, [tabi
 }
 
 /*
- * Quiet workspace canvas background (DESIGN.md §1): replaces decorative isometric texture
- * with calm tinted canvas while preserving the `.ls-workspace-pattern-bg` hook.
+ * Quiet workspace canvas background (DESIGN.md): preserves the `.ls-workspace-pattern-bg` hook.
  */
 .ls-workspace-pattern-bg {
   position: relative;

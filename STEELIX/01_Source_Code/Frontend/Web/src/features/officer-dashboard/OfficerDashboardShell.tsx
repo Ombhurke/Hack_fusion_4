@@ -1,4 +1,7 @@
 import React, { useEffect, useId, useState } from 'react'
+import { ArrowRight } from 'lucide-react'
+import { DEFAULT_ICON_STROKE } from '../../components/icons/iconSizes'
+import { Button, InlineNotice, Input, Select } from '../../components/ui'
 import { useLocale } from '../../i18n/localeContextState'
 import { LokSunoApiError } from '../../services/loksunoApi'
 import { fetchOfficerAssignedCases, fetchOfficerContext } from './api'
@@ -64,17 +67,17 @@ export const OfficerDashboardShell: React.FC<OfficerDashboardShellProps> = ({
       aria-labelledby="officer-dashboard-heading"
       className="mx-auto max-w-6xl space-y-6 p-4 md:p-6"
     >
-      <header className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-sm">
+      <header className="rounded-[var(--ls-radius-card)] border border-[var(--ls-border)] bg-[var(--ls-surface)] p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wide text-[var(--ls-brand-800)]">
+            <p className="text-xs font-medium text-[var(--ls-muted)]">
               {t('officerDashboard.workspaceEyebrow')}
             </p>
-            <h1 id="officer-dashboard-heading" className="text-2xl font-bold text-[var(--ls-ink)]">
+            <h1 id="officer-dashboard-heading" className="ls-page-title mt-0.5">
               {t('officerDashboard.title')}
             </h1>
             {context ? (
-              <p className="mt-1 text-sm text-[var(--ls-ink)]">
+              <p className="mt-1 text-sm text-[var(--ls-ink-secondary)]">
                 {context.display_name || context.email || context.user_id} —{' '}
                 {tDynamic(`officerDashboard.role.${context.primary_role}`)}
               </p>
@@ -82,16 +85,16 @@ export const OfficerDashboardShell: React.FC<OfficerDashboardShellProps> = ({
           </div>
 
           {context ? (
-            <dl className="flex flex-wrap gap-4" aria-label={t('officerDashboard.metricsLabel')}>
-              <div className="rounded-md bg-[var(--ls-surface-paper)] px-4 py-2 text-right">
+            <dl className="flex flex-wrap gap-3" aria-label={t('officerDashboard.metricsLabel')}>
+              <div className="rounded-[var(--ls-radius-button)] border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-4 py-2 text-right">
                 <dt className="text-xs text-[var(--ls-muted)]">{t('officerDashboard.openAssignedCount')}</dt>
-                <dd className="text-xl font-bold text-[var(--ls-ink)]">{context.assigned_open_count}</dd>
+                <dd className="ls-kpi-value text-xl leading-7">{context.assigned_open_count}</dd>
               </div>
-              <div className="rounded-md bg-amber-50 px-4 py-2 text-right">
-                <dt className="text-xs text-amber-800">
+              <div className="rounded-[var(--ls-radius-button)] border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-4 py-2 text-right">
+                <dt className="text-xs text-[var(--ls-state-warning-fg)]">
                   {t('officerDashboard.overdueAssignedCount')}
                 </dt>
-                <dd className="text-xl font-bold text-amber-900">
+                <dd className="text-xl font-medium leading-7 ls-tabular text-[var(--ls-state-warning-fg)]">
                   {context.assigned_overdue_count}
                 </dd>
               </div>
@@ -107,7 +110,7 @@ export const OfficerDashboardShell: React.FC<OfficerDashboardShellProps> = ({
             {context.assignments.map((scope) => (
               <li
                 key={scope.assignment_id}
-                className="rounded-full border border-[var(--ls-border)] bg-slate-100 px-3 py-1 text-xs font-medium text-[var(--ls-ink)]"
+                className="rounded-[var(--ls-radius-badge)] border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--ls-ink-secondary)]"
               >
                 {scope.department_name || t('officerDashboard.allDepartments')}
                 {scope.jurisdiction_name ? ` • ${scope.jurisdiction_name}` : ''}
@@ -117,50 +120,41 @@ export const OfficerDashboardShell: React.FC<OfficerDashboardShellProps> = ({
         ) : null}
       </header>
 
-      {forbidden ? (
-        <div
-          role="alert"
-          className="rounded-lg border border-red-300 bg-red-50 p-4 text-sm text-red-900"
-        >
-          <p className="font-semibold">{t('officerDashboard.forbiddenTitle')}</p>
-          <p className="mt-1">{errorMsg}</p>
-        </div>
+      {forbidden && errorMsg ? (
+        <InlineNotice
+          tone="danger"
+          title={t('officerDashboard.forbiddenTitle')}
+          description={errorMsg}
+        />
       ) : null}
 
       {errorMsg && !forbidden ? (
-        <div
-          role="alert"
-          className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950"
-        >
-          {errorMsg}
-        </div>
+        <InlineNotice tone="warning" description={errorMsg} />
       ) : null}
 
-      <div className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-sm">
+      <div className="rounded-[var(--ls-radius-card)] border border-[var(--ls-border)] bg-[var(--ls-surface)] p-5">
         <div className="mb-4 flex flex-wrap items-end gap-4">
           <div className="min-w-[220px] flex-1">
-            <label htmlFor={searchInputId} className="block text-sm font-medium text-[var(--ls-ink)]">
+            <label htmlFor={searchInputId} className="mb-1.5 block text-sm font-medium text-[var(--ls-ink)]">
               {t('officerDashboard.searchLabel')}
             </label>
-            <input
+            <Input
               id={searchInputId}
               type="search"
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
               placeholder={t('officerDashboard.searchPlaceholder')}
-              className="mt-1 w-full rounded-md border border-[var(--ls-border)] px-3 py-2 text-sm text-[var(--ls-ink)]"
             />
           </div>
 
           <div className="min-w-[180px]">
-            <label htmlFor={statusSelectId} className="block text-sm font-medium text-[var(--ls-ink)]">
+            <label htmlFor={statusSelectId} className="mb-1.5 block text-sm font-medium text-[var(--ls-ink)]">
               {t('officerDashboard.statusFilterLabel')}
             </label>
-            <select
+            <Select
               id={statusSelectId}
               value={statusFilter}
               onChange={(event) => setStatusFilter(event.target.value)}
-              className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)]"
             >
               <option value="">{t('officerDashboard.allStatuses')}</option>
               <option value="ASSIGNED">{t('status.ASSIGNED')}</option>
@@ -169,7 +163,7 @@ export const OfficerDashboardShell: React.FC<OfficerDashboardShellProps> = ({
               <option value="RESOLUTION_PENDING_REVIEW">
                 {t('status.RESOLUTION_PENDING_REVIEW')}
               </option>
-            </select>
+            </Select>
           </div>
         </div>
 
@@ -178,34 +172,35 @@ export const OfficerDashboardShell: React.FC<OfficerDashboardShellProps> = ({
         ) : cases.length === 0 ? (
           <p className="text-sm text-[var(--ls-muted)]">{t('officerDashboard.emptyCases')}</p>
         ) : (
-          <ul className="divide-y divide-[var(--ls-border)]" aria-label={t('officerDashboard.casesListLabel')}>
+          <ul className="divide-y divide-[var(--ls-divider)]" aria-label={t('officerDashboard.casesListLabel')}>
             {cases.map((item) => (
               <li key={item.id} className="py-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <p className="text-xs font-semibold text-[var(--ls-brand-800)]">{item.tracking_ref}</p>
-                    <h2 className="text-base font-semibold text-[var(--ls-ink)]">{item.title}</h2>
+                    <p className="ls-mono text-xs font-medium text-[var(--ls-ink-secondary)]">{item.tracking_ref}</p>
+                    <h2 className="text-sm font-medium text-[var(--ls-heading)]">{item.title}</h2>
                     <p className="text-xs text-[var(--ls-muted)]">
                       {item.category_name} • {item.taluka_name || item.locality}
                     </p>
                   </div>
                   <div className="flex items-center gap-3">
-                    <span className="rounded bg-slate-100 px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)]">
+                    <span className="rounded-[var(--ls-radius-badge)] border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-2 py-0.5 text-xs font-medium text-[var(--ls-ink-secondary)]">
                       {item.status_label}
                     </span>
                     {item.sla_due_at ? (
-                      <span className="text-xs text-[var(--ls-muted)]">
+                      <span className="text-xs ls-tabular text-[var(--ls-muted)]">
                         {t('officerDashboard.dueAtPrefix')} {formatDateTime(item.sla_due_at)}
                       </span>
                     ) : null}
                     {onSelectCase ? (
-                      <button
-                        type="button"
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        trailingIcon={<ArrowRight size={13} strokeWidth={DEFAULT_ICON_STROKE} />}
                         onClick={() => onSelectCase(item)}
-                        className="rounded-md bg-[var(--ls-brand-800)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--ls-brand-700)]"
                       >
                         {t('officerDashboard.openCaseAction')}
-                      </button>
+                      </Button>
                     ) : null}
                   </div>
                 </div>

@@ -1,35 +1,75 @@
 import React, { useId } from 'react'
+import { ChevronDown, CircleAlert } from 'lucide-react'
+import { cn } from '../../lib/cn'
+import { DEFAULT_ICON_STROKE } from '../icons/iconSizes'
 
 export type ControlScale = 'staff' | 'citizen'
 
 const CONTROL_BASE =
-  'block w-full min-w-0 rounded-[var(--ls-radius-control)] border bg-[var(--ls-surface)] text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] transition-colors duration-[var(--ls-duration-hover)] ease-[var(--ls-ease-standard)] disabled:cursor-not-allowed disabled:bg-[var(--ls-surface-subtle)] disabled:opacity-70'
+  'block w-full min-w-0 rounded-[var(--ls-radius-input)] border bg-[var(--ls-surface)] text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] ls-transition-color disabled:cursor-not-allowed disabled:bg-[var(--ls-disabled-bg)] disabled:text-[var(--ls-disabled-fg)] disabled:opacity-80'
 
 const CONTROL_SCALE_CLASSES: Record<ControlScale, string> = {
-  staff: 'min-h-9 px-3 py-1.5 text-sm',
-  citizen: 'min-h-11 px-3.5 py-2.5 text-base',
+  staff: 'min-h-9 px-3 py-1.5 text-sm leading-5',
+  citizen: 'min-h-11 px-3.5 py-2.5 text-base leading-6',
 }
 
 function getBorderStateClass(invalid?: boolean): string {
   return invalid
     ? 'border-[var(--ls-state-danger-fg)]'
-    : 'border-[var(--ls-border-strong)] hover:border-[var(--ls-ink)]'
+    : 'border-[var(--ls-border)] hover:border-[var(--ls-border-interactive)] focus-visible:border-[var(--ls-border-interactive)]'
 }
 
 export interface InputProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'size'> {
   scale?: ControlScale
   invalid?: boolean
+  leadingIcon?: React.ReactNode
+  trailingIcon?: React.ReactNode
 }
 
 export const Input = React.forwardRef<HTMLInputElement, InputProps>(
-  ({ scale = 'staff', invalid, className = '', ...props }, ref) => (
-    <input
-      ref={ref}
-      aria-invalid={invalid || undefined}
-      className={`${CONTROL_BASE} ${CONTROL_SCALE_CLASSES[scale]} ${getBorderStateClass(invalid)} ${className}`}
-      {...props}
-    />
-  ),
+  ({ scale = 'staff', invalid, leadingIcon, trailingIcon, className = '', ...props }, ref) => {
+    if (leadingIcon || trailingIcon) {
+      return (
+        <div className="relative flex w-full min-w-0 items-center">
+          {leadingIcon && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute left-3 inline-flex shrink-0 items-center text-[var(--ls-muted)]"
+            >
+              {leadingIcon}
+            </span>
+          )}
+          <input
+            ref={ref}
+            aria-invalid={invalid || undefined}
+            className={cn(
+              CONTROL_BASE,
+              CONTROL_SCALE_CLASSES[scale],
+              getBorderStateClass(invalid),
+              leadingIcon && 'pl-9',
+              trailingIcon && 'pr-9',
+              className,
+            )}
+            {...props}
+          />
+          {trailingIcon && (
+            <span className="absolute right-2.5 inline-flex shrink-0 items-center text-[var(--ls-muted)]">
+              {trailingIcon}
+            </span>
+          )}
+        </div>
+      )
+    }
+
+    return (
+      <input
+        ref={ref}
+        aria-invalid={invalid || undefined}
+        className={cn(CONTROL_BASE, CONTROL_SCALE_CLASSES[scale], getBorderStateClass(invalid), className)}
+        {...props}
+      />
+    )
+  },
 )
 
 Input.displayName = 'Input'
@@ -45,9 +85,12 @@ export const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
       ref={ref}
       rows={rows}
       aria-invalid={invalid || undefined}
-      className={`${CONTROL_BASE} ${
-        scale === 'citizen' ? 'px-3.5 py-2.5 text-base' : 'px-3 py-2 text-sm'
-      } ${getBorderStateClass(invalid)} ${className}`}
+      className={cn(
+        CONTROL_BASE,
+        scale === 'citizen' ? 'px-3.5 py-2.5 text-base leading-6' : 'px-3 py-2 text-sm leading-5',
+        getBorderStateClass(invalid),
+        className,
+      )}
       {...props}
     />
   ),
@@ -62,14 +105,28 @@ export interface SelectProps extends Omit<React.SelectHTMLAttributes<HTMLSelectE
 
 export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
   ({ scale = 'staff', invalid, className = '', children, ...props }, ref) => (
-    <select
-      ref={ref}
-      aria-invalid={invalid || undefined}
-      className={`${CONTROL_BASE} ${CONTROL_SCALE_CLASSES[scale]} ${getBorderStateClass(invalid)} ${className}`}
-      {...props}
-    >
-      {children}
-    </select>
+    <div className="relative w-full min-w-0">
+      <select
+        ref={ref}
+        aria-invalid={invalid || undefined}
+        className={cn(
+          CONTROL_BASE,
+          CONTROL_SCALE_CLASSES[scale],
+          'appearance-none pr-9',
+          getBorderStateClass(invalid),
+          className,
+        )}
+        {...props}
+      >
+        {children}
+      </select>
+      <ChevronDown
+        size={16}
+        strokeWidth={DEFAULT_ICON_STROKE}
+        aria-hidden="true"
+        className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--ls-muted)]"
+      />
+    </div>
   ),
 )
 
@@ -107,7 +164,7 @@ export const FormField: React.FC<FormFieldProps> = ({
   const describedBy = [hintId, errorId].filter(Boolean).join(' ') || undefined
 
   return (
-    <div className={`min-w-0 space-y-1.5 ${className}`}>
+    <div className={cn('min-w-0 space-y-1.5', className)}>
       <label
         htmlFor={controlId}
         className="flex flex-wrap items-baseline gap-1.5 text-sm font-medium text-[var(--ls-ink)]"
@@ -134,8 +191,13 @@ export const FormField: React.FC<FormFieldProps> = ({
         </p>
       )}
       {error && (
-        <p id={errorId} role="alert" className="text-xs font-medium text-[var(--ls-state-danger-fg)]">
-          {error}
+        <p
+          id={errorId}
+          role="alert"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ls-state-danger-fg)]"
+        >
+          <CircleAlert size={14} strokeWidth={DEFAULT_ICON_STROKE} aria-hidden="true" className="shrink-0" />
+          <span>{error}</span>
         </p>
       )}
     </div>

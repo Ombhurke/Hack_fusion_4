@@ -1,4 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react'
+import { Check, ChevronDown } from 'lucide-react'
+import { DEFAULT_ICON_STROKE } from '../../components/icons/iconSizes'
 
 export interface SchedulingSelectOption {
   value: string
@@ -107,23 +109,19 @@ export const SchedulingSelect: React.FC<SchedulingSelectProps> = ({
         title={selectedOption?.label ?? placeholder}
         onClick={() => (open ? setOpen(false) : openMenu())}
         onKeyDown={handleTriggerKeyDown}
-        className="flex min-h-[34px] w-full items-center justify-between gap-2 rounded-[var(--ls-radius-control)] border border-slate-300 bg-white px-2.5 py-1.5 text-left text-xs text-slate-900 transition-colors hover:border-slate-400 focus:border-[#24586D] focus:outline-none focus:ring-2 focus:ring-[#24586D]/20 disabled:cursor-not-allowed disabled:opacity-60"
+        className="flex min-h-9 w-full items-center justify-between gap-2 rounded-[var(--ls-radius-input)] border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-left text-xs text-[var(--ls-ink)] ls-transition-color hover:border-[var(--ls-border-interactive)] disabled:cursor-not-allowed disabled:bg-[var(--ls-disabled-bg)] disabled:opacity-60"
       >
         <span className="min-w-0 flex-1 truncate">
           {selectedOption?.label ?? placeholder}
         </span>
-        <svg
-          viewBox="0 0 20 20"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth={1.75}
+        <ChevronDown
+          size={15}
+          strokeWidth={DEFAULT_ICON_STROKE}
           aria-hidden="true"
-          className={`h-4 w-4 shrink-0 text-slate-500 transition-transform duration-150 ${
+          className={`shrink-0 text-[var(--ls-muted)] ls-transition-interactive ${
             open ? 'rotate-180' : ''
           }`}
-        >
-          <path d="m6 8 4 4 4-4" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
+        />
       </button>
 
       {open && options.length > 0 ? (
@@ -131,7 +129,8 @@ export const SchedulingSelect: React.FC<SchedulingSelectProps> = ({
           id={listboxId}
           role="listbox"
           aria-labelledby={labelId}
-          className="absolute left-0 top-full z-30 mt-1 max-h-60 w-full overflow-y-auto rounded-md border border-slate-200 bg-white py-1 text-xs shadow-lg"
+          style={{ boxShadow: 'var(--ls-shadow-popover)' }}
+          className="ls-overlay-enter absolute left-0 top-full z-30 mt-1 max-h-60 w-full overflow-y-auto overscroll-contain rounded-[var(--ls-radius-dropdown)] border border-[var(--ls-border)] bg-[var(--ls-surface-elevated)] p-1 text-xs"
         >
           {options.map((opt, idx) => {
             const isSelected = opt.value === value
@@ -144,33 +143,29 @@ export const SchedulingSelect: React.FC<SchedulingSelectProps> = ({
                   aria-selected={isSelected}
                   onMouseEnter={() => setHighlightedIndex(idx)}
                   onClick={() => commitOption(opt)}
-                  className={`flex w-full items-start justify-between gap-2 px-3 py-2 text-left transition-colors ${
+                  className={`flex w-full items-start justify-between gap-2 rounded-[var(--ls-radius-xs)] px-2.5 py-2 text-left ls-transition-color ${
                     isSelected
-                      ? 'bg-[#24586D]/10 font-medium text-[#1E4B5D]'
+                      ? 'bg-[var(--ls-selected)] font-medium text-[var(--ls-ink)]'
                       : isHighlighted
-                        ? 'bg-slate-100 text-slate-900'
-                        : 'text-slate-800 hover:bg-slate-50'
+                        ? 'bg-[var(--ls-hover)] text-[var(--ls-ink)]'
+                        : 'text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]'
                   }`}
                 >
                   <span className="min-w-0 flex-1 whitespace-normal break-words leading-snug">
                     <span className="block">{opt.label}</span>
                     {opt.hint ? (
-                      <span className="mt-0.5 block text-[11px] font-normal text-slate-500">
+                      <span className="mt-0.5 block text-[11px] font-normal text-[var(--ls-muted)]">
                         {opt.hint}
                       </span>
                     ) : null}
                   </span>
                   {isSelected ? (
-                    <svg
-                      viewBox="0 0 20 20"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth={2}
+                    <Check
+                      size={14}
+                      strokeWidth={DEFAULT_ICON_STROKE}
                       aria-hidden="true"
-                      className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#24586D]"
-                    >
-                      <path d="m5 10 3.5 3.5L15 7" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
+                      className="mt-0.5 shrink-0 text-[var(--ls-ink)]"
+                    />
                   ) : null}
                 </button>
               </li>

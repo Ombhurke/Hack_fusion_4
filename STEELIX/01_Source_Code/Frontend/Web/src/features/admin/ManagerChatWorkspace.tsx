@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowUp, PanelLeft, Plus } from 'lucide-react'
 import { Button, StatusBadge } from '../../components/ui'
 import { featureAuthFetch } from '../sharedAuthFetch'
 import { ManagerUiBlocks } from './ManagerUiBlocks'
@@ -153,22 +154,15 @@ function outcomeDotClass(outcome: ChatToolCallRecord['outcome']): string {
 }
 
 const SidebarIcon: React.FC = () => (
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <rect x="3" y="3" width="18" height="18" rx="2" />
-    <path d="M9 3v18" />
-  </svg>
+  <PanelLeft size={16} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
 )
 
 const PlusIcon: React.FC = () => (
-  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
-    <path d="M12 5v14M5 12h14" />
-  </svg>
+  <Plus size={15} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
 )
 
 const SendIcon: React.FC = () => (
-  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M12 19V5M5 12l7-7 7 7" />
-  </svg>
+  <ArrowUp size={15} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
 )
 
 export const ManagerChatWorkspace: React.FC<ManagerChatWorkspaceProps> = ({

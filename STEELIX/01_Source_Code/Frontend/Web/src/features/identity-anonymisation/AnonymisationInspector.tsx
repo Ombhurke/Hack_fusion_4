@@ -1,4 +1,7 @@
 import React, { useState } from 'react'
+import { LockKeyhole, ShieldCheck, X } from 'lucide-react'
+import { DEFAULT_ICON_STROKE } from '../../components/icons/iconSizes'
+import { IconButton } from '../../components/ui'
 import { useLocale } from '../../i18n/localeContextState'
 import type { AnonymisedGrievanceProjection, DisclosureAudience } from './types'
 
@@ -25,7 +28,7 @@ export const AnonymisationInspector: React.FC<AnonymisationInspectorProps> = ({
 
   if (!projection) {
     return (
-      <div className="p-4 bg-gray-50 dark:bg-gray-800 rounded-lg text-sm text-gray-500">
+      <div className="rounded-[var(--ls-radius-card)] border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-4 text-sm text-[var(--ls-muted)]">
         {t('anonymisation.noProjection')}
       </div>
     )
@@ -34,37 +37,37 @@ export const AnonymisationInspector: React.FC<AnonymisationInspectorProps> = ({
   return (
     <div
       data-testid="anonymisation-inspector"
-      className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg p-5 shadow-sm space-y-4 max-w-xl"
+      className="max-w-xl space-y-4 rounded-[var(--ls-radius-card)] border border-[var(--ls-border)] bg-[var(--ls-surface)] p-5 text-[var(--ls-ink)]"
     >
-      <div className="flex items-center justify-between border-b pb-3 border-gray-100 dark:border-gray-800">
+      <div className="flex items-start justify-between gap-3 border-b border-[var(--ls-divider)] pb-3">
         <div>
-          <h3 className="font-semibold text-gray-900 dark:text-gray-100">
-            {t('anonymisation.inspectorTitle')}
+          <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--ls-heading)]">
+            <ShieldCheck size={16} strokeWidth={DEFAULT_ICON_STROKE} aria-hidden="true" className="text-[var(--ls-ink-secondary)]" />
+            <span>{t('anonymisation.inspectorTitle')}</span>
           </h3>
-          <p className="text-xs text-gray-500">{t('anonymisation.inspectorSubtitle')}</p>
+          <p className="mt-0.5 text-xs text-[var(--ls-muted)]">{t('anonymisation.inspectorSubtitle')}</p>
         </div>
         {onClose && (
-          <button
-            type="button"
+          <IconButton
+            label={t('common.close')}
+            size="sm"
+            icon={<X size={15} strokeWidth={DEFAULT_ICON_STROKE} />}
             onClick={onClose}
-            className="text-xs px-2.5 py-1 text-gray-500 hover:text-gray-700 dark:text-gray-400"
-          >
-            {t('common.close')}
-          </button>
+          />
         )}
       </div>
 
       {/* Audience selector tabs */}
-      <div className="flex gap-2 border-b border-gray-100 dark:border-gray-800 pb-2">
+      <div className="flex flex-wrap gap-1.5 border-b border-[var(--ls-divider)] pb-2.5">
         {(['PUBLIC', 'OPEN_DATA', 'TRANSPARENCY_REPORT'] as DisclosureAudience[]).map((aud) => (
           <button
             key={aud}
             type="button"
             onClick={() => handleAudienceClick(aud)}
-            className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
+            className={`rounded-[var(--ls-radius-button)] px-3 py-1.5 text-xs font-medium ls-transition-color ${
               selectedAudience === aud
-                ? 'bg-[var(--ls-brand-800)] text-white'
-                : 'bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200'
+                ? 'bg-[var(--ls-brand)] text-[var(--ls-on-brand)]'
+                : 'border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)]'
             }`}
           >
             {aud}
@@ -73,29 +76,29 @@ export const AnonymisationInspector: React.FC<AnonymisationInspectorProps> = ({
       </div>
 
       {/* Projection Card */}
-      <div className="bg-gray-50 dark:bg-gray-950 p-4 rounded-lg border border-gray-100 dark:border-gray-800 space-y-3">
-        <div className="flex items-center justify-between">
-          <span className="font-mono text-xs font-bold text-[var(--ls-brand-800)] dark:text-blue-400">
+      <div className="space-y-3 rounded-[var(--ls-radius-card)] border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] p-4">
+        <div className="flex items-center justify-between gap-2">
+          <span className="ls-mono font-medium text-[var(--ls-ink)]">
             {projection.tracking_ref}
           </span>
-          <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-gray-200 dark:bg-gray-800 text-gray-700 dark:text-gray-300">
+          <span className="rounded-[var(--ls-radius-badge)] border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-ink-secondary)]">
             {projection.canonical_status}
           </span>
         </div>
 
-        <h4 className="text-sm font-semibold text-gray-900 dark:text-gray-100">
+        <h4 className="text-sm font-medium text-[var(--ls-heading)]">
           {projection.title}
         </h4>
 
-        <div className="grid grid-cols-2 gap-2 text-xs text-gray-600 dark:text-gray-400">
+        <div className="grid grid-cols-2 gap-3 text-xs text-[var(--ls-ink-secondary)]">
           <div>
-            <span className="text-[10px] text-gray-400 block">
+            <span className="block text-[11px] text-[var(--ls-muted)]">
               {t('anonymisation.categoryLabel')}
             </span>
             <span>{projection.category_name}</span>
           </div>
           <div>
-            <span className="text-[10px] text-gray-400 block">
+            <span className="block text-[11px] text-[var(--ls-muted)]">
               {t('anonymisation.localityLabel')}
             </span>
             <span>
@@ -103,15 +106,15 @@ export const AnonymisationInspector: React.FC<AnonymisationInspectorProps> = ({
             </span>
           </div>
           <div>
-            <span className="text-[10px] text-gray-400 block">
+            <span className="block text-[11px] text-[var(--ls-muted)]">
               {t('anonymisation.reporterPseudonym')}
             </span>
-            <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+            <span className="font-medium text-[var(--ls-state-success-fg)]">
               {projection.pseudonym_reporter}
             </span>
           </div>
           <div>
-            <span className="text-[10px] text-gray-400 block">
+            <span className="block text-[11px] text-[var(--ls-muted)]">
               {t('anonymisation.contactMask')}
             </span>
             <span>{projection.masked_contact || t('anonymisation.withheld')}</span>
@@ -119,22 +122,24 @@ export const AnonymisationInspector: React.FC<AnonymisationInspectorProps> = ({
         </div>
 
         {/* Protection badges */}
-        <div className="flex flex-wrap gap-1.5 pt-2 border-t border-gray-200 dark:border-gray-800">
+        <div className="flex flex-wrap gap-1.5 border-t border-[var(--ls-divider)] pt-2.5">
           {projection.exact_coordinates_withheld && (
-            <span className="px-2 py-0.5 bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300 text-[10px] rounded font-medium">
-              🔒 {t('anonymisation.gpsWithheld')}
+            <span className="inline-flex items-center gap-1 rounded-[var(--ls-radius-badge)] border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-state-warning-fg)]">
+              <LockKeyhole size={12} strokeWidth={DEFAULT_ICON_STROKE} aria-hidden="true" />
+              <span>{t('anonymisation.gpsWithheld')}</span>
             </span>
           )}
           {projection.is_sensitive && (
-            <span className="px-2 py-0.5 bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-300 text-[10px] rounded font-medium">
-              🛡️ {t('anonymisation.sensitiveProtected')}
+            <span className="inline-flex items-center gap-1 rounded-[var(--ls-radius-badge)] border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-state-danger-fg)]">
+              <ShieldCheck size={12} strokeWidth={DEFAULT_ICON_STROKE} aria-hidden="true" />
+              <span>{t('anonymisation.sensitiveProtected')}</span>
             </span>
           )}
         </div>
 
-        {/* Redacted fields pills */}
-        <div className="text-[11px] text-gray-500 pt-1">
-          <span className="font-medium text-gray-600 dark:text-gray-400">
+        {/* Redacted fields */}
+        <div className="pt-1 text-[11px] text-[var(--ls-muted)]">
+          <span className="font-medium text-[var(--ls-ink-secondary)]">
             {t('anonymisation.redactedFieldsTitle')}:{' '}
           </span>
           <span className="italic">{projection.redacted_fields.join(', ')}</span>

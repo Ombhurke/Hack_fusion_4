@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { Bot, PanelLeft } from 'lucide-react'
 import {
   dedupeSavedConversations,
   deleteSavedConversation,
@@ -4269,17 +4270,14 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                         : 'border-[var(--ls-divider)] bg-white text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]'
                     }`}
                   >
-                    <svg viewBox="0 0 20 20" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
-                      <rect x="2.5" y="3.5" width="15" height="13" rx="2" />
-                      <path d="M7.5 3.5v13" />
-                    </svg>
+                    <PanelLeft size={14} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
                     <span>Chats{savedChats.length > 0 ? ` (${savedChats.length})` : ''}</span>
                   </button>
                   <span
                     aria-hidden="true"
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#D4E2E7] bg-[#F2F7F9] text-sm font-semibold text-[#24586D]"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink-secondary)]"
                   >
-                    ✦
+                    <Bot size={15} strokeWidth={1.75} />
                   </span>
                   <h1 className="text-base font-semibold text-[var(--ls-ink)]">
                     Sahayak <span className="hidden font-normal text-[var(--ls-muted)] sm:inline">· AI assistant</span>

@@ -1,14 +1,28 @@
-import React, { useContext, useEffect, useRef, useState } from 'react'
+import React, { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  ChevronRight,
+  CircleHelp,
+  LogOut,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Search,
+  X,
+} from 'lucide-react'
 import { getOfficerUserMenuItems } from '../features/officer-portal/officerNav'
 import { OfficerModeSwitcher } from '../features/officer-portal/OfficerModeSwitcher'
 import { useLocale } from '../i18n/localeContextState'
 import { getStoredAvatar, subscribeAvatarUpdates } from '../services/avatarStorage'
 import { StaffScopeContext } from '../services/staffScopeContext'
 import { EmergencyCallButton } from './EmergencyCallButton'
+import { DEFAULT_ICON_STROKE } from './icons/iconSizes'
 import { LanguageSelector } from './LanguageSelector'
 import { LokSunoLogo, LokSunoMark, LokSunoWordmark } from './LokSunoLogo'
 import { NavIconActivity } from './NavIcons'
+import { ThemeToggle } from './ThemeToggle'
+import { Button, IconButton } from './ui/Button'
 import { useFocusTrap } from './ui/useFocusTrap'
+import { WorkspaceCommandPalette, type CommandPaletteItem } from './WorkspaceCommandPalette'
 
 export interface WorkspaceNavItem {
   id: string
@@ -58,6 +72,51 @@ function getInitials(label?: string | null): string {
   return cleaned.slice(0, 2).toUpperCase() || 'LS'
 }
 
+function isMacPlatform(): boolean {
+  if (typeof navigator === 'undefined') return false
+  return /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent)
+}
+
+function renderBreadcrumb(raw: string): React.ReactNode {
+  const parts = raw.split(/\s*(?:\/|›|>)\s*/).filter(Boolean)
+  if (parts.length <= 1) {
+    return (
+      <p className="text-[13px] font-medium text-[var(--ls-muted)]">
+        {raw}
+      </p>
+    )
+  }
+  return (
+    <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1 text-[13px]">
+      {parts.map((part, idx) => {
+        const isLast = idx === parts.length - 1
+        return (
+          <React.Fragment key={`${part}-${idx}`}>
+            {idx > 0 && (
+              <ChevronRight
+                size={13}
+                strokeWidth={DEFAULT_ICON_STROKE}
+                aria-hidden="true"
+                className="shrink-0 text-[var(--ls-muted)]"
+              />
+            )}
+            <span
+              aria-current={isLast ? 'page' : undefined}
+              className={
+                isLast
+                  ? 'font-medium text-[var(--ls-ink)]'
+                  : 'text-[var(--ls-muted)]'
+              }
+            >
+              {part}
+            </span>
+          </React.Fragment>
+        )
+      })}
+    </nav>
+  )
+}
+
 export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   workspaceLabel,
   breadcrumb,
@@ -93,6 +152,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   const isStaff =
     typeof window !== 'undefined' && /^\/(officer|admin)(\/|$)/.test(window.location.pathname)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [commandOpen, setCommandOpen] = useState(false)
   const [sidebarPinned, setSidebarPinned] = useState(() => {
     if (typeof window === 'undefined') return true
     try {
@@ -111,6 +171,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   const mobileUserMenuRef = useRef<HTMLDivElement | null>(null)
   const mobileDrawerRef = useRef<HTMLElement | null>(null)
   const mobileCloseBtnRef = useRef<HTMLButtonElement | null>(null)
+  const shortcutLabel = useMemo(() => (isMacPlatform() ? '⌘K' : 'Ctrl K'), [])
 
   useFocusTrap({
     open: mobileMenuOpen,
@@ -119,6 +180,18 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
     initialFocusRef: mobileCloseBtnRef,
     returnFocusOnClose: true,
   })
+
+  // Global Ctrl+K / Cmd+K navigation command palette
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k' && !e.shiftKey && !e.altKey) {
+        e.preventDefault()
+        setCommandOpen((prev) => !prev)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -145,10 +218,12 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
       return next
     })
   }
+
   const isOfficerWorkspace =
     workspaceLabel.toUpperCase().includes('OFFICER') ||
     workspaceLabel.toUpperCase().includes('AGENTIC')
-  const effectiveNavItems: WorkspaceNavItem[] = (() => {
+
+  const effectiveNavItems: WorkspaceNavItem[] = useMemo(() => {
     if (!isOfficerWorkspace || !staffScope?.isAdmin) return navItems
     const next = [...navItems]
     const currentPath = typeof window !== 'undefined' ? window.location.pathname : ''
@@ -162,14 +237,31 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
       })
     }
     return next
-  })()
+  }, [isOfficerWorkspace, navItems, staffScope?.isAdmin, tDynamic])
 
-  const effectiveUserMenuItems =
-    userMenuItems.length > 0
-      ? userMenuItems
-      : workspaceLabel.toUpperCase().includes('OFFICER')
-        ? getOfficerUserMenuItems(tDynamic)
-        : []
+  const effectiveUserMenuItems = useMemo(
+    () =>
+      userMenuItems.length > 0
+        ? userMenuItems
+        : workspaceLabel.toUpperCase().includes('OFFICER')
+          ? getOfficerUserMenuItems(tDynamic)
+          : [],
+    [tDynamic, userMenuItems, workspaceLabel],
+  )
+
+  const commandItems: CommandPaletteItem[] = useMemo(() => {
+    const out: CommandPaletteItem[] = []
+    for (const item of effectiveNavItems) {
+      out.push({ ...item, group: workspaceLabel })
+    }
+    for (const item of extraNavItems) {
+      out.push({ ...item, group: 'Tools' })
+    }
+    for (const item of effectiveUserMenuItems) {
+      out.push({ ...item, group: 'Account' })
+    }
+    return out
+  }, [effectiveNavItems, effectiveUserMenuItems, extraNavItems, workspaceLabel])
 
   useEffect(() => {
     if (!userMenuOpen) return
@@ -194,39 +286,58 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
     }
   }, [userMenuOpen])
 
+  const navigateInternal = (href: string, e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (
+      (href.startsWith('/officer') || href.startsWith('/admin') || href.startsWith('/portal')) &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      !e.shiftKey &&
+      !e.altKey &&
+      e.button === 0
+    ) {
+      e.preventDefault()
+      const currentFull = `${window.location.pathname}${window.location.search}`
+      if (currentFull !== href) {
+        window.history.pushState({}, '', href)
+        window.dispatchEvent(new PopStateEvent('popstate'))
+      }
+    }
+  }
+
   const renderSidebarItem = (item: WorkspaceNavItem, closeDrawer = false, collapsed = false) => {
-    const baseCls = `group relative flex min-h-[44px] w-full items-center rounded-[var(--ls-radius-control)] text-left text-sm transition-colors duration-[var(--ls-duration-hover)] ease-[var(--ls-ease-standard)] ${
-      collapsed
-        ? 'justify-center px-0 py-2 border-l-[3px]'
-        : 'justify-between gap-2.5 px-3 py-2 border-l-[3px]'
+    const baseCls = `group relative flex min-h-9 w-full items-center rounded-[var(--ls-radius-button)] text-left text-sm ls-transition-color ${
+      collapsed ? 'justify-center px-0 py-2' : 'justify-between gap-2.5 px-2.5 py-2'
     } ${
       item.active
-        ? 'border-[var(--ls-brand)] bg-[var(--ls-selected)] font-semibold text-[var(--ls-ink)]'
-        : 'border-transparent font-medium text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)]'
+        ? 'bg-[var(--ls-selected)] font-medium text-[var(--ls-heading)]'
+        : 'font-normal text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)]'
     }`
+
     const content = (
       <>
         <span className={`flex min-w-0 items-center ${collapsed ? 'justify-center' : 'gap-2.5'}`}>
           {item.icon ? (
             <span
               className={`flex shrink-0 items-center justify-center ${
-                item.active ? 'text-[var(--ls-brand)]' : 'text-[var(--ls-muted)] group-hover:text-[var(--ls-ink)]'
-              } ${collapsed ? '[&>svg]:h-5 [&>svg]:w-5' : '[&>svg]:h-[18px] [&>svg]:w-[18px]'}`}
+                item.active
+                  ? 'text-[var(--ls-heading)]'
+                  : 'text-[var(--ls-muted)] group-hover:text-[var(--ls-ink)]'
+              } ${collapsed ? '[&>svg]:h-[19px] [&>svg]:w-[19px]' : '[&>svg]:h-[18px] [&>svg]:w-[18px]'}`}
             >
               {item.icon}
             </span>
           ) : collapsed && isStaff ? (
-            <span aria-hidden="true" className="grid h-5 w-5 place-items-center font-semibold">
+            <span aria-hidden="true" className="grid h-5 w-5 place-items-center text-xs font-semibold">
               {item.label.trim().slice(0, 1)}
             </span>
           ) : null}
-          <span className={collapsed ? 'sr-only' : isStaff ? 'truncate motion-safe:transition-transform motion-safe:duration-150 motion-safe:group-hover:translate-x-1' : 'truncate'}>{item.label}</span>
+          <span className={collapsed ? 'sr-only' : 'truncate'}>{item.label}</span>
         </span>
         {!collapsed && item.badge !== undefined && (
           <span
-            className={`ml-2 rounded-[var(--ls-radius-full)] border px-2 py-0.5 text-xs ls-tabular ${
+            className={`ml-2 rounded-[var(--ls-radius-badge)] border px-1.5 py-0.5 text-[11px] font-medium ls-tabular ${
               item.active
-                ? 'border-[var(--ls-state-info-border)] bg-[var(--ls-surface)] text-[var(--ls-brand)]'
+                ? 'border-[var(--ls-border-strong)] bg-[var(--ls-surface)] text-[var(--ls-ink)]'
                 : 'border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-muted)]'
             }`}
           >
@@ -246,24 +357,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
           aria-current={item.active ? 'page' : undefined}
           onClick={(e) => {
             if (closeDrawer) setMobileMenuOpen(false)
-            if (
-              item.href &&
-              (item.href.startsWith('/officer') ||
-                item.href.startsWith('/admin') ||
-                item.href.startsWith('/portal')) &&
-              !e.metaKey &&
-              !e.ctrlKey &&
-              !e.shiftKey &&
-              !e.altKey &&
-              e.button === 0
-            ) {
-              e.preventDefault()
-              const currentFull = `${window.location.pathname}${window.location.search}`
-              if (currentFull !== item.href) {
-                window.history.pushState({}, '', item.href)
-                window.dispatchEvent(new PopStateEvent('popstate'))
-              }
-            }
+            if (item.href) navigateInternal(item.href, e)
           }}
           className={baseCls}
         >
@@ -271,6 +365,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
         </a>
       )
     }
+
     return (
       <button
         key={item.id}
@@ -289,8 +384,24 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
     )
   }
 
-  const renderUtilityControls = (menuRef: React.RefObject<HTMLDivElement | null>) => (
-    <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 sm:gap-2.5">
+  const renderUtilityControls = (menuRef: React.RefObject<HTMLDivElement | null>, includeSearch = false) => (
+    <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+      {includeSearch && (
+        <button
+          type="button"
+          onClick={() => setCommandOpen(true)}
+          aria-label="Search navigation"
+          className="hidden h-8 min-w-[180px] items-center justify-between gap-2 rounded-[var(--ls-radius-button)] border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 text-xs text-[var(--ls-muted)] ls-transition-color hover:border-[var(--ls-border-strong)] hover:text-[var(--ls-ink)] xl:inline-flex"
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <Search size={13} strokeWidth={DEFAULT_ICON_STROKE} aria-hidden="true" className="shrink-0" />
+            <span>Search…</span>
+          </span>
+          <kbd className="rounded border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--ls-muted)]">
+            {shortcutLabel}
+          </kbd>
+        </button>
+      )}
       {isOfficerWorkspace && <OfficerModeSwitcher compact />}
       {showEmergencyCall && (
         <div className="hidden sm:block">
@@ -298,6 +409,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
         </div>
       )}
       {showLanguageAndA11y && <LanguageSelector compact />}
+      <ThemeToggle />
       {(userLabel || effectiveUserMenuItems.length > 0 || onSignOut) && (
         <div ref={menuRef} className="relative">
           <button
@@ -307,7 +419,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
             aria-expanded={userMenuOpen}
             aria-label={t('common.userMenuAria')}
             title={userLabel || t('common.userLabel')}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--ls-brand)] text-[11px] font-semibold text-[var(--ls-on-brand)] ring-1 ring-[var(--ls-divider)] transition-transform hover:scale-105 hover:bg-[var(--ls-brand-hover)]"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] text-[11px] font-semibold text-[var(--ls-heading)] ls-transition-color hover:border-[var(--ls-border-strong)] hover:bg-[var(--ls-hover)]"
           >
             {avatarUrl ? (
               <img src={avatarUrl} alt="" className="h-full w-full object-cover" />
@@ -321,14 +433,14 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
               role="menu"
               aria-label={t('common.userOptionsAria')}
               style={{ boxShadow: 'var(--ls-shadow-popover)' }}
-              className="absolute right-0 z-50 mt-2 w-56 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] py-1.5 text-[var(--ls-ink)]"
+              className="ls-overlay-enter absolute right-0 z-50 mt-2 w-60 rounded-[var(--ls-radius-dropdown)] border border-[var(--ls-border)] bg-[var(--ls-surface-elevated)] p-1 text-[var(--ls-ink)]"
             >
               {userLabel && (
-                <div className="border-b border-[var(--ls-divider)] px-3.5 py-2">
-                  <p className="text-[11px] font-medium text-[var(--ls-muted)]">
+                <div className="mb-1 border-b border-[var(--ls-divider)] px-2.5 py-2">
+                  <p className="text-[11px] text-[var(--ls-muted)]">
                     {tDynamic('officerNav.signedInAs', undefined, 'Signed in as')}
                   </p>
-                  <p className="truncate text-xs font-semibold text-[var(--ls-ink)]">
+                  <p className="truncate text-xs font-medium text-[var(--ls-heading)]">
                     {userLabel}
                   </p>
                 </div>
@@ -342,28 +454,11 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                     role="menuitem"
                     onClick={(e) => {
                       setUserMenuOpen(false)
-                      if (
-                        item.href &&
-                        (item.href.startsWith('/officer') ||
-                          item.href.startsWith('/admin') ||
-                          item.href.startsWith('/portal')) &&
-                        !e.metaKey &&
-                        !e.ctrlKey &&
-                        !e.shiftKey &&
-                        !e.altKey &&
-                        e.button === 0
-                      ) {
-                        e.preventDefault()
-                        const currentFull = `${window.location.pathname}${window.location.search}`
-                        if (currentFull !== item.href) {
-                          window.history.pushState({}, '', item.href)
-                          window.dispatchEvent(new PopStateEvent('popstate'))
-                        }
-                      }
+                      if (item.href) navigateInternal(item.href, e)
                     }}
-                    className="flex items-center gap-2.5 px-3.5 py-2 text-sm text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+                    className="flex items-center gap-2.5 rounded-[var(--ls-radius-xs)] px-2.5 py-2 text-sm text-[var(--ls-ink)] ls-transition-color hover:bg-[var(--ls-hover)]"
                   >
-                    {item.icon ? <span className="shrink-0">{item.icon}</span> : null}
+                    {item.icon ? <span className="shrink-0 text-[var(--ls-muted)]">{item.icon}</span> : null}
                     <span>{item.label}</span>
                   </a>
                 ) : (
@@ -375,16 +470,18 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                       setUserMenuOpen(false)
                       item.onClick?.()
                     }}
-                    className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+                    className="flex w-full items-center gap-2.5 rounded-[var(--ls-radius-xs)] px-2.5 py-2 text-left text-sm text-[var(--ls-ink)] ls-transition-color hover:bg-[var(--ls-hover)]"
                   >
-                    {item.icon ? <span className="shrink-0">{item.icon}</span> : null}
+                    {item.icon ? <span className="shrink-0 text-[var(--ls-muted)]">{item.icon}</span> : null}
                     <span>{item.label}</span>
                   </button>
                 ),
               )}
 
+              <ThemeToggle variant="menu-item" onToggle={() => setUserMenuOpen(false)} />
+
               {onSignOut && (
-                <div className={effectiveUserMenuItems.length > 0 ? 'mt-1 border-t border-[var(--ls-border)] pt-1' : ''}>
+                <div className="mt-1 border-t border-[var(--ls-divider)] pt-1">
                   <button
                     type="button"
                     role="menuitem"
@@ -392,13 +489,9 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
                       setUserMenuOpen(false)
                       onSignOut()
                     }}
-                    className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm font-medium text-[var(--ls-danger)] hover:bg-red-50"
+                    className="flex w-full items-center gap-2.5 rounded-[var(--ls-radius-xs)] px-2.5 py-2 text-left text-sm font-medium text-[var(--ls-state-danger-fg)] ls-transition-color hover:bg-[var(--ls-state-danger-bg)]"
                   >
-                    <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-                      <polyline points="16 17 21 12 16 7" />
-                      <line x1="21" y1="12" x2="9" y2="12" />
-                    </svg>
+                    <LogOut size={16} strokeWidth={DEFAULT_ICON_STROKE} aria-hidden="true" className="shrink-0" />
                     <span>{resolvedSignOutLabel}</span>
                   </button>
                 </div>
@@ -412,45 +505,56 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
 
   return (
     <div className="flex min-h-screen min-w-0 max-w-full flex-col overflow-x-hidden bg-[var(--ls-canvas)] text-[var(--ls-ink)] lg:h-screen lg:supports-[height:100dvh]:h-dvh lg:overflow-hidden print:h-auto print:overflow-visible">
-      {/* Mobile / Tablet Masthead only (desktop top navbar removed; brand & options live inside sidebar + title row) */}
+      {/* Mobile / Tablet Masthead (single <header> landmark for accessibility) */}
       <header className="sticky top-0 z-30 shrink-0 border-b border-[var(--ls-divider)] bg-[var(--ls-surface)] lg:hidden">
-        <div className="flex min-h-14 flex-wrap items-center justify-between gap-2 px-3 py-2 sm:flex-nowrap sm:gap-3 sm:px-6">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen((prev) => !prev)}
+        <div className="flex min-h-14 items-center justify-between gap-2 px-3 py-2 sm:gap-3 sm:px-6">
+          <div className="flex items-center gap-2.5">
+            <IconButton
+              label={resolvedMenuToggleLabel}
+              variant="outline"
+              size="md"
               aria-expanded={mobileMenuOpen}
-              aria-label={resolvedMenuToggleLabel}
-              className="inline-flex h-10 w-10 items-center justify-center rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink)] transition-colors duration-[var(--ls-duration-hover)] hover:bg-[var(--ls-hover)]"
-            >
-              <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
-              </svg>
-            </button>
-            <a href="/" className="focus:outline-none">
-              <LokSunoLogo />
+              onClick={() => setMobileMenuOpen((prev) => !prev)}
+              icon={<Menu size={18} strokeWidth={DEFAULT_ICON_STROKE} />}
+            />
+            <a href="/" className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ls-focus-ring)] rounded">
+              <LokSunoLogo compact />
             </a>
           </div>
-          {renderUtilityControls(mobileUserMenuRef)}
+          {renderUtilityControls(mobileUserMenuRef, false)}
         </div>
       </header>
 
-      <div className="flex min-h-[calc(100vh-3.6rem)] min-w-0 max-w-full flex-1 overflow-x-hidden lg:min-h-screen lg:supports-[height:100dvh]:min-h-0">
-        {/* Staff navigation uses the Aceternity hover rail. */}
+      <div className="flex min-h-[calc(100vh-3.5rem)] min-w-0 max-w-full flex-1 overflow-x-hidden lg:min-h-0">
+        {/* Desktop Sidebar (Geist monochrome surface + staff hover rail preserving w-[60px]/w-[300px]) */}
         <aside
           aria-label={workspaceLabel}
-          onPointerEnter={isStaff ? (event) => {
-            if (event.pointerType !== 'touch') setSidebarHovered(true)
-          } : undefined}
+          onPointerEnter={
+            isStaff
+              ? (event) => {
+                  if (event.pointerType !== 'touch') setSidebarHovered(true)
+                }
+              : undefined
+          }
           onPointerLeave={isStaff ? () => setSidebarHovered(false) : undefined}
-          onFocusCapture={isStaff ? (event) => {
-            if (event.target.matches(':focus-visible')) setSidebarKeyboardFocus(true)
-          } : undefined}
-          onBlurCapture={isStaff ? (event) => {
-            if (!event.currentTarget.contains(event.relatedTarget)) setSidebarKeyboardFocus(false)
-          } : undefined}
-          className={`hidden shrink-0 flex-col justify-between border-r border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] py-4 text-[var(--ls-ink)] transition-[width] duration-[var(--ls-duration-sidebar)] ease-[var(--ls-ease-standard)] lg:flex lg:h-full lg:overflow-hidden ${
-            sidebarCollapsed ? 'w-[60px] px-1.5' : isStaff ? 'w-[300px] px-4' : 'w-60 px-3'
+          onFocusCapture={
+            isStaff
+              ? (event) => {
+                  if (event.target.matches(':focus-visible')) setSidebarKeyboardFocus(true)
+                }
+              : undefined
+          }
+          onBlurCapture={
+            isStaff
+              ? (event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget)) {
+                    setSidebarKeyboardFocus(false)
+                  }
+                }
+              : undefined
+          }
+          className={`hidden shrink-0 flex-col justify-between border-r border-[var(--ls-divider)] bg-[var(--ls-surface)] py-3 text-[var(--ls-ink)] transition-[width] duration-[var(--ls-duration-sidebar)] ease-[var(--ls-ease-standard)] lg:flex lg:h-full lg:overflow-hidden ${
+            sidebarCollapsed ? 'w-[60px] px-1.5' : isStaff ? 'w-[300px] px-3' : 'w-[248px] px-3'
           } ${isStaff ? 'motion-reduce:transition-none' : ''}`}
         >
           <div className="flex min-h-0 flex-1 flex-col gap-3">
@@ -458,86 +562,71 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
               className={`flex shrink-0 border-b border-[var(--ls-divider)] pb-3 ${
                 sidebarCollapsed
                   ? 'flex-col items-center gap-2 px-1'
-                  : 'items-center justify-between gap-2 px-2'
+                  : 'items-center justify-between gap-2 px-1.5'
               }`}
             >
               <a
                 href="/"
                 title={`LokSuno — ${tDynamic('brand.redressalSubtitle', undefined, 'Citizen Grievance Redressal')} (${workspaceLabel})`}
                 aria-label={`LokSuno — ${tDynamic('brand.redressalSubtitle', undefined, 'Citizen Grievance Redressal')}`}
-                className="inline-flex min-w-0 items-center gap-2.5 focus:outline-none"
+                className="inline-flex min-w-0 items-center gap-2.5 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ls-focus-ring)]"
               >
-                <LokSunoMark size={isStaff && !sidebarCollapsed ? 'md' : 'sm'} />
-                {!sidebarCollapsed && <LokSunoWordmark size={isStaff ? 'md' : 'sm'} />}
+                <LokSunoMark size="sm" />
+                {!sidebarCollapsed && <LokSunoWordmark size="sm" />}
               </a>
               {!isStaff && (
-                <button
-                  type="button"
+                <IconButton
+                  size="sm"
+                  variant="ghost"
                   onClick={toggleDesktopSidebar}
-                  aria-label={
+                  aria-expanded={!sidebarCollapsed}
+                  label={
                     !sidebarPinned
                       ? tDynamic('officerNav.expandSidebar', undefined, 'Expand sidebar')
                       : tDynamic('officerNav.collapseSidebar', undefined, 'Collapse sidebar')
                   }
-                  aria-expanded={!sidebarCollapsed}
-                  title={
-                    !sidebarPinned
-                      ? tDynamic('officerNav.openSidebar', undefined, 'Open sidebar')
-                      : tDynamic('officerNav.closeSidebar', undefined, 'Close sidebar')
+                  icon={
+                    sidebarPinned ? (
+                      <PanelLeftClose size={16} strokeWidth={DEFAULT_ICON_STROKE} />
+                    ) : (
+                      <PanelLeftOpen size={16} strokeWidth={DEFAULT_ICON_STROKE} />
+                    )
                   }
-                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink-secondary)] transition-colors duration-[var(--ls-duration-hover)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)]"
-                >
-                  <svg
-                    viewBox="0 0 24 24"
-                    className={`h-4 w-4 transition-transform duration-200 motion-reduce:transition-none ${!sidebarPinned ? 'rotate-180' : ''}`}
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth={2}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <polyline points="15 18 9 12 15 6" />
-                  </svg>
-                </button>
+                />
               )}
             </div>
+
             <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-0.5">
-              <nav aria-label={navAriaLabel ?? workspaceLabel} className="space-y-1">
+              {!sidebarCollapsed && (
+                <p className="px-2.5 text-[11px] font-medium text-[var(--ls-muted)] truncate">
+                  {workspaceLabel}
+                </p>
+              )}
+              <nav aria-label={navAriaLabel ?? workspaceLabel} className="space-y-0.5">
                 {effectiveNavItems.map((item) => renderSidebarItem(item, false, sidebarCollapsed))}
               </nav>
               {extraNavItems.length > 0 && (
-                <div className="space-y-1 border-t border-[var(--ls-border)] pt-3">
+                <div className="space-y-0.5 border-t border-[var(--ls-divider)] pt-3">
                   {extraNavItems.map((item) => renderSidebarItem(item, false, sidebarCollapsed))}
                 </div>
               )}
             </div>
           </div>
 
-          <div className="shrink-0 space-y-1 border-t border-[var(--ls-divider)] pt-3">
+          <div className="shrink-0 space-y-0.5 border-t border-[var(--ls-divider)] pt-3">
             <a
               href={helpHref}
               title={sidebarCollapsed ? resolvedHelpLabel : undefined}
-              className={`group flex w-full items-center rounded-[var(--ls-radius-control)] border-l-[3px] border-transparent text-sm font-medium text-[var(--ls-ink-secondary)] transition-colors duration-[var(--ls-duration-hover)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)] ${
-                sidebarCollapsed ? 'justify-center px-0 py-2' : 'gap-2.5 px-3 py-2'
+              className={`group flex min-h-9 w-full items-center rounded-[var(--ls-radius-button)] text-sm font-normal text-[var(--ls-ink-secondary)] ls-transition-color hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)] ${
+                sidebarCollapsed ? 'justify-center px-0 py-2' : 'gap-2.5 px-2.5 py-2'
               }`}
             >
-              <svg
-                viewBox="0 0 24 24"
-                className={`shrink-0 text-[var(--ls-muted)] group-hover:text-[var(--ls-ink)] ${
-                  sidebarCollapsed ? 'h-5 w-5' : 'h-[18px] w-[18px]'
-                }`}
-                fill="none"
-                stroke="currentColor"
-                strokeWidth={1.5}
-                strokeLinecap="round"
-                strokeLinejoin="round"
+              <CircleHelp
+                size={sidebarCollapsed ? 19 : 18}
+                strokeWidth={DEFAULT_ICON_STROKE}
                 aria-hidden="true"
-              >
-                <circle cx="12" cy="12" r="9" />
-                <path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" />
-                <line x1="12" y1="17" x2="12.01" y2="17" />
-              </svg>
+                className="shrink-0 text-[var(--ls-muted)] group-hover:text-[var(--ls-ink)]"
+              />
               <span className={sidebarCollapsed ? 'sr-only' : ''}>{resolvedHelpLabel}</span>
             </a>
           </div>
@@ -547,61 +636,60 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
         {mobileMenuOpen && (
           <div className="fixed inset-0 z-40 flex lg:hidden" role="dialog" aria-modal="true" aria-label={workspaceLabel}>
             <div
-              className="fixed inset-0 bg-black/45"
+              className="fixed inset-0 bg-black/50"
               onClick={() => setMobileMenuOpen(false)}
               aria-hidden="true"
             />
             <aside
               ref={mobileDrawerRef}
-              className={`relative z-50 flex flex-col justify-between border-r border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink)] shadow-xl ${
-                isStaff
-                  ? 'w-full p-6 sm:p-10 motion-safe:animate-[ls-sidebar-enter_300ms_ease-in-out]'
-                  : 'w-64 max-w-[82vw] px-3 py-5'
-              }`}
+              style={{ boxShadow: 'var(--ls-shadow-dialog)' }}
+              className="relative z-50 flex w-[min(300px,88vw)] flex-col justify-between border-r border-[var(--ls-border)] bg-[var(--ls-surface-elevated)] text-[var(--ls-ink)]"
             >
-              <div className="space-y-4 overflow-y-auto">
-                <div className="flex items-center justify-between border-b border-[var(--ls-divider)] px-2 pb-3">
+              <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain p-3.5">
+                <div className="flex items-center justify-between border-b border-[var(--ls-divider)] px-1 pb-3">
                   <LokSunoLogo compact />
-                  <button
+                  <IconButton
                     ref={mobileCloseBtnRef}
-                    type="button"
+                    label={t('common.close')}
+                    size="sm"
+                    variant="ghost"
                     onClick={() => setMobileMenuOpen(false)}
-                    className="rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
-                  >
-                    {t('common.close')}
-                  </button>
+                    icon={<X size={16} strokeWidth={DEFAULT_ICON_STROKE} />}
+                  />
                 </div>
-                <p className="px-3 text-xs font-semibold text-[var(--ls-muted)]">
+                <p className="mt-3 px-2.5 text-[11px] font-medium text-[var(--ls-muted)]">
                   {workspaceLabel}
                 </p>
-                <nav className="space-y-1">
+                <nav className="mt-1.5 space-y-0.5">
                   {effectiveNavItems.map((item) => renderSidebarItem(item, true))}
                 </nav>
                 {extraNavItems.length > 0 && (
-                  <div className="space-y-1 border-t border-[var(--ls-divider)] pt-3">
+                  <div className="mt-3 space-y-0.5 border-t border-[var(--ls-divider)] pt-3">
                     {extraNavItems.map((item) => renderSidebarItem(item, true))}
                   </div>
                 )}
               </div>
-              <div className="space-y-2 border-t border-[var(--ls-divider)] pt-4">
+              <div className="space-y-2 border-t border-[var(--ls-divider)] p-3.5">
                 {showEmergencyCall && <EmergencyCallButton size="sm" fullWidth />}
                 <a
                   href={helpHref}
-                  className="flex w-full items-center rounded-[var(--ls-radius-control)] px-3 py-2 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+                  className="flex min-h-9 w-full items-center gap-2.5 rounded-[var(--ls-radius-button)] px-2.5 py-2 text-sm text-[var(--ls-ink-secondary)] ls-transition-color hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)]"
                 >
-                  {resolvedHelpLabel}
+                  <CircleHelp size={18} strokeWidth={DEFAULT_ICON_STROKE} aria-hidden="true" className="shrink-0" />
+                  <span>{resolvedHelpLabel}</span>
                 </a>
                 {onSignOut && (
-                  <button
-                    type="button"
+                  <Button
+                    variant="secondary"
+                    fullWidth
+                    leadingIcon={<LogOut size={15} strokeWidth={DEFAULT_ICON_STROKE} />}
                     onClick={() => {
                       setMobileMenuOpen(false)
                       onSignOut()
                     }}
-                    className="flex w-full items-center justify-center rounded-[var(--ls-radius-control)] bg-[var(--ls-brand)] px-3 py-2 text-sm font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
                   >
                     {resolvedSignOutLabel}
-                  </button>
+                  </Button>
                 )}
               </div>
             </aside>
@@ -613,7 +701,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
           ref={mainRef}
           id="main-content"
           tabIndex={-1}
-          className={`ls-workspace-pattern-bg min-w-0 max-w-full flex-1 overflow-x-hidden px-4 py-4 pb-20 focus:outline-none sm:px-6 lg:min-h-0 lg:px-6 print:overflow-visible ${
+          className={`ls-workspace-pattern-bg min-w-0 max-w-full flex-1 overflow-x-hidden px-4 py-5 pb-20 focus:outline-none sm:px-6 lg:min-h-0 lg:px-8 print:overflow-visible ${
             lockedViewport
               ? 'lg:flex lg:flex-col lg:overflow-hidden lg:pb-4'
               : 'pb-24 lg:overflow-y-auto lg:pb-10'
@@ -621,36 +709,34 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
         >
           <div
             className={`${fluid ? 'w-full' : 'mx-auto max-w-[1360px]'} min-w-0 ${
-              lockedViewport ? 'flex min-h-0 flex-1 flex-col gap-3' : 'space-y-5'
+              lockedViewport ? 'flex min-h-0 flex-1 flex-col gap-4' : 'space-y-6'
             }`}
           >
             {bannerContent}
 
             {(breadcrumb || title || headerAction) ? (
-              <div className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-[var(--ls-divider)] pb-3 lg:flex-nowrap">
+              <div className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-[var(--ls-divider)] pb-4 lg:flex-nowrap">
                 <div className="min-w-0 flex-1">
-                  {breadcrumb && (
-                    <p className="text-sm font-medium text-[var(--ls-brand)]">
-                      {breadcrumb}
-                    </p>
-                  )}
+                  {breadcrumb && renderBreadcrumb(breadcrumb)}
                   {title && (
-                    <h1 className="ls-serif mt-0.5 text-[28px] font-bold leading-tight tracking-tight text-[var(--ls-ink)] sm:text-[32px]">
+                    <h1 className="ls-page-title mt-0.5">
                       {title}
                     </h1>
                   )}
                   {subtitle && (
-                    <p className="mt-0.5 line-clamp-1 text-sm text-[var(--ls-muted)]">{subtitle}</p>
+                    <p className="mt-1 line-clamp-2 text-sm text-[var(--ls-ink-secondary)]">{subtitle}</p>
                   )}
                 </div>
-                <div className="flex shrink-0 flex-wrap items-center justify-end gap-2.5 lg:flex-nowrap lg:pt-1">
+                <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 lg:flex-nowrap lg:pt-0.5">
                   {headerAction && <div className="shrink-0">{headerAction}</div>}
-                  <div className="hidden shrink-0 lg:flex lg:items-center">{renderUtilityControls(userMenuRef)}</div>
+                  <div className="hidden shrink-0 lg:flex lg:items-center">
+                    {renderUtilityControls(userMenuRef, true)}
+                  </div>
                 </div>
               </div>
             ) : (
-              <div className="hidden shrink-0 items-center justify-end lg:flex">
-                {renderUtilityControls(userMenuRef)}
+              <div className="hidden shrink-0 items-center justify-end border-b border-[var(--ls-divider)] pb-3 lg:flex">
+                {renderUtilityControls(userMenuRef, true)}
               </div>
             )}
 
@@ -662,6 +748,12 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
           </div>
         </main>
       </div>
+
+      <WorkspaceCommandPalette
+        open={commandOpen}
+        onClose={() => setCommandOpen(false)}
+        items={commandItems}
+      />
     </div>
   )
 }

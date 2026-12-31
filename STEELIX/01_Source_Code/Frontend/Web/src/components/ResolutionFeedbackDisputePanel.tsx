@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { Star } from 'lucide-react'
 import { useLocale } from '../i18n/localeContextState'
 import {
   deleteStagedCitizenDisputeEvidence,
@@ -450,16 +451,13 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
                         : 'border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]'
                     }`}
                   >
-                    <svg
+                    <Star
                       aria-hidden="true"
-                      viewBox="0 0 20 20"
+                      size={14}
+                      strokeWidth={1.75}
                       fill={rating >= score ? 'currentColor' : 'none'}
-                      stroke="currentColor"
-                      strokeWidth="1.5"
-                      className="h-3.5 w-3.5"
-                    >
-                      <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.286 3.96a1 1 0 00.95.69h4.162c.969 0 1.371 1.24.588 1.81l-3.367 2.447a1 1 0 00-.364 1.118l1.286 3.96c.3.921-.755 1.688-1.54 1.118l-3.367-2.447a1 1 0 00-1.175 0l-3.367 2.447c-.784.57-1.838-.197-1.539-1.118l1.286-3.96a1 1 0 00-.364-1.118L2.063 9.387c-.783-.57-.38-1.81.588-1.81h4.162a1 1 0 00.95-.69l1.286-3.96z" />
-                    </svg>
+                      className="shrink-0"
+                    />
                     <span>{score}</span>
                   </button>
                 )

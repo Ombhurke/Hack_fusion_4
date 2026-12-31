@@ -1,16 +1,18 @@
 import React from 'react'
 import {
   NavIconActivity,
-  NavIconHome,
+  NavIconAssistant,
+  NavIconCalendar,
+  NavIconDashboard,
   NavIconInbox,
+  NavIconNetwork,
   NavIconPerformance,
   NavIconPriority,
-  NavIconScorecard,
   NavIconSettings,
   NavIconUser,
+  NavIconWorkOrder,
 } from '../../components/NavIcons'
 import type { WorkspaceNavItem } from '../../components/WorkspaceShell'
-
 import type { Translator } from '../../i18n/i18n'
 
 export interface OfficerNavOptions {
@@ -73,7 +75,7 @@ export function getOfficerNavItems(
       label: defaultLabel(tr, 'officerNav.commandCenter', 'Command Center'),
       href: '/officer',
       active: isCommandCenter,
-      icon: React.createElement(NavIconHome),
+      icon: React.createElement(NavIconDashboard),
     },
     {
       id: 'inbox',
@@ -94,14 +96,14 @@ export function getOfficerNavItems(
       label: defaultLabel(tr, 'officerNav.scheduling', 'Scheduling'),
       href: '/officer/calendar',
       active: activePath === '/officer/calendar',
-      icon: React.createElement(NavIconScorecard),
+      icon: React.createElement(NavIconCalendar),
     },
     {
       id: 'work_orders',
       label: defaultLabel(tr, 'officerNav.workOrders', 'Work Orders'),
       href: '/officer/work-orders',
       active: activePath.startsWith('/officer/work-orders'),
-      icon: React.createElement(NavIconActivity),
+      icon: React.createElement(NavIconWorkOrder),
     },
     {
       id: 'insights',
@@ -140,7 +142,7 @@ export function getAgenticNavItems(
       label: defaultLabel(tr, 'officerNav.cityOperations', 'City operations'),
       href: '/officer/agentic',
       active: !isGrievances && !isAi,
-      icon: React.createElement(NavIconHome),
+      icon: React.createElement(NavIconNetwork),
     },
     {
       id: 'grievances',
@@ -154,7 +156,7 @@ export function getAgenticNavItems(
       label: defaultLabel(tr, 'officerNav.aiCompanion', 'AI Companion'),
       href: '/officer/ai?mode=agentic',
       active: isAi,
-      icon: React.createElement(NavIconScorecard),
+      icon: React.createElement(NavIconAssistant),
     },
   ]
 }

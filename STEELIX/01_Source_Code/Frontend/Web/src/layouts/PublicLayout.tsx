@@ -1,8 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { Menu, X } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { EmergencyCallButton } from '../components/EmergencyCallButton'
+import { DEFAULT_ICON_STROKE } from '../components/icons/iconSizes'
 import { LanguageSelector } from '../components/LanguageSelector'
 import { LokSunoLogo } from '../components/LokSunoLogo'
+import { ThemeToggle } from '../components/ThemeToggle'
+import { IconButton } from '../components/ui/Button'
 import { useFocusTrap } from '../components/ui/useFocusTrap'
 import { useLocale } from '../i18n/localeContextState'
 
@@ -54,36 +58,38 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
   })
 
   return (
-    <div className="min-h-screen flex flex-col bg-[var(--ls-canvas)] text-[var(--ls-ink)]">
-      {/* Single Horizontal Header */}
+    <div className="flex min-h-screen flex-col bg-[var(--ls-canvas)] text-[var(--ls-ink)]">
+      {/* Single Minimalist Geist Header */}
       <header
-        className={`sticky top-0 z-30 border-b transition-all duration-200 ${
+        className={`sticky top-0 z-30 border-b ls-transition-color ${
           scrolled
-            ? 'border-[var(--ls-divider)] bg-[var(--ls-surface)]/95 shadow-xs backdrop-blur-md'
-            : 'border-transparent bg-[var(--ls-canvas)]/90 backdrop-blur-sm'
+            ? 'border-[var(--ls-divider)] bg-[var(--ls-surface)]'
+            : 'border-transparent bg-[var(--ls-canvas)]'
         }`}
       >
-        <div className="mx-auto flex min-h-16 max-w-[1440px] flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-6 lg:px-8">
-          <div className="flex min-w-0 items-center gap-2.5 sm:gap-4">
+        <div className="mx-auto flex min-h-14 max-w-[1440px] items-center justify-between gap-3 px-4 py-2 sm:px-6 lg:px-8">
+          <div className="flex min-w-0 items-center gap-3 sm:gap-5">
             {!isAuthVariant ? (
-              <button
-                type="button"
-                onClick={() => setMobileMenuOpen((prev) => !prev)}
+              <IconButton
+                label={t('publicNav.toggle')}
+                variant="outline"
+                size="md"
                 aria-expanded={mobileMenuOpen}
-                aria-label={t('publicNav.toggle')}
-                className="inline-flex h-10 w-10 items-center justify-center rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] text-[var(--ls-ink)] hover:bg-[var(--ls-hover)] md:hidden"
-              >
-                <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
-                </svg>
-              </button>
+                onClick={() => setMobileMenuOpen((prev) => !prev)}
+                className="md:hidden"
+                icon={<Menu size={18} strokeWidth={DEFAULT_ICON_STROKE} />}
+              />
             ) : null}
-            <a href="/" aria-label={t('publicNav.homeAria')} className="flex shrink-0 items-center focus:outline-none">
+            <a
+              href="/"
+              aria-label={t('publicNav.homeAria')}
+              className="flex shrink-0 items-center rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ls-focus-ring)]"
+            >
               <LokSunoLogo compact />
             </a>
 
             {!isAuthVariant ? (
-              <nav aria-label={t('publicNav.primaryAria')} className="hidden items-center gap-1 md:flex">
+              <nav aria-label={t('publicNav.primaryAria')} className="hidden items-center gap-0.5 md:flex">
                 {PUBLIC_NAV.map((item) => {
                   const isActive = activePath.startsWith(item.href)
                   return (
@@ -91,10 +97,10 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
                       key={item.href}
                       href={item.href}
                       aria-current={isActive ? 'page' : undefined}
-                      className={`rounded-[var(--ls-radius-control)] px-3 py-1.5 text-sm transition-colors ${
+                      className={`rounded-[var(--ls-radius-button)] px-3 py-1.5 text-sm ls-transition-color ${
                         isActive
-                          ? 'bg-[var(--ls-selected)] font-semibold text-[var(--ls-brand)]'
-                          : 'font-medium text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)]'
+                          ? 'bg-[var(--ls-selected)] font-medium text-[var(--ls-heading)]'
+                          : 'font-normal text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)]'
                       }`}
                     >
                       {item.label}
@@ -105,12 +111,13 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
             ) : null}
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex items-center gap-2">
             <LanguageSelector compact />
+            <ThemeToggle />
             {isAuthVariant ? (
               <a
                 href="/"
-                className="hidden rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)] sm:inline-flex"
+                className="hidden min-h-8 items-center rounded-[var(--ls-radius-button)] border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 text-xs font-medium text-[var(--ls-ink-secondary)] ls-transition-color hover:border-[var(--ls-border-strong)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)] sm:inline-flex"
               >
                 Public website
               </a>
@@ -119,7 +126,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
               <div className="hidden items-center gap-2 sm:flex">
                 <a
                   href="/login"
-                  className="rounded-[var(--ls-radius-control)] bg-[var(--ls-brand)] px-3.5 py-2 text-xs font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
+                  className="inline-flex min-h-8 items-center rounded-[var(--ls-radius-button)] bg-[var(--ls-brand)] px-3.5 text-xs font-medium text-[var(--ls-on-brand)] ls-transition-color hover:bg-[var(--ls-brand-hover)]"
                 >
                   Sign in
                 </a>
@@ -128,7 +135,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
           </div>
         </div>
 
-        {/* Accessible Mobile Menu Drawer (portaled to escape header z-30 stacking context) */}
+        {/* Accessible Mobile Menu Drawer */}
         {mobileMenuOpen && !isAuthVariant && typeof document !== 'undefined'
           ? createPortal(
               <div
@@ -138,27 +145,28 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
                 aria-label={t('publicNav.mobileAria')}
               >
                 <div
-                  className="fixed inset-0 bg-black/45"
+                  className="fixed inset-0 bg-black/50"
                   onClick={() => setMobileMenuOpen(false)}
                   aria-hidden="true"
                 />
                 <div
                   ref={mobileDrawerRef}
-                  className="relative z-[9995] flex w-72 max-w-[85vw] flex-col justify-between border-r border-[var(--ls-divider)] bg-[var(--ls-surface)] px-4 py-5 shadow-xl"
+                  style={{ boxShadow: 'var(--ls-shadow-dialog)' }}
+                  className="relative z-[9995] flex w-[min(300px,86vw)] flex-col justify-between border-r border-[var(--ls-border)] bg-[var(--ls-surface-elevated)] p-4"
                 >
-                  <div className="space-y-4">
+                  <div className="space-y-4 overflow-y-auto overscroll-contain">
                     <div className="flex items-center justify-between border-b border-[var(--ls-divider)] pb-3">
                       <LokSunoLogo compact />
-                      <button
+                      <IconButton
                         ref={closeButtonRef}
-                        type="button"
+                        label="Close menu"
+                        size="sm"
+                        variant="ghost"
                         onClick={() => setMobileMenuOpen(false)}
-                        className="rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)]"
-                      >
-                        {'Close'}
-                      </button>
+                        icon={<X size={16} strokeWidth={DEFAULT_ICON_STROKE} />}
+                      />
                     </div>
-                    <nav aria-label={t('publicNav.mobileAria')} className="space-y-1">
+                    <nav aria-label={t('publicNav.mobileAria')} className="space-y-0.5">
                       {[{ href: '/', label: 'Home' }, ...PUBLIC_NAV].map((item) => {
                         const isActive =
                           item.href === '/'
@@ -170,10 +178,10 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
                             href={item.href}
                             aria-current={isActive ? 'page' : undefined}
                             onClick={() => setMobileMenuOpen(false)}
-                            className={`block rounded-[var(--ls-radius-control)] px-3 py-2 text-sm font-semibold ${
+                            className={`flex min-h-10 items-center rounded-[var(--ls-radius-button)] px-3 py-2 text-sm ls-transition-color ${
                               isActive
-                                ? 'bg-[var(--ls-selected)] text-[var(--ls-brand)]'
-                                : 'text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]'
+                                ? 'bg-[var(--ls-selected)] font-medium text-[var(--ls-heading)]'
+                                : 'text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)]'
                             }`}
                           >
                             {item.label}
@@ -188,16 +196,16 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
                         <a
                           href="/login"
                           onClick={() => setMobileMenuOpen(false)}
-                          className="flex-1 rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 py-2 text-center text-xs font-semibold text-[var(--ls-ink)]"
+                          className="flex min-h-9 flex-1 items-center justify-center rounded-[var(--ls-radius-button)] border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
                         >
-                          {'Sign in'}
+                          Sign in
                         </a>
                         <a
                           href="/register"
                           onClick={() => setMobileMenuOpen(false)}
-                          className="flex-1 rounded-[var(--ls-radius-control)] bg-[var(--ls-brand)] px-3 py-2 text-center text-xs font-semibold text-[var(--ls-on-brand)]"
+                          className="flex min-h-9 flex-1 items-center justify-center rounded-[var(--ls-radius-button)] bg-[var(--ls-brand)] px-3 text-xs font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
                         >
-                          {'Create account'}
+                          Create account
                         </a>
                       </div>
                     ) : null}
@@ -215,38 +223,38 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
       </main>
 
       {footer ?? (
-      <footer className="border-t border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink)]">
-        <div
-          className={`mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 py-4 text-xs text-[var(--ls-muted)] sm:px-6 lg:px-8 ${
-            isAuthVariant ? '' : 'pb-16 sm:pb-4 lg:pr-44'
-          }`}
-        >
-          <nav aria-label={t('publicNav.footerAria')} className="flex flex-wrap items-center gap-4 sm:gap-6">
-            <a href="/policies/privacy" className="hover:text-[var(--ls-ink)] hover:underline">
-              Privacy
-            </a>
-            <a href="/policies/terms" className="hover:text-[var(--ls-ink)] hover:underline">
-              Terms of use
-            </a>
-            <a href="/accessibility" className="hover:text-[var(--ls-ink)] hover:underline">
-              Accessibility
-            </a>
-            <a href="/help" className="hover:text-[var(--ls-ink)] hover:underline">
-              Help
-            </a>
-            <a href="/admin/login" className="hover:text-[var(--ls-ink)] hover:underline">
-              Admin sign-in
-            </a>
-          </nav>
-          <div className="flex flex-wrap items-center gap-3">
-            <a href="tel:112" className="font-medium text-red-700 hover:underline">
-              Emergency 112
-            </a>
-            <span aria-hidden="true">·</span>
-            <span>{t('publicNav.footerBrand')}</span>
+        <footer className="border-t border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink)]">
+          <div
+            className={`mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 py-4 text-xs text-[var(--ls-muted)] sm:px-6 lg:px-8 ${
+              isAuthVariant ? '' : 'pb-16 sm:pb-4 lg:pr-44'
+            }`}
+          >
+            <nav aria-label={t('publicNav.footerAria')} className="flex flex-wrap items-center gap-4 sm:gap-6">
+              <a href="/policies/privacy" className="hover:text-[var(--ls-ink)] hover:underline">
+                Privacy
+              </a>
+              <a href="/policies/terms" className="hover:text-[var(--ls-ink)] hover:underline">
+                Terms of use
+              </a>
+              <a href="/accessibility" className="hover:text-[var(--ls-ink)] hover:underline">
+                Accessibility
+              </a>
+              <a href="/help" className="hover:text-[var(--ls-ink)] hover:underline">
+                Help
+              </a>
+              <a href="/admin/login" className="hover:text-[var(--ls-ink)] hover:underline">
+                Admin sign-in
+              </a>
+            </nav>
+            <div className="flex flex-wrap items-center gap-3">
+              <a href="tel:112" className="font-medium text-[var(--ls-state-danger-fg)] hover:underline">
+                Emergency 112
+              </a>
+              <span aria-hidden="true">·</span>
+              <span>{t('publicNav.footerBrand')}</span>
+            </div>
           </div>
-        </div>
-      </footer>
+        </footer>
       )}
     </div>
   )

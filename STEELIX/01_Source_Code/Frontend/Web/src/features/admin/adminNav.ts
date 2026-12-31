@@ -1,8 +1,10 @@
 import React from 'react'
 import {
   NavIconActivity,
+  NavIconAssistant,
   NavIconBuilding,
-  NavIconScorecard,
+  NavIconExecutions,
+  NavIconLiveOffice,
   NavIconSettings,
   NavIconShieldCheck,
   NavIconUsers,
@@ -54,14 +56,14 @@ export function getAdminNavItems(
       label: navLabel(t, 'adminNav.liveOffice', 'Live Office'),
       href: '/admin/live-office',
       active: isLiveOffice,
-      icon: React.createElement(NavIconBuilding),
+      icon: React.createElement(NavIconLiveOffice),
     },
     {
       id: 'executions',
       label: navLabel(t, 'adminNav.executionExplorer', 'Execution Explorer'),
       href: '/admin/executions',
       active: isExecutions,
-      icon: React.createElement(NavIconActivity),
+      icon: React.createElement(NavIconExecutions),
     },
     {
       id: 'departments',
@@ -75,7 +77,7 @@ export function getAdminNavItems(
       label: navLabel(t, 'adminNav.aiStudio', 'AI Studio'),
       href: '/admin/ai-employees',
       active: isAiStudio,
-      icon: React.createElement(NavIconScorecard),
+      icon: React.createElement(NavIconAssistant),
     },
     {
       id: 'people',

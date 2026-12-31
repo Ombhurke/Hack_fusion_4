@@ -1,5 +1,7 @@
 import React from 'react'
-import { AlertCircleIcon, AlertTriangleIcon, CheckIcon, CloseIcon, InfoIcon } from '../Icons'
+import { cn } from '../../lib/cn'
+import { CloseIcon } from '../Icons'
+import { ToneIcon } from '../icons/statusIcons'
 import { Button, IconButton } from './Button'
 import type { BadgeTone } from './StatusBadge'
 
@@ -26,19 +28,6 @@ const NOTICE_STYLES: Record<BadgeTone, string> = {
     'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)]',
 }
 
-function getNoticeIcon(tone: BadgeTone): React.ReactNode {
-  switch (tone) {
-    case 'success':
-      return <CheckIcon className="h-4 w-4 shrink-0" />
-    case 'warning':
-      return <AlertTriangleIcon className="h-4 w-4 shrink-0" />
-    case 'danger':
-      return <AlertCircleIcon className="h-4 w-4 shrink-0" />
-    default:
-      return <InfoIcon className="h-4 w-4 shrink-0" />
-  }
-}
-
 export const InlineNotice: React.FC<InlineNoticeProps> = ({
   tone = 'info',
   title,
@@ -54,14 +43,18 @@ export const InlineNotice: React.FC<InlineNoticeProps> = ({
     <div
       role={role}
       data-notice-tone={tone}
-      className={`flex items-start gap-3 rounded-[var(--ls-radius-panel)] border px-4 py-3 text-sm ${NOTICE_STYLES[tone]} ${className}`}
+      className={cn(
+        'flex items-start gap-3 rounded-[var(--ls-radius-card)] border px-4 py-3 text-sm',
+        NOTICE_STYLES[tone],
+        className,
+      )}
     >
-      <span className="mt-0.5 shrink-0">{getNoticeIcon(tone)}</span>
+      <ToneIcon tone={tone} className="mt-0.5 h-4 w-4" />
       <div className="min-w-0 flex-1 space-y-1">
-        {title && <p className="font-semibold leading-snug">{title}</p>}
-        <p className="text-xs leading-relaxed opacity-95">{description}</p>
+        {title && <p className="font-medium leading-snug">{title}</p>}
+        <p className="text-[13px] leading-relaxed opacity-95">{description}</p>
         {actionLabel && onAction && (
-          <div className="pt-1">
+          <div className="pt-1.5">
             <Button size="sm" variant="secondary" onClick={onAction}>
               {actionLabel}
             </Button>
@@ -108,7 +101,11 @@ export const ToastRegion: React.FC<ToastRegionProps> = ({
       className="fixed bottom-4 right-4 z-50 flex w-full max-w-sm flex-col gap-2 px-4 sm:px-0"
     >
       {toasts.map((toast) => (
-        <div key={toast.id} style={{ boxShadow: 'var(--ls-shadow-popover)' }}>
+        <div
+          key={toast.id}
+          className="ls-overlay-enter rounded-[var(--ls-radius-card)]"
+          style={{ boxShadow: 'var(--ls-shadow-popover)' }}
+        >
           <InlineNotice
             tone={toast.tone ?? 'info'}
             title={toast.title}

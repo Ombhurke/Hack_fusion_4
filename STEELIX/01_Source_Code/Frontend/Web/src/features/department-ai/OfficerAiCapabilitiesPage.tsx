@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowRight, PanelLeft } from 'lucide-react'
 import {
   Button,
   InlineNotice,
@@ -555,7 +556,7 @@ export function OfficerAiCapabilitiesPage() {
                       className="flex h-8 w-full items-center justify-between rounded-md px-2.5 text-left text-xs text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-surface)]"
                     >
                       <span>{label}</span>
-                      <span className="text-[11px] text-[var(--ls-muted)]">→</span>
+                      <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" className="shrink-0 text-[var(--ls-muted)]" />
                     </button>
                   ))}
                 </div>
@@ -570,9 +571,9 @@ export function OfficerAiCapabilitiesPage() {
                     type="button"
                     aria-label={historyOpen ? 'Hide chat history' : 'Show chat history'}
                     onClick={() => setHistoryOpen((v) => !v)}
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[var(--ls-divider)] text-xs text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-surface-subtle)]"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--ls-radius-button)] border border-[var(--ls-border)] text-[var(--ls-ink-secondary)] ls-transition-color hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)]"
                   >
-                    ☰
+                    <PanelLeft size={16} strokeWidth={1.75} aria-hidden="true" />
                   </button>
                   <span className="min-w-0 truncate text-sm font-semibold text-[var(--ls-ink)]">
                     {activeDepartmentView.employee_name}

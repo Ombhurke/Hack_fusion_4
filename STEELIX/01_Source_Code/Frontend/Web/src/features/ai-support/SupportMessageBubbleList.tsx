@@ -1,4 +1,5 @@
 import React from 'react'
+import { Bot } from 'lucide-react'
 import type { LanguageCode } from '../../types/citizen'
 import { EVIDENCE_INPUT_ACCEPT } from '../evidence/evidence-utils'
 import { DraftReviewSubmitCard } from './DraftReviewSubmitCard'
@@ -232,9 +233,9 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
             <div className="flex items-start gap-2.5">
               <span
                 aria-hidden="true"
-                className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[#D4E2E7] bg-[#F2F7F9] text-xs font-semibold text-[#24586D]"
+                className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink-secondary)]"
               >
-                ✦
+                <Bot size={13} strokeWidth={1.75} />
               </span>
               <span className="min-w-0 flex-1">{m.content}</span>
             </div>

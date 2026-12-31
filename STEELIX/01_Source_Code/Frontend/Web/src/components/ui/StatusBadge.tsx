@@ -1,5 +1,6 @@
 import React from 'react'
-import { AlertCircleIcon, AlertTriangleIcon, CheckIcon, InfoIcon } from '../Icons'
+import { cn } from '../../lib/cn'
+import { ToneIcon } from '../icons/statusIcons'
 import { STATUS_TONE_STYLES, type BadgeTone } from './statusTokens'
 
 export type { BadgeTone }
@@ -12,25 +13,6 @@ export interface StatusBadgeProps {
   className?: string
 }
 
-function renderDefaultToneIcon(tone: BadgeTone): React.ReactNode {
-  switch (tone) {
-    case 'success':
-      return <CheckIcon className="h-3.5 w-3.5 shrink-0" />
-    case 'warning':
-      return <AlertTriangleIcon className="h-3.5 w-3.5 shrink-0" />
-    case 'danger':
-      return <AlertCircleIcon className="h-3.5 w-3.5 shrink-0" />
-    case 'info':
-      return <InfoIcon className="h-3.5 w-3.5 shrink-0" />
-    default:
-      return (
-        <svg viewBox="0 0 12 12" className="h-2.5 w-2.5 shrink-0" fill="currentColor" aria-hidden="true">
-          <circle cx="6" cy="6" r="3" />
-        </svg>
-      )
-  }
-}
-
 export const StatusBadge: React.FC<StatusBadgeProps> = ({
   tone = 'neutral',
   label,
@@ -40,11 +22,20 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({
 }) => (
   <span
     data-status-tone={tone}
-    className={`loksuno-status-pill inline-flex items-center gap-1.5 rounded-[var(--ls-radius-full)] border font-medium leading-tight ${
-      size === 'md' ? 'px-3 py-1 text-sm' : 'px-2.5 py-0.5 text-sm'
-    } ${STATUS_TONE_STYLES[tone]} ${className}`}
+    className={cn(
+      'loksuno-status-pill inline-flex items-center gap-1.5 rounded-[var(--ls-radius-badge)] border font-medium leading-tight whitespace-nowrap',
+      size === 'md' ? 'px-2.5 py-1 text-[13px]' : 'px-2 py-0.5 text-xs',
+      STATUS_TONE_STYLES[tone],
+      className,
+    )}
   >
-    {icon ?? renderDefaultToneIcon(tone)}
+    {icon ? (
+      <span aria-hidden="true" className="inline-flex shrink-0 items-center">
+        {icon}
+      </span>
+    ) : (
+      <ToneIcon tone={tone} className={size === 'md' ? 'h-3.5 w-3.5' : 'h-3 w-3'} />
+    )}
     <span>{label}</span>
   </span>
 )

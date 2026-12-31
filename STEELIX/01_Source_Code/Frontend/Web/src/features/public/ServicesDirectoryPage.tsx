@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react'
+import { Droplets, Lightbulb, PawPrint, Route, Trash2, Trees } from 'lucide-react'
 import { EmergencyCallButton } from '../../components/EmergencyCallButton'
+import { DEFAULT_ICON_STROKE } from '../../components/icons/iconSizes'
 import { InlineNotice } from '../../components/ui'
 import { PublicLayout } from '../../layouts/PublicLayout'
 import { buildLoginUrlWithReturn } from '../../routes/routeRegistry'
@@ -9,46 +11,20 @@ import {
 } from './serviceCatalog'
 
 export const ServiceCategoryIcon: React.FC<{ slug: string }> = ({ slug }) => {
+  const cls = 'h-[18px] w-[18px] shrink-0'
   switch (slug) {
     case 'water-supply':
-      return (
-        <svg viewBox="0 0 20 20" className="h-4.5 w-4.5" fill="none" stroke="currentColor" strokeWidth={1.6} aria-hidden="true">
-          <path strokeLinecap="round" strokeLinejoin="round" d="M10 3.2c2.8 3.6 4.8 6 4.8 8.3a4.8 4.8 0 1 1-9.6 0c0-2.3 2-4.7 4.8-8.3Z" />
-        </svg>
-      )
+      return <Droplets strokeWidth={DEFAULT_ICON_STROKE} aria-hidden="true" className={cls} />
     case 'roads-transport':
-      return (
-        <svg viewBox="0 0 20 20" className="h-4.5 w-4.5" fill="none" stroke="currentColor" strokeWidth={1.6} aria-hidden="true">
-          <path strokeLinecap="round" d="M6.2 3.5L3.8 16.5M13.8 3.5l2.4 13M10 4.5v2.2M10 9.1v2.2M10 13.7v2.3" />
-        </svg>
-      )
+      return <Route strokeWidth={DEFAULT_ICON_STROKE} aria-hidden="true" className={cls} />
     case 'sanitation':
-      return (
-        <svg viewBox="0 0 20 20" className="h-4.5 w-4.5" fill="none" stroke="currentColor" strokeWidth={1.6} aria-hidden="true">
-          <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 6h11M7.5 6V4.2h5V6M6.2 6l.7 10.2h6.2L13.8 6" />
-        </svg>
-      )
+      return <Trash2 strokeWidth={DEFAULT_ICON_STROKE} aria-hidden="true" className={cls} />
     case 'street-lighting':
-      return (
-        <svg viewBox="0 0 20 20" className="h-4.5 w-4.5" fill="none" stroke="currentColor" strokeWidth={1.6} aria-hidden="true">
-          <path strokeLinecap="round" strokeLinejoin="round" d="M10 3.2a4.6 4.6 0 0 0-2.8 8.2c.5.4.8 1 .8 1.6v.8h4v-.8c0-.6.3-1.2.8-1.6A4.6 4.6 0 0 0 10 3.2ZM8.3 16.5h3.4" />
-        </svg>
-      )
+      return <Lightbulb strokeWidth={DEFAULT_ICON_STROKE} aria-hidden="true" className={cls} />
     case 'environment':
-      return (
-        <svg viewBox="0 0 20 20" className="h-4.5 w-4.5" fill="none" stroke="currentColor" strokeWidth={1.6} aria-hidden="true">
-          <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 14.5C4.5 9.5 8.5 5 15.5 4.5c-.5 7-5 11-10 11-.4 0-.7 0-1-.1ZM4.5 15.5L11 9" />
-        </svg>
-      )
+      return <Trees strokeWidth={DEFAULT_ICON_STROKE} aria-hidden="true" className={cls} />
     default:
-      return (
-        <svg viewBox="0 0 20 20" className="h-4.5 w-4.5" fill="none" stroke="currentColor" strokeWidth={1.6} aria-hidden="true">
-          <circle cx="6.2" cy="7" r="1.3" />
-          <circle cx="10" cy="5.5" r="1.3" />
-          <circle cx="13.8" cy="7" r="1.3" />
-          <path strokeLinecap="round" strokeLinejoin="round" d="M10 10c2.2 0 3.8 1.6 3.8 3.6 0 1.3-.9 2.2-2.2 2.2-.8 0-1.1-.3-1.6-.3s-.8.3-1.6.3c-1.3 0-2.2-.9-2.2-2.2C6.2 11.6 7.8 10 10 10Z" />
-        </svg>
-      )
+      return <PawPrint strokeWidth={DEFAULT_ICON_STROKE} aria-hidden="true" className={cls} />
   }
 }
 
