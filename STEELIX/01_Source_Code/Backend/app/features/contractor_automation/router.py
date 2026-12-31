@@ -30,6 +30,7 @@ from app.features.contractor_automation.schemas import (
     ContractorRespondRequest,
     ContractorWorkspaceResponse,
     CreateContractorAssignmentRequest,
+    OfficerProofAssessment,
     OfficerVerifyEvidenceRequest,
     ReassignContractorRequest,
     SweepTimeoutsResponse,
@@ -128,6 +129,19 @@ async def officer_upload_completion_evidence(
         settings=settings,
         actor=actor,
     )
+
+
+@router.get(
+    "/officer/contractor-assignments/{assignment_id}/proof-assessment",
+    response_model=OfficerProofAssessment,
+)
+def read_proof_assessment(
+    assignment_id: uuid.UUID,
+    actor: AuthenticatedCitizen = Depends(get_current_citizen),
+    settings: Settings = Depends(get_settings),
+) -> OfficerProofAssessment:
+    """Advisory comparison of the newest BEFORE and AFTER photo, for the reviewing officer only."""
+    return service.get_proof_assessment(actor, assignment_id, settings)
 
 
 @router.post(

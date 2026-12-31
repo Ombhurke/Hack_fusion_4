@@ -201,6 +201,34 @@ class OfficerVerifyEvidenceRequest(BaseModel):
     target_terminal_status: Literal["RESOLVED", "CLOSED"] = "RESOLVED"
 
 
+class OfficerProofAssessment(BaseModel):
+    """Advisory BEFORE / AFTER photo comparison. For officers only, never a contractor response."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    assignment_id: uuid.UUID
+    before_evidence_id: uuid.UUID | None = None
+    after_evidence_id: uuid.UUID | None = None
+    verdict: Literal[
+        "LIKELY_DUPLICATE_IMAGE",
+        "SAME_SPOT_WORK_VISIBLE",
+        "SAME_SPOT_LOW_CHANGE",
+        "SAME_GPS_DIFFERENT_SCENE",
+        "LOCATION_MISMATCH",
+        "GPS_MISSING_REVIEW",
+        "INSUFFICIENT_DATA",
+    ]
+    combined_score: int = Field(ge=0, le=100)
+    one_line_summary: str
+    risk_flags: list[str] = Field(default_factory=list)
+    exact_sha256_match: bool = False
+    dhash_hamming_distance: int | None = Field(default=None, ge=0, le=64)
+    dhash_similarity_pct: float | None = None
+    scene_edge_similarity_pct: float | None = None
+    visual_change_pct: float | None = None
+    gps_distance_meters: float | None = None
+
+
 class ContractorPortalAssignmentView(BaseModel):
     """Sanitized assignment view shown on the contractor response & upload page."""
 

@@ -160,6 +160,30 @@ export interface ContractorPortalAssignmentView {
   evidence: ContractorCompletionEvidenceItem[]
 }
 
+/** Advisory BEFORE / AFTER photo comparison. Officer endpoint only; never show it to a contractor. */
+export interface OfficerProofAssessment {
+  assignment_id: string
+  before_evidence_id: string | null
+  after_evidence_id: string | null
+  verdict:
+    | 'LIKELY_DUPLICATE_IMAGE'
+    | 'SAME_SPOT_WORK_VISIBLE'
+    | 'SAME_SPOT_LOW_CHANGE'
+    | 'SAME_GPS_DIFFERENT_SCENE'
+    | 'LOCATION_MISMATCH'
+    | 'GPS_MISSING_REVIEW'
+    | 'INSUFFICIENT_DATA'
+  combined_score: number
+  one_line_summary: string
+  risk_flags: string[]
+  exact_sha256_match: boolean
+  dhash_hamming_distance: number | null
+  dhash_similarity_pct: number | null
+  scene_edge_similarity_pct: number | null
+  visual_change_pct: number | null
+  gps_distance_meters: number | null
+}
+
 export interface SweepTimeoutsResponse {
   scanned_count: number
   calls_attempted: number
@@ -264,6 +288,12 @@ export async function uploadOfficerCompletionEvidence(
       method: 'POST',
       body: formData,
     },
+  )
+}
+
+export async function fetchOfficerProofAssessment(assignmentId: string): Promise<OfficerProofAssessment> {
+  return authJson<OfficerProofAssessment>(
+    `/officer/contractor-assignments/${encodeURIComponent(assignmentId)}/proof-assessment`,
   )
 }
 

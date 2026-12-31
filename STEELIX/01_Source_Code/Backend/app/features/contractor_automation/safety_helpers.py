@@ -76,6 +76,33 @@ def evaluate_gps_proximity(
     return GpsProximityResult("OUTSIDE_RADIUS", dist, max_radius_meters, True)
 
 
+@dataclass(frozen=True)
+class BeforeAfterProximityResult:
+    status: Literal["MATCHED", "OUTSIDE_RANGE", "GPS_MISSING"]
+    distance_meters: float | None
+    radius_meters: float
+
+
+def evaluate_before_after_proximity(
+    *,
+    before_lat: float | None,
+    before_lon: float | None,
+    after_lat: float | None,
+    after_lon: float | None,
+    max_radius_meters: float = DEFAULT_GPS_RADIUS_METERS,
+) -> BeforeAfterProximityResult:
+    """Compare where the BEFORE and the AFTER photo were taken. Advisory only."""
+    if before_lat is None or before_lon is None or after_lat is None or after_lon is None:
+        return BeforeAfterProximityResult("GPS_MISSING", None, max_radius_meters)
+    dist = haversine_distance_meters(
+        float(before_lat), float(before_lon), float(after_lat), float(after_lon)
+    )
+    status: Literal["MATCHED", "OUTSIDE_RANGE"] = (
+        "MATCHED" if dist <= max_radius_meters else "OUTSIDE_RANGE"
+    )
+    return BeforeAfterProximityResult(status, dist, max_radius_meters)
+
+
 def is_within_ist_calling_hours(
     now_utc: datetime | None = None,
     *,

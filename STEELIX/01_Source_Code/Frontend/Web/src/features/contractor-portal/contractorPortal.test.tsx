@@ -15,6 +15,88 @@ const Wrap: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   </AccessibilityProvider>
 )
 
+describe('Officer-only photo assessment line', () => {
+  const photo = (id: string, evidence_role: 'BEFORE' | 'AFTER', verification_status = 'PENDING_REVIEW') => ({
+    id, evidence_role, verification_status, assignment_id: 'a1', grievance_id: 'g1', original_filename: `${id}.jpg`,
+    gps_source: 'exif', gps_verification_status: 'WITHIN_RADIUS', completion_notes: '', review_reason: null,
+    submitted_at: '2026-12-31T06:00:00Z',
+  })
+  const workspace = (evidence: ReturnType<typeof photo>[]) =>
+    vi.spyOn(contractorApi, 'fetchContractorWorkspace').mockResolvedValue({
+      assignments: [{ id: 'a1', grievance_id: 'g1', contractor_name: 'Unit 1', evidence }],
+    } as never)
+  const answer = (over: Partial<contractorApi.OfficerProofAssessment>) =>
+    vi.spyOn(contractorApi, 'fetchOfficerProofAssessment').mockResolvedValue({
+      assignment_id: 'a1', verdict: 'SAME_SPOT_WORK_VISIBLE', combined_score: 82,
+      one_line_summary: 'Same spot, visible change (GPS 24.5 m · Scene 74% · Change 18%)', ...over,
+    } as contractorApi.OfficerProofAssessment)
+  const show = (refreshToken = 0) => (
+    <Wrap><ContractorEvidenceReviewSection trackingRef="LS-1" grievanceId="g1" refreshToken={refreshToken} /></Wrap>
+  )
+  const both = [photo('after', 'AFTER'), photo('before', 'BEFORE')]
+
+  it('shows one line with a tone and leaves every review button alone', async () => {
+    workspace(both)
+    const assess = answer({})
+    const { rerender } = render(show())
+    const line = await screen.findByText('Verification score: 82/100 · Same spot, visible change (GPS 24.5 m · Scene 74% · Change 18%)')
+    expect(line).toHaveAttribute('data-tone', 'success')
+    expect(screen.getAllByText(/Verification score/)).toHaveLength(1)
+    expect(screen.getByRole('button', { name: 'Approve & Resolve' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Reject to Rework' })).toBeEnabled()
+    expect(assess).toHaveBeenCalledTimes(1)
+    rerender(show(1))
+    await waitFor(() => expect(assess).toHaveBeenCalledTimes(2))
+  })
+  it.each([
+    ['LIKELY_DUPLICATE_IMAGE', 'danger'], ['LOCATION_MISMATCH', 'danger'], ['SAME_SPOT_LOW_CHANGE', 'warning'],
+    ['SAME_GPS_DIFFERENT_SCENE', 'warning'], ['GPS_MISSING_REVIEW', 'warning'],
+  ] as const)('gives %s the %s tone', async (verdict, tone) => {
+    workspace(both)
+    answer({ verdict, combined_score: 15 })
+    const { unmount } = render(show())
+    expect(await screen.findByText(/^Verification score: 15\/100/)).toHaveAttribute('data-tone', tone)
+    unmount()
+  })
+  it('stays quiet when the photos cannot be compared', async () => {
+    workspace(both)
+    answer({ verdict: 'INSUFFICIENT_DATA', combined_score: 0, one_line_summary: 'Photos could not be loaded' })
+    const { unmount } = render(show())
+    expect(await screen.findByText('Verification score unavailable · Photos could not be loaded')).toHaveAttribute('data-tone', 'neutral')
+    unmount()
+    vi.spyOn(contractorApi, 'fetchOfficerProofAssessment').mockRejectedValue(new Error('offline'))
+    render(show())
+    expect(await screen.findByText('Verification score unavailable')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Approve & Resolve' })).toBeEnabled()
+  })
+  it('asks only when a BEFORE and an AFTER photo are both active', async () => {
+    workspace([photo('after', 'AFTER'), photo('before', 'BEFORE', 'REJECTED')])
+    const assess = answer({})
+    assess.mockClear()
+    render(show())
+    await screen.findByText('after.jpg')
+    expect(assess).not.toHaveBeenCalled()
+    expect(screen.queryByText(/Verification score/)).toBeNull()
+  })
+  it('never reaches the contractor page', async () => {
+    const assess = answer({})
+    assess.mockClear()
+    window.history.pushState({}, '', '/contractor/respond?assignment=a1&token=tok123456')
+    vi.spyOn(contractorApi, 'fetchContractorPortalAssignment').mockResolvedValue({
+      assignment_id: 'a1', tracking_ref: 'LS-1', grievance_title: 'Pothole', grievance_summary: '', location_label: 'Nanded',
+      department_name: 'PWD', contractor_name: 'Unit 1', assignment_status: 'IN_PROGRESS', work_instructions: 'Fix it',
+      visit_date: '2026-12-31', visit_window_start: '10:00:00', visit_window_end: '12:00:00',
+      resolution_deadline: '2026-12-31T12:00:00Z', confirmation_deadline: '2026-12-31T12:00:00Z',
+      confirmation_decision_note: null, confirmed_at: null, evidence: both,
+    } as never)
+    const { container } = render(<Wrap><ContractorPortalPage /></Wrap>)
+    await waitFor(() => expect(container.textContent).toContain('LS-1'))
+    expect(container.textContent).not.toMatch(/Verification score|duplicate image|visible change/i)
+    expect(assess).not.toHaveBeenCalled()
+  })
+})
+
 describe('Group 3 Contractor Assignment & Multi-Channel UI', () => {
   it('renders honest readiness banners, assignments, evidence verification, and logs', async () => {
     vi.spyOn(fieldworkApi, 'fetchActiveFieldContacts').mockResolvedValue([

@@ -3,9 +3,11 @@ import { StatusBadge, type BadgeTone } from '../../components/ui'
 import { useLocale } from '../../i18n/localeContextState'
 import {
   fetchContractorWorkspace,
+  fetchOfficerProofAssessment,
   signContractorEvidenceUrl,
   verifyCompletionEvidence,
   type ContractorCompletionEvidenceItem,
+  type OfficerProofAssessment,
 } from '../contractor-portal/contractorApi'
 
 export interface ContractorEvidenceReviewSectionProps {
@@ -39,6 +41,34 @@ function verificationBadge(status: string): { label: string; tone: BadgeTone } {
   if (status === 'APPROVED') return { label: 'Approved', tone: 'success' }
   if (status === 'REJECTED') return { label: 'Rejected', tone: 'danger' }
   return { label: 'Pending review', tone: 'warning' }
+}
+
+const ASSESSMENT_TONE: Record<OfficerProofAssessment['verdict'], 'success' | 'warning' | 'danger' | 'neutral'> = {
+  SAME_SPOT_WORK_VISIBLE: 'success',
+  SAME_SPOT_LOW_CHANGE: 'warning',
+  SAME_GPS_DIFFERENT_SCENE: 'warning',
+  GPS_MISSING_REVIEW: 'warning',
+  LIKELY_DUPLICATE_IMAGE: 'danger',
+  LOCATION_MISMATCH: 'danger',
+  INSUFFICIENT_DATA: 'neutral',
+}
+const TONE_CLASS = {
+  success: 'border-[var(--ls-state-success-border)] text-[var(--ls-state-success-fg)]',
+  warning: 'border-[var(--ls-state-warning-border)] text-[var(--ls-state-warning-fg)]',
+  danger: 'border-[var(--ls-state-danger-border)] text-[var(--ls-state-danger-fg)]',
+  neutral: 'border-[var(--ls-divider)] text-[var(--ls-muted)]',
+}
+
+/** Advice in one line. It never decides, and no button depends on it. Null means that the call failed. */
+const AssessmentLine: React.FC<{ result: OfficerProofAssessment | null }> = ({ result }) => {
+  const tone = result ? ASSESSMENT_TONE[result.verdict] : 'neutral'
+  const scored = result && result.verdict !== 'INSUFFICIENT_DATA'
+  return (
+    <p data-tone={tone} className={`rounded-md border px-2.5 py-1.5 font-mono text-xs tabular-nums ${TONE_CLASS[tone]}`}>
+      {scored ? `Verification score: ${result.combined_score}/100` : 'Verification score unavailable'}
+      {result ? ` · ${result.one_line_summary}` : ''}
+    </p>
+  )
 }
 
 /**
@@ -105,6 +135,27 @@ export const ContractorEvidenceReviewSection: React.FC<ContractorEvidenceReviewS
   useEffect(() => {
     void loadEvidence()
   }, [loadEvidence, refreshToken])
+
+  // One question for each assignment that has both photos. Its text changes when a photo does.
+  const isActive = (ev: ContractorCompletionEvidenceItem) => ev.verification_status !== 'REJECTED'
+  const isBefore = (ev: ContractorCompletionEvidenceItem) => (ev.evidence_role || 'AFTER').toUpperCase() === 'BEFORE'
+  const comparable = [...new Set(items.map((ev) => ev.assignment_id))].filter((id) => {
+    const active = items.filter((ev) => ev.assignment_id === id && isActive(ev))
+    return active.some(isBefore) && active.some((ev) => !isBefore(ev))
+  })
+  const question = comparable
+    .map((id) => `${id}:${items.filter((ev) => ev.assignment_id === id && isActive(ev)).map((ev) => ev.id).join('+')}`)
+    .join('|')
+  const [assessments, setAssessments] = useState<Record<string, OfficerProofAssessment | null>>({})
+  useEffect(() => {
+    let current = true
+    for (const id of question ? question.split('|').map((part) => part.split(':')[0]) : []) {
+      fetchOfficerProofAssessment(id)
+        .catch(() => null)
+        .then((result) => { if (current) setAssessments((held) => ({ ...held, [id]: result })) })
+    }
+    return () => { current = false }
+  }, [question, refreshToken])
 
   const handleTogglePreview = async (ev: ContractorCompletionEvidenceItem) => {
     const existing = previewUrls[ev.id]
@@ -206,6 +257,8 @@ export const ContractorEvidenceReviewSection: React.FC<ContractorEvidenceReviewS
           {error}
         </p>
       ) : null}
+
+      {comparable.map((id) => (id in assessments ? <AssessmentLine key={id} result={assessments[id]} /> : null))}
 
       <ul className="space-y-2.5">
         {items.map((ev) => {

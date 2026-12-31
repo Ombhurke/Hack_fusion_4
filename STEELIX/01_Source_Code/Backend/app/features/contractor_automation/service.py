@@ -6,7 +6,9 @@ import hashlib
 import logging
 import re
 import secrets
+import threading
 import uuid
+from collections import OrderedDict
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -31,6 +33,7 @@ from app.features.contractor_automation.schemas import (
     ContractorRespondRequest,
     ContractorWorkspaceResponse,
     CreateContractorAssignmentRequest,
+    OfficerProofAssessment,
     OfficerVerifyEvidenceRequest,
     ReassignContractorRequest,
     SweepTimeoutsResponse,
@@ -53,6 +56,7 @@ from app.features.officer_dashboard.service import (
 )
 from app.services.evidence_service import (
     create_signed_url_server_side,
+    download_storage_object_server_side,
     upload_storage_object_server_side,
 )
 from app.services.evidence_validation import (
@@ -2949,6 +2953,131 @@ def get_evidence_signed_url(
         "signed_url": signed_url,
         "expires_in_seconds": settings.evidence_signed_url_ttl_seconds,
     }
+
+
+_PROOF_ASSESSMENT_LIMIT = 256
+_PROOF_ASSESSMENTS: OrderedDict[tuple[Any, ...], OfficerProofAssessment] = OrderedDict()
+_PROOF_ASSESSMENTS_LOCK = threading.Lock()
+
+
+def _remember_proof_assessment(key: tuple[Any, ...], result: OfficerProofAssessment) -> None:
+    with _PROOF_ASSESSMENTS_LOCK:
+        _PROOF_ASSESSMENTS[key] = result
+        _PROOF_ASSESSMENTS.move_to_end(key)
+        while len(_PROOF_ASSESSMENTS) > _PROOF_ASSESSMENT_LIMIT:
+            _PROOF_ASSESSMENTS.popitem(last=False)
+
+
+def get_proof_assessment(
+    actor: AuthenticatedCitizen,
+    assignment_id: uuid.UUID,
+    settings: Settings,
+) -> OfficerProofAssessment:
+    """Advisory comparison of the newest BEFORE and AFTER photo that is not rejected.
+
+    A storage or image problem is an answer here, never an error: the officer's review goes on.
+    """
+    from app.features.contractor_automation.image_similarity import assess_before_after
+    from app.features.contractor_automation.safety_helpers import (
+        evaluate_before_after_proximity,
+        evaluate_gps_proximity,
+    )
+
+    with open_rls_transaction(actor.user_id, settings=settings) as conn:
+        row = conn.execute(
+            """
+            SELECT a.grievance_id, g.department_id, g.jurisdiction_id
+            FROM app.contractor_assignments a
+            JOIN app.grievances g ON g.id = a.grievance_id
+            WHERE a.id = %s;
+            """,
+            (assignment_id,),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Assignment not found.")
+        _authorize_dept_jurisdiction(conn, actor.user_id, row[1], row[2])
+        photos = conn.execute(
+            """
+            SELECT id, storage_bucket, storage_object_key, sha256, gps_latitude, gps_longitude,
+                   completion_notes
+            FROM app.contractor_completion_evidence
+            WHERE assignment_id = %s AND verification_status <> 'REJECTED'
+            ORDER BY submitted_at DESC;
+            """,
+            (assignment_id,),
+        ).fetchall()
+        case_lat, case_lon, _ = _lookup_grievance_coords(conn, row[0])
+
+    newest: dict[str, Any] = {}
+    for photo in photos:
+        newest.setdefault(_parse_evidence_role_and_notes(photo[6])[0], photo)
+    before, after = newest.get("BEFORE"), newest.get("AFTER")
+    radius = float(settings.evidence_max_gps_distance_meters)
+    proximity = evaluate_before_after_proximity(
+        before_lat=before[4] if before else None,
+        before_lon=before[5] if before else None,
+        after_lat=after[4] if after else None,
+        after_lon=after[5] if after else None,
+        max_radius_meters=radius,
+    )
+    site = evaluate_gps_proximity(
+        photo_lat=after[4] if after else None,
+        photo_lon=after[5] if after else None,
+        case_lat=case_lat,
+        case_lon=case_lon,
+        max_radius_meters=radius,
+    )
+
+    key: tuple[Any, ...] | None = None
+    files: list[bytes | None] = [None, None]
+    if before and after:
+        # The place of the case can still be corrected, so its distance is part of the key.
+        key = (before[0], before[3], after[0], after[3], round(radius), site.distance_meters)
+        with _PROOF_ASSESSMENTS_LOCK:
+            known = _PROOF_ASSESSMENTS.get(key)
+        if known is not None:
+            return known
+        try:
+            files = [
+                download_storage_object_server_side(
+                    settings=settings, bucket=str(p[1]), object_key=str(p[2])
+                )
+                for p in (before, after)
+            ]
+        except Exception as exc:  # advisory only: any storage failure is "no answer"
+            logger.warning("Proof assessment photos unavailable: %s", type(exc).__name__)
+            key = None  # try again next time
+
+    result = assess_before_after(
+        before_bytes=files[0],
+        after_bytes=files[1],
+        before_sha256=before[3] if before else None,
+        after_sha256=after[3] if after else None,
+        proximity=proximity,
+        site_distance_metres=site.distance_meters,
+    )
+    view = OfficerProofAssessment(
+        assignment_id=assignment_id,
+        before_evidence_id=before[0] if before else None,
+        after_evidence_id=after[0] if after else None,
+        verdict=result.verdict,
+        combined_score=result.combined_score,
+        one_line_summary=(
+            "Photos could not be loaded"
+            if before and after and key is None
+            else result.one_line_summary
+        ),
+        risk_flags=list(result.risk_flags),
+        exact_sha256_match=result.exact_sha256_match,
+        dhash_hamming_distance=result.dhash_hamming_distance,
+        dhash_similarity_pct=result.dhash_similarity_pct,
+        scene_edge_similarity_pct=result.scene_edge_similarity_pct,
+        visual_change_pct=result.visual_change_pct,
+        gps_distance_meters=result.gps_distance_meters,
+    )
+    if key is not None:
+        _remember_proof_assessment(key, view)
+    return view
 
 
 def process_contractor_voice_fallback_job(
