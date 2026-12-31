@@ -140,24 +140,23 @@ def test_lifecycle_media_image_sanitization_dimension_and_video_gate() -> None:
     with Image.open(io.BytesIO(res.sanitized_bytes)) as clean_probe:
         assert len(clean_probe.getexif()) == 0
 
-    # Dimension guard rejects oversized coordinates cleanly
-    try:
-        validate_lifecycle_media_payload(
-            raw_bytes=jpeg_bytes,
-            raw_filename="repair_done.jpg",
-            declared_mime_type="image/jpeg",
-            purpose="RESOLUTION_EVIDENCE",
-            grievance_id=gid,
-            scope_id=aid,
-            max_image_size_mb=10,
-            max_image_dimension_px=50,
-            video_enabled=False,
-            max_video_size_mb=25,
-            allow_pdf=False,
-        )
-        raise AssertionError("Expected dimension limit rejection")
-    except EvidenceValidationError as exc:
-        assert "50px" in str(exc)
+    # A camera JPEG over the dimension limit is made smaller; test_large_phone_photos.py covers
+    # the large files that are still refused.
+    small = validate_lifecycle_media_payload(
+        raw_bytes=jpeg_bytes,
+        raw_filename="repair_done.jpg",
+        declared_mime_type="image/jpeg",
+        purpose="RESOLUTION_EVIDENCE",
+        grievance_id=gid,
+        scope_id=aid,
+        max_image_size_mb=10,
+        max_image_dimension_px=50,
+        video_enabled=False,
+        max_video_size_mb=25,
+        allow_pdf=False,
+    )
+    assert small.image_width is not None and 45 <= small.image_width <= 50
+    assert small.image_height is not None and small.image_height <= 50
 
     # Video signature is explicitly gated when resolution_video_evidence_enabled=False
     mp4_header = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2"

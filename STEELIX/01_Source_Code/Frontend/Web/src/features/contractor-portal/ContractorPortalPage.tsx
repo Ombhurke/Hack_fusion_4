@@ -32,7 +32,7 @@ function formatCoordPair(lat?: number | null, lon?: number | null): string | nul
 }
 
 const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp'])
-const MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+const MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 
 function gpsBadge(
   status?: string,
@@ -235,7 +235,7 @@ export const ContractorPortalPage: React.FC = () => {
     if (file.size > MAX_UPLOAD_BYTES) {
       setPhotoFile(null)
       setPhotoPreviewUrl(null)
-      setError('Image is larger than 10 MB. Please upload a photo under 10 MB.')
+      setError('Image is larger than 25 MB. Please upload a photo under 25 MB.')
       return
     }
     setError(null)

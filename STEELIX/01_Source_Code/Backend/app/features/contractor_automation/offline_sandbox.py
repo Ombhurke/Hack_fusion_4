@@ -40,6 +40,7 @@ from app.features.contractor_automation.transports import (
     extract_exif_metadata_from_image_bytes,
 )
 from app.services.evidence_validation import (
+    CAMERA_PHOTO_MAX_UPLOAD_MB,
     EvidenceValidationError,
     validate_lifecycle_media_payload,
 )
@@ -294,6 +295,7 @@ def upload_offline_sandbox_evidence(
             grievance_id=OFFLINE_SANDBOX_GRIEVANCE_ID,
             scope_id=OFFLINE_SANDBOX_ASSIGNMENT_ID,
             max_image_size_mb=settings.resolution_image_max_file_size_mb,
+            max_upload_size_mb=CAMERA_PHOTO_MAX_UPLOAD_MB,
             max_image_dimension_px=settings.resolution_image_max_dimension_px,
             video_enabled=False,
             max_video_size_mb=settings.resolution_video_max_file_size_mb,

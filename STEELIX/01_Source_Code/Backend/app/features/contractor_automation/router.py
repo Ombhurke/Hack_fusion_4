@@ -37,6 +37,8 @@ from app.features.contractor_automation.schemas import (
 )
 from app.features.contractor_automation.transports import validate_twilio_signature
 from app.features.officer_dashboard.service import resolve_staff_scopes
+from app.services.evidence_service import read_bounded_upload
+from app.services.evidence_validation import CAMERA_PHOTO_MAX_UPLOAD_MB
 
 router = APIRouter(tags=["contractor-automation"])
 
@@ -116,7 +118,7 @@ async def officer_upload_completion_evidence(
     settings: Settings = Depends(get_settings),
 ) -> ContractorCompletionEvidenceItem:
     """Upload BEFORE/AFTER completion photograph with EXIF GPS extraction under officer scope."""
-    raw = await file.read()
+    raw = await read_bounded_upload(file, max_mb=CAMERA_PHOTO_MAX_UPLOAD_MB)
     return service.upload_completion_evidence(
         assignment_id=assignment_id,
         filename=file.filename,
@@ -225,7 +227,7 @@ async def contractor_token_upload_evidence(
     settings: Settings = Depends(get_settings),
 ) -> ContractorCompletionEvidenceItem:
     """Contractor uploads genuine BEFORE/AFTER photograph & GPS metadata using scoped token."""
-    raw = await file.read()
+    raw = await read_bounded_upload(file, max_mb=CAMERA_PHOTO_MAX_UPLOAD_MB)
     return service.upload_completion_evidence(
         assignment_id=assignment_id,
         filename=file.filename,
@@ -284,7 +286,7 @@ async def upload_offline_sandbox_evidence_route(
     settings: Settings = Depends(get_settings),
 ) -> ContractorCompletionEvidenceItem:
     """Run real EXIF GPS extraction & BEFORE/AFTER distance check strictly in memory."""
-    raw = await file.read()
+    raw = await read_bounded_upload(file, max_mb=CAMERA_PHOTO_MAX_UPLOAD_MB)
     return offline_sandbox.upload_offline_sandbox_evidence(
         assignment_id=assignment_id,
         token=token,

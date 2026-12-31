@@ -61,6 +61,7 @@ from app.services.evidence_service import (
     upload_storage_object_server_side,
 )
 from app.services.evidence_validation import (
+    CAMERA_PHOTO_MAX_UPLOAD_MB,
     EvidenceValidationError,
     validate_lifecycle_media_payload,
 )
@@ -2327,6 +2328,7 @@ def upload_completion_evidence(
             grievance_id=g_id,
             scope_id=assignment_id,
             max_image_size_mb=settings.resolution_image_max_file_size_mb,
+            max_upload_size_mb=CAMERA_PHOTO_MAX_UPLOAD_MB,
             max_image_dimension_px=settings.resolution_image_max_dimension_px,
             video_enabled=False,
             max_video_size_mb=settings.resolution_video_max_file_size_mb,

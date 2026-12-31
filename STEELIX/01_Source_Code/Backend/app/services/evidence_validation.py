@@ -47,6 +47,11 @@ _PILLOW_FORMAT_TO_MIME: dict[str, str] = {
 }
 
 _LIFECYCLE_MAX_PIXELS = 40_000_000
+# Phone cameras go up to 108 MP. Half of any side over 8000 px is still at least 4000 px, so
+# the JPEG decoder can skip straight to half size and never hold the full photo in memory.
+_CAMERA_JPEG_MAX_PIXELS = 110_000_000
+_SHRUNK_LONG_SIDE_PX = 4000
+CAMERA_PHOTO_MAX_UPLOAD_MB = 25
 
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
 _SAFE_DISPLAY_CHARS_RE = re.compile(r"[^A-Za-z0-9._ -]+")
@@ -134,18 +139,32 @@ def detect_mime_by_signature(raw_bytes: bytes) -> str:
     )
 
 
-def strip_image_metadata_and_validate(raw_bytes: bytes, verified_mime: str) -> bytes:
-    """Decode image with Pillow, apply EXIF orientation, and strip EXIF/GPS/XMP metadata."""
+def strip_image_metadata_and_validate(
+    raw_bytes: bytes, verified_mime: str, *, shrink_above_px: int = 8000
+) -> bytes:
+    """Decode image with Pillow, apply EXIF orientation, and strip EXIF/GPS/XMP metadata.
+
+    A JPEG with a side over `shrink_above_px`, or too many pixels, is made smaller.
+    """
     target_format = {"image/jpeg": "JPEG", "image/png": "PNG", "image/webp": "WEBP"}[verified_mime]
     try:
         with Image.open(io.BytesIO(raw_bytes)) as probe:
-            if probe.format != target_format:
+            # Many phones save a JPEG with a second preview picture inside, which Pillow calls MPO.
+            if ("JPEG" if probe.format == "MPO" else probe.format) != target_format:
                 raise EvidenceValidationError(
                     "Image header does not match decoded pixel container."
                 )
             probe.verify()
 
         with Image.open(io.BytesIO(raw_bytes)) as src:
+            width, height = src.size
+            longest = max(width, height)
+            if target_format == "JPEG" and (
+                longest > shrink_above_px or width * height > _LIFECYCLE_MAX_PIXELS
+            ):
+                side = min(_SHRUNK_LONG_SIDE_PX, shrink_above_px)
+                target = (max(1, width * side // longest), max(1, height * side // longest))
+                src.thumbnail(target, reducing_gap=1.0)
             oriented = ImageOps.exif_transpose(src)
             if target_format == "JPEG" and oriented.mode not in {"RGB", "L"}:
                 oriented = oriented.convert("RGB")
@@ -158,8 +177,7 @@ def strip_image_metadata_and_validate(raw_bytes: bytes, verified_mime: str) -> b
                 oriented = oriented.convert("RGBA" if "A" in oriented.getbands() else "RGB")
 
             # Construct a fresh pixel-only image so EXIF, GPS, XMP, and text chunks are dropped.
-            clean_image = Image.new(oriented.mode, oriented.size)
-            clean_image.putdata(list(oriented.get_flattened_data()))
+            clean_image = Image.frombytes(oriented.mode, oriented.size, oriented.tobytes())
 
             out = io.BytesIO()
             if target_format == "JPEG":
@@ -176,6 +194,8 @@ def strip_image_metadata_and_validate(raw_bytes: bytes, verified_mime: str) -> b
         return sanitized
     except EvidenceValidationError:
         raise
+    except Image.DecompressionBombError as exc:
+        raise EvidenceValidationError("Image resolution exceeds safe pixel limit.") from exc
     except (UnidentifiedImageError, OSError, SyntaxError, ValueError) as exc:
         raise EvidenceValidationError("Uploaded image file is corrupted or unreadable.") from exc
 
@@ -315,20 +335,29 @@ def _inspect_and_strip_lifecycle_image(
     try:
         with Image.open(io.BytesIO(raw_bytes)) as dim_probe:
             width, height = dim_probe.size
+            shrinkable = (
+                verified_mime == "image/jpeg"
+                and not dim_probe.info.get("progressive")
+                and width * height <= _CAMERA_JPEG_MAX_PIXELS
+            )
         if width <= 0 or height <= 0:
             raise EvidenceValidationError("Uploaded image has invalid dimensions.")
-        if width > max_dimension_px or height > max_dimension_px:
+        if not shrinkable and max(width, height) > max_dimension_px:
             raise EvidenceValidationError(
                 f"Image dimensions ({width}x{height}) exceed {max_dimension_px}px limit."
             )
-        if width * height > _LIFECYCLE_MAX_PIXELS:
+        if not shrinkable and width * height > _LIFECYCLE_MAX_PIXELS:
             raise EvidenceValidationError("Image resolution exceeds safe pixel limit.")
     except EvidenceValidationError:
         raise
+    except Image.DecompressionBombError as exc:
+        raise EvidenceValidationError("Image resolution exceeds safe pixel limit.") from exc
     except (UnidentifiedImageError, OSError, SyntaxError, ValueError) as exc:
         raise EvidenceValidationError("Uploaded image file is corrupted or unreadable.") from exc
 
-    sanitized = strip_image_metadata_and_validate(raw_bytes, verified_mime)
+    sanitized = strip_image_metadata_and_validate(
+        raw_bytes, verified_mime, shrink_above_px=max_dimension_px
+    )
     with Image.open(io.BytesIO(sanitized)) as final_img:
         out_w, out_h = final_img.size
     return sanitized, int(out_w), int(out_h)
@@ -347,8 +376,13 @@ def validate_lifecycle_media_payload(
     video_enabled: bool,
     max_video_size_mb: int,
     allow_pdf: bool = False,
+    max_upload_size_mb: int | None = None,
 ) -> ValidatedLifecycleMediaPayload:
-    """Validate resolution/dispute evidence while gating video safely unless enabled."""
+    """Validate resolution/dispute evidence while gating video safely unless enabled.
+
+    `max_upload_size_mb` lets a photo arrive heavier than `max_image_size_mb`, which always
+    limits what is stored.
+    """
     if not raw_bytes:
         raise EvidenceValidationError("Uploaded file is empty.")
 
@@ -429,9 +463,10 @@ def validate_lifecycle_media_payload(
             height = None
         else:
             max_img_bytes = max_image_size_mb * 1024 * 1024
-            if len(raw_bytes) > max_img_bytes:
+            upload_mb = max_upload_size_mb or max_image_size_mb
+            if len(raw_bytes) > upload_mb * 1024 * 1024:
                 raise EvidenceValidationError(
-                    f"Image exceeds the maximum allowed size of {max_image_size_mb} MB."
+                    f"Image exceeds the maximum allowed size of {upload_mb} MB."
                 )
             sanitized_bytes, width, height = _inspect_and_strip_lifecycle_image(
                 raw_bytes,
