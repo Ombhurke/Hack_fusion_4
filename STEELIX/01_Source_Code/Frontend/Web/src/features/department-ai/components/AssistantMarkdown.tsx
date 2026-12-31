@@ -19,7 +19,7 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
       return (
         <strong key={key} className="font-semibold text-[var(--ls-ink)]">
-          {part.slice(2, -2)}
+          {renderInline(part.slice(2, -2), `${key}-b`)}
         </strong>
       )
     }
@@ -32,8 +32,8 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
           key={key}
           className={
             isBadgeTone
-              ? 'mx-0.5 inline-block rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0 font-mono text-[11px] font-semibold text-amber-900'
-              : 'mx-0.5 inline-block rounded border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-1.5 py-0 font-mono text-[12px] text-[var(--ls-ink)]'
+              ? 'mx-0.5 inline-block rounded-md bg-[var(--ls-state-warning-bg)] px-1.5 text-xs font-semibold text-[var(--ls-state-warning-fg)]'
+              : 'mx-0.5 inline-block break-words rounded-md bg-[var(--ls-surface-subtle)] px-1.5 font-mono text-[12.5px] text-[var(--ls-ink)]'
           }
         >
           {code}
@@ -97,10 +97,10 @@ export function AssistantMarkdown({ content }: AssistantMarkdownProps) {
       const headingText = headingMatch[2]
       const cls =
         level === 1
-          ? 'pt-2 text-base font-semibold text-[var(--ls-ink)]'
+          ? 'ls-serif pt-2 text-xl font-semibold text-[var(--ls-ink)]'
           : level === 2
-            ? 'pt-1.5 text-[15px] font-semibold text-[var(--ls-ink)]'
-            : 'pt-1 text-[13.5px] font-semibold tracking-tight text-[var(--ls-ink)]'
+            ? 'pt-2 text-[17px] font-semibold text-[var(--ls-ink)]'
+            : 'pt-1.5 text-[15px] font-semibold tracking-tight text-[var(--ls-ink)]'
       blocks.push(
         <h4 key={`h-${i}`} className={cls}>
           {renderInline(headingText, `h-${i}`)}
@@ -122,9 +122,9 @@ export function AssistantMarkdown({ content }: AssistantMarkdownProps) {
       blocks.push(
         <div
           key={`tbl-${i}`}
-          className="overflow-x-auto rounded-lg border border-[var(--ls-divider)] bg-white"
+          className="overflow-x-auto rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)]"
         >
-          <table className="w-full border-collapse text-left text-[12.5px]">
+          <table className="w-full border-collapse text-left text-sm">
             <thead>
               <tr className="border-b border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)]">
                 {headers.map((h, hIdx) => (
@@ -167,7 +167,7 @@ export function AssistantMarkdown({ content }: AssistantMarkdownProps) {
         i += 1
       }
       blocks.push(
-        <ul key={`ul-${i}`} className="space-y-1 pl-4 text-[13.5px] leading-relaxed">
+        <ul key={`ul-${i}`} className="space-y-1 pl-4 text-[15px] leading-relaxed">
           {items.map((item, idx) => (
             <li
               key={idx}
@@ -191,7 +191,7 @@ export function AssistantMarkdown({ content }: AssistantMarkdownProps) {
         i += 1
       }
       blocks.push(
-        <ol key={`ol-${i}`} className="list-decimal space-y-1 pl-5 text-[13.5px] leading-relaxed">
+        <ol key={`ol-${i}`} className="list-decimal space-y-1 pl-5 text-[15px] leading-relaxed">
           {items.map((item, idx) => (
             <li key={idx} className="text-[var(--ls-ink)] marker:text-[var(--ls-muted)]">
               {renderInline(item, `oli-${i}-${idx}`)}
@@ -212,7 +212,7 @@ export function AssistantMarkdown({ content }: AssistantMarkdownProps) {
       blocks.push(
         <blockquote
           key={`bq-${i}`}
-          className="rounded-r-md border-l-2 border-amber-400 bg-amber-50/70 px-3 py-1.5 text-[12.5px] text-amber-950"
+          className="rounded-r-md border-l-2 border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)]/60 px-3 py-2 text-sm text-[var(--ls-ink-secondary)]"
         >
           {renderInline(quoteLines.join(' '), `bq-${i}`)}
         </blockquote>,
@@ -232,11 +232,11 @@ export function AssistantMarkdown({ content }: AssistantMarkdownProps) {
       i += 1
     }
     blocks.push(
-      <p key={`p-${i}`} className="text-[13.5px] leading-relaxed text-[var(--ls-ink)]">
+      <p key={`p-${i}`} className="text-[15px] leading-relaxed text-[var(--ls-ink)]">
         {renderInline(paraLines.join(' '), `p-${i}`)}
       </p>,
     )
   }
 
-  return <div className="space-y-2.5">{blocks}</div>
+  return <div className="space-y-3">{blocks}</div>
 }

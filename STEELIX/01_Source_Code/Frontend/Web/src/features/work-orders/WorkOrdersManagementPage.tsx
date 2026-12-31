@@ -13,6 +13,8 @@ import {
 } from '../../services/authService'
 import { StaffScopeContext } from '../../services/staffScopeContext'
 import { CitizenLoginPage } from '../public/AuthPages'
+import { FigureRow, GrowBar, SegmentBar, StepTrack } from '../officer-portal/officerVisuals'
+import { PANEL, VISUAL_COLORS } from '../officer-portal/officerVisualTokens'
 import { getOfficerNavItems, getOfficerUserMenuItems } from '../officer-portal/officerNav'
 import { getCachedOfficerIsAdmin } from '../officer-portal/officerScopeCache'
 import { OfficerContentSkeleton, OfficerShellSkeleton } from '../officer-portal/OfficerSkeleton'
@@ -81,6 +83,44 @@ function availabilityTone(av: ContractorAvailabilityStatus, isActive: boolean): 
   if (av === 'BUSY') return 'warning'
   return 'success'
 }
+
+const FIELD =
+  'h-9 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 text-sm text-[var(--ls-ink)]'
+
+/** AWAITING_CONFIRMATION -> Awaiting confirmation. Display only; stored values are unchanged. */
+const pretty = (raw: string) => {
+  const text = raw.replaceAll('_', ' ').toLowerCase()
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+const TASK_STEPS: Record<string, number> = {
+  PLANNED: 1,
+  DISPATCHED: 2,
+  ACKNOWLEDGED: 3,
+  ACCEPTED: 3,
+  IN_PROGRESS: 4,
+  COMPLETED: 5,
+}
+
+const PriorityMark: React.FC<{ priority: string }> = ({ priority }) => (
+  <span className="inline-flex items-center gap-2 whitespace-nowrap text-sm text-[var(--ls-ink)]">
+    <span
+      aria-hidden="true"
+      className="h-2 w-2 rounded-full"
+      style={{
+        background:
+          priority === 'CRITICAL'
+            ? VISUAL_COLORS.late
+            : priority === 'HIGH'
+              ? VISUAL_COLORS.soon
+              : priority === 'MEDIUM'
+                ? VISUAL_COLORS.brand
+                : VISUAL_COLORS.none,
+      }}
+    />
+    {pretty(priority)}
+  </span>
+)
 
 function isoDateOffset(days: number): string {
   const d = new Date(Date.now() + days * 86_400_000)
@@ -308,6 +348,11 @@ export const WorkOrdersManagementContent: React.FC = () => {
       activeContractors: k.active_contractors,
     }
   }, [k, v4Tasks])
+
+  // Completed, cancelled, rejected or overdue orders, so the bar always adds up to the total.
+  const otherOrders = liveKpis
+    ? liveKpis.total - liveKpis.draftOrReady - liveKpis.awaiting - liveKpis.inProgress
+    : 0
 
   const handleEvaluateSuitability = async (
     deptId: string,
@@ -608,41 +653,8 @@ export const WorkOrdersManagementContent: React.FC = () => {
       showEmergencyCall={false}
     >
       <div className="space-y-4">
-        {/* Controls & Tab Bar */}
-        <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--ls-border)] bg-white px-4 py-2.5 shadow-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              id="wo-dept-scope"
-              aria-label="Department"
-              value={selectedDeptId}
-              onChange={(e) => setSelectedDeptId(e.target.value)}
-              className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
-            >
-              <option value="">All departments</option>
-              {(dirData?.departments ?? []).map((d) => (
-                <option key={d.department_id} value={d.department_id}>
-                  {d.department_name}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              onClick={() => void loadAll(false)}
-              className="rounded border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
-            >
-              Refresh
-            </button>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
-              Live
-            </span>
-          </div>
-
-          <div
-            role="tablist"
-            aria-label="Work Order Sections"
-            className="inline-flex rounded-md border border-[var(--ls-border)] bg-slate-50 p-0.5"
-          >
+        <section className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2 border-b border-[var(--ls-divider)]">
+          <div role="tablist" aria-label="Work Order Sections" className="flex max-w-full gap-6 overflow-x-auto">
             {(
               [
                 ['work_orders', 'Work Orders'],
@@ -657,15 +669,42 @@ export const WorkOrdersManagementContent: React.FC = () => {
                 role="tab"
                 aria-selected={activeTab === tabKey}
                 onClick={() => setActiveTab(tabKey)}
-                className={`rounded px-3 py-1.5 text-xs font-medium ${
+                className={`min-h-11 shrink-0 whitespace-nowrap border-b-2 px-1 text-sm font-medium transition-colors ${
                   activeTab === tabKey
-                    ? 'bg-[#24586D] text-white'
-                    : 'text-[var(--ls-ink)] hover:bg-white'
+                    ? 'border-[var(--ls-brand)] text-[var(--ls-brand)]'
+                    : 'border-transparent text-[var(--ls-ink-secondary)] hover:text-[var(--ls-ink)]'
                 }`}
               >
                 {label}
               </button>
             ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 pb-2">
+            <span className="mr-1 inline-flex items-center gap-1.5 text-xs text-[var(--ls-muted)]">
+              <span className="h-1.5 w-1.5 rounded-full bg-[var(--ls-state-success-fg)]" />
+              Live
+            </span>
+            <select
+              id="wo-dept-scope"
+              aria-label="Department"
+              value={selectedDeptId}
+              onChange={(e) => setSelectedDeptId(e.target.value)}
+              className={FIELD}
+            >
+              <option value="">All departments</option>
+              {(dirData?.departments ?? []).map((d) => (
+                <option key={d.department_id} value={d.department_id}>
+                  {d.department_name}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() => void loadAll(false)}
+              className={`${FIELD} font-medium transition-colors hover:bg-[var(--ls-hover)]`}
+            >
+              Refresh
+            </button>
           </div>
         </section>
 
@@ -698,34 +737,28 @@ export const WorkOrdersManagementContent: React.FC = () => {
           </div>
         ) : null}
 
-        {/* KPI Bar */}
+        {/* Where the work sits right now */}
         {liveKpis ? (
           <section
             aria-label="Work Order KPIs"
-            className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6"
+            className={`grid items-center gap-x-10 gap-y-5 p-5 sm:p-6 lg:grid-cols-[1fr_auto] ${PANEL}`}
           >
-            {[
-              { label: 'Total', value: liveKpis.total, tone: 'text-slate-900' },
-              { label: 'Planned / Ready', value: liveKpis.draftOrReady, tone: 'text-slate-700' },
-              { label: 'Dispatched', value: liveKpis.awaiting, tone: 'text-amber-800' },
-              { label: 'Active', value: liveKpis.inProgress, tone: 'text-[#24586D]' },
-              { label: 'Overdue', value: liveKpis.overdue, tone: 'text-red-700' },
-              { label: 'Contractors', value: liveKpis.activeContractors, tone: 'text-emerald-700' },
-            ].map((card) => (
-              <div
-                key={card.label}
-                className="rounded-lg border border-[var(--ls-border)] bg-white px-3.5 py-2.5 shadow-xs"
-              >
-                <span className="block text-[11px] font-medium text-[var(--ls-muted)]">
-                  {card.label}
-                </span>
-                <span
-                  className={`mt-0.5 block font-mono text-xl font-semibold tabular-nums ${card.tone}`}
-                >
-                  {card.value}
-                </span>
-              </div>
-            ))}
+            <SegmentBar
+              segments={[
+                { key: 'planned', label: 'Planned / Ready', value: liveKpis.draftOrReady, color: '#8fbcd4' },
+                { key: 'dispatched', label: 'Dispatched', value: liveKpis.awaiting, color: '#4a8fb3' },
+                { key: 'active', label: 'Active', value: liveKpis.inProgress, color: VISUAL_COLORS.brand },
+                ...(otherOrders > 0 ? [{ key: 'other', label: 'Other', value: otherOrders, color: '#c3cfda' }] : []),
+              ]}
+            />
+            <FigureRow
+              className="lg:border-l lg:border-[var(--ls-divider)] lg:pl-10"
+              figures={[
+                { label: 'Total', value: liveKpis.total },
+                { label: 'Overdue', value: liveKpis.overdue, alert: 'late' },
+                { label: 'Contractors', value: liveKpis.activeContractors },
+              ]}
+            />
           </section>
         ) : null}
 
@@ -737,7 +770,7 @@ export const WorkOrdersManagementContent: React.FC = () => {
         {activeTab === 'work_orders' && woData ? (
           <div className="space-y-4">
             {/* Search & Filters + Create Trigger */}
-            <section className="flex flex-wrap items-end justify-between gap-3 rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs">
+            <section className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2">
                 <input
                   type="search"
@@ -745,18 +778,18 @@ export const WorkOrdersManagementContent: React.FC = () => {
                   value={woSearch}
                   onChange={(e) => setWoSearch(e.target.value)}
                   placeholder="Search WO ID, LS ref, title, contractor..."
-                  className="w-64 rounded border border-[var(--ls-border)] px-2.5 py-1.5 text-xs"
+                  className={`${FIELD} w-72 max-w-full placeholder:text-[var(--ls-muted)]`}
                 />
                 <select
                   aria-label="Filter by work order status"
                   value={woStatusFilter}
                   onChange={(e) => setWoStatusFilter(e.target.value)}
-                  className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs"
+                  className={FIELD}
                 >
                   <option value="">All Lifecycle Statuses</option>
                   {ALL_WORK_ORDER_STATUSES.map((st) => (
                     <option key={st} value={st}>
-                      {st}
+                      {pretty(st)}
                     </option>
                   ))}
                 </select>
@@ -764,16 +797,16 @@ export const WorkOrdersManagementContent: React.FC = () => {
                   aria-label="Filter by priority"
                   value={woPriorityFilter}
                   onChange={(e) => setWoPriorityFilter(e.target.value)}
-                  className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs"
+                  className={FIELD}
                 >
                   <option value="">All Priorities</option>
                   {['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].map((pr) => (
                     <option key={pr} value={pr}>
-                      {pr}
+                      {pretty(pr)}
                     </option>
                   ))}
                 </select>
-                <label className="inline-flex items-center gap-1.5 text-xs text-[var(--ls-ink)]">
+                <label className="inline-flex items-center gap-2 px-1 text-sm text-[var(--ls-ink)]">
                   <input
                     type="checkbox"
                     checked={woOverdueOnly}
@@ -785,7 +818,7 @@ export const WorkOrdersManagementContent: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowCreateWo((v) => !v)}
-                className="rounded bg-[#24586D] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#1E4B5D]"
+                className="h-9 rounded-lg bg-[var(--ls-brand)] px-4 text-sm font-semibold text-[var(--ls-on-brand)] transition-colors hover:bg-[var(--ls-brand-hover)]"
               >
                 {showCreateWo ? 'Close Form' : '+ Generate Work Order'}
               </button>
@@ -795,16 +828,16 @@ export const WorkOrdersManagementContent: React.FC = () => {
             {showCreateWo ? (
               <form
                 onSubmit={(e) => void handleCreateWorkOrder(e)}
-                className="space-y-3 rounded-lg border border-sky-200 bg-sky-50/40 p-4 text-xs"
+                className="space-y-3 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4 text-xs"
               >
-                <h2 className="text-sm font-semibold text-slate-900">
+                <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
                   Generate Work Order from Approved Grievance
                 </h2>
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                   <div>
                     <label
                       htmlFor="wo-grievance-select"
-                      className="mb-1 block font-medium text-slate-800"
+                      className="mb-1 block font-medium text-[var(--ls-ink)]"
                     >
                       Officer-Approved Grievance (ASSIGNED / IN_PROGRESS / REOPENED)
                     </label>
@@ -813,7 +846,7 @@ export const WorkOrdersManagementContent: React.FC = () => {
                       value={woGrievanceRef}
                       onChange={(e) => setWoGrievanceRef(e.target.value)}
                       required
-                      className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                      className="w-full rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1.5"
                     >
                       <option value="">-- Select Approved Grievance --</option>
                       {woData.eligible_grievances.map((g) => (
@@ -829,7 +862,7 @@ export const WorkOrdersManagementContent: React.FC = () => {
                     </select>
                   </div>
                   <div>
-                    <label htmlFor="wo-skills" className="mb-1 block font-medium text-slate-800">
+                    <label htmlFor="wo-skills" className="mb-1 block font-medium text-[var(--ls-ink)]">
                       Required Skills (comma-separated)
                     </label>
                     <input
@@ -838,12 +871,12 @@ export const WorkOrdersManagementContent: React.FC = () => {
                       value={woSkillsInput}
                       onChange={(e) => setWoSkillsInput(e.target.value)}
                       placeholder="e.g. drainage clearance, pipeline repair"
-                      className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                      className="w-full rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1.5"
                     />
                   </div>
                 </div>
                 <div>
-                  <label htmlFor="wo-instructions" className="mb-1 block font-medium text-slate-800">
+                  <label htmlFor="wo-instructions" className="mb-1 block font-medium text-[var(--ls-ink)]">
                     Work Instructions (min 5 chars)
                   </label>
                   <textarea
@@ -854,60 +887,60 @@ export const WorkOrdersManagementContent: React.FC = () => {
                     value={woInstructions}
                     onChange={(e) => setWoInstructions(e.target.value)}
                     placeholder="Inspect junction valve, restore flow, and upload verification photo."
-                    className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                    className="w-full rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1.5"
                   />
                 </div>
 
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
                   <div>
-                    <label className="mb-1 block font-medium text-slate-800">Visit Date</label>
+                    <label className="mb-1 block font-medium text-[var(--ls-ink)]">Visit Date</label>
                     <input
                       type="date"
                       value={woVisitDate}
                       onChange={(e) => setWoVisitDate(e.target.value)}
-                      className="w-full rounded border border-slate-300 bg-white px-2 py-1.5"
+                      className="w-full rounded border border-[var(--ls-divider)] bg-white px-2 py-1.5"
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block font-medium text-slate-800">Window Start</label>
+                    <label className="mb-1 block font-medium text-[var(--ls-ink)]">Window Start</label>
                     <input
                       type="time"
                       value={woWinStart}
                       onChange={(e) => setWoWinStart(e.target.value)}
-                      className="w-full rounded border border-slate-300 bg-white px-2 py-1.5"
+                      className="w-full rounded border border-[var(--ls-divider)] bg-white px-2 py-1.5"
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block font-medium text-slate-800">Window End</label>
+                    <label className="mb-1 block font-medium text-[var(--ls-ink)]">Window End</label>
                     <input
                       type="time"
                       value={woWinEnd}
                       onChange={(e) => setWoWinEnd(e.target.value)}
-                      className="w-full rounded border border-slate-300 bg-white px-2 py-1.5"
+                      className="w-full rounded border border-[var(--ls-divider)] bg-white px-2 py-1.5"
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block font-medium text-slate-800">
+                    <label className="mb-1 block font-medium text-[var(--ls-ink)]">
                       Resolution Deadline
                     </label>
                     <input
                       type="datetime-local"
                       value={woResDeadline}
                       onChange={(e) => setWoResDeadline(e.target.value)}
-                      className="w-full rounded border border-slate-300 bg-white px-2 py-1.5"
+                      className="w-full rounded border border-[var(--ls-divider)] bg-white px-2 py-1.5"
                     />
                   </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3">
                   <div className="flex-1 min-w-[240px]">
-                    <label className="mb-1 block font-medium text-slate-800">
+                    <label className="mb-1 block font-medium text-[var(--ls-ink)]">
                       Optional Initial Contractor Assignment
                     </label>
                     <select
                       value={woContractorId}
                       onChange={(e) => setWoContractorId(e.target.value)}
-                      className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                      className="w-full rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1.5"
                     >
                       <option value="">Leave as READY_FOR_ASSIGNMENT (Assign later)</option>
                       {woData.contractors.map((c) => (
@@ -936,7 +969,7 @@ export const WorkOrdersManagementContent: React.FC = () => {
                           woWinEnd,
                         )
                       }
-                      className="mt-5 rounded border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-800 hover:bg-slate-50"
+                      className="mt-5 rounded border border-[var(--ls-divider)] bg-white px-3 py-1.5 font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
                     >
                       Rank Suitable Contractors
                     </button>
@@ -944,24 +977,24 @@ export const WorkOrdersManagementContent: React.FC = () => {
                   <button
                     type="submit"
                     disabled={busy || !woGrievanceRef || woInstructions.trim().length < 5}
-                    className="mt-5 rounded bg-[#24586D] px-4 py-1.5 font-medium text-white hover:bg-[#1E4B5D] disabled:opacity-50"
+                    className="mt-5 rounded bg-[var(--ls-brand)] px-4 py-1.5 font-medium text-white hover:bg-[var(--ls-brand-hover)] disabled:opacity-50"
                   >
                     Create Work Order
                   </button>
                 </div>
 
                 {candidates ? (
-                  <div className="rounded border border-slate-200 bg-white p-3 space-y-1.5">
-                    <p className="font-semibold text-slate-900">
+                  <div className="rounded border border-[var(--ls-divider)] bg-white p-3 space-y-1.5">
+                    <p className="font-semibold text-[var(--ls-ink)]">
                       Suitability &amp; Workload Ranking ({candidates.length} department contractor(s))
                     </p>
                     {candidates.map((cand) => (
                       <div
                         key={cand.contractor.id}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-100 bg-slate-50 px-2.5 py-1.5"
+                        className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-2.5 py-1.5"
                       >
                         <div>
-                          <span className="font-medium text-slate-900">
+                          <span className="font-medium text-[var(--ls-ink)]">
                             {cand.contractor.full_name}
                           </span>{' '}
                           <span className="font-mono text-[11px] text-sky-800">
@@ -978,7 +1011,7 @@ export const WorkOrdersManagementContent: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => setWoContractorId(cand.contractor.id)}
-                            className="rounded border border-[#24586D] px-2 py-0.5 text-[11px] font-medium text-[#24586D] hover:bg-sky-50"
+                            className="rounded border border-[var(--ls-brand)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-brand)] hover:bg-sky-50"
                           >
                             Select
                           </button>
@@ -997,13 +1030,13 @@ export const WorkOrdersManagementContent: React.FC = () => {
                 className="space-y-3 rounded-lg border border-amber-200 bg-amber-50/50 p-4 text-xs"
               >
                 <div className="flex items-center justify-between">
-                  <p className="font-semibold text-slate-900">
+                  <p className="font-semibold text-[var(--ls-ink)]">
                     Assign Contractor to {assignTarget.work_order_number} ({assignTarget.tracking_ref})
                   </p>
                   <button
                     type="button"
                     onClick={() => setAssignTarget(null)}
-                    className="text-slate-600 underline"
+                    className="text-[var(--ls-muted)] underline"
                   >
                     Cancel
                   </button>
@@ -1013,7 +1046,7 @@ export const WorkOrdersManagementContent: React.FC = () => {
                     required
                     value={assignConId}
                     onChange={(e) => setAssignConId(e.target.value)}
-                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5 sm:col-span-2"
+                    className="rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1.5 sm:col-span-2"
                   >
                     <option value="">-- Select Eligible Contractor --</option>
                     {woData.contractors
@@ -1031,7 +1064,7 @@ export const WorkOrdersManagementContent: React.FC = () => {
                     required
                     value={assignVisitDate}
                     onChange={(e) => setAssignVisitDate(e.target.value)}
-                    className="rounded border border-slate-300 bg-white px-2 py-1.5"
+                    className="rounded border border-[var(--ls-divider)] bg-white px-2 py-1.5"
                   />
                   <div className="flex gap-1">
                     <input
@@ -1039,30 +1072,30 @@ export const WorkOrdersManagementContent: React.FC = () => {
                       required
                       value={assignWinStart}
                       onChange={(e) => setAssignWinStart(e.target.value)}
-                      className="w-1/2 rounded border border-slate-300 bg-white px-2 py-1.5"
+                      className="w-1/2 rounded border border-[var(--ls-divider)] bg-white px-2 py-1.5"
                     />
                     <input
                       type="time"
                       required
                       value={assignWinEnd}
                       onChange={(e) => setAssignWinEnd(e.target.value)}
-                      className="w-1/2 rounded border border-slate-300 bg-white px-2 py-1.5"
+                      className="w-1/2 rounded border border-[var(--ls-divider)] bg-white px-2 py-1.5"
                     />
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <label className="font-medium text-slate-800">Resolution Deadline:</label>
+                  <label className="font-medium text-[var(--ls-ink)]">Resolution Deadline:</label>
                   <input
                     type="datetime-local"
                     required
                     value={assignResDl}
                     onChange={(e) => setAssignResDl(e.target.value)}
-                    className="rounded border border-slate-300 bg-white px-2 py-1.5"
+                    className="rounded border border-[var(--ls-divider)] bg-white px-2 py-1.5"
                   />
                   <button
                     type="submit"
                     disabled={busy || !assignConId}
-                    className="rounded bg-[#24586D] px-3.5 py-1.5 font-medium text-white disabled:opacity-50"
+                    className="rounded bg-[var(--ls-brand)] px-3.5 py-1.5 font-medium text-white disabled:opacity-50"
                   >
                     Confirm Assignment &amp; Sync Schedule
                   </button>
@@ -1077,14 +1110,14 @@ export const WorkOrdersManagementContent: React.FC = () => {
                 className="space-y-2 rounded-lg border border-orange-200 bg-orange-50/50 p-4 text-xs"
               >
                 <div className="flex items-center justify-between">
-                  <p className="font-semibold text-slate-900">
+                  <p className="font-semibold text-[var(--ls-ink)]">
                     Reassign {reassignTarget.work_order_number} (Current:{' '}
                     {reassignTarget.contractor_name ?? 'Unassigned'})
                   </p>
                   <button
                     type="button"
                     onClick={() => setReassignTarget(null)}
-                    className="text-slate-600 underline"
+                    className="text-[var(--ls-muted)] underline"
                   >
                     Cancel
                   </button>
@@ -1094,7 +1127,7 @@ export const WorkOrdersManagementContent: React.FC = () => {
                     required
                     value={reassignConId}
                     onChange={(e) => setReassignConId(e.target.value)}
-                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                    className="rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1.5"
                   >
                     <option value="">-- Select Replacement Contractor --</option>
                     {woData.contractors
@@ -1117,7 +1150,7 @@ export const WorkOrdersManagementContent: React.FC = () => {
                     value={reassignReason}
                     onChange={(e) => setReassignReason(e.target.value)}
                     placeholder="Mandatory reason for reassignment (min 5 chars)..."
-                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                    className="rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1.5"
                   />
                 </div>
                 <button
@@ -1134,9 +1167,9 @@ export const WorkOrdersManagementContent: React.FC = () => {
             {transitionTarget ? (
               <form
                 onSubmit={(e) => void handleTransitionCommit(e)}
-                className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-300 bg-slate-50 p-3 text-xs"
+                className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] p-3 text-xs"
               >
-                <span className="font-semibold text-slate-900">
+                <span className="font-semibold text-[var(--ls-ink)]">
                   Transition {transitionTarget.wo.work_order_number} to{' '}
                   {transitionTarget.toStatus}:
                 </span>
@@ -1149,19 +1182,19 @@ export const WorkOrdersManagementContent: React.FC = () => {
                   value={transitionReason}
                   onChange={(e) => setTransitionReason(e.target.value)}
                   placeholder="Optional note (min 5 chars required for REJECTED/CANCELLED)"
-                  className="flex-1 min-w-[220px] rounded border border-slate-300 bg-white px-2.5 py-1"
+                  className="flex-1 min-w-[220px] rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1"
                 />
                 <button
                   type="submit"
                   disabled={busy}
-                  className="rounded bg-[#24586D] px-3 py-1 font-medium text-white"
+                  className="rounded bg-[var(--ls-brand)] px-3 py-1 font-medium text-white"
                 >
                   Commit Transition
                 </button>
                 <button
                   type="button"
                   onClick={() => setTransitionTarget(null)}
-                  className="rounded border border-slate-300 bg-white px-2.5 py-1"
+                  className="rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1"
                 >
                   Cancel
                 </button>
@@ -1170,97 +1203,86 @@ export const WorkOrdersManagementContent: React.FC = () => {
 
             {/* Work Orders List (manual + live automated V4 tasks) */}
             {woData.work_orders.length === 0 && filteredV4Tasks.length === 0 ? (
-              <div className="rounded-lg border border-[var(--ls-border)] bg-white p-6 text-center text-xs text-[var(--ls-muted)]">
+              <div className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-6 text-center text-xs text-[var(--ls-muted)]">
                 No work orders match your filters.
               </div>
             ) : (
-              <div className="space-y-3">
+              <div className="space-y-4">
+                {filteredV4Tasks.length > 0 ? (
+                <div className={`divide-y divide-[var(--ls-divider)] overflow-hidden ${PANEL}`}>
                 {filteredV4Tasks.map((vt) => (
                   <article
                     key={vt.id}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3 shadow-xs"
+                    className="grid grid-cols-2 items-center gap-x-6 gap-y-3 px-5 py-3.5 transition-colors hover:bg-[var(--ls-hover)] lg:grid-cols-[minmax(0,1fr)_10rem_5.5rem_13rem_auto]"
                   >
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        {vt.tracking_ref ? (
-                          <span className="font-mono text-xs font-semibold text-[#24586D]">
-                            {vt.tracking_ref}
-                          </span>
-                        ) : null}
-                        <StatusBadge
-                          label={vt.is_overdue ? `${vt.status} (OVERDUE)` : vt.status}
-                          tone={workOrderTone(
-                            vt.status === 'DISPATCHED' ? 'AWAITING_CONFIRMATION' : vt.status,
-                            vt.is_overdue,
-                          )}
-                        />
-                        {vt.priority ? (
-                          <StatusBadge
-                            label={vt.priority}
-                            tone={
-                              vt.priority === 'CRITICAL' || vt.priority === 'HIGH'
-                                ? 'danger'
-                                : 'info'
-                            }
-                          />
-                        ) : null}
-                      </div>
-                      <h3 className="truncate text-sm font-medium text-[var(--ls-ink)]">
+                    <div className="col-span-2 min-w-0 lg:col-span-1">
+                      <h3 className="truncate text-[15px] font-medium text-[var(--ls-ink)]">
                         {vt.title.replace(/^Internal inspection & routing:\s*/i, '')}
                       </h3>
-                      <p className="text-[11px] text-[var(--ls-muted)]">
-                        {vt.department_name ?? 'Department'}
-                        {vt.due_at ? ` · Due ${formatDateTime(vt.due_at)}` : ''}
+                      <p className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-[var(--ls-muted)]">
+                        {vt.tracking_ref ? <span className="tabular-nums">{vt.tracking_ref}</span> : null}
+                        <span>{vt.department_name ?? 'Department'}</span>
                       </p>
+                    </div>
+                    <div>
+                      <p className={`mb-1.5 text-sm ${vt.is_overdue ? 'font-semibold text-[var(--ls-state-danger-fg)]' : 'text-[var(--ls-ink)]'}`}>
+                        {pretty(vt.status)}
+                        {vt.is_overdue ? ' (overdue)' : ''}
+                      </p>
+                      {TASK_STEPS[vt.status] ? (
+                        <StepTrack
+                          step={TASK_STEPS[vt.status]}
+                          color={vt.is_overdue ? VISUAL_COLORS.late : vt.status === 'COMPLETED' ? VISUAL_COLORS.good : VISUAL_COLORS.brand}
+                        />
+                      ) : null}
+                    </div>
+                    <div>{vt.priority ? <PriorityMark priority={vt.priority} /> : null}</div>
+                    <div className="text-sm tabular-nums text-[var(--ls-ink-secondary)] lg:whitespace-nowrap">
+                      {vt.due_at ? `Due ${formatDateTime(vt.due_at)}` : ''}
                     </div>
                     {vt.tracking_ref ? (
                       <a
                         href={`/officer/grievances/${encodeURIComponent(vt.tracking_ref)}`}
-                        className="shrink-0 rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                        className="justify-self-end rounded-lg px-3 py-1.5 text-sm font-semibold text-[var(--ls-brand)] transition-colors hover:bg-[var(--ls-selected)]"
                       >
                         Open case
                       </a>
                     ) : null}
                   </article>
                 ))}
+                </div>
+                ) : null}
                 {woData.work_orders.map((wo) => (
                   <article
                     key={wo.id}
-                    className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs space-y-3"
+                    className={`space-y-3 p-5 ${PANEL}`}
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono text-xs font-semibold text-[#24586D]">
+                          <span className="font-mono text-xs font-semibold text-[var(--ls-brand)]">
                             {wo.work_order_number}
                           </span>
-                          <span className="font-mono text-[11px] text-slate-600">
+                          <span className="font-mono text-[11px] text-[var(--ls-muted)]">
                             {wo.tracking_ref}
                           </span>
                           <StatusBadge
-                            label={wo.is_overdue && wo.status !== 'OVERDUE' ? `${wo.status} (OVERDUE)` : wo.status}
+                            label={wo.is_overdue && wo.status !== 'OVERDUE' ? `${pretty(wo.status)} (overdue)` : pretty(wo.status)}
                             tone={workOrderTone(wo.status, wo.is_overdue)}
                           />
-                          <StatusBadge
-                            label={wo.priority}
-                            tone={
-                              wo.priority === 'CRITICAL' || wo.priority === 'HIGH'
-                                ? 'danger'
-                                : 'info'
-                            }
-                          />
+                          <PriorityMark priority={wo.priority} />
                         </div>
-                        <h3 className="mt-1 text-sm font-semibold text-[var(--ls-ink)]">
+                        <h3 className="mt-1.5 text-base font-semibold text-[var(--ls-ink)]">
                           {wo.title}
                         </h3>
                         <p className="text-xs text-[var(--ls-muted)]">
                           {wo.department_name} · {wo.location_label}
                         </p>
                       </div>
-                      <div className="text-right text-[11px] text-slate-600">
+                      <div className="text-right text-[11px] text-[var(--ls-muted)]">
                         <div>
                           Contractor:{' '}
-                          <span className="font-medium text-slate-900">
+                          <span className="font-medium text-[var(--ls-ink)]">
                             {wo.contractor_name ?? 'Unassigned'}
                           </span>
                         </div>
@@ -1272,11 +1294,11 @@ export const WorkOrdersManagementContent: React.FC = () => {
                       </div>
                     </div>
 
-                    <p className="rounded bg-slate-50 px-3 py-2 text-xs text-slate-800">
+                    <p className="max-w-[75ch] text-sm text-[var(--ls-ink-secondary)]">
                       <span className="font-medium">Instructions:</span> {wo.work_instructions}
                     </p>
 
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ls-divider)] pt-2.5 text-xs">
                       <div className="flex flex-wrap items-center gap-2">
                         {wo.status === 'DRAFT' ||
                         wo.status === 'READY_FOR_ASSIGNMENT' ||
@@ -1287,7 +1309,7 @@ export const WorkOrdersManagementContent: React.FC = () => {
                               setAssignTarget(wo)
                               setReassignTarget(null)
                             }}
-                            className="rounded bg-[#24586D] px-2.5 py-1 font-medium text-white"
+                            className="rounded bg-[var(--ls-brand)] px-2.5 py-1 font-medium text-white"
                           >
                             Assign Contractor
                           </button>
@@ -1316,9 +1338,9 @@ export const WorkOrdersManagementContent: React.FC = () => {
                                 setTransitionTarget({ wo, toStatus: nextSt })
                                 setTransitionReason('')
                               }}
-                              className="rounded border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50"
+                              className="rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1 font-medium text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-surface-subtle)]"
                             >
-                              → {nextSt}
+                              Mark as {pretty(nextSt).toLowerCase()}
                             </button>
                           ))}
                       </div>
@@ -1327,7 +1349,7 @@ export const WorkOrdersManagementContent: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => setDetailWorkOrder(wo)}
-                          className="font-medium text-[#24586D] underline"
+                          className="font-medium text-[var(--ls-brand)] underline"
                         >
                           Details &amp; Events
                         </button>
@@ -1336,7 +1358,7 @@ export const WorkOrdersManagementContent: React.FC = () => {
                           onClick={() =>
                             setExpandedTimelineId((cur) => (cur === wo.id ? null : wo.id))
                           }
-                          className="text-[#24586D] underline"
+                          className="text-[var(--ls-brand)] underline"
                         >
                           {expandedTimelineId === wo.id
                             ? 'Hide Timeline'
@@ -1346,11 +1368,11 @@ export const WorkOrdersManagementContent: React.FC = () => {
                     </div>
 
                     {expandedTimelineId === wo.id ? (
-                      <div className="rounded border border-slate-200 bg-slate-50 p-3 text-xs space-y-1.5">
-                        <p className="font-semibold text-slate-900">Work Order Activity Timeline</p>
+                      <div className="rounded border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] p-3 text-xs space-y-1.5">
+                        <p className="font-semibold text-[var(--ls-ink)]">Work Order Activity Timeline</p>
                         {wo.history.map((ev) => (
-                          <div key={ev.id} className="border-l-2 border-[#24586D] pl-2.5">
-                            <span className="font-mono text-[11px] text-slate-500">
+                          <div key={ev.id} className="border-l-2 border-[var(--ls-brand)] pl-2.5">
+                            <span className="font-mono text-[11px] text-[var(--ls-muted)]">
                               {formatDateTime(ev.created_at)}
                             </span>{' '}
                             · <span className="font-semibold">{ev.event_type}</span>{' '}
@@ -1361,7 +1383,7 @@ export const WorkOrdersManagementContent: React.FC = () => {
                               ? ` · Contractor: ${ev.previous_contractor_name ? `${ev.previous_contractor_name} → ` : ''}${ev.new_contractor_name}`
                               : ''}
                             {ev.reason ? (
-                              <span className="block text-slate-700">{ev.reason}</span>
+                              <span className="block text-[var(--ls-ink-secondary)]">{ev.reason}</span>
                             ) : null}
                           </div>
                         ))}
@@ -1408,7 +1430,7 @@ export const WorkOrdersManagementContent: React.FC = () => {
         {/* TAB 2: CONTRACTOR DIRECTORY */}
         {activeTab === 'contractors' && dirData ? (
           <div className="space-y-4">
-            <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs">
+            <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4">
               <div className="flex flex-wrap items-center gap-2">
                 <input
                   type="search"
@@ -1416,13 +1438,13 @@ export const WorkOrdersManagementContent: React.FC = () => {
                   value={dirSearch}
                   onChange={(e) => setDirSearch(e.target.value)}
                   placeholder="Search contractor name, team, ward..."
-                  className="w-64 rounded border border-[var(--ls-border)] px-2.5 py-1.5 text-xs"
+                  className={`${FIELD} w-72 max-w-full placeholder:text-[var(--ls-muted)]`}
                 />
                 <select
                   aria-label="Filter by availability"
                   value={dirAvailFilter}
                   onChange={(e) => setDirAvailFilter(e.target.value)}
-                  className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs"
+                  className="rounded border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs"
                 >
                   <option value="">All Availability</option>
                   {['AVAILABLE', 'BUSY', 'ON_LEAVE', 'UNAVAILABLE'].map((av) => (
@@ -1443,7 +1465,7 @@ export const WorkOrdersManagementContent: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowAddContractor((v) => !v)}
-                className="rounded bg-[#24586D] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#1E4B5D]"
+                className="rounded bg-[var(--ls-brand)] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[var(--ls-brand-hover)]"
               >
                 {showAddContractor ? 'Close Form' : '+ Add Contractor'}
               </button>
@@ -1452,9 +1474,9 @@ export const WorkOrdersManagementContent: React.FC = () => {
             {showAddContractor ? (
               <form
                 onSubmit={(e) => void handleAddContractor(e)}
-                className="space-y-3 rounded-lg border border-sky-200 bg-sky-50/40 p-4 text-xs"
+                className="space-y-3 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4 text-xs"
               >
-                <h2 className="text-sm font-semibold text-slate-900">
+                <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
                   Register Contractor / Field Worker
                 </h2>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -1462,7 +1484,7 @@ export const WorkOrdersManagementContent: React.FC = () => {
                     required
                     value={newConDeptId}
                     onChange={(e) => setNewConDeptId(e.target.value)}
-                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                    className="rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1.5"
                   >
                     {dirData.departments.map((d) => (
                       <option key={d.department_id} value={d.department_id}>
@@ -1476,63 +1498,63 @@ export const WorkOrdersManagementContent: React.FC = () => {
                     value={newConName}
                     onChange={(e) => setNewConName(e.target.value)}
                     placeholder="Full name / Contractor unit *"
-                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                    className="rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1.5"
                   />
                   <input
                     type="email"
                     value={newConEmail}
                     onChange={(e) => setNewConEmail(e.target.value)}
                     placeholder="Contact email"
-                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                    className="rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1.5"
                   />
                   <input
                     type="text"
                     value={newConPhone}
                     onChange={(e) => setNewConPhone(e.target.value)}
                     placeholder="Phone (+91...)"
-                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                    className="rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1.5"
                   />
                   <input
                     type="text"
                     value={newConDesignation}
                     onChange={(e) => setNewConDesignation(e.target.value)}
                     placeholder="Designation / Role"
-                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                    className="rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1.5"
                   />
                   <input
                     type="text"
                     value={newConTeam}
                     onChange={(e) => setNewConTeam(e.target.value)}
                     placeholder="Field team / Unit"
-                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                    className="rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1.5"
                   />
                   <input
                     type="text"
                     value={newConZone}
                     onChange={(e) => setNewConZone(e.target.value)}
                     placeholder="Ward / Zone"
-                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                    className="rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1.5"
                   />
                   <input
                     type="text"
                     value={newConSkills}
                     onChange={(e) => setNewConSkills(e.target.value)}
                     placeholder="Skills (comma-separated)"
-                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                    className="rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1.5"
                   />
                   <input
                     type="text"
                     value={newConOrg}
                     onChange={(e) => setNewConOrg(e.target.value)}
                     placeholder="Organization / Agency name"
-                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                    className="rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1.5"
                   />
                   <input
                     type="text"
                     value={newConServiceAreas}
                     onChange={(e) => setNewConServiceAreas(e.target.value)}
                     placeholder="Service areas (comma-separated)"
-                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                    className="rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1.5"
                   />
                   <select
                     aria-label="Verification status"
@@ -1540,7 +1562,7 @@ export const WorkOrdersManagementContent: React.FC = () => {
                     onChange={(e) =>
                       setNewConVer(e.target.value as ContractorVerificationStatus)
                     }
-                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                    className="rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1.5"
                   >
                     {['VERIFIED', 'PENDING', 'UNVERIFIED', 'REJECTED'].map((vs) => (
                       <option key={vs} value={vs}>
@@ -1554,7 +1576,7 @@ export const WorkOrdersManagementContent: React.FC = () => {
                     value={newConLat}
                     onChange={(e) => setNewConLat(e.target.value)}
                     placeholder="Base Latitude (optional)"
-                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                    className="rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1.5"
                   />
                   <input
                     type="number"
@@ -1562,7 +1584,7 @@ export const WorkOrdersManagementContent: React.FC = () => {
                     value={newConLon}
                     onChange={(e) => setNewConLon(e.target.value)}
                     placeholder="Base Longitude (optional)"
-                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                    className="rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1.5"
                   />
                   <input
                     type="number"
@@ -1572,7 +1594,7 @@ export const WorkOrdersManagementContent: React.FC = () => {
                     value={newConRadiusKm}
                     onChange={(e) => setNewConRadiusKm(e.target.value)}
                     placeholder="Coverage radius km (optional)"
-                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                    className="rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1.5"
                   />
                   <div className="flex gap-2">
                     <select
@@ -1580,7 +1602,7 @@ export const WorkOrdersManagementContent: React.FC = () => {
                       onChange={(e) =>
                         setNewConAvail(e.target.value as ContractorAvailabilityStatus)
                       }
-                      className="w-1/2 rounded border border-slate-300 bg-white px-2 py-1.5"
+                      className="w-1/2 rounded border border-[var(--ls-divider)] bg-white px-2 py-1.5"
                     >
                       {['AVAILABLE', 'BUSY', 'ON_LEAVE', 'UNAVAILABLE'].map((av) => (
                         <option key={av} value={av}>
@@ -1595,14 +1617,14 @@ export const WorkOrdersManagementContent: React.FC = () => {
                       value={newConMaxJobs}
                       onChange={(e) => setNewConMaxJobs(Number(e.target.value) || 5)}
                       title="Max Concurrent Work Orders"
-                      className="w-1/2 rounded border border-slate-300 bg-white px-2 py-1.5"
+                      className="w-1/2 rounded border border-[var(--ls-divider)] bg-white px-2 py-1.5"
                     />
                   </div>
                 </div>
                 <button
                   type="submit"
                   disabled={busy || !newConName.trim()}
-                  className="rounded bg-[#24586D] px-4 py-1.5 font-medium text-white disabled:opacity-50"
+                  className="rounded bg-[var(--ls-brand)] px-4 py-1.5 font-medium text-white disabled:opacity-50"
                 >
                   Save Contractor
                 </button>
@@ -1615,7 +1637,7 @@ export const WorkOrdersManagementContent: React.FC = () => {
                 className="space-y-2 rounded-lg border border-amber-200 bg-amber-50/50 p-4 text-xs"
               >
                 <div className="flex items-center justify-between">
-                  <p className="font-semibold text-slate-900">
+                  <p className="font-semibold text-[var(--ls-ink)]">
                     Edit Contractor: {editContractor.full_name}
                   </p>
                   <button
@@ -1630,7 +1652,7 @@ export const WorkOrdersManagementContent: React.FC = () => {
                   <select
                     value={editConAvail}
                     onChange={(e) => setEditConAvail(e.target.value as ContractorAvailabilityStatus)}
-                    className="rounded border border-slate-300 bg-white px-2 py-1.5"
+                    className="rounded border border-[var(--ls-divider)] bg-white px-2 py-1.5"
                   >
                     {['AVAILABLE', 'BUSY', 'ON_LEAVE', 'UNAVAILABLE'].map((av) => (
                       <option key={av} value={av}>
@@ -1641,7 +1663,7 @@ export const WorkOrdersManagementContent: React.FC = () => {
                   <select
                     value={editConVer}
                     onChange={(e) => setEditConVer(e.target.value as ContractorVerificationStatus)}
-                    className="rounded border border-slate-300 bg-white px-2 py-1.5"
+                    className="rounded border border-[var(--ls-divider)] bg-white px-2 py-1.5"
                   >
                     {['VERIFIED', 'PENDING', 'UNVERIFIED', 'REJECTED'].map((vs) => (
                       <option key={vs} value={vs}>
@@ -1654,28 +1676,28 @@ export const WorkOrdersManagementContent: React.FC = () => {
                     value={editConZone}
                     onChange={(e) => setEditConZone(e.target.value)}
                     placeholder="Zone / Ward"
-                    className="rounded border border-slate-300 bg-white px-2 py-1.5"
+                    className="rounded border border-[var(--ls-divider)] bg-white px-2 py-1.5"
                   />
                   <input
                     type="text"
                     value={editConPhone}
                     onChange={(e) => setEditConPhone(e.target.value)}
                     placeholder="Phone (+91...)"
-                    className="rounded border border-slate-300 bg-white px-2 py-1.5"
+                    className="rounded border border-[var(--ls-divider)] bg-white px-2 py-1.5"
                   />
                   <input
                     type="text"
                     value={editConSkills}
                     onChange={(e) => setEditConSkills(e.target.value)}
                     placeholder="Skills (comma-separated)"
-                    className="rounded border border-slate-300 bg-white px-2 py-1.5"
+                    className="rounded border border-[var(--ls-divider)] bg-white px-2 py-1.5"
                   />
                   <input
                     type="text"
                     value={editConServiceAreas}
                     onChange={(e) => setEditConServiceAreas(e.target.value)}
                     placeholder="Service areas (comma-separated)"
-                    className="rounded border border-slate-300 bg-white px-2 py-1.5"
+                    className="rounded border border-[var(--ls-divider)] bg-white px-2 py-1.5"
                   />
                   <input
                     type="number"
@@ -1683,13 +1705,13 @@ export const WorkOrdersManagementContent: React.FC = () => {
                     max={100}
                     value={editConMaxJobs}
                     onChange={(e) => setEditConMaxJobs(Number(e.target.value) || 5)}
-                    className="rounded border border-slate-300 bg-white px-2 py-1.5"
+                    className="rounded border border-[var(--ls-divider)] bg-white px-2 py-1.5"
                   />
                 </div>
                 <button
                   type="submit"
                   disabled={busy}
-                  className="rounded bg-[#24586D] px-3.5 py-1.5 font-medium text-white"
+                  className="rounded bg-[var(--ls-brand)] px-3.5 py-1.5 font-medium text-white"
                 >
                   Save Changes
                 </button>
@@ -1700,7 +1722,7 @@ export const WorkOrdersManagementContent: React.FC = () => {
               {dirData.contractors.map((c) => (
                 <article
                   key={c.id}
-                  className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3 shadow-xs space-y-2"
+                  className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-4 py-3 space-y-2"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
@@ -1718,27 +1740,25 @@ export const WorkOrdersManagementContent: React.FC = () => {
                     />
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-slate-600">
+                  <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-[var(--ls-muted)]">
                     <span className="truncate">{c.email ?? '—'}</span>
                     <span className="font-mono text-[11px]">{c.whatsapp_phone ?? '—'}</span>
                   </div>
 
                   <div className="text-[11px]">
-                    <div className="flex justify-between text-slate-600">
+                    <div className="flex justify-between text-[var(--ls-muted)]">
                       <span>
                         Load {c.active_work_orders_count + c.active_assignments_count}/
                         {c.max_concurrent_work_orders}
                       </span>
                       <span className="font-mono">{c.capacity_utilization_pct}%</span>
                     </div>
-                    <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-                      <div
-                        className={`h-full ${
-                          c.is_over_capacity ? 'bg-red-600' : 'bg-[#24586D]'
-                        }`}
-                        style={{ width: `${Math.min(100, c.capacity_utilization_pct)}%` }}
-                      />
-                    </div>
+                    <GrowBar
+                      value={c.capacity_utilization_pct}
+                      max={100}
+                      color={c.is_over_capacity ? VISUAL_COLORS.late : VISUAL_COLORS.brand}
+                      className="mt-1 h-2"
+                    />
                   </div>
 
                   {c.skills.length > 0 ? (
@@ -1746,20 +1766,20 @@ export const WorkOrdersManagementContent: React.FC = () => {
                       {c.skills.slice(0, 3).map((sk) => (
                         <span
                           key={sk}
-                          className="rounded bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700"
+                          className="rounded bg-[var(--ls-surface-subtle)] px-2 py-0.5 text-[11px] text-[var(--ls-ink-secondary)]"
                         >
                           {sk}
                         </span>
                       ))}
                       {c.skills.length > 3 ? (
-                        <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] text-slate-500">
+                        <span className="rounded bg-[var(--ls-surface-subtle)] px-2 py-0.5 text-[11px] text-[var(--ls-muted)]">
                           +{c.skills.length - 3}
                         </span>
                       ) : null}
                     </div>
                   ) : null}
 
-                  <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-2 text-xs">
+                  <div className="flex flex-wrap gap-2 border-t border-[var(--ls-divider)] pt-2 text-xs">
                     <button
                       type="button"
                       onClick={() => setDetailContractorId(c.id)}
@@ -1779,7 +1799,7 @@ export const WorkOrdersManagementContent: React.FC = () => {
                         setEditConZone(c.zone_or_ward ?? '')
                         setEditConPhone(c.whatsapp_phone ?? '')
                       }}
-                      className="rounded border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-800 hover:bg-slate-50"
+                      className="rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1 font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
                     >
                       Edit
                     </button>
@@ -1804,13 +1824,13 @@ export const WorkOrdersManagementContent: React.FC = () => {
 
         {/* TAB 3: PERFORMANCE & MONITORING */}
         {activeTab === 'performance' ? (
-          <section className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs overflow-x-auto">
+          <section className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4 overflow-x-auto">
             <h2 className="mb-3 text-sm font-semibold text-[var(--ls-ink)]">
               Contractor performance
             </h2>
             <table className="w-full text-left text-xs">
               <thead>
-                <tr className="border-b border-slate-200 text-[11px] text-slate-600">
+                <tr className="border-b border-[var(--ls-divider)] text-[11px] text-[var(--ls-muted)]">
                   <th className="py-2 pr-3">Contractor</th>
                   <th className="py-2 pr-3">Status</th>
                   <th className="py-2 pr-3">Assigned</th>
@@ -1826,10 +1846,10 @@ export const WorkOrdersManagementContent: React.FC = () => {
               </thead>
               <tbody>
                 {perfItems.map((row) => (
-                  <tr key={row.contractor_id} className="border-b border-slate-100">
+                  <tr key={row.contractor_id} className="border-b border-[var(--ls-divider)]">
                     <td className="py-2.5 pr-3">
-                      <span className="font-medium text-slate-900">{row.contractor_name}</span>
-                      <span className="block text-[11px] text-slate-500">
+                      <span className="font-medium text-[var(--ls-ink)]">{row.contractor_name}</span>
+                      <span className="block text-[11px] text-[var(--ls-muted)]">
                         {row.department_name}
                       </span>
                     </td>
@@ -1872,7 +1892,7 @@ export const WorkOrdersManagementContent: React.FC = () => {
                           }
                         />
                       ) : (
-                        <span className="text-[11px] text-slate-500">Insufficient history</span>
+                        <span className="text-[11px] text-[var(--ls-muted)]">Insufficient history</span>
                       )}
                     </td>
                   </tr>

@@ -26,22 +26,22 @@ export function RunActivityPanel({
   const orderedRuns = [...runs].reverse()
 
   return (
-    <section className="space-y-2.5" aria-label="Run Activity Panel">
+    <section className="space-y-3" aria-label="Run Activity Panel">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="text-xs font-semibold text-[var(--ls-ink)]">
-          Activity ({runs.length})
+        <h3 className="text-xs text-[var(--ls-muted)]">
+          {runs.length} run{runs.length === 1 ? '' : 's'} in this chat
         </h3>
         <button
           type="button"
           onClick={onRefresh}
           disabled={refreshing}
-          className="shrink-0 rounded-md border border-[var(--ls-divider)] bg-white px-2.5 py-1 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)] disabled:opacity-50"
+          className="-mr-2 shrink-0 rounded-lg px-2 py-1 text-xs font-semibold text-[var(--ls-brand)] transition-colors hover:bg-[var(--ls-hover)] disabled:opacity-50"
         >
           {refreshing ? 'Refreshing…' : 'Refresh'}
         </button>
       </div>
 
-      <div className="space-y-2">
+      <div className="divide-y divide-[var(--ls-divider)]">
         {orderedRuns.length > 0 ? (
           orderedRuns.map((run) => (
             <ActivityRunCard
@@ -53,7 +53,7 @@ export function RunActivityPanel({
             />
           ))
         ) : (
-          <div className="rounded-lg border border-dashed border-[var(--ls-divider)] bg-white p-3 text-xs text-[var(--ls-muted)]">
+          <div className="text-sm text-[var(--ls-muted)]">
             No runs yet.
           </div>
         )}

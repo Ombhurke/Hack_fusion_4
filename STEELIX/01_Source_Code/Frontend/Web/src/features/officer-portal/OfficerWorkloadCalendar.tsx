@@ -5,6 +5,7 @@ import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
 import { navigateSpa } from '../ai-support/tourEngine'
 import { getOfficerNavItems } from './officerNav'
+import { FigureRow } from './officerVisuals'
 import { OfficerContentSkeleton, OfficerShellSkeleton } from './OfficerSkeleton'
 import { useAutoRefresh } from '../../hooks/useAutoRefresh'
 import { useLocale } from '../../i18n/localeContextState'
@@ -494,18 +495,18 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
           </section>
         ) : (
           <>
-            <section className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3 shadow-xs">
+            <section>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-3">
                   <span
                     role="status"
                     aria-live="polite"
-                    className="text-sm font-semibold tabular-nums text-[var(--ls-ink)]"
+                    className="text-xl font-semibold tabular-nums text-[var(--ls-ink)]"
                   >
                     {periodLabel}
                   </span>
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
+                  <span className="inline-flex items-center gap-1.5 text-xs text-[var(--ls-muted)]">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[var(--ls-state-success-fg)]" />
                     Live
                   </span>
                 </div>
@@ -516,7 +517,7 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
                     type="button"
                     aria-expanded={filtersOpen}
                     onClick={() => setFiltersOpen((prev) => !prev)}
-                    className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                    className="h-9 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 text-sm font-medium text-[var(--ls-ink)] transition-colors hover:bg-[var(--ls-hover)]"
                   >
                     {filtersOpen ? 'Hide filters' : 'Filters'}
                     {activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
@@ -525,7 +526,7 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
                   <div
                     role="group"
                     aria-label={t('officerCalendar.viewSwitcherLabel')}
-                    className="inline-flex rounded-md border border-[var(--ls-border)] bg-slate-100 p-0.5"
+                    className="inline-flex h-9 rounded-lg bg-[var(--ls-surface-subtle)] p-0.5"
                   >
                     {(['month', 'week', 'day'] as CalendarViewMode[]).map((mode) => (
                       <button
@@ -533,9 +534,9 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
                         type="button"
                         aria-pressed={view === mode}
                         onClick={() => updateCalendarView(mode)}
-                        className={`rounded px-2.5 py-1 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-slate-500 ${
+                        className={`rounded-md px-3 text-sm font-medium transition-colors ${
                           view === mode
-                            ? 'bg-white text-[var(--ls-ink)] shadow-2xs'
+                            ? 'bg-[var(--ls-surface)] text-[var(--ls-brand)] shadow-2xs'
                             : 'text-[var(--ls-muted)] hover:text-[var(--ls-ink)]'
                         }`}
                       >
@@ -549,7 +550,7 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
                       <button
                         type="button"
                         onClick={() => updateCalendarView('month', anchorDate)}
-                        className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] focus:outline-none focus:ring-2 focus:ring-slate-500"
+                        className="h-9 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 text-sm font-medium text-[var(--ls-ink)] transition-colors hover:bg-[var(--ls-hover)]"
                       >
                         &larr; Month
                       </button>
@@ -557,21 +558,21 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
                     <button
                       type="button"
                       onClick={() => updateCalendarView(view, shiftAnchor(view, anchorDate, -1))}
-                      className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] focus:outline-none focus:ring-2 focus:ring-slate-500"
+                      className="h-9 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 text-sm font-medium text-[var(--ls-ink)] transition-colors hover:bg-[var(--ls-hover)]"
                     >
                       {t('officerCalendar.prevPeriod')}
                     </button>
                     <button
                       type="button"
                       onClick={() => updateCalendarView(view, getTodayIso())}
-                      className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] focus:outline-none focus:ring-2 focus:ring-slate-500"
+                      className="h-9 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 text-sm font-medium text-[var(--ls-ink)] transition-colors hover:bg-[var(--ls-hover)]"
                     >
                       {t('officerCalendar.today')}
                     </button>
                     <button
                       type="button"
                       onClick={() => updateCalendarView(view, shiftAnchor(view, anchorDate, 1))}
-                      className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] focus:outline-none focus:ring-2 focus:ring-slate-500"
+                      className="h-9 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 text-sm font-medium text-[var(--ls-ink)] transition-colors hover:bg-[var(--ls-hover)]"
                     >
                       {t('officerCalendar.nextPeriod')}
                     </button>
@@ -617,56 +618,16 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
               <>
                 {/* Workload Summary Indicators */}
                 <section aria-label={t('officerCalendar.summaryHeading')}>
-                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-                    <div className="rounded-lg border border-[var(--ls-border)] bg-white px-3.5 py-2.5 shadow-xs">
-                      <p className="text-[11px] text-[var(--ls-muted)]">
-                        {t('officerCalendar.summary.assigned')}
-                      </p>
-                      <p className="mt-0.5 text-xl font-semibold tabular-nums text-[var(--ls-ink)]">
-                        {data.summary.assigned_count}
-                      </p>
-                    </div>
-                    <div className="rounded-lg border border-[var(--ls-border)] bg-white px-3.5 py-2.5 shadow-xs">
-                      <p className="text-[11px] text-[var(--ls-muted)]">
-                        {t('officerCalendar.summary.unassigned')}
-                      </p>
-                      <p className="mt-0.5 text-xl font-semibold tabular-nums text-amber-700">
-                        {data.summary.unassigned_count}
-                      </p>
-                    </div>
-                    <div className="rounded-lg border border-[var(--ls-border)] bg-white px-3.5 py-2.5 shadow-xs">
-                      <p className="text-[11px] text-[var(--ls-muted)]">
-                        {t('officerCalendar.summary.criticalHigh')}
-                      </p>
-                      <p className="mt-0.5 text-xl font-semibold tabular-nums text-[var(--ls-ink)]">
-                        {data.summary.critical_high_count}
-                      </p>
-                    </div>
-                    <div className="rounded-lg border border-[var(--ls-border)] bg-white px-3.5 py-2.5 shadow-xs">
-                      <p className="text-[11px] text-[var(--ls-muted)]">
-                        {t('officerCalendar.summary.upcomingDeadlines')}
-                      </p>
-                      <p className="mt-0.5 text-xl font-semibold tabular-nums text-[var(--ls-brand-800)]">
-                        {data.summary.upcoming_verified_deadlines}
-                      </p>
-                    </div>
-                    <div className="rounded-lg border border-[var(--ls-border)] bg-white px-3.5 py-2.5 shadow-xs">
-                      <p className="text-[11px] text-[var(--ls-muted)]">
-                        {t('officerCalendar.summary.overdueDeadlines')}
-                      </p>
-                      <p className="mt-0.5 text-xl font-semibold tabular-nums text-red-700">
-                        {data.summary.overdue_verified_deadlines}
-                      </p>
-                    </div>
-                    <div className="rounded-lg border border-[var(--ls-border)] bg-white px-3.5 py-2.5 shadow-xs">
-                      <p className="text-[11px] text-[var(--ls-muted)]">
-                        {t('officerCalendar.summary.missingSla')}
-                      </p>
-                      <p className="mt-0.5 text-xl font-semibold tabular-nums text-[var(--ls-ink)]">
-                        {data.summary.missing_sla_count}
-                      </p>
-                    </div>
-                  </div>
+                  <FigureRow
+                    figures={[
+                      { label: t('officerCalendar.summary.assigned'), value: data.summary.assigned_count },
+                      { label: t('officerCalendar.summary.unassigned'), value: data.summary.unassigned_count, alert: 'soon' },
+                      { label: t('officerCalendar.summary.criticalHigh'), value: data.summary.critical_high_count },
+                      { label: t('officerCalendar.summary.upcomingDeadlines'), value: data.summary.upcoming_verified_deadlines },
+                      { label: t('officerCalendar.summary.overdueDeadlines'), value: data.summary.overdue_verified_deadlines, alert: 'late' },
+                      { label: t('officerCalendar.summary.missingSla'), value: data.summary.missing_sla_count, alert: 'soon' },
+                    ]}
+                  />
                 </section>
 
                 {data.is_empty ? (
@@ -726,7 +687,7 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
                         <button
                           type="button"
                           onClick={() => setSelectedEvent(null)}
-                          className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                          className="h-9 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 text-sm font-medium text-[var(--ls-ink)] transition-colors hover:bg-[var(--ls-hover)]"
                         >
                           {t('officerQueue.closePreview')}
                         </button>

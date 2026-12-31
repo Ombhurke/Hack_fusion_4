@@ -80,11 +80,10 @@ export const DepartmentWorkItemsPanel: React.FC<DepartmentWorkItemsPanelProps> =
   }
 
   return (
-    <section className="rounded-lg border border-[var(--ls-border)] bg-white p-5 space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--ls-border)] pb-3">
+    <section className="ls-panel rounded-2xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-6 text-sm space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--ls-divider)] pb-3">
         <div>
-          <p className="text-xs font-medium text-[var(--ls-muted)]">Department AI work queue</p>
-          <h2 className="text-base font-semibold text-[var(--ls-ink)] tabular-nums">
+                    <h2 className="text-base font-semibold text-[var(--ls-ink)] tabular-nums">
             AI Work Items ({pagedTotal} of {pagedCounts.total})
           </h2>
         </div>
@@ -105,10 +104,10 @@ export const DepartmentWorkItemsPanel: React.FC<DepartmentWorkItemsPanelProps> =
                 setPagedOffset(0)
                 setBucket(key)
               }}
-              className={`rounded-md border px-2.5 py-1 text-xs font-medium tabular-nums transition-colors ${
+              className={`rounded-lg border px-3 py-1.5 text-sm font-medium tabular-nums transition-colors ${
                 bucket === key
-                  ? 'border-[#14213d] bg-[#14213d] text-white'
-                  : 'border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-slate-50'
+                  ? 'border-[var(--ls-brand)] bg-[var(--ls-brand)] text-white'
+                  : 'border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]'
               }`}
             >
               {label}
@@ -120,7 +119,7 @@ export const DepartmentWorkItemsPanel: React.FC<DepartmentWorkItemsPanelProps> =
       {pagedError ? (
         <div
           role="alert"
-          className="rounded-md border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-900"
+          className="rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-3 py-2 text-xs text-[var(--ls-state-danger-fg)]"
         >
           {pagedError}
         </div>
@@ -131,10 +130,10 @@ export const DepartmentWorkItemsPanel: React.FC<DepartmentWorkItemsPanelProps> =
           No department AI work items match the selected filter in your authorized scope.
         </p>
       ) : (
-        <div className="overflow-x-auto rounded-md border border-[var(--ls-border)]">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead className="bg-[var(--ls-surface-paper)] text-xs font-medium text-[var(--ls-muted)]">
-              <tr className="border-b border-[var(--ls-border)]">
+        <div className="overflow-x-auto rounded-lg border border-[var(--ls-divider)]">
+          <table className="w-full text-left border-collapse text-sm">
+            <thead className="bg-transparent text-xs font-medium text-[var(--ls-muted)]">
+              <tr className="border-b border-[var(--ls-divider)]">
                 <th className="px-3 py-2">Case</th>
                 <th className="px-3 py-2">Department Employee</th>
                 <th className="px-3 py-2">AI Status</th>
@@ -156,36 +155,36 @@ export const DepartmentWorkItemsPanel: React.FC<DepartmentWorkItemsPanelProps> =
                   wi.status === 'FAILED' ||
                   wi.status === 'BLOCKED_EMPLOYEE_UNAVAILABLE'
                 return (
-                  <tr key={wi.id} className="border-b border-[var(--ls-border)] bg-white">
-                    <td className="px-3 py-2.5">
+                  <tr key={wi.id} className="border-b border-[var(--ls-divider)] bg-[var(--ls-surface)]">
+                    <td className="px-4 py-3.5">
                       <button
                         type="button"
                         onClick={() => onOpenGrievance(ref)}
-                        className="font-semibold text-[#14213d] underline underline-offset-2 hover:text-[#8b1e24] tabular-nums"
+                        className="font-semibold text-[var(--ls-brand)] underline underline-offset-2 hover:text-[var(--ls-brand-hover)] tabular-nums"
                       >
                         {ref}
                       </button>
-                      <div className="text-[11px] text-[var(--ls-muted)] truncate max-w-[200px]">
+                      <div className="text-xs text-[var(--ls-muted)] truncate max-w-[200px]">
                         {item.grievance_title || wi.safe_summary}
                       </div>
                     </td>
-                    <td className="px-3 py-2.5">
+                    <td className="px-4 py-3.5">
                       <div className="font-medium text-[var(--ls-ink)]">
                         {item.employee_name || item.department_name || wi.department_id}
                       </div>
-                      <div className="text-[11px] text-[var(--ls-muted)] tabular-nums">
+                      <div className="text-xs text-[var(--ls-muted)] tabular-nums">
                         {item.pinned_revision_number != null
-                          ? `Rev #${item.pinned_revision_number}`
+                          ? `v${item.pinned_revision_number}`
                           : 'Unpublished / unpinned'}
                       </div>
                     </td>
-                    <td className="px-3 py-2.5">
+                    <td className="px-4 py-3.5">
                       <StatusBadge label={statusMeta.label} tone={statusMeta.tone} />
-                      <div className="mt-1 text-[11px] text-[var(--ls-muted)] tabular-nums">
+                      <div className="mt-1 text-xs text-[var(--ls-muted)] tabular-nums">
                         Attempts: {item.attempt_count}
                       </div>
                     </td>
-                    <td className="px-3 py-2.5 max-w-[280px]">
+                    <td className="px-4 py-3.5 max-w-[280px]">
                       <div className="text-[var(--ls-ink)] break-words">
                         {item.result_summary ||
                           wi.blocked_reason ||
@@ -193,7 +192,7 @@ export const DepartmentWorkItemsPanel: React.FC<DepartmentWorkItemsPanelProps> =
                           statusMeta.description}
                       </div>
                     </td>
-                    <td className="px-3 py-2.5 text-right">
+                    <td className="px-4 py-3.5 text-right">
                       {canRun && (
                         <button
                           type="button"
@@ -201,7 +200,7 @@ export const DepartmentWorkItemsPanel: React.FC<DepartmentWorkItemsPanelProps> =
                           onClick={() =>
                             void handleRunWorkItem(wi.id, wi.status !== 'QUEUED_FOR_EMPLOYEE')
                           }
-                          className="rounded border border-[#14213d] bg-white px-2.5 py-1 text-xs font-medium text-[#14213d] hover:bg-slate-50 disabled:opacity-50"
+                          className="rounded-lg border border-[var(--ls-brand)] bg-[var(--ls-surface)] px-3 py-1.5 text-sm font-medium text-[var(--ls-brand)] hover:bg-[var(--ls-hover)] disabled:opacity-50"
                         >
                           {runningWorkId === wi.id
                             ? 'Running...'
@@ -220,7 +219,7 @@ export const DepartmentWorkItemsPanel: React.FC<DepartmentWorkItemsPanelProps> =
       )}
 
       {pagedTotal > PAGE_SIZE ? (
-        <div className="flex items-center justify-between border-t border-[var(--ls-border)] pt-3 text-xs text-[var(--ls-muted)] tabular-nums">
+        <div className="flex items-center justify-between border-t border-[var(--ls-divider)] pt-3 text-xs text-[var(--ls-muted)] tabular-nums">
           <span>
             Showing {pagedOffset + 1}–{Math.min(pagedOffset + pagedItems.length, pagedTotal)} of{' '}
             {pagedTotal}
@@ -230,7 +229,7 @@ export const DepartmentWorkItemsPanel: React.FC<DepartmentWorkItemsPanelProps> =
               type="button"
               disabled={pagedOffset === 0 || pagedLoading}
               onClick={() => setPagedOffset((o) => Math.max(0, o - PAGE_SIZE))}
-              className="rounded border border-[var(--ls-border)] px-2.5 py-1 disabled:opacity-50"
+              className="rounded-lg border border-[var(--ls-divider)] px-2.5 py-1 disabled:opacity-50"
             >
               Previous
             </button>
@@ -238,7 +237,7 @@ export const DepartmentWorkItemsPanel: React.FC<DepartmentWorkItemsPanelProps> =
               type="button"
               disabled={pagedOffset + PAGE_SIZE >= pagedTotal || pagedLoading}
               onClick={() => setPagedOffset((o) => o + PAGE_SIZE)}
-              className="rounded border border-[var(--ls-border)] px-2.5 py-1 disabled:opacity-50"
+              className="rounded-lg border border-[var(--ls-divider)] px-2.5 py-1 disabled:opacity-50"
             >
               Next
             </button>

@@ -33,11 +33,20 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
   const { t } = useLocale()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [scrolled, setScrolled] = useState(false)
+  const [headerHidden, setHeaderHidden] = useState(false)
   const mobileDrawerRef = useRef<HTMLDivElement | null>(null)
   const closeButtonRef = useRef<HTMLButtonElement | null>(null)
 
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 12)
+    let lastY = window.scrollY
+    const onScroll = () => {
+      const y = window.scrollY
+      setScrolled(y > 12)
+      // Small moves are ignored so the bar does not flicker.
+      if (y > 80 && Math.abs(y - lastY) < 8) return
+      setHeaderHidden(y > 80 && y > lastY)
+      lastY = y
+    }
     onScroll()
     window.addEventListener('scroll', onScroll, { passive: true })
     return () => window.removeEventListener('scroll', onScroll)
@@ -57,7 +66,9 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
     <div className="min-h-screen flex flex-col bg-[var(--ls-canvas)] text-[var(--ls-ink)]">
       {/* Single Horizontal Header */}
       <header
-        className={`sticky top-0 z-30 border-b transition-all duration-200 ${
+        className={`sticky top-0 z-30 border-b transition-all duration-300 ease-out has-[:focus-visible]:translate-y-0 ${
+          headerHidden ? '-translate-y-full' : ''
+        } ${
           scrolled
             ? 'border-[var(--ls-divider)] bg-[var(--ls-surface)]/95 shadow-xs backdrop-blur-md'
             : 'border-transparent bg-[var(--ls-canvas)]/90 backdrop-blur-sm'

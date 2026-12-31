@@ -21,6 +21,8 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
   onSelectEvent,
 }) => {
   const { t } = useLocale()
+  const busiest = Math.max(1, ...dailySummaries.map((day) => day.total_events))
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
 
   const eventsByDate = new Map<string, OfficerCalendarEvent[]>()
   for (const ev of events) {
@@ -44,24 +46,22 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
   return (
     <section
       aria-label={t('officerCalendar.views.month')}
-      className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs"
+      className="ls-panel rounded-2xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-3 sm:p-5"
     >
-      <div className="mb-3 flex items-center justify-between border-b border-[var(--ls-border)] pb-2.5">
-        <h2 className="text-base font-semibold text-[var(--ls-ink)]">{monthHeading}</h2>
-      </div>
+      <h2 className="sr-only">{monthHeading}</h2>
 
-      <div className="grid grid-cols-7 gap-2 border-b border-[var(--ls-border)] pb-2 text-center text-xs font-medium text-[var(--ls-muted)]">
+      <div className="hidden grid-cols-7 gap-1.5 pb-2 text-xs font-medium text-[var(--ls-muted)] sm:grid [&>div]:px-2">
         {WEEKDAY_KEYS.map((dayKey) => (
           <div key={dayKey}>{t(`officerCalendar.weekdays.${dayKey}`)}</div>
         ))}
       </div>
 
-      <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-7">
+      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-7">
         {Array.from({ length: leadingBlanks }).map((_, idx) => (
           <div
             key={`blank-${idx}`}
             aria-hidden="true"
-            className="hidden min-h-24 rounded-lg bg-[var(--ls-surface-paper)] sm:block"
+            className="hidden sm:block"
           />
         ))}
 
@@ -71,33 +71,39 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
           return (
             <div
               key={day.date}
-              className="flex min-h-28 flex-col rounded-lg border border-[var(--ls-border)] bg-white p-2"
+              // Busier days are tinted more; quiet days stay small.
+              style={{ background: `color-mix(in srgb, #4a8fb3 ${day.total_events ? 8 + Math.round((day.total_events / busiest) * 18) : 0}%, var(--ls-surface))` }}
+              className={`flex flex-col rounded-lg p-1.5 ${day.total_events ? 'min-h-24' : 'min-h-14'} ${
+                day.date === today ? 'ring-2 ring-inset ring-[var(--ls-brand)]' : 'ring-1 ring-inset ring-[var(--ls-surface-subtle)]'
+              }`}
             >
               <div className="flex items-center justify-between gap-1">
                 <button
                   type="button"
                   onClick={() => onSelectDay(day.date)}
                   aria-label={`${day.date} (${day.total_events} ${t('officerCalendar.eventsLabel')})`}
-                  className="rounded px-1.5 py-0.5 text-xs font-semibold tabular-nums text-[var(--ls-ink)] hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-slate-500"
+                  className={`rounded-md px-1.5 py-0.5 text-sm tabular-nums hover:bg-[var(--ls-hover)] ${
+                    day.total_events || day.date === today ? 'font-semibold text-[var(--ls-ink)]' : 'text-[var(--ls-muted)]'
+                  }`}
                 >
                   {dayNum}
                 </button>
                 {day.total_events > 0 ? (
-                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-[var(--ls-ink)]">
+                  <span className="px-1 text-xs font-medium tabular-nums text-[var(--ls-ink-secondary)]">
                     {day.total_events}
                   </span>
                 ) : null}
               </div>
 
               {day.critical_high_count > 0 || day.overdue_count > 0 ? (
-                <div className="mt-1 flex flex-wrap gap-1 text-[10px]">
+                <div className="mt-0.5 flex flex-wrap gap-x-2 px-1.5 text-xs font-medium">
                   {day.critical_high_count > 0 ? (
-                    <span className="rounded bg-amber-50 px-1 text-amber-800">
+                    <span className="text-[var(--ls-state-warning-fg)]">
                       P1/P2: {day.critical_high_count}
                     </span>
                   ) : null}
                   {day.overdue_count > 0 ? (
-                    <span className="rounded bg-red-50 px-1 text-red-800">
+                    <span className="text-[var(--ls-state-danger-fg)]">
                       {t('officerCalendar.overdueShort')}: {day.overdue_count}
                     </span>
                   ) : null}
@@ -117,7 +123,7 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onSelectDay(day.date)}
-                    className="w-full text-left text-[10px] font-medium text-[var(--ls-muted)] hover:text-[var(--ls-ink)]"
+                    className="w-full rounded-md px-1.5 py-0.5 text-left text-xs font-semibold text-[var(--ls-brand)] hover:bg-[var(--ls-hover)]"
                   >
                     +{dayEvents.length - 3} {t('officerCalendar.moreEvents')}
                   </button>

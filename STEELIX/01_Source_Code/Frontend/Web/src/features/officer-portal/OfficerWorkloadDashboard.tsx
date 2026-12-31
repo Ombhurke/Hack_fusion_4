@@ -3,6 +3,7 @@ import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import { CitizenLoginPage } from '../public/AuthPages'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
+import { GrowBar } from './officerVisuals'
 import { getOfficerNavItems } from './officerNav'
 import { getCachedOfficerIsAdmin } from './officerScopeCache'
 import { OfficerContentSkeleton, OfficerShellSkeleton } from './OfficerSkeleton'
@@ -551,14 +552,9 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
                                   <td className="py-3 pr-3 font-medium">{row.display_label}</td>
                                   <td className="min-w-[160px] py-3 px-3">
                                     <div className="flex items-center gap-2">
-                                      <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-slate-100">
-                                        <div
-                                          className="h-full rounded-full bg-[var(--ls-brand-800)]"
-                                          style={{
-                                            width: `${Math.min(100, Math.max(0, row.share_of_total_percent))}%`,
-                                          }}
-                                        />
-                                      </div>
+                                      <span className="flex-1">
+                                        <GrowBar value={row.share_of_total_percent} max={100} />
+                                      </span>
                                       <span className="w-11 text-right font-mono text-[11px] text-[var(--ls-muted)]">
                                         {t('officerWorkload.sharePercent', {
                                           percent: row.share_of_total_percent,

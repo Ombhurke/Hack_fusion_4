@@ -55,7 +55,7 @@ export const OfficerKnowledgeCitationsPanel: React.FC<OfficerKnowledgeCitationsP
   }
 
   return (
-    <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 space-y-3">
+    <section className="ls-panel rounded-2xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-6 text-sm space-y-3">
       <div>
         <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
           Authorized Knowledge Sources &amp; Policy Citations ({sources.length})
@@ -66,17 +66,17 @@ export const OfficerKnowledgeCitationsPanel: React.FC<OfficerKnowledgeCitationsP
       </div>
 
       {error && (
-        <div className="rounded border border-[#fecaca] bg-[#fef2f2] px-3 py-2 text-xs text-[#991b1b]">
+        <div className="rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-3 py-2 text-xs text-[var(--ls-state-danger-fg)]">
           {error}
         </div>
       )}
 
       {sources.length > 0 ? (
-        <div className="flex flex-wrap gap-1.5 text-[11px]">
+        <div className="flex flex-wrap gap-1.5 text-xs">
           {sources.map((s) => (
             <span
               key={s.id}
-              className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[var(--ls-ink)]"
+              className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2 py-0.5 text-[var(--ls-ink)]"
             >
               {s.title} (v{s.version} · {s.ingestion_status})
             </span>
@@ -95,38 +95,38 @@ export const OfficerKnowledgeCitationsPanel: React.FC<OfficerKnowledgeCitationsP
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search department SOPs, procedures, or SLA policy..."
           aria-label="Search department knowledge base"
-          className="min-w-[240px] flex-1 rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs"
+          className="min-w-[240px] flex-1 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs"
         />
         <button
           type="submit"
           disabled={searching || query.trim().length < 2}
-          className="rounded bg-[#14213d] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1e3159] disabled:opacity-50"
+          className="rounded-lg bg-[var(--ls-brand)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--ls-brand-hover)] disabled:opacity-50"
         >
           {searching ? 'Searching...' : 'Retrieve Citations'}
         </button>
       </form>
 
       {result && (
-        <div className="space-y-2 rounded border border-slate-200 bg-white p-3 text-xs">
+        <div className="space-y-2 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-3 text-xs">
           <div
-            className={`font-medium ${result.reliable ? 'text-[#166534]' : 'text-[#991b1b]'}`}
+            className={`font-medium ${result.reliable ? 'text-[var(--ls-state-success-fg)]' : 'text-[var(--ls-state-danger-fg)]'}`}
           >
             {result.notice}
           </div>
           {result.citations.map((c) => (
             <div
               key={c.chunk_id}
-              className="rounded border border-slate-200 bg-slate-50 p-2.5 space-y-1"
+              className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] p-2.5 space-y-1"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-semibold text-[var(--ls-ink)]">
                   {c.title} ({c.source_key} · v{c.version})
                 </span>
-                <span className="font-mono text-[11px] tabular-nums text-[var(--ls-muted)]">
+                <span className="font-mono text-xs tabular-nums text-[var(--ls-muted)]">
                   Score {c.similarity_score.toFixed(2)} · {c.access_classification}
                 </span>
               </div>
-              <p className="text-[11px] text-[var(--ls-ink)]">{c.excerpt}</p>
+              <p className="text-xs text-[var(--ls-ink)]">{c.excerpt}</p>
             </div>
           ))}
         </div>

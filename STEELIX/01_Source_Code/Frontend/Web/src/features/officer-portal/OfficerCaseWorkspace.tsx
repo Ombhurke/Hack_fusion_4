@@ -57,13 +57,30 @@ import {
 } from './officerQueueHelpers'
 import {
   IconChevronLeft,
-  IconClipboardCheck,
   IconClock,
   IconMapPin,
   IconSparkles,
   IconUser,
   NextStepBadge,
 } from './officerQueueVisuals'
+import { TimeLeftBar } from './officerVisuals'
+import { caseStep, hoursUntil, softFill, VISUAL_COLORS } from './officerVisualTokens'
+
+const CASE_STEPS = ['Under review', 'Assigned', 'In progress', 'Verification', 'Resolved']
+
+const QUIET_ACTION =
+  'rounded-lg px-3 py-1.5 text-sm font-semibold text-[var(--ls-brand)] transition-colors hover:bg-[var(--ls-selected)]'
+
+/** One line of the overview: what it is, where it stands, and what can be done. */
+const OverviewRow: React.FC<{ title: string; value: React.ReactNode; children: React.ReactNode }> = ({ title, value, children }) => (
+  <section className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3.5">
+    <div className="min-w-0">
+      <h2 className="text-sm font-semibold text-[var(--ls-ink)]">{title}</h2>
+      <div className="mt-0.5 text-sm text-[var(--ls-muted)]">{value}</div>
+    </div>
+    <div className="-mr-3 flex shrink-0 flex-wrap items-center">{children}</div>
+  </section>
+)
 import { OfficerReviewDecisionBar } from './OfficerReviewDecisionBar'
 import { OperationalPolicySummaryCard } from './OperationalPolicySummaryCard'
 import { deriveOfficerWorkflowStage } from './officerWorkflowStage'
@@ -592,10 +609,9 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
   return (
     <section
       aria-label={t('officerQueue.casePreviewHeading')}
-      className="ls-readable flex min-h-full min-w-0 flex-col rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface)]"
+      className="ls-readable flex min-w-0 flex-col rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface)]"
     >
-      {/* Top Header matching img2 */}
-      <header className="space-y-3 px-5 pb-4 pt-5 sm:px-6">
+      <header className="space-y-3 px-5 pb-5 pt-5 sm:px-7">
         <button
           type="button"
           onClick={onClose}
@@ -609,7 +625,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
           <h1
             translate="no"
             data-private-content="true"
-            className="notranslate min-w-0 break-words text-[26px] font-bold leading-tight tracking-tight text-[var(--ls-ink)] sm:text-[28px]"
+            className="notranslate ls-serif min-w-0 max-w-[30ch] break-words text-[28px] font-semibold leading-tight tracking-tight text-[var(--ls-ink)] sm:text-[32px]"
           >
             {item.title}
           </h1>
@@ -623,76 +639,91 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-[var(--ls-muted)]">
-          <span translate="no" className="notranslate font-mono font-semibold text-[var(--ls-ink)]">
+          <span translate="no" className="notranslate font-medium tabular-nums text-[var(--ls-ink-secondary)]">
             {item.tracking_ref}
           </span>
           <span className="inline-flex items-center gap-1">
             <IconMapPin className="h-4 w-4 shrink-0" />
             <span>{locationDisplay.inline}</span>
           </span>
-          <span className="inline-flex items-center rounded-md border border-[var(--ls-state-info-border)] bg-[var(--ls-selected)]/70 px-2.5 py-0.5 text-xs font-semibold text-[var(--ls-brand)]">
-            {getWorkflowLabel(status, translateCanonicalStatus(tDynamic, status, humanize(status)))}
-          </span>
-          {item.priority ? (
-            <>
-              <span aria-hidden="true" className="text-[var(--ls-divider)]">|</span>
-              <span className="inline-flex items-center gap-1.5 text-[var(--ls-ink-secondary)]">
-                <span aria-hidden="true" className={`h-2 w-2 rounded-full ${getPriorityDotClass(item.priority)}`} />
-                <span>{translatePriorityLevel(tDynamic, item.priority)} priority</span>
-              </span>
-            </>
-          ) : null}
-          <span aria-hidden="true" className="text-[var(--ls-divider)]">|</span>
-          <span className="inline-flex items-center gap-1.5 text-[var(--ls-ink-secondary)]">
-            <IconUser className="h-4 w-4 shrink-0 text-[var(--ls-muted)]" />
-            <span>{officerLabel}</span>
-          </span>
-          {dueParts ? (
-            <>
-              <span aria-hidden="true" className="text-[var(--ls-divider)]">|</span>
-              <span className={`inline-flex items-center gap-1.5 tabular-nums ${overdue ? 'font-semibold text-[var(--ls-state-danger-fg)]' : 'text-[var(--ls-ink-secondary)]'}`}>
-                <IconClock className="h-4 w-4 shrink-0" />
-                <span>
-                  {overdue ? 'Overdue since' : 'SLA due'} {dueParts.date} · {dueParts.time}
-                </span>
-              </span>
-            </>
-          ) : null}
           {item.is_sensitive ? <StatusBadge size="sm" label="Sensitive: human decision required" tone="danger" /> : null}
           {caseDetailMeta?.identity_hiding ? <StatusBadge size="sm" label="Identity hidden" tone="danger" /> : null}
           {caseDetailMeta?.has_active_dispute ? <StatusBadge size="sm" label="Citizen dispute active" tone="warning" /> : null}
         </div>
       </header>
 
-      {/* Action Callout Banner matching img2 */}
-      <div className="px-5 pb-4 sm:px-6">
+      {/* Where the case is, who holds it and how long is left */}
+      <div className="space-y-5 px-5 pb-5 sm:px-7">
+        <ol aria-label="Case progress" className="grid grid-cols-5 gap-1.5">
+          {CASE_STEPS.map((label, i) => {
+            const step = caseStep(status)
+            const current = i + 1 === step
+            return (
+              <li key={label} aria-current={current ? 'step' : undefined} className="min-w-0">
+                <span aria-hidden="true" className="block h-2 overflow-hidden rounded-full bg-[var(--ls-selected)]/60">
+                  {i < step ? (
+                    <span
+                      className="ls-grow-x block h-full rounded-full"
+                      style={{
+                        background: current ? softFill(step === 5 ? VISUAL_COLORS.good : VISUAL_COLORS.brand) : step === 5 ? VISUAL_COLORS.good : VISUAL_COLORS.brand,
+                        animationDelay: `${i * 150}ms`,
+                        animationDuration: '700ms',
+                      }}
+                    />
+                  ) : null}
+                </span>
+                <span className={`mt-2 text-sm ${current ? 'block whitespace-nowrap font-semibold text-[var(--ls-ink)]' : 'hidden truncate text-[var(--ls-muted)] sm:block'}`}>
+                  {current ? getWorkflowLabel(status, translateCanonicalStatus(tDynamic, status, humanize(status))) : label}
+                </span>
+              </li>
+            )
+          })}
+        </ol>
+
         <div
           title={stage.source === 'v4' && v4Snapshot ? `Workflow epoch ${v4Snapshot.epoch}` : undefined}
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--ls-state-info-border)] bg-[var(--ls-canvas)] px-4 py-3.5"
+          className="flex flex-wrap items-center justify-between gap-x-10 gap-y-4 rounded-2xl bg-[var(--ls-surface-subtle)] px-6 py-5"
         >
-          <div className="flex min-w-0 items-start gap-3.5">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[var(--ls-selected)] text-[var(--ls-brand)]">
-              <IconClipboardCheck className="h-5 w-5" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-sm font-semibold text-[var(--ls-ink)]">
-                {getStageBannerHeadline(stage.key, status)}
-              </p>
-              <p className="mt-0.5 text-sm text-[var(--ls-muted)]">
-                {stage.blocker ? <span className="font-medium text-[var(--ls-ink-secondary)]">{stage.blocker} </span> : null}
-                {stage.nextAction}
-              </p>
+          <div className="min-w-0 max-w-xl flex-1 basis-72">
+            <p className="text-base font-semibold text-[var(--ls-ink)]">{getStageBannerHeadline(stage.key, status)}</p>
+            <p className="mt-0.5 text-sm text-[var(--ls-ink-secondary)]">
+              {stage.blocker ? <span className="font-medium">{stage.blocker} </span> : null}
+              {stage.nextAction}
+            </p>
+            <div className="mt-2">
+              <NextStepBadge stepKey={nextStepKey} />
             </div>
           </div>
-          <NextStepBadge stepKey={nextStepKey} />
+          <div className="flex flex-wrap gap-x-9 gap-y-3 text-sm">
+            {item.priority ? (
+              <span className="inline-flex items-center gap-2 self-start text-[var(--ls-ink)]">
+                <span aria-hidden="true" className={`h-2.5 w-2.5 rounded-full ${getPriorityDotClass(item.priority)}`} />
+                <span>{translatePriorityLevel(tDynamic, item.priority)} priority</span>
+              </span>
+            ) : null}
+            <span className="inline-flex items-center gap-2 self-start text-[var(--ls-ink)]">
+              <IconUser className="h-4 w-4 shrink-0 text-[var(--ls-muted)]" />
+              <span>{officerLabel}</span>
+            </span>
+            {dueParts ? (
+              <span className="space-y-1.5">
+                <span className={`flex items-center gap-2 tabular-nums ${overdue ? 'font-semibold text-[var(--ls-state-danger-fg)]' : 'text-[var(--ls-ink)]'}`}>
+                  <IconClock className="h-4 w-4 shrink-0" />
+                  <span>
+                    {overdue ? 'Overdue since' : 'SLA due'} {dueParts.date} · {dueParts.time}
+                  </span>
+                </span>
+                {item.sla_due_at && caseStep(status) < 5 ? <TimeLeftBar hours={hoursUntil(item.sla_due_at)} /> : null}
+              </span>
+            ) : null}
+          </div>
         </div>
       </div>
 
-      {/* Underline Tab Bar matching img2 */}
       <nav
         role="tablist"
         aria-label="Case workspace sections"
-        className="sticky top-0 z-20 flex gap-6 overflow-x-auto border-b border-[var(--ls-divider)] bg-[var(--ls-surface)] px-5 sm:px-6"
+        className="sticky top-0 z-20 flex gap-6 overflow-x-auto border-b border-[var(--ls-divider)] bg-[var(--ls-surface)] px-5 sm:px-7"
       >
         {tabs.map(([tabKey, label]) => {
           const active = activeTab === tabKey
@@ -722,21 +753,20 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
       </nav>
 
       {/* Active Tab Body */}
-      <div className="flex-1 px-5 py-6 sm:px-6">
+      <div className="flex-1 px-5 py-6 sm:px-7">
         {activeTab === 'overview' && (
           <div className="space-y-6">
-            {/* Editorial 2-Column Ruled Layout matching img2 */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 lg:divide-x lg:divide-[var(--ls-divider)]">
-              {/* Left Column */}
-              <div className="divide-y divide-[var(--ls-divider)] lg:pr-8">
-                <section className="pb-5">
+            {/* The complaint on the left, everything around it on the right */}
+            <div className="grid grid-cols-1 gap-x-12 gap-y-6 lg:grid-cols-[1.1fr_1fr]">
+              <div>
+                <section>
                   <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
                     Reported issue{aiSummaryTrimmed ? ' (AI summary)' : ''}
                   </h2>
                   <p
                     translate="no"
                     data-private-content="true"
-                    className={`notranslate mt-2 max-w-[68ch] text-sm leading-relaxed text-[var(--ls-ink-secondary)] ${!aiSummaryTrimmed && isLongComplaint && !showFullComplaint ? 'line-clamp-3' : ''}`}
+                    className={`notranslate mt-2 max-w-[62ch] text-base leading-relaxed text-[var(--ls-ink)] ${!aiSummaryTrimmed && isLongComplaint && !showFullComplaint ? 'line-clamp-3' : ''}`}
                   >
                     {aiSummaryTrimmed || fullComplaint}
                   </p>
@@ -760,121 +790,98 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                     </button>
                   ) : null}
                   {caseDetailMeta?.desired_outcome ? (
-                    <p className="mt-2 text-xs text-[var(--ls-muted)]">
-                      <span className="font-semibold text-[var(--ls-ink-secondary)]">Goal:</span>{' '}
+                    <p className="mt-3 text-sm text-[var(--ls-ink-secondary)]">
+                      <span className="font-semibold">Goal:</span>{' '}
                       {caseDetailMeta.desired_outcome}
                     </p>
                   ) : null}
                   {readableReviewReason ? (
-                    <p className="mt-2.5 rounded-lg border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-3 py-1.5 text-xs text-[var(--ls-state-warning-fg)]">
+                    <p className="mt-3 rounded-lg bg-[var(--ls-state-warning-bg)] px-3 py-2 text-sm text-[var(--ls-state-warning-fg)]">
                       <span className="font-semibold">Human review:</span> {readableReviewReason}
                     </p>
                   ) : null}
                 </section>
 
-                <section className="py-5">
-                  <h2 className="text-sm font-semibold text-[var(--ls-ink)]">Category &amp; routing</h2>
-                  <p className="mt-1.5 text-sm text-[var(--ls-ink-secondary)]">
-                    {[item.category_name, item.department_name].filter(Boolean).join(' · ')}
-                  </p>
-                  {item.subcategory ? (
-                    <p className="mt-0.5 text-xs text-[var(--ls-muted)]">{item.subcategory}</p>
-                  ) : null}
-                  <button
-                    type="button"
-                    aria-expanded={showRoutingPanel}
-                    onClick={() => setShowRoutingPanel((v) => !v)}
-                    className="mt-2.5 text-sm font-medium text-[var(--ls-brand)] hover:underline"
-                  >
+              </div>
+
+              <div className="divide-y divide-[var(--ls-divider)] lg:-mt-3.5">
+                <OverviewRow
+                  title="Category & routing"
+                  value={
+                    <>
+                      <p>{[item.category_name, item.department_name].filter(Boolean).join(' · ')}</p>
+                      {item.subcategory ? <p>{item.subcategory}</p> : null}
+                    </>
+                  }
+                >
+                  <button type="button" aria-expanded={showRoutingPanel} onClick={() => setShowRoutingPanel((v) => !v)} className={QUIET_ACTION}>
                     {showRoutingPanel ? 'Hide routing & policy' : 'View routing & policy'}
                   </button>
-                </section>
-
-                <section className="pt-5">
-                  <h2 className="text-sm font-semibold text-[var(--ls-ink)]">Internal notes</h2>
-                  <p className="mt-1.5 text-sm text-[var(--ls-muted)]">
-                    {notesCount === null
-                      ? 'Staff only'
-                      : notesCount === 0
-                        ? 'No notes yet'
-                        : `${notesCount} note${notesCount === 1 ? '' : 's'}`}
-                  </p>
+                </OverviewRow>
+                <OverviewRow
+                  title="Evidence & related reports"
+                  value={
+                    <p>
+                      {caseAttachments.length > 0
+                        ? `${caseAttachments.length} attachment${caseAttachments.length === 1 ? '' : 's'}`
+                        : 'No attachments yet'}
+                      {caseDetailMeta?.related_grievances && caseDetailMeta.related_grievances.length > 0
+                        ? ` · ${caseDetailMeta.related_grievances.length} related`
+                        : ''}
+                    </p>
+                  }
+                >
+                  <button type="button" onClick={() => setActiveTab('evidence')} className={QUIET_ACTION}>
+                    Open evidence
+                  </button>
+                  <button type="button" aria-expanded={showRelatedPanel} onClick={() => setShowRelatedPanel((v) => !v)} className={QUIET_ACTION}>
+                    {showRelatedPanel ? 'Hide related' : 'Related reports'}
+                  </button>
+                </OverviewRow>
+                <OverviewRow title="Responsible officer" value={<p>{item.assigned_officer_id ? officerLabel : 'Unassigned'}</p>}>
+                  <button type="button" aria-expanded={showAssignmentPanel} onClick={() => setShowAssignmentPanel((v) => !v)} className={QUIET_ACTION}>
+                    {showAssignmentPanel ? 'Hide override' : 'Manual override'}
+                  </button>
+                </OverviewRow>
+                <OverviewRow
+                  title="Internal notes"
+                  value={
+                    <p>
+                      {notesCount === null
+                        ? 'Staff only'
+                        : notesCount === 0
+                          ? 'No notes yet'
+                          : `${notesCount} note${notesCount === 1 ? '' : 's'}`}
+                    </p>
+                  }
+                >
                   <button
                     type="button"
                     onClick={() => {
                       setCommChannel('internal')
                       setActiveTab('conversation')
                     }}
-                    className="mt-2.5 text-sm font-medium text-[var(--ls-brand)] hover:underline"
+                    className={QUIET_ACTION}
                   >
                     Add note
                   </button>
-                </section>
-              </div>
-
-              {/* Right Column */}
-              <div className="mt-6 divide-y divide-[var(--ls-divider)] border-t border-[var(--ls-divider)] lg:mt-0 lg:border-t-0 lg:pl-8">
-                <section className="pb-5 pt-5 lg:pt-0">
-                  <h2 className="text-sm font-semibold text-[var(--ls-ink)]">Evidence &amp; related reports</h2>
-                  <p className="mt-1.5 text-sm text-[var(--ls-muted)]">
-                    {caseAttachments.length > 0
-                      ? `${caseAttachments.length} attachment${caseAttachments.length === 1 ? '' : 's'}`
-                      : 'No attachments yet'}
-                    {caseDetailMeta?.related_grievances && caseDetailMeta.related_grievances.length > 0
-                      ? ` · ${caseDetailMeta.related_grievances.length} related`
-                      : ''}
-                  </p>
-                  <div className="mt-2.5 flex flex-wrap items-center gap-4">
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('evidence')}
-                      className="text-sm font-medium text-[var(--ls-brand)] hover:underline"
-                    >
-                      Open evidence
-                    </button>
-                    <button
-                      type="button"
-                      aria-expanded={showRelatedPanel}
-                      onClick={() => setShowRelatedPanel((v) => !v)}
-                      className="text-sm font-medium text-[var(--ls-brand)] hover:underline"
-                    >
-                      {showRelatedPanel ? 'Hide related' : 'Related reports'}
-                    </button>
-                  </div>
-                </section>
-
-                <section className="py-5">
-                  <h2 className="text-sm font-semibold text-[var(--ls-ink)]">Responsible officer</h2>
-                  <p className="mt-1.5 text-sm text-[var(--ls-ink-secondary)]">
-                    {item.assigned_officer_id ? officerLabel : 'Unassigned'}
-                  </p>
-                  <button
-                    type="button"
-                    aria-expanded={showAssignmentPanel}
-                    onClick={() => setShowAssignmentPanel((v) => !v)}
-                    className="mt-2.5 text-xs font-medium text-[var(--ls-muted)] hover:text-[var(--ls-ink)] hover:underline"
-                  >
-                    {showAssignmentPanel ? 'Hide override' : 'Manual override'}
-                  </button>
-                </section>
-
-                <section className="pt-5">
-                  <h2 className="text-sm font-semibold text-[var(--ls-ink)]">AI activity</h2>
-                  <p className="mt-1.5 text-sm text-[var(--ls-muted)]">
-                    {latestAiRun
-                      ? `Latest run: ${humanize(latestAiRun.status)}`
-                      : aiSummaryTrimmed
-                        ? 'Summary available'
-                        : 'No runs yet'}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('work_orders')}
-                    className="mt-2.5 text-sm font-medium text-[var(--ls-brand)] hover:underline"
-                  >
+                </OverviewRow>
+                <OverviewRow
+                  title="AI activity"
+                  value={
+                    <p>
+                      {latestAiRun
+                        ? `Latest run: ${humanize(latestAiRun.status)}`
+                        : aiSummaryTrimmed
+                          ? 'Summary available'
+                          : 'No runs yet'}
+                    </p>
+                  }
+                >
+                  <button type="button" onClick={() => setActiveTab('work_orders')} className={QUIET_ACTION}>
                     Open timeline
                   </button>
-                </section>
+                </OverviewRow>
               </div>
             </div>
 
@@ -1470,7 +1477,6 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
         )}
       </div>
 
-      {/* Sticky Bottom Decision Bar matching img2 */}
       <OfficerReviewDecisionBar
         grievanceRefOrId={item.tracking_ref}
         canonicalStatus={status}

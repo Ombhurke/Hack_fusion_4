@@ -45,21 +45,21 @@ export const CalendarEventCard: React.FC<CalendarEventCardProps> = ({
         type="button"
         onClick={() => onSelectEvent?.(event)}
         aria-label={accessibleLabel}
-        className={`w-full rounded border px-1.5 py-1 text-left text-[11px] transition-colors focus:outline-none focus:ring-2 focus:ring-slate-500 ${
+        className={`w-full rounded-md border-l-[3px] px-2 py-1 text-left text-xs transition-colors ${
           event.is_overdue
-            ? 'border-red-300 bg-red-50 text-red-900 hover:bg-red-100'
+            ? 'border-[var(--ls-state-danger-fg)] bg-[var(--ls-surface)] text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]'
             : isSla
-              ? 'border-amber-300 bg-amber-50 text-amber-950 hover:bg-amber-100'
-              : 'border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]'
+              ? 'border-[#d9952b] bg-[var(--ls-surface)] text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]'
+              : 'border-[var(--ls-border-strong)] bg-[var(--ls-surface)] text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]'
         }`}
       >
-        <div className="flex items-center justify-between gap-1">
-          <span className="truncate font-medium tabular-nums">{event.tracking_ref}</span>
-          <span className="shrink-0 text-[10px] font-medium">
+        <p className="truncate font-medium">{event.title}</p>
+        <div className="flex items-center justify-between gap-1 text-[11px] text-[var(--ls-muted)]">
+          <span className="truncate tabular-nums">{event.tracking_ref}</span>
+          <span className="shrink-0">
             {isSla ? t('officerCalendar.slaTag') : t('officerCalendar.subTag')}
           </span>
         </div>
-        <p className="truncate text-[10px] text-[var(--ls-muted)]">{event.title}</p>
       </button>
     )
   }

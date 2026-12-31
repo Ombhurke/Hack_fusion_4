@@ -1678,11 +1678,11 @@
   },
   "officerWelcome": {
     "defaultOfficer": "Officer",
-    "template0": "Welcome back, {name}. Ready to keep today's grievances moving.",
-    "template1": "Good to see you, {name}. Your department queue and SLA desk await.",
-    "template2": "Hello, {name}! Let's review urgent cases and keep field work on track.",
-    "template3": "Welcome for this shift, {name}. Everything for your desk is lined up below.",
-    "template4": "Glad to have you on duty, {name}. Here is your live command snapshot."
+    "template0": "Welcome back, {name}",
+    "template1": "Good to see you, {name}",
+    "template2": "Hello, {name}",
+    "template3": "Welcome, {name}",
+    "template4": "Glad you're here, {name}"
   },
   "officerCommandCenter": {
     "loadingShell": "Loading Officer Command Center...",

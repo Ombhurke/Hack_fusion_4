@@ -110,17 +110,12 @@ export const CityStage: React.FC = () => {
       <div className="ld-hero" data-hero>
         <div className="ld-hero-copy">
           <h1 id="landing-title" data-enter>{t('publicHome.hero.title')}</h1>
-          <p data-enter className="ld-lead">{t('publicHome.hero.lead')}</p>
           <div data-enter className="ld-actions">
             <a data-magnetic href={buildLoginUrlWithReturn('/portal/report')} className="ld-button ld-button-main">{t('publicHome.hero.report')}</a>
             <button data-magnetic type="button" onClick={openSahayak} className="ld-button ld-button-quiet">{t('publicHome.hero.ask')}</button>
           </div>
         </div>
         <div className="ld-hero-foot">
-          <p className="ld-credit">
-            {t('publicHome.hero.credit')}{' '}
-            <a href="/city/nanded-CREDITS.txt" className="notranslate">{t('publicHome.hero.creditLink')}</a>
-          </p>
           <TrackForm />
         </div>
       </div>

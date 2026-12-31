@@ -267,7 +267,7 @@ export const ContractorAutomationPanel: React.FC<ContractorAutomationPanelProps>
   return (
     <section
       aria-label="Contractor Assignment & Multi-Channel Automation"
-      className="space-y-4 rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs"
+      className="space-y-4 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -279,7 +279,7 @@ export const ContractorAutomationPanel: React.FC<ContractorAutomationPanelProps>
           type="button"
           disabled={busy}
           onClick={() => void handleSweepTimeouts()}
-          className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+          className="rounded border border-[var(--ls-divider)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)] disabled:opacity-50"
         >
           Run Confirmation &amp; Voice Fallback Check
         </button>
@@ -322,9 +322,9 @@ export const ContractorAutomationPanel: React.FC<ContractorAutomationPanelProps>
             { label: 'Overdue Confirms', val: workspace.summary.overdue_confirmations },
             { label: 'Failed Alerts', val: workspace.summary.failed_notifications },
           ].map((k) => (
-            <div key={k.label} className="rounded border border-slate-200 bg-slate-50 p-2.5">
-              <span className="block text-[11px] text-slate-500">{k.label}</span>
-              <span className="font-mono text-lg font-semibold text-slate-900">{k.val}</span>
+            <div key={k.label} className="rounded border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] p-2.5">
+              <span className="block text-[11px] text-[var(--ls-muted)]">{k.label}</span>
+              <span className="font-mono text-lg font-semibold text-[var(--ls-ink)]">{k.val}</span>
             </div>
           ))}
         </div>
@@ -350,7 +350,7 @@ export const ContractorAutomationPanel: React.FC<ContractorAutomationPanelProps>
             href={latestPortalLink}
             target="_blank"
             rel="noreferrer"
-            className="mt-1 block break-all font-mono text-[11px] text-[#24586D] underline"
+            className="mt-1 block break-all font-mono text-[11px] text-[var(--ls-brand)] underline"
           >
             {latestPortalLink}
           </a>
@@ -361,17 +361,17 @@ export const ContractorAutomationPanel: React.FC<ContractorAutomationPanelProps>
       {allowCreate && grievanceRefOrId && !hasActiveAssignment ? (
         <form
           onSubmit={(e) => void handleCreate(e)}
-          className="grid grid-cols-1 gap-3 rounded border border-slate-200 bg-slate-50 p-3.5 text-xs sm:grid-cols-2 lg:grid-cols-3"
+          className="grid grid-cols-1 gap-3 rounded border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] p-3.5 text-xs sm:grid-cols-2 lg:grid-cols-3"
         >
           <div>
-            <label className="block font-medium text-slate-800" htmlFor="g3-con-sel">
+            <label className="block font-medium text-[var(--ls-ink)]" htmlFor="g3-con-sel">
               Available Contractor / Field Contact
             </label>
             <select
               id="g3-con-sel"
               value={selectedContactId}
               onChange={(e) => setSelectedContactId(e.target.value)}
-              className="mt-1 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              className="mt-1 w-full rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1.5 text-xs"
             >
               <option value="">Select active contractor...</option>
               {contacts.map((c) => (
@@ -383,7 +383,7 @@ export const ContractorAutomationPanel: React.FC<ContractorAutomationPanelProps>
           </div>
 
           <div>
-            <label className="block font-medium text-slate-800" htmlFor="g3-vdate">
+            <label className="block font-medium text-[var(--ls-ink)]" htmlFor="g3-vdate">
               Visit Date
             </label>
             <input
@@ -392,13 +392,13 @@ export const ContractorAutomationPanel: React.FC<ContractorAutomationPanelProps>
               required
               value={visitDate}
               onChange={(e) => setVisitDate(e.target.value)}
-              className="mt-1 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              className="mt-1 w-full rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1.5 text-xs"
             />
           </div>
 
           <div className="grid grid-cols-2 gap-1.5">
             <div>
-              <label className="block font-medium text-slate-800" htmlFor="g3-ws">
+              <label className="block font-medium text-[var(--ls-ink)]" htmlFor="g3-ws">
                 Window Start
               </label>
               <input
@@ -407,11 +407,11 @@ export const ContractorAutomationPanel: React.FC<ContractorAutomationPanelProps>
                 required
                 value={startTime}
                 onChange={(e) => setStartTime(e.target.value)}
-                className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                className="mt-1 w-full rounded border border-[var(--ls-divider)] bg-white px-2 py-1.5 text-xs"
               />
             </div>
             <div>
-              <label className="block font-medium text-slate-800" htmlFor="g3-we">
+              <label className="block font-medium text-[var(--ls-ink)]" htmlFor="g3-we">
                 Window End
               </label>
               <input
@@ -420,13 +420,13 @@ export const ContractorAutomationPanel: React.FC<ContractorAutomationPanelProps>
                 required
                 value={endTime}
                 onChange={(e) => setEndTime(e.target.value)}
-                className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                className="mt-1 w-full rounded border border-[var(--ls-divider)] bg-white px-2 py-1.5 text-xs"
               />
             </div>
           </div>
 
           <div>
-            <label className="block font-medium text-slate-800" htmlFor="g3-conf-dl">
+            <label className="block font-medium text-[var(--ls-ink)]" htmlFor="g3-conf-dl">
               Confirmation Deadline
             </label>
             <input
@@ -435,12 +435,12 @@ export const ContractorAutomationPanel: React.FC<ContractorAutomationPanelProps>
               required
               value={confirmDeadline}
               onChange={(e) => setConfirmDeadline(e.target.value)}
-              className="mt-1 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              className="mt-1 w-full rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1.5 text-xs"
             />
           </div>
 
           <div>
-            <label className="block font-medium text-slate-800" htmlFor="g3-res-dl">
+            <label className="block font-medium text-[var(--ls-ink)]" htmlFor="g3-res-dl">
               Resolution Deadline
             </label>
             <input
@@ -449,12 +449,12 @@ export const ContractorAutomationPanel: React.FC<ContractorAutomationPanelProps>
               required
               value={resolutionDeadline}
               onChange={(e) => setResolutionDeadline(e.target.value)}
-              className="mt-1 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              className="mt-1 w-full rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1.5 text-xs"
             />
           </div>
 
           <div className="sm:col-span-2 lg:col-span-3">
-            <label className="block font-medium text-slate-800" htmlFor="g3-inst">
+            <label className="block font-medium text-[var(--ls-ink)]" htmlFor="g3-inst">
               Work Instructions
             </label>
             <textarea
@@ -463,7 +463,7 @@ export const ContractorAutomationPanel: React.FC<ContractorAutomationPanelProps>
               value={instructions}
               onChange={(e) => setInstructions(e.target.value)}
               placeholder="Inspect pipeline blockage, clear chamber, and upload before/after photographs..."
-              className="mt-1 w-full rounded border border-slate-300 bg-white p-2 text-xs"
+              className="mt-1 w-full rounded border border-[var(--ls-divider)] bg-white p-2 text-xs"
             />
           </div>
 
@@ -471,7 +471,7 @@ export const ContractorAutomationPanel: React.FC<ContractorAutomationPanelProps>
             <button
               type="submit"
               disabled={busy || contacts.length === 0}
-              className="rounded bg-[#24586D] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#1E4B5D] disabled:opacity-50"
+              className="rounded bg-[var(--ls-brand)] px-4 py-1.5 text-xs font-medium text-white hover:bg-[var(--ls-brand-hover)] disabled:opacity-50"
             >
               {busy ? 'Assigning & Dispatching...' : 'Assign Contractor & Dispatch Notifications'}
             </button>
@@ -480,23 +480,23 @@ export const ContractorAutomationPanel: React.FC<ContractorAutomationPanelProps>
       ) : null}
 
       {loading ? (
-        <div className="h-20 animate-pulse rounded bg-slate-100" />
+        <div className="h-20 animate-pulse rounded bg-[var(--ls-surface-subtle)]" />
       ) : error ? (
         <div role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-xs text-red-900">
           {error}
         </div>
       ) : workspace && workspace.assignments.length === 0 ? (
-        <p className="rounded border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
+        <p className="rounded border border-dashed border-[var(--ls-divider)] p-4 text-center text-xs text-[var(--ls-muted)]">
           No contractor assignments created yet.
         </p>
       ) : workspace ? (
         <div className="space-y-3">
           {workspace.assignments.map((a) => (
-            <div key={a.id} className="space-y-3 rounded border border-slate-200 p-3.5 text-xs">
+            <div key={a.id} className="space-y-3 rounded border border-[var(--ls-divider)] p-3.5 text-xs">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono font-semibold text-[#24586D]">{a.tracking_ref}</span>
+                    <span className="font-mono font-semibold text-[var(--ls-brand)]">{a.tracking_ref}</span>
                     <StatusBadge label={a.assignment_status} tone={statusTone(a.assignment_status)} />
                     {a.phone_fallback_attempts > 0 ? (
                       <StatusBadge
@@ -505,15 +505,15 @@ export const ContractorAutomationPanel: React.FC<ContractorAutomationPanelProps>
                       />
                     ) : null}
                   </div>
-                  <p className="mt-1 font-medium text-slate-900">
+                  <p className="mt-1 font-medium text-[var(--ls-ink)]">
                     Contractor: {a.contractor_name || 'Unlabeled'} ({a.contractor_email_masked || 'No email'} ·{' '}
                     {a.contractor_phone_masked || 'No phone'})
                   </p>
-                  <p className="text-[11px] text-slate-600">
+                  <p className="text-[11px] text-[var(--ls-muted)]">
                     Visit: {a.visit_date} ({a.visit_window_start.slice(0, 5)}–{a.visit_window_end.slice(0, 5)}) · Confirm By:{' '}
                     {formatDateTime(a.confirmation_deadline)} · Resolve By: {formatDateTime(a.resolution_deadline)}
                   </p>
-                  <p className="mt-1 text-slate-700">{a.work_instructions}</p>
+                  <p className="mt-1 text-[var(--ls-ink-secondary)]">{a.work_instructions}</p>
                 </div>
 
                 {['PENDING_CONFIRMATION', 'REJECTED', 'EXPIRED', 'ACCEPTED', 'IN_PROGRESS'].includes(
@@ -526,7 +526,7 @@ export const ContractorAutomationPanel: React.FC<ContractorAutomationPanelProps>
                       setReassignReason('')
                       setReassignContactId('')
                     }}
-                    className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-50"
+                    className="rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
                   >
                     Reassign
                   </button>
@@ -535,27 +535,27 @@ export const ContractorAutomationPanel: React.FC<ContractorAutomationPanelProps>
 
               {/* Evidence & Officer Verification */}
               {a.evidence.length > 0 ? (
-                <div className="space-y-2 rounded border border-slate-200 bg-slate-50 p-2.5">
-                  <p className="font-semibold text-slate-800">
+                <div className="space-y-2 rounded border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] p-2.5">
+                  <p className="font-semibold text-[var(--ls-ink)]">
                     Completion Evidence ({a.evidence.length})
                   </p>
                   {a.evidence.map((ev) => (
                     <div
                       key={ev.id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 bg-white p-2"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--ls-divider)] bg-white p-2"
                     >
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
+                          <span className="rounded border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--ls-ink-secondary)]">
                             {ev.evidence_role || 'AFTER'}
                           </span>
-                          <span className="font-medium text-slate-900">{ev.original_filename}</span>
+                          <span className="font-medium text-[var(--ls-ink)]">{ev.original_filename}</span>
                           <StatusBadge
                             label={ev.verification_status}
                             tone={statusTone(ev.verification_status)}
                           />
                         </div>
-                        <p className="text-[11px] text-slate-500">
+                        <p className="text-[11px] text-[var(--ls-muted)]">
                           Submitted {formatDateTime(ev.submitted_at)} ·{' '}
                           {ev.gps_verification_status
                             ? `${ev.gps_verification_status}${typeof ev.gps_distance_meters === 'number' ? ` (${Math.round(ev.gps_distance_meters)}m / 150m)` : ''}`
@@ -564,7 +564,7 @@ export const ContractorAutomationPanel: React.FC<ContractorAutomationPanelProps>
                               : 'GPS metadata unavailable'}
                         </p>
                         {ev.review_reason ? (
-                          <p className="text-[11px] text-slate-600">Review note: {ev.review_reason}</p>
+                          <p className="text-[11px] text-[var(--ls-muted)]">Review note: {ev.review_reason}</p>
                         ) : null}
                       </div>
 
@@ -572,7 +572,7 @@ export const ContractorAutomationPanel: React.FC<ContractorAutomationPanelProps>
                         <button
                           type="button"
                           onClick={() => void handleOpenEvidencePhoto(ev.id)}
-                          className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium"
+                          className="rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1 text-[11px] font-medium"
                         >
                           View Photo
                         </button>
@@ -610,14 +610,14 @@ export const ContractorAutomationPanel: React.FC<ContractorAutomationPanelProps>
               {/* Communication & Citizen Notification Delivery History */}
               {a.communications.length > 0 ? (
                 <details>
-                  <summary className="cursor-pointer font-medium text-slate-700">
+                  <summary className="cursor-pointer font-medium text-[var(--ls-ink-secondary)]">
                     Communication &amp; Citizen Notification Log ({a.communications.length})
                   </summary>
                   <ul className="mt-1.5 space-y-1 text-[11px]">
                     {a.communications.map((c) => (
                       <li
                         key={c.id}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded bg-slate-50 px-2.5 py-1.5"
+                        className="flex flex-wrap items-center justify-between gap-2 rounded bg-[var(--ls-surface-subtle)] px-2.5 py-1.5"
                       >
                         <span>
                           <span className="font-semibold">{c.audience}</span> · {c.channel} ({c.event_stage}) →{' '}
@@ -649,7 +649,7 @@ export const ContractorAutomationPanel: React.FC<ContractorAutomationPanelProps>
           <select
             value={reassignContactId}
             onChange={(e) => setReassignContactId(e.target.value)}
-            className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+            className="w-full rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1.5 text-xs"
           >
             <option value="">Select replacement contractor...</option>
             {contacts
@@ -665,7 +665,7 @@ export const ContractorAutomationPanel: React.FC<ContractorAutomationPanelProps>
             value={reassignReason}
             onChange={(e) => setReassignReason(e.target.value)}
             placeholder="Mandatory reason for reassignment (min 5 chars)..."
-            className="w-full rounded border border-slate-300 bg-white p-2 text-xs"
+            className="w-full rounded border border-[var(--ls-divider)] bg-white p-2 text-xs"
           />
           <div className="flex gap-2">
             <button
@@ -678,7 +678,7 @@ export const ContractorAutomationPanel: React.FC<ContractorAutomationPanelProps>
             <button
               type="button"
               onClick={() => setReassignTarget(null)}
-              className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              className="rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1.5 text-xs"
             >
               Cancel
             </button>
@@ -694,7 +694,7 @@ export const ContractorAutomationPanel: React.FC<ContractorAutomationPanelProps>
             value={rejectReason}
             onChange={(e) => setRejectReason(e.target.value)}
             placeholder="Specify missing proof or corrective work required (min 5 chars)..."
-            className="w-full rounded border border-slate-300 bg-white p-2 text-xs"
+            className="w-full rounded border border-[var(--ls-divider)] bg-white p-2 text-xs"
           />
           <div className="flex gap-2">
             <button
@@ -708,7 +708,7 @@ export const ContractorAutomationPanel: React.FC<ContractorAutomationPanelProps>
             <button
               type="button"
               onClick={() => setRejectEvidenceId(null)}
-              className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              className="rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1.5 text-xs"
             >
               Cancel
             </button>

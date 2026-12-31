@@ -5,6 +5,7 @@
  */
 
 import type { DepartmentAiRunRecord, ExecutionEventItem, RunStatus } from '../types'
+import { VISUAL_COLORS } from '../../officer-portal/officerVisualTokens'
 import { ToolActivityList } from './ToolActivityList'
 
 interface ActivityRunCardProps {
@@ -14,46 +15,27 @@ interface ActivityRunCardProps {
   onResumeRun?: (runId: string) => void
 }
 
-function getRunStatusPresentation(status: RunStatus): { label: string; classes: string } {
+function getRunStatusPresentation(status: RunStatus): { label: string; color: string } {
   switch (status) {
     case 'completed':
-      return {
-        label: 'Confirmed Success',
-        classes: 'border-emerald-300 bg-emerald-50 text-emerald-800',
-      }
+      return { label: 'Completed', color: VISUAL_COLORS.good }
     case 'running':
-      return {
-        label: 'Running Execution',
-        classes: 'border-slate-300 bg-slate-100 text-[#14213d]',
-      }
+      return { label: 'Running', color: VISUAL_COLORS.brand }
     case 'queued':
-      return {
-        label: 'Proposed / Queued',
-        classes: 'border-slate-300 bg-slate-100 text-[#14213d]',
-      }
+      return { label: 'Queued', color: VISUAL_COLORS.none }
     case 'waiting_for_input':
-      return {
-        label: 'Waiting for Approval / Input',
-        classes: 'border-amber-300 bg-amber-50 text-amber-800',
-      }
+      return { label: 'Waiting for approval or input', color: VISUAL_COLORS.soon }
     case 'interrupted':
-      return {
-        label: 'Paused for Review',
-        classes: 'border-amber-300 bg-amber-50 text-amber-800',
-      }
+      return { label: 'Paused for review', color: VISUAL_COLORS.soon }
     case 'cancelled':
-      return {
-        label: 'Cancelled',
-        classes: 'border-slate-300 bg-slate-100 text-[var(--ls-muted)]',
-      }
+      return { label: 'Cancelled', color: VISUAL_COLORS.none }
     case 'failed':
     default:
-      return {
-        label: 'Failed / Blocked Execution',
-        classes: 'border-rose-300 bg-rose-50 text-[#8b1e24]',
-      }
+      return { label: 'Failed or blocked', color: VISUAL_COLORS.late }
   }
 }
+
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
 
 export function ActivityRunCard({
   run,
@@ -71,28 +53,23 @@ export function ActivityRunCard({
 
   return (
     <div
-      className="min-w-0 overflow-hidden rounded-lg border border-[var(--ls-divider)] bg-white p-3 text-xs"
+      className="min-w-0 py-4 text-sm first:pt-0"
       data-testid={`activity-run-${run.id}`}
     >
-      <div className="flex min-w-0 items-center justify-between gap-2">
-        <span
-          className={`shrink-0 rounded-full border px-2 py-0.5 text-[10.5px] font-semibold ${statusBadge.classes}`}
-        >
-          {statusBadge.label}
-        </span>
-        <span className="truncate font-mono text-[10.5px] text-[var(--ls-muted)]">
-          v{run.published_revision_number} · {run.steps_used}s · {run.tool_calls_used}t
-          {run.duration_ms !== null ? ` · ${(run.duration_ms / 1000).toFixed(1)}s` : ''}
-        </span>
+      <div className="flex min-w-0 items-center gap-2">
+        <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full" style={{ background: statusBadge.color }} />
+        <span className="font-semibold text-[var(--ls-ink)]">{statusBadge.label}</span>
       </div>
-      <p className="mt-1 truncate font-mono text-[10.5px] text-[var(--ls-muted)]">
-        {run.model_name}
+      <p className="mt-1 text-xs tabular-nums text-[var(--ls-muted)]">
+        {`${plural(run.steps_used, 'step')} · ${plural(run.tool_calls_used, 'tool call')}${
+          run.duration_ms !== null ? ` · ${(run.duration_ms / 1000).toFixed(1)}s` : ''
+        }`}
       </p>
 
       {run.status === 'interrupted' ? (
         <div
           role="status"
-          className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-900"
+          className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[var(--ls-state-warning-bg)] p-3 text-xs text-[var(--ls-state-warning-fg)]"
         >
           <div>
             <span className="font-mono font-semibold">{run.error_code ?? 'INTERRUPTED_RESUMABLE'}</span>
@@ -103,7 +80,7 @@ export function ActivityRunCard({
               type="button"
               disabled={isResuming}
               onClick={() => onResumeRun(run.id)}
-              className="rounded bg-[#14213d] px-2.5 py-1 text-[11px] font-medium text-white hover:opacity-95 disabled:opacity-50"
+              className="rounded-lg bg-[var(--ls-brand)] px-3 py-1.5 text-xs font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] disabled:opacity-50"
             >
               {isResuming ? 'Resuming…' : 'Resume Run'}
             </button>
@@ -114,7 +91,7 @@ export function ActivityRunCard({
       {run.status === 'failed' && (run.error_code || run.error_detail) ? (
         <div
           role="alert"
-          className="mt-2 rounded border border-rose-300 bg-rose-50 p-2.5 text-xs text-[#8b1e24]"
+          className="mt-2 rounded-xl bg-[var(--ls-state-danger-bg)] p-3 text-xs text-[var(--ls-state-danger-fg)]"
         >
           <span className="font-mono font-semibold">{run.error_code ?? 'RUN_FAILED'}</span>
           {run.error_detail ? `: ${run.error_detail}` : ''}
@@ -122,30 +99,34 @@ export function ActivityRunCard({
       ) : null}
 
       {run.tool_summary.length > 0 ? (
-        <div className="mt-2.5">
+        <div className="mt-3">
           <ToolActivityList items={run.tool_summary} />
         </div>
       ) : (
         <p className="mt-2 text-[11px] text-[var(--ls-muted)]">
-          No tools were invoked in this run.
+          No tools used.
         </p>
       )}
 
-      {runEvents.length > 0 ? (
-        <details className="mt-2.5 border-t border-[var(--ls-border)] pt-2">
-          <summary className="cursor-pointer text-[11px] font-medium text-[var(--ls-muted)] hover:text-[var(--ls-ink)]">
-            Technical execution trace ({runEvents.length} events)
-          </summary>
-          <ul className="mt-2 space-y-1 font-mono text-[11px] text-[var(--ls-muted)]">
+      <details className="mt-3">
+        <summary className="cursor-pointer text-xs text-[var(--ls-muted)] hover:text-[var(--ls-ink)]">
+          Technical details
+        </summary>
+        <p className="mt-2 flex flex-wrap gap-x-3 text-xs text-[var(--ls-muted)]">
+          <span>{run.model_name}</span>
+          <span>{`Pinned Rev v${run.published_revision_number}`}</span>
+        </p>
+        {runEvents.length > 0 ? (
+          <ul className="mt-2 space-y-1 text-[11px] text-[var(--ls-muted)]">
             {runEvents.map((ev) => (
               <li key={ev.seq_id} className="flex items-start justify-between gap-2">
-                <span className="text-[var(--ls-ink)]">{ev.event_type}</span>
-                <span>{new Date(ev.occurred_at).toLocaleTimeString()}</span>
+                <span className="min-w-0 break-words font-mono">{ev.event_type}</span>
+                <span className="shrink-0 tabular-nums">{new Date(ev.occurred_at).toLocaleTimeString()}</span>
               </li>
             ))}
           </ul>
-        </details>
-      ) : null}
+        ) : null}
+      </details>
     </div>
   )
 }

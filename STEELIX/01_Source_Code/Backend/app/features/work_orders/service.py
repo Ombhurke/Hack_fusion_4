@@ -1471,10 +1471,7 @@ def get_work_orders_workspace(
                 JOIN app.departments d ON d.id = g.department_id
                 LEFT JOIN app.field_contacts fc
                   ON fc.department_id = g.department_id
-                 AND (
-                     fc.id::text = t.responsible_party_id
-                     OR fc.contact_id = t.responsible_party_id
-                 )
+                 AND fc.id::text = t.responsible_party_id
                 WHERE g.department_id = ANY(%s)
                 ORDER BY t.updated_at DESC NULLS LAST, t.created_at DESC
                 LIMIT 120;

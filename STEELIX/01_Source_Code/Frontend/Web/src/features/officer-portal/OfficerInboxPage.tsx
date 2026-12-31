@@ -5,7 +5,6 @@ import {
   DataTable,
   Drawer,
   InlineNotice,
-  StatusBadge,
   type BadgeTone,
   type ContextualOption,
   type DataTableColumn,
@@ -34,6 +33,32 @@ import { fetchEscalations, SlaEscalationPanel } from '../sla-escalation'
 import { OfficerCaseWorkspace } from './OfficerCaseWorkspace'
 import { OfficerCorrectionQueueSection } from './OfficerCorrectionQueuePage'
 import { getOfficerNavItems } from './officerNav'
+import { TimeLeftBar } from './officerVisuals'
+import { VISUAL_COLORS } from './officerVisualTokens'
+
+const TONE_DOTS: Record<BadgeTone, string> = {
+  danger: VISUAL_COLORS.late,
+  warning: VISUAL_COLORS.soon,
+  info: VISUAL_COLORS.brand,
+  success: VISUAL_COLORS.good,
+  neutral: VISUAL_COLORS.none,
+}
+
+const KindLabel: React.FC<{ row: InboxActionItem }> = ({ row }) => (
+  <span className="inline-flex items-center gap-2 whitespace-nowrap text-sm text-[var(--ls-ink-secondary)]">
+    <span aria-hidden="true" className="h-2 w-2 rounded-full" style={{ background: TONE_DOTS[row.tone] }} />
+    {row.kindLabel}
+  </span>
+)
+
+const StatusCell: React.FC<{ row: InboxActionItem }> = ({ row }) => (
+  <div className="w-32 space-y-1.5">
+    <span className={`block text-sm font-medium tabular-nums ${row.tone === 'danger' ? 'text-[var(--ls-state-danger-fg)]' : 'text-[var(--ls-ink)]'}`}>
+      {row.statusLabel}
+    </span>
+    {typeof row.hoursRemaining === 'number' ? <TimeLeftBar hours={row.hoursRemaining} /> : null}
+  </div>
+)
 
 export type InboxSectionKey =
   | 'all'
@@ -96,6 +121,8 @@ interface InboxActionItem {
   timestamp?: string | null
   trackingRef?: string | null
   targetSection: InboxSectionKey
+  /** Time left to the deadline, for the bar beside the status. */
+  hoursRemaining?: number | null
 }
 
 interface FeedFailure {
@@ -284,6 +311,7 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
                     : `Due in ${Math.max(1, Math.round(hrs))}h`,
               trackingRef: item.tracking_ref,
               targetSection: 'escalations' as const,
+              hoursRemaining: hrs,
             }
           })
         },
@@ -404,38 +432,38 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
     [],
   )
 
+  const visibleItems = section === 'replies' ? feedItems.filter((item) => item.kind === 'case_reply') : feedItems
+  const hasTimestamps = visibleItems.some((item) => item.timestamp)
   const columns: DataTableColumn<InboxActionItem>[] = useMemo(
     () => [
-      {
-        id: 'type',
-        header: 'Type',
-        renderCell: (row) => <StatusBadge label={row.kindLabel} tone={row.tone} />,
-      },
       {
         id: 'subject',
         header: 'Summary',
         renderCell: (row) => (
-          <div className="min-w-0 max-w-2xl">
+          <div className="min-w-0 max-w-3xl">
             <div className="truncate text-base font-medium text-[var(--ls-ink)]">{row.title}</div>
+            <div className="mt-0.5 text-xs tabular-nums text-[var(--ls-muted)]">{row.reference}</div>
           </div>
         ),
       },
-      {
-        id: 'status',
-        header: 'Status',
-        renderCell: (row) => <StatusBadge label={row.statusLabel} tone={row.tone} />,
-      },
-      {
-        id: 'updated',
-        header: 'Updated',
-        renderCell: (row) => (
-          <span className="whitespace-nowrap text-sm text-[var(--ls-muted)] tabular-nums">
-            {formatCompactTimestamp(row.timestamp)}
-          </span>
-        ),
-      },
+      { id: 'type', header: 'Type', renderCell: (row) => <KindLabel row={row} /> },
+      { id: 'status', header: 'Status', renderCell: (row) => <StatusCell row={row} /> },
+      // Only worth a column when at least one row has a time to show.
+      ...(hasTimestamps
+        ? [
+            {
+              id: 'updated',
+              header: 'Updated',
+              renderCell: (row: InboxActionItem) => (
+                <span className="whitespace-nowrap text-sm tabular-nums text-[var(--ls-muted)]">
+                  {formatCompactTimestamp(row.timestamp)}
+                </span>
+              ),
+            },
+          ]
+        : []),
     ],
-    [],
+    [hasTimestamps],
   )
 
   const handleRowActivate = (row: InboxActionItem) => {
@@ -483,7 +511,7 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
         <div
           role="tablist"
           aria-label="Inbox source filter"
-          className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[var(--ls-divider)] pb-px"
+          className="flex shrink-0 items-center gap-6 overflow-x-auto border-b border-[var(--ls-divider)] pb-px"
         >
           {selectorOptions.map((opt) => {
             const active = section === opt.value
@@ -494,13 +522,16 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
                 role="tab"
                 aria-selected={active}
                 onClick={() => setSection(opt.value as InboxSectionKey)}
-                className={`inline-flex min-h-[44px] shrink-0 items-center whitespace-nowrap border-b-2 px-3.5 py-2 text-sm font-medium transition-colors ${
+                className={`-mb-px inline-flex min-h-[44px] shrink-0 items-center gap-2 whitespace-nowrap border-b-2 px-1 py-2 text-sm font-medium transition-colors ${
                   active
-                    ? 'border-[var(--ls-brand)] bg-[var(--ls-surface)] text-[var(--ls-brand)]'
-                    : 'border-transparent text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)]'
+                    ? 'border-[var(--ls-brand)] text-[var(--ls-brand)]'
+                    : 'border-transparent text-[var(--ls-ink-secondary)] hover:text-[var(--ls-ink)]'
                 }`}
               >
                 {opt.label}
+                {active && !feedLoading && (opt.value === 'all' || opt.value === 'replies') ? (
+                  <span aria-hidden="true" className="tabular-nums text-[var(--ls-muted)]">{visibleItems.length}</span>
+                ) : null}
               </button>
             )
           })}
@@ -518,36 +549,28 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
             )}
 
             {/* Mobile stacked card presentation preventing horizontal cutoff on narrow screens */}
-            {!feedLoading &&
-            (section === 'replies'
-              ? feedItems.filter((item) => item.kind === 'case_reply')
-              : feedItems
-            ).length > 0 ? (
+            {!feedLoading && visibleItems.length > 0 ? (
               <ul
                 aria-label="Unified actionable officer inbox cards"
                 className="space-y-2.5 md:hidden"
               >
-                {(section === 'replies'
-                  ? feedItems.filter((item) => item.kind === 'case_reply')
-                  : feedItems
-                ).map((row) => (
+                {visibleItems.map((row) => (
                   <li key={`m-${row.key}`}>
                     <button
                       type="button"
                       onClick={() => handleRowActivate(row)}
                       className="min-h-[44px] w-full space-y-2 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4 text-left transition-colors hover:bg-[var(--ls-hover)]"
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <StatusBadge label={row.kindLabel} tone={row.tone} />
-                        <StatusBadge label={row.statusLabel} tone={row.tone} />
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <KindLabel row={row} />
+                        <StatusCell row={row} />
                       </div>
                       <p className="break-words text-base font-medium text-[var(--ls-ink)]">
                         {row.title}
                       </p>
-                      <div className="flex flex-wrap items-center justify-end gap-2 pt-1 text-sm text-[var(--ls-muted)]">
-                        <span className="tabular-nums">
-                          {formatCompactTimestamp(row.timestamp)}
-                        </span>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums text-[var(--ls-muted)]">
+                        <span>{row.reference}</span>
+                        {row.timestamp ? <span>{formatCompactTimestamp(row.timestamp)}</span> : null}
                       </div>
                     </button>
                   </li>
@@ -557,11 +580,7 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
 
             <div
               className={
-                !feedLoading &&
-                (section === 'replies'
-                  ? feedItems.filter((item) => item.kind === 'case_reply')
-                  : feedItems
-                ).length > 0
+                !feedLoading && visibleItems.length > 0
                   ? 'hidden md:block'
                   : 'block'
               }
@@ -569,11 +588,7 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
               <DataTable
                 ariaLabel="Unified actionable officer inbox"
                 columns={columns}
-                rows={
-                  section === 'replies'
-                    ? feedItems.filter((item) => item.kind === 'case_reply')
-                    : feedItems
-                }
+                rows={visibleItems}
                 getRowKey={(r) => r.key}
                 onRowActivate={handleRowActivate}
                 loading={feedLoading}

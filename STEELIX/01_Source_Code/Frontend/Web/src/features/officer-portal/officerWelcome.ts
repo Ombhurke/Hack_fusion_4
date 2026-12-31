@@ -4,11 +4,11 @@ const WELCOME_STORAGE_PREFIX = 'loksuno_officer_welcome_v1:'
 export const OFFICER_WELCOME_SESSION_KEY = 'loksuno_officer_welcome_session_seen'
 
 export const OFFICER_WELCOME_TEMPLATES: ReadonlyArray<(name: string) => string> = [
-  (name) => `Welcome back, ${name}. Ready to keep today's grievances moving.`,
-  (name) => `Good to see you, ${name}. Your department queue and SLA desk await.`,
-  (name) => `Hello, ${name}! Let's review urgent cases and keep field work on track.`,
-  (name) => `Welcome for this shift, ${name}. Everything for your desk is lined up below.`,
-  (name) => `Glad to have you on duty, ${name}. Here is your live command snapshot.`,
+  (name) => `Welcome back, ${name}`,
+  (name) => `Good to see you, ${name}`,
+  (name) => `Hello, ${name}`,
+  (name) => `Welcome, ${name}`,
+  (name) => `Glad you're here, ${name}`,
 ]
 
 interface StoredWelcomeState {

@@ -32,6 +32,8 @@ export const LandingFooter: React.FC = () => {
             <h3>{t(`publicHome.footer.${group}`)}</h3>
             <ul>
               {links.map(([href, label]) => <li key={href}><a href={href}>{t(`publicHome.footer.${label}`)}</a></li>)}
+              {/* Required by the map licences (ODbL, Mini Skyline). */}
+              {group === 'about' ? <li><a href="/city/nanded-CREDITS.txt" className="notranslate">{t('publicHome.hero.creditLink')}</a></li> : null}
             </ul>
           </div>
         ))}

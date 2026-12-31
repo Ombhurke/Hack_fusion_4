@@ -57,12 +57,15 @@ import {
   IconCalendar,
   IconChevronRight,
   IconList,
+  IconMapPin,
   IconMonitor,
   IconSearch,
   IconSliders,
   IconUserPlus,
   NextStepBadge,
 } from './officerQueueVisuals'
+import { StepTrack, TimeLeftBar } from './officerVisuals'
+import { caseStep, hoursUntil, VISUAL_COLORS } from './officerVisualTokens'
 import { OfficerShellSkeleton } from './OfficerSkeleton'
 import { OfficerWorkloadCalendar } from './OfficerWorkloadCalendar'
 
@@ -1384,15 +1387,15 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                 onScroll={(e) => {
                   savedScrollYRef.current = e.currentTarget.scrollTop
                 }}
-                className="min-h-0 flex-1 overflow-auto rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface)]"
+                className="min-h-0 flex-initial overflow-auto rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface)]"
                 style={{ overscrollBehaviorX: 'contain' }}
               >
                 <table
                   aria-label={t('officerQueue.heading')}
                   className="w-full border-collapse text-left text-sm"
                 >
-                  <thead className="sticky top-0 z-10 bg-[var(--ls-surface-subtle)]">
-                    <tr className="border-b border-[var(--ls-divider)] text-xs font-semibold text-[var(--ls-muted)]">
+                  <thead className="sticky top-0 z-10 bg-[var(--ls-surface)]">
+                    <tr className="border-b border-[var(--ls-divider)] text-xs font-medium text-[var(--ls-muted)]">
                       <th scope="col" className="w-11 px-4 py-3">
                         <input
                           type="checkbox"
@@ -1403,7 +1406,6 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                         />
                       </th>
                       <th scope="col" className="px-3 py-3">Grievance</th>
-                      <th scope="col" className="px-3 py-3">Locality</th>
                       <th scope="col" className="px-3 py-3">Workflow</th>
                       <th scope="col" className="px-3 py-3">Next step</th>
                       <th scope="col" className="px-3 py-3">Priority</th>
@@ -1446,43 +1448,41 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                               className="h-4 w-4 rounded border-[var(--ls-border-strong)] accent-[var(--ls-brand)]"
                             />
                           </td>
-                          <td className={`px-3 ${padY} min-w-0 max-w-[280px]`}>
+                          <td className={`px-3 ${padY} min-w-0 max-w-[380px]`}>
                             <div
                               translate="no"
                               data-private-content="true"
-                              className="notranslate line-clamp-1 text-sm font-semibold text-[var(--ls-brand)] hover:underline"
+                              className="notranslate line-clamp-1 text-[15px] font-medium text-[var(--ls-ink)]"
                             >
                               {row.title}
                             </div>
-                            <div
-                              translate="no"
-                              className="notranslate mt-0.5 font-mono text-xs text-[var(--ls-muted)]"
-                            >
-                              {row.tracking_ref}
+                            <div className="mt-0.5 flex min-w-0 items-center gap-2 text-xs text-[var(--ls-muted)]">
+                              <span translate="no" className="notranslate shrink-0 tabular-nums">
+                                {row.tracking_ref}
+                              </span>
+                              {(() => {
+                                const loc = formatCompactLocation(row.locality, row.taluka_name)
+                                return (
+                                  <span title={loc.inline} className="flex min-w-0 items-center gap-1">
+                                    <IconMapPin className="h-3.5 w-3.5 shrink-0" />
+                                    <span className="truncate">{loc.primary}</span>
+                                    {loc.secondary ? <span className="-ml-1 shrink-0">, {loc.secondary}</span> : null}
+                                  </span>
+                                )
+                              })()}
                             </div>
                           </td>
-                          <td className={`px-3 ${padY} max-w-[190px]`}>
-                            {(() => {
-                              const loc = formatCompactLocation(row.locality, row.taluka_name)
-                              return (
-                                <>
-                                  <div title={loc.primary} className="truncate text-sm font-medium text-[var(--ls-ink)]">
-                                    {loc.primary}
-                                  </div>
-                                  {loc.secondary ? (
-                                    <div className="mt-0.5 truncate text-xs text-[var(--ls-muted)]">
-                                      {loc.secondary}
-                                    </div>
-                                  ) : null}
-                                </>
-                              )
-                            })()}
-                          </td>
-                          <td className={`px-3 ${padY} whitespace-nowrap text-sm text-[var(--ls-ink-secondary)]`}>
-                            {getWorkflowLabel(
-                              row.canonical_status,
-                              translateCanonicalStatus(tDynamic, row.canonical_status, row.status_label),
-                            )}
+                          <td className={`px-3 ${padY} whitespace-nowrap text-sm text-[var(--ls-ink)]`}>
+                            <span className="mb-1.5 block">
+                              {getWorkflowLabel(
+                                row.canonical_status,
+                                translateCanonicalStatus(tDynamic, row.canonical_status, row.status_label),
+                              )}
+                            </span>
+                            <StepTrack
+                              step={caseStep(row.canonical_status)}
+                              color={caseStep(row.canonical_status) === 5 ? VISUAL_COLORS.good : VISUAL_COLORS.brand}
+                            />
                           </td>
                           <td className={`px-3 ${padY} whitespace-nowrap`}>
                             <NextStepBadge stepKey={nextStepKey} />
@@ -1500,7 +1500,15 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                               </span>
                             </span>
                           </td>
-                          <td className={`px-3 ${padY} whitespace-nowrap text-sm text-[var(--ls-ink-secondary)]`}>
+                          <td
+                            className={`px-3 ${padY} whitespace-nowrap text-sm ${
+                              row.is_assigned_to_me
+                                ? 'font-semibold text-[var(--ls-brand)]'
+                                : row.assigned_officer_id
+                                  ? 'text-[var(--ls-ink)]'
+                                  : 'text-[var(--ls-muted)]'
+                            }`}
+                          >
                             {ownerText}
                           </td>
                           <td className={`px-3 ${padY} whitespace-nowrap tabular-nums`}>
@@ -1509,9 +1517,10 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                                 <div className={`text-sm font-medium ${rowOverdue ? 'text-[var(--ls-state-danger-fg)]' : 'text-[var(--ls-ink)]'}`}>
                                   {dueParts.date}
                                 </div>
-                                <div className={`mt-0.5 text-xs ${rowOverdue ? 'font-medium text-[var(--ls-state-danger-fg)]' : 'text-[var(--ls-muted)]'}`}>
+                                <div className={`mb-1.5 mt-0.5 text-xs ${rowOverdue ? 'font-medium text-[var(--ls-state-danger-fg)]' : 'text-[var(--ls-muted)]'}`}>
                                   {rowOverdue ? `Overdue · ${dueParts.time}` : dueParts.time}
                                 </div>
+                                {row.sla_due_at && caseStep(row.canonical_status) < 5 ? <TimeLeftBar hours={hoursUntil(row.sla_due_at)} /> : null}
                               </>
                             ) : (
                               <span className="text-xs text-[var(--ls-muted)]">{t('officerQueue.slaMissing')}</span>

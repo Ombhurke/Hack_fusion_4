@@ -3,6 +3,7 @@ import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import { CitizenLoginPage } from '../public/AuthPages'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
+import { GrowBar } from './officerVisuals'
 import { getOfficerNavItems } from './officerNav'
 import { getCachedOfficerIsAdmin } from './officerScopeCache'
 import { OfficerContentSkeleton, OfficerShellSkeleton } from './OfficerSkeleton'
@@ -280,7 +281,7 @@ export const OfficerTrendsSection: React.FC<OfficerTrendsSectionProps> = ({
                         {t('officerTrends.seriesHeading')}
                       </h2>
                       <div className="mt-4 space-y-3">
-                        {data.series.map((b) => (
+                        {data.series.map((b, order) => (
                           <div key={b.period_label} className="space-y-1">
                             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                               <span className="font-medium tabular-nums text-[var(--ls-ink)]">
@@ -294,14 +295,7 @@ export const OfficerTrendsSection: React.FC<OfficerTrendsSectionProps> = ({
                                 {b.resolution_rate_pct !== null ? `${b.resolution_rate_pct}%` : '—'}
                               </span>
                             </div>
-                            <div className="h-2.5 w-full overflow-hidden rounded bg-slate-100">
-                              <div
-                                className="h-2.5 rounded bg-slate-800"
-                                style={{
-                                  width: `${Math.round((b.intake_count / maxIntake) * 100)}%`,
-                                }}
-                              />
-                            </div>
+                            <GrowBar value={b.intake_count} max={maxIntake} order={order} />
                           </div>
                         ))}
                       </div>

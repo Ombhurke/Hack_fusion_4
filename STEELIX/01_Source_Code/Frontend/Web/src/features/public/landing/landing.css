@@ -97,14 +97,12 @@
 .ld-hero-copy { max-width: 60rem; }
 .ld-hero h1 { font-size: clamp(3rem, 6vw, 5.5rem); letter-spacing: -0.03em; word-spacing: 0.05em; line-height: 1.02; }
 .ld-hero h1:is(:lang(hi), :lang(mr)) { font-size: clamp(2.2rem, 4.6vw, 4.2rem); line-height: 1.22; }
-.ld-lead { max-width: 37rem; text-wrap: pretty; margin: clamp(1rem, 2.4vh, 1.6rem) 0 clamp(1.2rem, 3vh, 2rem); color: #26415c; font-size: clamp(1.05rem, 1.3vw, 1.25rem); font-weight: 500; line-height: 1.5; }
+.ld-hero-copy .ld-actions { margin-top: clamp(1.6rem, 4vh, 2.6rem); }
 .ld-hero .ld-button-quiet { border-color: #7fa2c2; background: #f7fbff; color: #12263a; }
 .ld-hero .ld-button-quiet:hover { border-color: #1d5b79; background: #dbeaf8; }
 .ld-hero .ld-button-main { background: #1d5b79; color: #f0f8ff; }
 .ld-hero .ld-button-main:hover { background: #15465e; }
-.ld-hero-foot { display: flex; align-items: flex-end; justify-content: space-between; gap: 2rem; }
-.ld-credit { max-width: 24rem; margin: 0; border-radius: 0.5rem; background: rgb(240 248 255 / 0.86); padding: 0.4rem 0.65rem; color: #2e4a66; font-size: 0.75rem; line-height: 1.45; }
-.ld-credit a { text-decoration: underline; }
+.ld-hero-foot { display: flex; align-items: flex-end; justify-content: flex-end; gap: 2rem; }
 
 .ld-track { width: min(27rem, 100%); margin-right: calc(14.4rem - var(--ld-gutter)); border-radius: var(--ld-radius); background: #f7fbff; padding: 1.1rem 1.2rem 1.2rem; box-shadow: 0 24px 60px -24px rgb(18 38 58 / 0.5); }
 .ld-track h2 { margin-bottom: 0.7rem; font-family: var(--ls-font-sans); font-size: 1rem; font-weight: 600; letter-spacing: 0; line-height: 1.4; }
@@ -271,7 +269,6 @@
   .ld-track input { padding-inline: 0.7rem; }
   .ld-track button { padding-inline: 0.8rem; }
   .ld-hero .ld-button { flex: 1; padding-inline: 1rem; }
-  .ld-credit { align-self: start; margin-right: 4.5rem; }
   .ld-close-call { min-height: 0; padding-bottom: 19rem; }
 }
 /* On a low phone the status form starts below the first screen, clear of the Sahayak button. */
