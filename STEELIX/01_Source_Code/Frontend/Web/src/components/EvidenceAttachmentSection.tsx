@@ -291,7 +291,7 @@ export const EvidenceAttachmentSection: React.FC<EvidenceAttachmentSectionProps>
             type="button"
             disabled={props.disabled || !canAddMore}
             onClick={openFilePicker}
-            className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] disabled:cursor-not-allowed disabled:opacity-50"
           >
             {t('evidence.selectFilesButton')}
           </button>
@@ -300,7 +300,7 @@ export const EvidenceAttachmentSection: React.FC<EvidenceAttachmentSectionProps>
         {props.validationMessage ? (
           <p
             role="alert"
-            className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900"
+            className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-3 py-2 text-xs text-[var(--ls-state-danger-fg)]"
           >
             {props.validationMessage}
           </p>
@@ -313,7 +313,7 @@ export const EvidenceAttachmentSection: React.FC<EvidenceAttachmentSectionProps>
               {props.stagedItems.map((item) => (
                 <li
                   key={item.localId}
-                  className="space-y-1.5 rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-xs"
+                  className="space-y-1.5 rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-2 text-xs"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="min-w-0">
@@ -334,7 +334,7 @@ export const EvidenceAttachmentSection: React.FC<EvidenceAttachmentSectionProps>
                         <button
                           type="button"
                           onClick={() => props.onRemoveStaged(item.localId)}
-                          className="rounded border border-[var(--ls-border)] bg-white px-2 py-0.5 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                          className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
                         >
                           {t('evidence.removeBeforeUpload')}
                         </button>
@@ -348,7 +348,7 @@ export const EvidenceAttachmentSection: React.FC<EvidenceAttachmentSectionProps>
                       aria-valuemin={0}
                       aria-valuemax={100}
                       aria-valuenow={item.progress}
-                      className="h-1.5 w-full overflow-hidden rounded bg-slate-200"
+                      className="h-1.5 w-full overflow-hidden rounded bg-[var(--ls-surface-muted)]"
                     >
                       <div
                         className="h-full bg-[var(--ls-brand-800)] transition-all"
@@ -357,7 +357,7 @@ export const EvidenceAttachmentSection: React.FC<EvidenceAttachmentSectionProps>
                     </div>
                   ) : null}
                   {item.errorMessage ? (
-                    <p className="text-[11px] text-red-800">{item.errorMessage}</p>
+                    <p className="text-[11px] text-[var(--ls-state-danger-fg)]">{item.errorMessage}</p>
                   ) : null}
                 </li>
               ))}
@@ -371,7 +371,7 @@ export const EvidenceAttachmentSection: React.FC<EvidenceAttachmentSectionProps>
   const remainingSlots = Math.max(0, MAX_EVIDENCE_FILES_PER_GRIEVANCE - props.attachments.length)
 
   return (
-    <section className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs">
+    <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 shadow-xs">
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--ls-border)] pb-4">
         <div>
           <h2 className="text-sm font-semibold text-[var(--ls-ink)]">{t('evidence.detailHeading')}</h2>
@@ -398,7 +398,7 @@ export const EvidenceAttachmentSection: React.FC<EvidenceAttachmentSectionProps>
             type="button"
             disabled={isUploadingDetail || remainingSlots <= 0}
             onClick={openFilePicker}
-            className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] disabled:cursor-not-allowed disabled:opacity-50"
           >
             {t('evidence.addFilesButton')}
           </button>
@@ -407,7 +407,7 @@ export const EvidenceAttachmentSection: React.FC<EvidenceAttachmentSectionProps>
               type="button"
               disabled={isUploadingDetail}
               onClick={() => void handleUploadAllDetail()}
-              className="rounded-md bg-[var(--ls-brand-800)] px-3 py-1.5 text-xs font-medium text-white hover:bg-[var(--ls-brand-700)] disabled:opacity-50"
+              className="rounded-md bg-[var(--ls-brand)] px-3 py-1.5 text-xs font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] disabled:opacity-50"
             >
               {isUploadingDetail ? t('evidence.uploadingLabel') : t('evidence.uploadSelectedButton')}
             </button>
@@ -418,7 +418,7 @@ export const EvidenceAttachmentSection: React.FC<EvidenceAttachmentSectionProps>
       {props.initialUploadWarning ? (
         <p
           role="alert"
-          className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950"
+          className="mt-3 rounded-md border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-3 py-2 text-xs text-[var(--ls-state-warning-fg)]"
         >
           {props.initialUploadWarning}
         </p>
@@ -427,7 +427,7 @@ export const EvidenceAttachmentSection: React.FC<EvidenceAttachmentSectionProps>
       {detailError ? (
         <p
           role="alert"
-          className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900"
+          className="mt-3 rounded-md border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-3 py-2 text-xs text-[var(--ls-state-danger-fg)]"
         >
           {detailError}
         </p>
@@ -448,7 +448,7 @@ export const EvidenceAttachmentSection: React.FC<EvidenceAttachmentSectionProps>
                   <span className="text-[var(--ls-muted)]">({formatEvidenceBytes(item.file.size)})</span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="rounded border border-[var(--ls-border)] bg-white px-2 py-0.5 text-[11px] text-[var(--ls-ink)]">
+                  <span className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2 py-0.5 text-[11px] text-[var(--ls-ink)]">
                     {item.status === 'uploading'
                       ? t('evidence.status.uploading', { percent: item.progress })
                       : t(`evidence.status.${item.status}`)}
@@ -458,7 +458,7 @@ export const EvidenceAttachmentSection: React.FC<EvidenceAttachmentSectionProps>
                       type="button"
                       disabled={isUploadingDetail}
                       onClick={() => void uploadDetailItem(item)}
-                      className="rounded border border-[var(--ls-brand-800)] bg-white px-2 py-0.5 text-[11px] font-medium text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-100)]"
+                      className="rounded border border-[var(--ls-brand)] bg-[var(--ls-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-100)]"
                     >
                       {t('evidence.retryUpload')}
                     </button>
@@ -469,7 +469,7 @@ export const EvidenceAttachmentSection: React.FC<EvidenceAttachmentSectionProps>
                       onClick={() =>
                         setDetailQueue((prev) => prev.filter((q) => q.localId !== item.localId))
                       }
-                      className="rounded border border-[var(--ls-border)] bg-white px-2 py-0.5 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                      className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
                     >
                       {t('evidence.removeBeforeUpload')}
                     </button>
@@ -483,7 +483,7 @@ export const EvidenceAttachmentSection: React.FC<EvidenceAttachmentSectionProps>
                   aria-valuemin={0}
                   aria-valuemax={100}
                   aria-valuenow={item.progress}
-                  className="h-1.5 w-full overflow-hidden rounded bg-slate-200"
+                  className="h-1.5 w-full overflow-hidden rounded bg-[var(--ls-surface-muted)]"
                 >
                   <div
                     className="h-full bg-[var(--ls-brand-800)] transition-all"
@@ -492,7 +492,7 @@ export const EvidenceAttachmentSection: React.FC<EvidenceAttachmentSectionProps>
                 </div>
               ) : null}
               {item.errorMessage ? (
-                <p className="text-[11px] text-red-800">{item.errorMessage}</p>
+                <p className="text-[11px] text-[var(--ls-state-danger-fg)]">{item.errorMessage}</p>
               ) : null}
             </li>
           ))}
@@ -506,7 +506,7 @@ export const EvidenceAttachmentSection: React.FC<EvidenceAttachmentSectionProps>
           {props.attachments.map((att) => (
             <li
               key={att.id}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-[var(--ls-border)] bg-white px-3.5 py-2.5 text-xs"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3.5 py-2.5 text-xs"
             >
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
@@ -523,7 +523,7 @@ export const EvidenceAttachmentSection: React.FC<EvidenceAttachmentSectionProps>
                 <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--ls-muted)]">
                   <span>{formatDateTime(att.created_at)}</span>
                   {att.exif_stripped ? (
-                    <span className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-emerald-900">
+                    <span className="rounded border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] px-1.5 py-0.5 text-[var(--ls-state-success-fg)]">
                       {t('evidence.exifStrippedBadge')}
                     </span>
                   ) : null}
@@ -536,7 +536,7 @@ export const EvidenceAttachmentSection: React.FC<EvidenceAttachmentSectionProps>
                   type="button"
                   disabled={openingId === att.id}
                   onClick={() => void handleOpenSignedAttachment(att)}
-                  className="rounded-md border border-[var(--ls-brand-800)] bg-white px-2.5 py-1.5 text-xs font-medium text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-100)] disabled:opacity-50"
+                  className="rounded-md border border-[var(--ls-brand)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-100)] disabled:opacity-50"
                 >
                   {openingId === att.id
                     ? t('evidence.openingLink')
@@ -548,7 +548,7 @@ export const EvidenceAttachmentSection: React.FC<EvidenceAttachmentSectionProps>
                       type="button"
                       disabled={deletingId === att.id}
                       onClick={() => void handleDeleteAttachment(att.id)}
-                      className="rounded-md bg-red-700 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-red-800 disabled:opacity-50"
+                      className="rounded-md bg-[var(--ls-red-700)] px-2.5 py-1.5 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
                     >
                       {deletingId === att.id ? t('evidence.deletingButton') : 'Confirm removal'}
                     </button>
@@ -556,7 +556,7 @@ export const EvidenceAttachmentSection: React.FC<EvidenceAttachmentSectionProps>
                       type="button"
                       disabled={deletingId === att.id}
                       onClick={() => setConfirmDeleteId(null)}
-                      className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] disabled:opacity-50"
+                      className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] disabled:opacity-50"
                     >
                       {t('common.cancel')}
                     </button>
@@ -566,7 +566,7 @@ export const EvidenceAttachmentSection: React.FC<EvidenceAttachmentSectionProps>
                     type="button"
                     disabled={deletingId === att.id}
                     onClick={() => setConfirmDeleteId(att.id)}
-                    className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] disabled:opacity-50"
+                    className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] disabled:opacity-50"
                   >
                     {t('evidence.deleteButton')}
                   </button>

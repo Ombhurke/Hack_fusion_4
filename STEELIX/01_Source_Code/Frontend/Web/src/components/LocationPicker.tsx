@@ -147,7 +147,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
         </p>
 
         {/* Explicit address search (never fires on keystroke — submitted explicitly only) */}
-        <div className="mt-3 space-y-2 rounded-md border border-[var(--ls-border)] bg-white p-3">
+        <div className="mt-3 space-y-2 rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] p-3">
           <label htmlFor={searchInputId} className="block text-xs font-medium text-[var(--ls-ink)]">
             {t('newGrievance.geocoding.searchHeading')}
           </label>
@@ -169,14 +169,14 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
               }}
               placeholder={t('newGrievance.geocoding.searchPlaceholder')}
               aria-label={t('newGrievance.geocoding.searchLabel')}
-              className="notranslate min-w-[14rem] flex-1 rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs text-[var(--ls-ink)] focus:border-[var(--ls-brand-800)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand-800)]/20"
+              className="notranslate min-w-[14rem] flex-1 rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs text-[var(--ls-ink)] focus:border-[var(--ls-brand)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand-800)]/20"
             />
             <button
               type="button"
               disabled={searchLoading}
               aria-busy={searchLoading}
               onClick={() => void handleSearchAddress()}
-              className="rounded-md border border-[var(--ls-border)] bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+              className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-brand)] px-3 py-1.5 text-xs font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand)] disabled:opacity-50"
             >
               {searchLoading
                 ? t('newGrievance.geocoding.searching')
@@ -185,7 +185,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
           </div>
 
           {searchError ? (
-            <p role="alert" className="text-xs text-red-800">
+            <p role="alert" className="text-xs text-[var(--ls-state-danger-fg)]">
               {searchError}
             </p>
           ) : null}
@@ -227,7 +227,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
                             )
                             onDetectedAddress?.(item.display_address)
                           }}
-                          className="rounded border border-[var(--ls-brand-800)] bg-white px-2.5 py-1 text-[11px] font-medium text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-100)]"
+                          className="rounded border border-[var(--ls-brand)] bg-[var(--ls-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-100)]"
                         >
                           {t('newGrievance.geocoding.selectOnMap')}
                         </button>
@@ -237,7 +237,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
                             onClick={() =>
                               onSuggestLocality(item.locality_hint || item.display_address)
                             }
-                            className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-slate-100"
+                            className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
                           >
                             {t('newGrievance.geocoding.useLocalityButton')}
                           </button>
@@ -252,7 +252,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
         </div>
 
         {askForPin && (state.status === 'idle' || state.status === 'manual_fallback') ? (
-          <p className="mt-3 rounded border border-[var(--ls-brand-800)]/30 bg-[var(--ls-brand-100)]/60 px-2.5 py-1.5 text-xs text-[var(--ls-ink)]">
+          <p className="mt-3 rounded border border-[var(--ls-brand)]/30 bg-[var(--ls-brand-100)]/60 px-2.5 py-1.5 text-xs text-[var(--ls-ink)]">
             {t('newGrievance.pinHelps')}
           </p>
         ) : null}
@@ -269,7 +269,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
                 onClearValidation?.()
                 selectManualFallback()
               }}
-              className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-slate-100"
+              className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
             >
               {t('newGrievance.continueManualArea')}
             </button>
@@ -284,7 +284,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
                 onClearValidation?.()
                 openConsentPrompt()
               }}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--ls-brand-800)] bg-white px-3.5 py-2 text-xs font-medium text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-100)]"
+              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--ls-brand)] bg-[var(--ls-surface)] px-3.5 py-2 text-xs font-medium text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-100)]"
             >
               {t('newGrievance.useCurrentLocation')}
             </button>
@@ -295,7 +295,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
                 setReverseResult(null)
                 chooseOnMap()
               }}
-              className="inline-flex items-center rounded-md border border-[var(--ls-brand-800)] bg-white px-3.5 py-2 text-xs font-medium text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-100)]"
+              className="inline-flex items-center rounded-md border border-[var(--ls-brand)] bg-[var(--ls-surface)] px-3.5 py-2 text-xs font-medium text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-100)]"
             >
               {t('newGrievance.chooseOnMap')}
             </button>
@@ -305,7 +305,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
                 onClearValidation?.()
                 selectManualFallback()
               }}
-              className="rounded-md border border-[var(--ls-border)] bg-white px-3.5 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-slate-100"
+              className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3.5 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
             >
               {t('newGrievance.continueManualArea')}
             </button>
@@ -316,7 +316,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
           <div
             role="region"
             aria-label={t('newGrievance.consentHeading')}
-            className="mt-3 space-y-3 rounded-md border border-[var(--ls-brand-800)]/30 bg-white p-3.5"
+            className="mt-3 space-y-3 rounded-md border border-[var(--ls-brand)]/30 bg-[var(--ls-surface)] p-3.5"
           >
             <p className="text-xs font-semibold text-[var(--ls-ink)]">
               {t('newGrievance.consentHeading')}
@@ -331,7 +331,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
                   onClearValidation?.()
                   confirmConsentAndLocate()
                 }}
-                className="rounded-md bg-[var(--ls-brand-800)] px-3.5 py-2 text-xs font-medium text-white hover:bg-[var(--ls-brand-700)]"
+                className="rounded-md bg-[var(--ls-brand)] px-3.5 py-2 text-xs font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
               >
                 {t('newGrievance.allowDetectLocation')}
               </button>
@@ -341,7 +341,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
                   onClearValidation?.()
                   selectManualFallback()
                 }}
-                className="rounded-md border border-[var(--ls-border)] bg-white px-3.5 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3.5 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
               >
                 {t('newGrievance.cancelUseManual')}
               </button>
@@ -353,7 +353,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
           <p
             role="status"
             aria-live="polite"
-            className="mt-3 rounded-md border border-[var(--ls-border)] bg-white px-3.5 py-2.5 text-xs font-medium text-[var(--ls-ink)]"
+            className="mt-3 rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3.5 py-2.5 text-xs font-medium text-[var(--ls-ink)]"
           >
             {t('newGrievance.locating')}
           </p>
@@ -362,7 +362,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
         {state.status === 'error' && state.errorCode ? (
           <div
             role="alert"
-            className="mt-3 space-y-2.5 rounded-md border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950"
+            className="mt-3 space-y-2.5 rounded-md border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] p-3.5 text-xs text-[var(--ls-state-warning-fg)]"
           >
             <p>{t(`newGrievance.errors.${state.errorCode}`)}</p>
             <div className="flex flex-wrap items-center gap-2.5">
@@ -372,7 +372,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
                   onClearValidation?.()
                   openConsentPrompt()
                 }}
-                className="rounded-md border border-amber-400 bg-white px-3 py-1.5 font-medium text-amber-950 hover:bg-amber-100"
+                className="rounded-md border border-[var(--ls-state-warning-border)] bg-[var(--ls-surface)] px-3 py-1.5 font-medium text-[var(--ls-state-warning-fg)] hover:bg-[var(--ls-state-warning-bg)]"
               >
                 {t('newGrievance.tryAgain')}
               </button>
@@ -383,7 +383,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
                   setReverseResult(null)
                   chooseOnMap()
                 }}
-                className="inline-flex items-center rounded-md border border-[var(--ls-brand-800)] bg-white px-3.5 py-2 text-xs font-medium text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-100)]"
+                className="inline-flex items-center rounded-md border border-[var(--ls-brand)] bg-[var(--ls-surface)] px-3.5 py-2 text-xs font-medium text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-100)]"
               >
                 {t('newGrievance.chooseOnMap')}
               </button>
@@ -393,7 +393,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
                   onClearValidation?.()
                   selectManualFallback()
                 }}
-                className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 font-medium text-[var(--ls-ink)] hover:bg-slate-100"
+                className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5 font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
               >
                 {t('newGrievance.continueManualArea')}
               </button>
@@ -402,7 +402,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
         ) : null}
 
         {state.status === 'manual_fallback' ? (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-md border border-[var(--ls-border)] bg-white px-3.5 py-2.5 text-xs text-[var(--ls-ink)]">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3.5 py-2.5 text-xs text-[var(--ls-ink)]">
             <span>{t('newGrievance.manualFallbackNote')}</span>
             <button
               type="button"
@@ -411,7 +411,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
                 setReverseResult(null)
                 chooseOnMap()
               }}
-              className="inline-flex items-center rounded-md border border-[var(--ls-brand-800)] bg-white px-3.5 py-2 text-xs font-medium text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-100)]"
+              className="inline-flex items-center rounded-md border border-[var(--ls-brand)] bg-[var(--ls-surface)] px-3.5 py-2 text-xs font-medium text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-100)]"
             >
               {t('newGrievance.chooseOnMap')}
             </button>
@@ -437,8 +437,8 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
                   aria-live="polite"
                   className={
                     state.status === 'pin_confirmed'
-                      ? 'inline-flex items-center rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-900'
-                      : 'inline-flex items-center rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-950'
+                      ? 'inline-flex items-center rounded-full border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] px-2.5 py-0.5 text-xs font-medium text-[var(--ls-state-success-fg)]'
+                      : 'inline-flex items-center rounded-full border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-2.5 py-0.5 text-xs font-medium text-[var(--ls-state-warning-fg)]'
                   }
                 >
                   {state.status === 'pin_confirmed'
@@ -446,7 +446,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
                     : t('newGrievance.pinUnconfirmedBadge')}
                 </span>
                 {!isGpsOrigin ? (
-                  <span className="inline-flex items-center rounded-full border border-[var(--ls-brand-800)]/30 bg-[var(--ls-brand-100)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ls-brand-900)]">
+                  <span className="inline-flex items-center rounded-full border border-[var(--ls-brand)]/30 bg-[var(--ls-brand-100)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ls-brand-900)]">
                     {t(
                       state.selectedAddressLabel
                         ? 'newGrievance.geocoding.sourceSearchBadge'
@@ -463,7 +463,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
                 <button
                   type="button"
                   onClick={() => setMapExpanded(true)}
-                  className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] sm:hidden"
+                  className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] sm:hidden"
                 >
                   Expand map
                 </button>
@@ -485,7 +485,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
                   <button
                     type="button"
                     onClick={() => setMapExpanded(false)}
-                    className="rounded-md bg-[#24586D] px-3 py-1.5 text-xs font-medium text-white"
+                    className="rounded-md bg-[var(--ls-brand)] px-3 py-1.5 text-xs font-medium text-[var(--ls-on-brand)]"
                   >
                     Done
                   </button>
@@ -510,7 +510,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
                 {state.lowAccuracy ? (
                   <p
                     role="status"
-                    className="rounded border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-amber-950"
+                    className="rounded border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-2.5 py-1.5 text-[var(--ls-state-warning-fg)]"
                   >
                     {t('newGrievance.lowAccuracyWarning')}
                   </p>
@@ -520,19 +520,19 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
                 ) : null}
               </div>
             ) : (
-              <p className="rounded border border-[var(--ls-brand-800)]/30 bg-[var(--ls-brand-100)]/60 px-2.5 py-1.5 text-xs text-[var(--ls-ink)]">
+              <p className="rounded border border-[var(--ls-brand)]/30 bg-[var(--ls-brand-100)]/60 px-2.5 py-1.5 text-xs text-[var(--ls-ink)]">
                 {t('newGrievance.geocoding.searchOriginNotice')}
               </p>
             )}
 
             {reverseError ? (
-              <p role="alert" className="rounded border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs text-red-900">
+              <p role="alert" className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-2.5 py-1.5 text-xs text-[var(--ls-state-danger-fg)]">
                 {reverseError}
               </p>
             ) : null}
 
             {reverseResult ? (
-              <div className="space-y-1.5 rounded-md border border-[var(--ls-border)] bg-white p-3 text-xs">
+              <div className="space-y-1.5 rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] p-3 text-xs">
                 <p className="font-semibold text-[var(--ls-ink)]">
                   {t('newGrievance.geocoding.reverseHeading')}
                 </p>
@@ -554,7 +554,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
                               '',
                           )
                         }
-                        className="rounded border border-[var(--ls-brand-800)] bg-white px-2.5 py-1 text-[11px] font-medium text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-100)]"
+                        className="rounded border border-[var(--ls-brand)] bg-[var(--ls-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-100)]"
                       >
                         {t('newGrievance.geocoding.useLocalityButton')}
                       </button>
@@ -569,7 +569,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
             {validationError ? (
               <p
                 role="alert"
-                className="rounded border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs text-red-900"
+                className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-2.5 py-1.5 text-xs text-[var(--ls-state-danger-fg)]"
               >
                 {validationError}
               </p>
@@ -595,7 +595,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
                 disabled={reverseLoading}
                 aria-busy={reverseLoading}
                 onClick={() => void handleReverseLookup()}
-                className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-slate-100 disabled:opacity-50"
+                className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)] disabled:opacity-50"
               >
                 {reverseLoading
                   ? t('newGrievance.geocoding.reversing')
@@ -609,7 +609,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
                     onClearValidation?.()
                     resetPinToGps()
                   }}
-                  className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-slate-100"
+                  className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
                 >
                   {t('newGrievance.resetToGpsButton')}
                 </button>
@@ -621,7 +621,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
                   onClearValidation?.()
                   openConsentPrompt()
                 }}
-                className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-slate-100"
+                className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
               >
                 {t('newGrievance.redetectGpsButton')}
               </button>
@@ -633,7 +633,7 @@ export const LocationPicker = forwardRef<HTMLButtonElement, LocationPickerProps>
                   setReverseResult(null)
                   selectManualFallback()
                 }}
-                className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-slate-100"
+                className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
               >
                 {t('newGrievance.removePinUseManualButton')}
               </button>

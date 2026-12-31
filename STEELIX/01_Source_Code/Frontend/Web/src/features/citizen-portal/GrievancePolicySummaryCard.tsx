@@ -49,7 +49,7 @@ export const GrievancePolicySummaryCard: React.FC<{ entry: CategoryMasterItem }>
         </div>
       </div>
       {entry.sensitive ? (
-        <p className="mt-3 rounded border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-amber-950">
+        <p className="mt-3 rounded border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-2.5 py-1.5 text-[var(--ls-state-warning-fg)]">
           {t('newGrievance.sensitiveNotice')}
         </p>
       ) : null}

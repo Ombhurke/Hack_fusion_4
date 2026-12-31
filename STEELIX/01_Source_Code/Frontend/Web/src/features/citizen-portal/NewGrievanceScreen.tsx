@@ -1662,9 +1662,9 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
 
         <div className="flex flex-wrap items-center gap-2">
           {boundDraftMeta ? (
-            <span className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-[11px] text-slate-700">
+            <span className="inline-flex items-center gap-1.5 rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-2.5 py-1 font-mono text-[11px] text-[var(--ls-ink-secondary)]">
               <span>Draft bound</span>
-              <span className="text-slate-400">·</span>
+              <span className="text-[var(--ls-muted)]">·</span>
               <span>v{boundDraftMeta.draftVersion}</span>
             </span>
           ) : null}
@@ -1681,7 +1681,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                   : 'Help me fill out this grievance form step by step.',
               })
             }
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 transition-colors hover:border-[#24586D] hover:text-[#24586D]"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] transition-colors hover:border-[var(--ls-brand)] hover:text-[var(--ls-brand)]"
           >
             Ask Sahayak
           </button>
@@ -1692,7 +1692,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
         <div
           role="status"
           aria-live="polite"
-          className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-800"
+          className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-3.5 py-2.5 text-xs text-[var(--ls-ink)]"
         >
           {patchStatusMsg}
         </div>
@@ -1702,7 +1702,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
         <div
           role="status"
           aria-live="polite"
-          className="space-y-2 rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-950"
+          className="space-y-2 rounded-lg border border-[var(--ls-state-info-border)] bg-[var(--ls-state-info-bg)] px-4 py-3 text-xs text-[var(--ls-state-info-fg)]"
         >
           <p className="font-medium">Draft queued for sending when online</p>
           <p>{queuedOfflineMsg}</p>
@@ -1710,7 +1710,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
             <button
               type="button"
               onClick={onCancel}
-              className="rounded-md border border-sky-300 bg-white px-3 py-1.5 text-xs font-medium text-sky-950 hover:bg-sky-100"
+              className="rounded-md border border-[var(--ls-state-info-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-state-info-fg)] hover:bg-[var(--ls-state-info-bg)]"
             >
               Back to Home
             </button>
@@ -1721,7 +1721,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
       {restoredChatNotes.length > 0 ? (
         <section
           aria-label="Saved offline chat notes"
-          className="space-y-2 rounded-lg border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs text-amber-950"
+          className="space-y-2 rounded-lg border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-4 py-3 text-xs text-[var(--ls-state-warning-fg)]"
         >
           <div className="flex items-center justify-between gap-2">
             <p className="font-medium">
@@ -1730,14 +1730,14 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
             <button
               type="button"
               onClick={() => setRestoredChatNotes([])}
-              className="text-xs underline hover:text-amber-900"
+              className="text-xs underline hover:text-[var(--ls-state-warning-fg)]"
             >
               Dismiss notes
             </button>
           </div>
           <ul className="space-y-1">
             {restoredChatNotes.slice(-5).map((note) => (
-              <li key={note.id} className="rounded border border-amber-200/80 bg-white px-2.5 py-1.5 text-[var(--ls-ink)]">
+              <li key={note.id} className="rounded border border-[var(--ls-state-warning-border)]/80 bg-[var(--ls-surface)] px-2.5 py-1.5 text-[var(--ls-ink)]">
                 {note.text}
               </li>
             ))}
@@ -1749,7 +1749,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
         <div
           role="region"
           aria-label="Confirm sensitive draft update"
-          className="space-y-2.5 rounded-lg border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950"
+          className="space-y-2.5 rounded-lg border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] p-4 text-xs text-[var(--ls-state-warning-fg)]"
         >
           <p className="font-semibold">Confirm requested change</p>
           <ul className="list-disc space-y-1 pl-4">
@@ -1757,15 +1757,15 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
               <li key={r}>{r}</li>
             ))}
           </ul>
-          <div className="space-y-1 rounded border border-amber-200 bg-white p-2.5 font-mono text-[11px] text-slate-700">
+          <div className="space-y-1 rounded border border-[var(--ls-state-warning-border)] bg-[var(--ls-surface)] p-2.5 font-mono text-[11px] text-[var(--ls-ink-secondary)]">
             {Object.keys(pendingPatchConfirm.fields).map((key) => (
               <div key={key} className="flex flex-wrap gap-1.5">
                 <span className="font-semibold">{key}:</span>
-                <span className="line-through text-slate-500">
+                <span className="line-through text-[var(--ls-muted)]">
                   {pendingPatchConfirm.beforeSnapshot[key] ?? '(empty)'}
                 </span>
                 <span aria-hidden="true">→</span>
-                <span className="text-slate-900">
+                <span className="text-[var(--ls-heading)]">
                   {pendingPatchConfirm.afterSnapshot[key] ?? '(empty)'}
                 </span>
               </div>
@@ -1775,14 +1775,14 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
             <button
               type="button"
               onClick={() => void applyBoundDraftPatch(pendingPatchConfirm.fields, true)}
-              className="rounded-md bg-[#24586D] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E4B5D]"
+              className="rounded-md bg-[var(--ls-brand)] px-3 py-1.5 text-xs font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
             >
               Confirm change
             </button>
             <button
               type="button"
               onClick={() => setPendingPatchConfirm(null)}
-              className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-surface-subtle)]"
             >
               Cancel
             </button>
@@ -1794,10 +1794,10 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
         <div
           role="status"
           aria-live="polite"
-          className="space-y-2 rounded-lg border border-slate-200 bg-white px-4 py-3 text-xs text-slate-800"
+          className="space-y-2 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-4 py-3 text-xs text-[var(--ls-ink)]"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-medium text-slate-900">
+            <span className="font-medium text-[var(--ls-heading)]">
               Updated {lastPatchPreview.changedFields.join(', ')} (other fields and attachments preserved)
             </span>
             <div className="flex items-center gap-2">
@@ -1810,14 +1810,14 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                   }
                   void applyBoundDraftPatch(revert, true)
                 }}
-                className="font-medium text-[#24586D] underline"
+                className="font-medium text-[var(--ls-brand)] underline"
               >
                 Undo
               </button>
               <button
                 type="button"
                 onClick={() => setLastPatchPreview(null)}
-                className="text-slate-500 hover:text-slate-800"
+                className="text-[var(--ls-muted)] hover:text-[var(--ls-ink)]"
               >
                 Dismiss
               </button>
@@ -1829,11 +1829,11 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
       {agentPrefilledApplied ? (
         <div
           role="status"
-          className="mt-4 space-y-1 rounded-md border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-950"
+          className="mt-4 space-y-1 rounded-md border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] px-3.5 py-2.5 text-xs font-medium text-[var(--ls-state-success-fg)]"
         >
           <p>{t('newGrievance.agentPrefilledNotice')}</p>
           {agentPrefilledLocationMissing && !locality.trim() ? (
-            <p className="font-semibold text-amber-900">
+            <p className="font-semibold text-[var(--ls-state-warning-fg)]">
               Location access was not granted or address was not provided, so Locality / Area was
               not filled automatically — please fill it manually.
             </p>
@@ -1859,7 +1859,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
         <div
           role="region"
           aria-label={t('newGrievance.partialRecoveryTitle')}
-          className="mt-5 space-y-4 rounded-lg border border-amber-300 bg-[#FFFDF7] p-5"
+          className="mt-5 space-y-4 rounded-lg border border-[var(--ls-state-warning-border)] bg-[#FFFDF7] p-5"
         >
           <div className="space-y-1">
             <span className="inline-flex rounded bg-[#E6F4EA] px-2.5 py-0.5 font-mono text-xs font-semibold text-[#166534]">
@@ -1879,7 +1879,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
             {stagedEvidence.map((item) => (
               <li
                 key={item.localId}
-                className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--ls-border)] bg-white px-3 py-2"
+                className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-2"
               >
                 <span translate="no" className="notranslate font-medium text-[var(--ls-ink)]">
                   {item.file.name}
@@ -1888,7 +1888,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                   className={
                     item.status === 'uploaded'
                       ? 'font-semibold text-[#166534]'
-                      : 'font-semibold text-red-800'
+                      : 'font-semibold text-[var(--ls-state-danger-fg)]'
                   }
                 >
                   {item.status === 'uploaded'
@@ -1906,7 +1906,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 disabled={isRetryingAttachments}
                 aria-busy={isRetryingAttachments}
                 onClick={() => void handleRetryFailedAttachments()}
-                className="rounded-md bg-[var(--ls-brand-800)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)] disabled:opacity-50"
+                className="rounded-md bg-[var(--ls-brand)] px-4 py-2 text-sm font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] disabled:opacity-50"
               >
                 {isRetryingAttachments
                   ? t('newGrievance.retryingAttachments')
@@ -1922,7 +1922,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                   attachments: recoverySubmission.attachments,
                 })
               }
-              className="rounded-md border border-[var(--ls-border)] bg-white px-4 py-2 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+              className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-4 py-2 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
             >
               {t('newGrievance.openCreatedGrievance')}
             </button>
@@ -1936,7 +1936,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
             <div className="h-10 rounded-md bg-[#e5e5e5]" />
           </div>
           <div className="h-28 w-full rounded-md bg-[#e5e5e5]" />
-          <div className="h-10 w-40 rounded-md bg-[#14213d]/15" />
+          <div className="h-10 w-40 rounded-md bg-[var(--ls-heading)]/15" />
           <span className="sr-only">{t('newGrievance.loadingCatalog')}</span>
         </div>
       ) : (
@@ -1945,13 +1945,13 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
             <div
               role="status"
               aria-live="polite"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-4 py-2.5 text-xs text-[var(--ls-state-warning-fg)]"
             >
               <span>{catalogError}</span>
               <button
                 type="button"
                 onClick={onRetryCatalog}
-                className="rounded-md border border-amber-400 bg-white px-3 py-1 text-xs font-medium text-amber-950 hover:bg-amber-100"
+                className="rounded-md border border-[var(--ls-state-warning-border)] bg-[var(--ls-surface)] px-3 py-1 text-xs font-medium text-[var(--ls-state-warning-fg)] hover:bg-[var(--ls-state-warning-bg)]"
               >
                 {t('common.retry')}
               </button>
@@ -1987,10 +1987,10 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                   <span
                     className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${
                       isCompleted
-                        ? 'bg-emerald-100 text-emerald-800'
+                        ? 'bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]'
                         : isCurrent
-                          ? 'bg-[#24586D] text-white'
-                          : 'border border-[var(--ls-divider)] bg-white text-[var(--ls-muted)]'
+                          ? 'bg-[var(--ls-brand)] text-[var(--ls-on-brand)]'
+                          : 'border border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-muted)]'
                     }`}
                   >
                     {isCompleted ? '✓' : stepNum}
@@ -2005,7 +2005,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
             <p
               id={errorAlertId}
               role="alert"
-              className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-900"
+              className="rounded-xl border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-4 py-3 text-xs text-[var(--ls-state-danger-fg)]"
             >
               {errorMessage}
             </p>
@@ -2023,7 +2023,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
             <div>
               <label htmlFor={titleId} className="block text-sm font-medium text-[var(--ls-ink)]">
               {t('newGrievance.complaintTitleLabel')}{' '}
-              <span aria-hidden="true" className="text-red-700">
+              <span aria-hidden="true" className="text-[var(--ls-state-danger-fg)]">
                 {t('common.requiredMark')}
               </span>
               <span className="sr-only"> ({t('common.required')})</span>
@@ -2047,7 +2047,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 queueDraftSave({ ...latestFieldsRef.current, title: nextTitle })
               }}
               placeholder={t('newGrievance.complaintTitlePlaceholder')}
-              className="notranslate mt-1.5 w-full rounded-lg border border-[var(--ls-divider)] bg-white px-3.5 py-2.5 text-sm text-[var(--ls-ink)] focus:border-[#24586D] focus:outline-none focus:ring-2 focus:ring-[#24586D]/20"
+              className="notranslate mt-1.5 w-full rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3.5 py-2.5 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)]/20"
             />
           </div>
 
@@ -2055,7 +2055,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
             <div>
               <label htmlFor={categoryId} className="block text-sm font-medium text-[var(--ls-ink)]">
                 {t('newGrievance.categoryLabel')}{' '}
-                <span aria-hidden="true" className="text-red-700">
+                <span aria-hidden="true" className="text-[var(--ls-state-danger-fg)]">
                   {t('common.requiredMark')}
                 </span>
                 <span className="sr-only"> ({t('common.required')})</span>
@@ -2072,7 +2072,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 }
                 value={selectedCategoryName}
                 onChange={(e) => handleCategoryChange(e.target.value)}
-                className="mt-1.5 w-full rounded-lg border border-[var(--ls-divider)] bg-white px-3.5 py-2.5 text-sm text-[var(--ls-ink)] focus:border-[#24586D] focus:outline-none focus:ring-2 focus:ring-[#24586D]/20"
+                className="mt-1.5 w-full rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3.5 py-2.5 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)]/20"
               >
                 <option value="">{t('newGrievance.selectCategory')}</option>
                 {distinctCategoryEntries.map((entry) => (
@@ -2094,7 +2094,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 className="block text-sm font-medium text-[var(--ls-ink)]"
               >
                 {t('newGrievance.subcategoryLabel')}{' '}
-                <span aria-hidden="true" className="text-red-700">
+                <span aria-hidden="true" className="text-[var(--ls-state-danger-fg)]">
                   {t('common.requiredMark')}
                 </span>
                 <span className="sr-only"> ({t('common.required')})</span>
@@ -2111,7 +2111,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 disabled={!selectedCategoryName}
                 value={selectedCategoryId}
                 onChange={(e) => handleSubcategoryChange(e.target.value)}
-                className="mt-1.5 w-full rounded-lg border border-[var(--ls-divider)] bg-white px-3.5 py-2.5 text-sm text-[var(--ls-ink)] disabled:bg-[var(--ls-surface-paper)] disabled:text-[var(--ls-muted)] focus:border-[#24586D] focus:outline-none focus:ring-2 focus:ring-[#24586D]/20"
+                className="mt-1.5 w-full rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3.5 py-2.5 text-sm text-[var(--ls-ink)] disabled:bg-[var(--ls-surface-paper)] disabled:text-[var(--ls-muted)] focus:border-[var(--ls-brand)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)]/20"
               >
                 <option value="">{t('newGrievance.selectSubcategory')}</option>
                 {filteredSubcategories.map((item) => (
@@ -2137,7 +2137,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
           <div>
             <label htmlFor={descriptionId} className="block text-sm font-medium text-[var(--ls-ink)]">
               {t('newGrievance.descriptionLabel')}{' '}
-              <span aria-hidden="true" className="text-red-700">
+              <span aria-hidden="true" className="text-[var(--ls-state-danger-fg)]">
                 {t('common.requiredMark')}
               </span>
               <span className="sr-only"> ({t('common.required')})</span>
@@ -2163,7 +2163,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 queueDraftSave({ ...latestFieldsRef.current, description: nextDescription })
               }}
               placeholder={t('newGrievance.descriptionPlaceholder')}
-              className="notranslate mt-1.5 w-full rounded-lg border border-[var(--ls-divider)] bg-white px-3.5 py-2.5 text-sm text-[var(--ls-ink)] focus:border-[#24586D] focus:outline-none focus:ring-2 focus:ring-[#24586D]/20"
+              className="notranslate mt-1.5 w-full rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3.5 py-2.5 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)]/20"
             />
             </div>
 
@@ -2181,7 +2181,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                       : 'Help me fill out this grievance form step by step.',
                   })
                 }
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#24586D] hover:underline"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ls-brand)] hover:underline"
               >
                 <span aria-hidden="true">✦</span>
                 <span>{t('newGrievance.askSahayakHelp')}</span>
@@ -2210,7 +2210,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                   type="button"
                   data-support-target="citizen.grievance_saved_location"
                   onClick={handleUseSavedHomeLocation}
-                  className="rounded-lg border border-[#24586D]/40 bg-white px-3 py-1.5 text-xs font-semibold text-[#24586D] hover:bg-[#EDF3F5]"
+                  className="rounded-lg border border-[var(--ls-brand)]/40 bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--ls-brand)] hover:bg-[var(--ls-surface-subtle)]"
                 >
                   {t('newGrievance.useSavedHomeLocation')}
                 </button>
@@ -2218,7 +2218,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
             </div>
 
             {hasSavedHomeLocation ? (
-              <p className="rounded-lg border border-[var(--ls-divider)] bg-white px-3.5 py-2 text-xs text-[var(--ls-muted)]">
+              <p className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3.5 py-2 text-xs text-[var(--ls-muted)]">
                 {t('newGrievance.savedHomeHelper', {
                   summary:
                     [profile?.home_taluka_name, profile?.home_locality]
@@ -2236,7 +2236,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
             <div>
               <label htmlFor={talukaId} className="block text-sm font-medium text-[var(--ls-ink)]">
                 {t('newGrievance.talukaLabel')}{' '}
-                <span aria-hidden="true" className="text-red-700">
+                <span aria-hidden="true" className="text-[var(--ls-state-danger-fg)]">
                   {t('common.requiredMark')}
                 </span>
                 <span className="sr-only"> ({t('common.required')})</span>
@@ -2260,7 +2260,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                     jurisdictionId: nextJurisdictionId,
                   })
                 }}
-                className="mt-1.5 w-full rounded-lg border border-[var(--ls-divider)] bg-white px-3.5 py-2.5 text-sm text-[var(--ls-ink)] focus:border-[#24586D] focus:outline-none focus:ring-2 focus:ring-[#24586D]/20"
+                className="mt-1.5 w-full rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3.5 py-2.5 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)]/20"
               >
                 <option value="">{t('newGrievance.selectTaluka')}</option>
                 {jurisdictions.map((j) => (
@@ -2279,7 +2279,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
             <div>
               <label htmlFor={localityId} className="block text-sm font-medium text-[var(--ls-ink)]">
                 {t('newGrievance.localityLabel')}{' '}
-                <span aria-hidden="true" className="text-red-700">
+                <span aria-hidden="true" className="text-[var(--ls-state-danger-fg)]">
                   {t('common.requiredMark')}
                 </span>
                 <span className="sr-only"> ({t('common.required')})</span>
@@ -2304,7 +2304,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                   queueDraftSave({ ...latestFieldsRef.current, locality: nextLocality })
                 }}
                 placeholder={t('newGrievance.localityPlaceholder')}
-                className="notranslate mt-1.5 w-full rounded-lg border border-[var(--ls-divider)] bg-white px-3.5 py-2.5 text-sm text-[var(--ls-ink)] focus:border-[#24586D] focus:outline-none focus:ring-2 focus:ring-[#24586D]/20"
+                className="notranslate mt-1.5 w-full rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3.5 py-2.5 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)]/20"
               />
             </div>
           </div>
@@ -2334,7 +2334,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
           {mismatchSuggestion ? (
             <div
               role="status"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-[#FFF8E6] px-4 py-3 text-xs text-[var(--ls-ink)]"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ls-state-warning-border)] bg-[#FFF8E6] px-4 py-3 text-xs text-[var(--ls-ink)]"
             >
               <p className="font-medium">
                 {t('newGrievance.locationMismatchWarning', {
@@ -2359,7 +2359,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                       jurisdictionId: nextJurId,
                     })
                   }}
-                  className="rounded-lg border border-[#24586D] bg-white px-2.5 py-1 text-xs font-semibold text-[#24586D] hover:bg-[#EDF3F5]"
+                  className="rounded-lg border border-[var(--ls-brand)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-semibold text-[var(--ls-brand)] hover:bg-[var(--ls-surface-subtle)]"
                 >
                   {t('newGrievance.switchToDetectedTaluka', {
                     taluka: resolveJurisdictionLabel(
@@ -2371,7 +2371,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => setDismissedMismatchKey(mismatchSuggestion.pairKey)}
-                  className="rounded-lg border border-[var(--ls-divider)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-muted)] hover:bg-slate-50"
+                  className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ls-muted)] hover:bg-[var(--ls-surface-subtle)]"
                 >
                   {t('newGrievance.keepSelectedTaluka', {
                     taluka: resolveJurisdictionLabel(
@@ -2459,7 +2459,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                     if (invalidField === 'incidentDate') setInvalidField(null)
                     queueDraftSave({ ...latestFieldsRef.current, incidentDate: nextDate })
                   }}
-                  className="mt-1.5 w-full rounded-lg border border-[var(--ls-divider)] bg-white px-3.5 py-2 text-sm text-[var(--ls-ink)] focus:border-[#24586D] focus:outline-none focus:ring-2 focus:ring-[#24586D]/20"
+                  className="mt-1.5 w-full rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3.5 py-2 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)]/20"
                 />
               </div>
 
@@ -2481,7 +2481,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                     setIncidentDuration(nextDur)
                     queueDraftSave({ ...latestFieldsRef.current, incidentDuration: nextDur })
                   }}
-                  className="mt-1.5 w-full rounded-lg border border-[var(--ls-divider)] bg-white px-3.5 py-2 text-sm text-[var(--ls-ink)] focus:border-[#24586D] focus:outline-none focus:ring-2 focus:ring-[#24586D]/20"
+                  className="mt-1.5 w-full rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3.5 py-2 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)]/20"
                 >
                   <option value="">{t('newGrievance.selectDuration')}</option>
                   {INCIDENT_DURATION_OPTIONS.map((code) => (
@@ -2515,7 +2515,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                   queueDraftSave({ ...latestFieldsRef.current, referenceNumber: nextRef })
                 }}
                 placeholder={t('newGrievance.referenceNumberPlaceholder')}
-                className="notranslate mt-1.5 w-full rounded-lg border border-[var(--ls-divider)] bg-white px-3.5 py-2 text-sm text-[var(--ls-ink)] focus:border-[#24586D] focus:outline-none focus:ring-2 focus:ring-[#24586D]/20"
+                className="notranslate mt-1.5 w-full rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3.5 py-2 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)]/20"
               />
             </div>
 
@@ -2541,7 +2541,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                   queueDraftSave({ ...latestFieldsRef.current, desiredOutcome: nextOutcome })
                 }}
                 placeholder={t('newGrievance.desiredOutcomePlaceholder')}
-                className="notranslate mt-1.5 w-full rounded-lg border border-[var(--ls-divider)] bg-white px-3.5 py-2 text-sm text-[var(--ls-ink)] focus:border-[#24586D] focus:outline-none focus:ring-2 focus:ring-[#24586D]/20"
+                className="notranslate mt-1.5 w-full rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3.5 py-2 text-sm text-[var(--ls-ink)] focus:border-[var(--ls-brand)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)]/20"
               />
             </div>
               </div>
@@ -2560,7 +2560,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
               {t('newGrievance.step4Heading')}
             </h1>
 
-            <dl className="divide-y divide-[var(--ls-divider)] rounded-xl border border-[var(--ls-divider)] bg-white px-5">
+            <dl className="divide-y divide-[var(--ls-divider)] rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-5">
               <div className="flex items-start justify-between gap-4 py-3.5">
                 <div className="min-w-0">
                   <dt className="text-xs text-[var(--ls-muted)]">
@@ -2573,7 +2573,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => jumpToStep(1)}
-                  className="shrink-0 text-xs font-medium text-[#24586D] hover:underline"
+                  className="shrink-0 text-xs font-medium text-[var(--ls-brand)] hover:underline"
                 >
                   {t('newGrievance.editIssueButton')}
                 </button>
@@ -2595,7 +2595,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => jumpToStep(1)}
-                  className="shrink-0 text-xs font-medium text-[#24586D] hover:underline"
+                  className="shrink-0 text-xs font-medium text-[var(--ls-brand)] hover:underline"
                 >
                   Edit
                 </button>
@@ -2613,7 +2613,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => jumpToStep(1)}
-                  className="shrink-0 text-xs font-medium text-[#24586D] hover:underline"
+                  className="shrink-0 text-xs font-medium text-[var(--ls-brand)] hover:underline"
                 >
                   Edit
                 </button>
@@ -2641,7 +2641,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => jumpToStep(2)}
-                  className="shrink-0 text-xs font-medium text-[#24586D] hover:underline"
+                  className="shrink-0 text-xs font-medium text-[var(--ls-brand)] hover:underline"
                 >
                   {t('newGrievance.editLocationButton')}
                 </button>
@@ -2661,7 +2661,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => jumpToStep(3)}
-                  className="shrink-0 text-xs font-medium text-[#24586D] hover:underline"
+                  className="shrink-0 text-xs font-medium text-[var(--ls-brand)] hover:underline"
                 >
                   {t('newGrievance.editDetailsButton')}
                 </button>
@@ -2689,7 +2689,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                       setShowOptionalDetails(true)
                       jumpToStep(3)
                     }}
-                    className="shrink-0 text-xs font-medium text-[#24586D] hover:underline"
+                    className="shrink-0 text-xs font-medium text-[var(--ls-brand)] hover:underline"
                   >
                     Edit
                   </button>
@@ -2711,7 +2711,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
             </dl>
 
             {selectedEntry ? (
-              <div className="flex items-start gap-2.5 rounded-xl border border-[var(--ls-divider)] bg-white p-4 text-xs text-[var(--ls-ink)]">
+              <div className="flex items-start gap-2.5 rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4 text-xs text-[var(--ls-ink)]">
                 <input
                   ref={confirmRef}
                   id={confirmId}
@@ -2727,7 +2727,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                     setConfirmedRouting(e.target.checked)
                     if (invalidField === 'confirm') setInvalidField(null)
                   }}
-                  className="mt-0.5 h-4 w-4 shrink-0 accent-[#24586D]"
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--ls-brand)]"
                 />
                 <label htmlFor={confirmId} className="cursor-pointer">
                   <ConfirmRoutingLabel entry={selectedEntry} />
@@ -2757,7 +2757,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => jumpToStep((activeStep - 1) as 1 | 2 | 3)}
-                  className="rounded-lg border border-[var(--ls-divider)] bg-white px-3.5 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+                  className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3.5 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
                 >
                   ← Back
                 </button>
@@ -2783,7 +2783,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                         setConfirmingDiscard(false)
                         void handleDiscardActiveDraft()
                       }}
-                      className="font-semibold text-red-700 underline"
+                      className="font-semibold text-[var(--ls-state-danger-fg)] underline"
                     >
                       Confirm discard
                     </button>
@@ -2811,7 +2811,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
               <button
                 type="button"
                 onClick={() => void handleSaveAndExit()}
-                className="text-xs font-medium text-[var(--ls-ink)] hover:text-[#24586D] hover:underline"
+                className="text-xs font-medium text-[var(--ls-ink)] hover:text-[var(--ls-brand)] hover:underline"
               >
                 Save and exit
               </button>
@@ -2820,7 +2820,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                   key="step-continue-btn"
                   type="button"
                   onClick={() => handleContinueStep((activeStep + 1) as 2 | 3 | 4)}
-                  className="rounded-lg bg-[#24586D] px-4 py-2 text-sm font-semibold text-white hover:bg-[#1E4B5D]"
+                  className="rounded-lg bg-[var(--ls-brand)] px-4 py-2 text-sm font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
                 >
                   → Continue
                 </button>
@@ -2831,7 +2831,7 @@ export const NewGrievanceScreen: React.FC<NewGrievanceScreenProps> = ({
                   data-support-target="citizen.grievance.submit"
                   disabled={isSubmitting}
                   aria-busy={isSubmitting}
-                  className="rounded-lg bg-[#24586D] px-5 py-2 text-sm font-semibold text-white hover:bg-[#1E4B5D] disabled:opacity-50"
+                  className="rounded-lg bg-[var(--ls-brand)] px-5 py-2 text-sm font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] disabled:opacity-50"
                 >
                   {isSubmitting
                     ? t('newGrievance.submitting')

@@ -124,13 +124,13 @@ export const CitizenPinMarker: React.FC<{ item: MapGrievanceMarkerItem; prefix: 
   >
     <Popup>
       <div className="space-y-0.5 text-xs">
-        <div translate="no" className="notranslate font-mono font-semibold text-slate-900">
+        <div translate="no" className="notranslate font-mono font-semibold text-[var(--ls-heading)]">
           {item.tracking_ref}
         </div>
-        <div translate="no" className="notranslate font-medium text-slate-800">
+        <div translate="no" className="notranslate font-medium text-[var(--ls-ink)]">
           {item.title}
         </div>
-        <div className="text-slate-600">
+        <div className="text-[var(--ls-ink-secondary)]">
           {item.category_name} · {item.status_label}
         </div>
       </div>

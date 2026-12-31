@@ -124,7 +124,7 @@ export const CitizenCorrectionSection: React.FC<CitizenCorrectionSectionProps> =
   return (
     <section
       aria-label={t('corrections.sectionHeading')}
-      className="space-y-4 rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs"
+      className="space-y-4 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 shadow-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -138,7 +138,7 @@ export const CitizenCorrectionSection: React.FC<CitizenCorrectionSectionProps> =
           <button
             type="button"
             onClick={() => setShowForm((prev) => !prev)}
-            className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+            className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
           >
             {showForm ? t('corrections.closeForm') : t('corrections.requestCorrectionButton')}
           </button>
@@ -148,14 +148,14 @@ export const CitizenCorrectionSection: React.FC<CitizenCorrectionSectionProps> =
       {actionMessage ? (
         <p
           role="status"
-          className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900"
+          className="rounded-md border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] px-3 py-2 text-xs text-[var(--ls-state-success-fg)]"
         >
           {actionMessage}
         </p>
       ) : null}
 
       {history && !history.p1_audit_writer_available ? (
-        <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+        <p className="rounded-md border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-3 py-2 text-xs text-[var(--ls-state-warning-fg)]">
           {history.p1_unavailable_reason ?? t('corrections.p1PendingNotice')}
         </p>
       ) : null}
@@ -163,7 +163,7 @@ export const CitizenCorrectionSection: React.FC<CitizenCorrectionSectionProps> =
       {formError && !showForm ? (
         <p
           role="alert"
-          className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900"
+          className="rounded-md border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-3 py-2 text-xs text-[var(--ls-state-danger-fg)]"
         >
           {formError}
         </p>
@@ -186,7 +186,7 @@ export const CitizenCorrectionSection: React.FC<CitizenCorrectionSectionProps> =
                 id={`${baseId}-field`}
                 value={fieldName}
                 onChange={(e) => setFieldName(e.target.value)}
-                className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
+                className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
               >
                 {ELIGIBLE_FIELDS.map((f) => (
                   <option key={f} value={f}>
@@ -208,7 +208,7 @@ export const CitizenCorrectionSection: React.FC<CitizenCorrectionSectionProps> =
                 type="text"
                 value={proposedValue}
                 onChange={(e) => setProposedValue(e.target.value)}
-                className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
+                className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
               />
             </div>
           </div>
@@ -225,12 +225,12 @@ export const CitizenCorrectionSection: React.FC<CitizenCorrectionSectionProps> =
               rows={2}
               value={correctionReason}
               onChange={(e) => setCorrectionReason(e.target.value)}
-              className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
+              className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
             />
           </div>
 
           {formError ? (
-            <p role="alert" className="text-xs text-red-800">
+            <p role="alert" className="text-xs text-[var(--ls-state-danger-fg)]">
               {formError}
             </p>
           ) : null}
@@ -238,7 +238,7 @@ export const CitizenCorrectionSection: React.FC<CitizenCorrectionSectionProps> =
           <button
             type="submit"
             disabled={submitting}
-            className="rounded-md bg-[var(--ls-brand-800)] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[var(--ls-brand-700)] disabled:opacity-60"
+            className="rounded-md bg-[var(--ls-brand)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] disabled:opacity-60"
           >
             {submitting ? t('corrections.submitting') : t('corrections.submitButton')}
           </button>
@@ -264,7 +264,7 @@ export const CitizenCorrectionSection: React.FC<CitizenCorrectionSectionProps> =
                 {formatDateTime(history.original_submission.original_submitted_at)}
               </p>
             </div>
-            <div className="rounded-lg border border-[var(--ls-border)] bg-white p-3 text-xs">
+            <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-3 text-xs">
               <p className="font-semibold text-[var(--ls-ink)]">{t('corrections.currentTitle')}</p>
               <p className="mt-1 text-[var(--ls-ink)]">{history.current_values.title}</p>
               <p className="mt-1 text-[var(--ls-muted)]">
@@ -280,7 +280,7 @@ export const CitizenCorrectionSection: React.FC<CitizenCorrectionSectionProps> =
               {(history.requests ?? []).map((req) => (
                 <li key={req.id} className="rounded-lg border border-[var(--ls-border)] p-3 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="rounded border border-[var(--ls-border)] bg-slate-100 px-2 py-0.5 font-medium text-[var(--ls-ink)]">
+                    <span className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-2 py-0.5 font-medium text-[var(--ls-ink)]">
                       {t(`corrections.statuses.${req.status}`)}
                     </span>
                     <span className="tabular-nums text-[var(--ls-muted)]">
@@ -304,7 +304,7 @@ export const CitizenCorrectionSection: React.FC<CitizenCorrectionSectionProps> =
                     <button
                       type="button"
                       onClick={() => void handleCancel(req.id)}
-                      className="mt-2 rounded border border-[var(--ls-border)] bg-white px-2.5 py-1 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                      className="mt-2 rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
                     >
                       {t('corrections.cancelButton')}
                     </button>

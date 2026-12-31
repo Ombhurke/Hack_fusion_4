@@ -43,7 +43,7 @@ export const DepartmentServiceAreaPanel: React.FC<DepartmentServiceAreaPanelProp
   return (
     <section
       aria-label={t('newGrievance.mapLayers.serviceArea.sectionTitle')}
-      className="space-y-3 rounded-lg border border-[var(--ls-border)] bg-white p-3.5 text-xs"
+      className="space-y-3 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-3.5 text-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--ls-ink)]">
@@ -53,8 +53,8 @@ export const DepartmentServiceAreaPanel: React.FC<DepartmentServiceAreaPanelProp
           <span
             className={
               serviceAreaData.coverage_available
-                ? 'rounded border border-[var(--ls-brand-800)]/30 bg-[var(--ls-brand-100)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-brand-900)]'
-                : 'rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-950'
+                ? 'rounded border border-[var(--ls-brand)]/30 bg-[var(--ls-brand-100)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-brand-900)]'
+                : 'rounded border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-state-warning-fg)]'
             }
           >
             {verificationBadge}
@@ -71,7 +71,7 @@ export const DepartmentServiceAreaPanel: React.FC<DepartmentServiceAreaPanelProp
             id={deptSelectId}
             value={selectedDepartmentId}
             onChange={(event) => onSelectDepartment(event.target.value)}
-            className="w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+            className="w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
           >
             <option value="">
               {t('newGrievance.mapLayers.serviceArea.selectDepartmentPlaceholder')}
@@ -93,7 +93,7 @@ export const DepartmentServiceAreaPanel: React.FC<DepartmentServiceAreaPanelProp
             value={selectedJurisdictionId}
             disabled={!selectedDepartmentId}
             onChange={(event) => onSelectJurisdiction(event.target.value)}
-            className="w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)] disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-[var(--ls-muted)]"
+            className="w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)] disabled:cursor-not-allowed disabled:bg-[var(--ls-surface-subtle)] disabled:text-[var(--ls-muted)]"
           >
             <option value="">{t('newGrievance.mapLayers.serviceArea.allJurisdictions')}</option>
             {jurisdictions.map((jur) => (
@@ -114,7 +114,7 @@ export const DepartmentServiceAreaPanel: React.FC<DepartmentServiceAreaPanelProp
       {error ? (
         <p
           role="alert"
-          className="rounded border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-amber-950"
+          className="rounded border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-2.5 py-1.5 text-[var(--ls-state-warning-fg)]"
         >
           {error}
         </p>
@@ -125,12 +125,12 @@ export const DepartmentServiceAreaPanel: React.FC<DepartmentServiceAreaPanelProp
           {!serviceAreaData.coverage_available ? (
             <div
               role="status"
-              className="rounded-md border border-amber-300 bg-amber-50/80 p-2.5 text-amber-950"
+              className="rounded-md border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] p-2.5 text-[var(--ls-state-warning-fg)]"
             >
               <p className="font-semibold">
                 {t('newGrievance.mapLayers.serviceArea.unavailableTitle')}
               </p>
-              <p className="mt-1 text-[11px] text-amber-900">
+              <p className="mt-1 text-[11px] text-[var(--ls-state-warning-fg)]">
                 {serviceAreaData.source_provenance.notes}
               </p>
             </div>

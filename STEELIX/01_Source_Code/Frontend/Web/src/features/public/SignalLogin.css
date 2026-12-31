@@ -909,3 +909,57 @@ html.entry-pending .ls-login-stage #bottom {
   outline: 2px solid #f0f8ff;
   outline-offset: 2px;
 }
+
+/* Geist Dark (graphite) support & mobile hero overflow safety for SignalLogin */
+html[data-theme="graphite"] .ls-login-stage {
+  --page: #000000;
+  --h1-color: #ffffff;
+  --sub-grey: #a1a1a1;
+  --ph: #a1a1a1;
+  --or: #a1a1a1;
+  --gtext: #ededed;
+  --bottom: #ededed;
+  --btn1: #ededed;
+  --btn2: #d4d4d4;
+  --inputFill: #111111;
+  --inputBorder: #404040;
+  --pwFill: #111111;
+  --gBorder: #333333;
+  --divider: #292929;
+  --card-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+
+html[data-theme="graphite"] .ls-login-stage .card {
+  background: rgba(10, 10, 10, 0.94);
+  border: 1px solid #292929;
+}
+
+html[data-theme="graphite"] .ls-login-stage #loginBtn {
+  color: #0a0a0a;
+}
+
+html[data-theme="graphite"] .ls-login-stage #loginBtn svg path {
+  stroke: #0a0a0a;
+}
+
+html[data-theme="graphite"] .ls-login-stage .field input,
+html[data-theme="graphite"] .ls-login-stage #gBtn {
+  color: #ededed;
+}
+
+html[data-theme="graphite"] .ls-login-stage .auth-alert--error {
+  background: #2a1010;
+  border-color: #632323;
+  color: #ff9a9a;
+}
+
+@media (max-width: 699px) {
+  .ls-login-stage .hl,
+  .ls-login-stage #hl1,
+  .ls-login-stage #hl2 {
+    max-width: calc(100vw - 40px);
+    font-size: clamp(28px, 8.2vw, 40px) !important;
+    line-height: 1.08 !important;
+    white-space: normal !important;
+  }
+}

@@ -151,7 +151,7 @@ export const MyGrievancesScreen: React.FC<MyGrievancesScreenProps> = ({
               onClick={() => switchViewMode('list')}
               className={`rounded-md px-3 py-1.5 font-medium transition-colors ${
                 activeViewMode === 'list'
-                  ? 'bg-white font-semibold text-[var(--ls-ink)] shadow-2xs'
+                  ? 'bg-[var(--ls-surface)] font-semibold text-[var(--ls-ink)] shadow-2xs'
                   : 'text-[var(--ls-muted)] hover:text-[var(--ls-ink)]'
               }`}
             >
@@ -164,7 +164,7 @@ export const MyGrievancesScreen: React.FC<MyGrievancesScreenProps> = ({
               onClick={() => switchViewMode('map')}
               className={`rounded-md px-3 py-1.5 font-medium transition-colors ${
                 activeViewMode === 'map'
-                  ? 'bg-white font-semibold text-[var(--ls-ink)] shadow-2xs'
+                  ? 'bg-[var(--ls-surface)] font-semibold text-[var(--ls-ink)] shadow-2xs'
                   : 'text-[var(--ls-muted)] hover:text-[var(--ls-ink)]'
               }`}
             >
@@ -175,7 +175,7 @@ export const MyGrievancesScreen: React.FC<MyGrievancesScreenProps> = ({
           <button
             type="button"
             onClick={onRaiseNew}
-            className="rounded-lg bg-[#24586D] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#1C4556]"
+            className="rounded-lg bg-[var(--ls-brand)] px-4 py-2 text-sm font-semibold text-[var(--ls-on-brand)] transition hover:bg-[#1C4556]"
           >
             {t('myGrievances.newGrievance')}
           </button>
@@ -217,8 +217,8 @@ export const MyGrievancesScreen: React.FC<MyGrievancesScreenProps> = ({
                     onKeyDown={(e) => handleTabKeyDown(e, idx)}
                     className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
                       active
-                        ? 'border-[#24586D] bg-[#24586D] text-white'
-                        : 'border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]'
+                        ? 'border-[var(--ls-brand)] bg-[var(--ls-brand)] text-[var(--ls-on-brand)]'
+                        : 'border-[var(--ls-border)] bg-[var(--ls-surface)] text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]'
                     }`}
                   >
                     {t(`myGrievances.filters.${filterId}`)}
@@ -240,7 +240,7 @@ export const MyGrievancesScreen: React.FC<MyGrievancesScreenProps> = ({
                   setCurrentPage(1)
                 }}
                 placeholder={t('myGrievances.searchPlaceholder')}
-                className="w-56 rounded-lg border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:border-[#24586D] focus:outline-none sm:w-64"
+                className="w-56 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:border-[var(--ls-brand)] focus:outline-none sm:w-64"
               />
               <label htmlFor={sortSelectId} className="sr-only">
                 {t('myGrievances.sortLabel')}
@@ -252,7 +252,7 @@ export const MyGrievancesScreen: React.FC<MyGrievancesScreenProps> = ({
                   setSortMode(e.target.value as SortMode)
                   setCurrentPage(1)
                 }}
-                className="rounded-lg border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)] focus:border-[#24586D] focus:outline-none"
+                className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)] focus:border-[var(--ls-brand)] focus:outline-none"
               >
                 <option value="latest">{t('myGrievances.sortLatest')}</option>
                 <option value="oldest">{t('myGrievances.sortOldest')}</option>
@@ -270,13 +270,13 @@ export const MyGrievancesScreen: React.FC<MyGrievancesScreenProps> = ({
           {errorMessage ? (
             <div
               role="alert"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-300 bg-[#FDECEC] px-4 py-3 text-sm text-red-900"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-4 py-3 text-sm text-[var(--ls-state-danger-fg)]"
             >
               <span>{errorMessage}</span>
               <button
                 type="button"
                 onClick={onRetry}
-                className="rounded border border-red-300 bg-white px-3 py-1 text-xs font-semibold text-red-900"
+                className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] px-3 py-1 text-xs font-semibold text-[var(--ls-state-danger-fg)]"
               >
                 {t('common.retry')}
               </button>
@@ -286,12 +286,12 @@ export const MyGrievancesScreen: React.FC<MyGrievancesScreenProps> = ({
           <div
             id={panelId}
             role="tabpanel"
-            className="overflow-hidden rounded-xl border border-[var(--ls-border)] bg-white"
+            className="overflow-hidden rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)]"
           >
             {receiptError ? (
               <p
                 role="alert"
-                className="border-b border-red-300 bg-[#FDECEC] px-5 py-2.5 text-sm text-red-900"
+                className="border-b border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-5 py-2.5 text-sm text-[var(--ls-state-danger-fg)]"
               >
                 {receiptError}
               </p>
@@ -310,10 +310,10 @@ export const MyGrievancesScreen: React.FC<MyGrievancesScreenProps> = ({
                     className="flex items-center justify-between gap-4 py-4 first:pt-0 last:pb-0"
                   >
                     <div className="flex-1 space-y-2">
-                      <div className="h-4 w-44 rounded bg-slate-200" />
-                      <div className="h-3 w-72 max-w-full rounded bg-slate-200" />
+                      <div className="h-4 w-44 rounded bg-[var(--ls-surface-muted)]" />
+                      <div className="h-3 w-72 max-w-full rounded bg-[var(--ls-surface-muted)]" />
                     </div>
-                    <div className="h-6 w-24 rounded-full bg-slate-100" />
+                    <div className="h-6 w-24 rounded-full bg-[var(--ls-surface-subtle)]" />
                   </div>
                 ))}
                 <span className="sr-only">{t('myGrievances.loading')}</span>
@@ -364,7 +364,7 @@ export const MyGrievancesScreen: React.FC<MyGrievancesScreenProps> = ({
                                 )}
                               />
                               {needsResolutionAction ? (
-                                <span className="rounded bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-900">
+                                <span className="rounded bg-[var(--ls-state-warning-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-state-warning-fg)]">
                                   {t('myGrievances.resolutionReviewNeeded')}
                                 </span>
                               ) : null}
@@ -377,7 +377,7 @@ export const MyGrievancesScreen: React.FC<MyGrievancesScreenProps> = ({
                             >
                               <span
                                 translate="no"
-                                className="notranslate text-sm font-semibold text-[var(--ls-ink)] hover:text-[#24586D]"
+                                className="notranslate text-sm font-semibold text-[var(--ls-ink)] hover:text-[var(--ls-brand)]"
                               >
                                 {item.title}
                               </span>
@@ -413,7 +413,7 @@ export const MyGrievancesScreen: React.FC<MyGrievancesScreenProps> = ({
                             <button
                               type="button"
                               onClick={() => onOpenDetail(item.tracking_ref)}
-                              className="rounded-lg border border-[var(--ls-border)] bg-white px-3.5 py-1.5 text-xs font-semibold text-[var(--ls-ink)] hover:border-[#24586D] hover:text-[#24586D]"
+                              className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ls-ink)] hover:border-[var(--ls-brand)] hover:text-[var(--ls-brand)]"
                             >
                               {t('myGrievances.openDetails')}
                             </button>
@@ -453,7 +453,7 @@ export const MyGrievancesScreen: React.FC<MyGrievancesScreenProps> = ({
                         type="button"
                         disabled={safePage <= 1}
                         onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                        className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1 font-medium text-[var(--ls-ink)] disabled:opacity-40"
+                        className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1 font-medium text-[var(--ls-ink)] disabled:opacity-40"
                       >
                         {t('myGrievances.radiusSearch.previousPage')}
                       </button>
@@ -461,7 +461,7 @@ export const MyGrievancesScreen: React.FC<MyGrievancesScreenProps> = ({
                         type="button"
                         disabled={safePage >= totalPages}
                         onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                        className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1 font-medium text-[var(--ls-ink)] disabled:opacity-40"
+                        className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1 font-medium text-[var(--ls-ink)] disabled:opacity-40"
                       >
                         {t('myGrievances.radiusSearch.nextPage')}
                       </button>

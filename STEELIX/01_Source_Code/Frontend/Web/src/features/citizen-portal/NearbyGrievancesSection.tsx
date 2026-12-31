@@ -213,12 +213,12 @@ export const NearbyGrievancesSection: React.FC<NearbyGrievancesSectionProps> = (
       </div>
 
       {error ? (
-        <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900">
+        <p role="alert" className="rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-3 py-2 text-xs text-[var(--ls-state-danger-fg)]">
           {error}
         </p>
       ) : null}
       {feedback ? (
-        <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+        <p role="status" className="rounded-lg border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] px-3 py-2 text-xs text-[var(--ls-state-success-fg)]">
           {feedback}
         </p>
       ) : null}
@@ -252,7 +252,7 @@ export const NearbyGrievancesSection: React.FC<NearbyGrievancesSectionProps> = (
                     <span className="text-[var(--ls-muted)]">{item.category_name}</span>
                   ) : null}
                   {item.supports.suspicious_surge_flag ? (
-                    <span className="rounded-full bg-amber-100 px-2 py-0.5 font-semibold text-amber-900">
+                    <span className="rounded-full bg-[var(--ls-state-warning-bg)] px-2 py-0.5 font-semibold text-[var(--ls-state-warning-fg)]">
                       Under review
                     </span>
                   ) : null}
@@ -284,7 +284,7 @@ export const NearbyGrievancesSection: React.FC<NearbyGrievancesSectionProps> = (
                     onClick={() => void handleToggleSupport(item)}
                     className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition disabled:opacity-60 ${
                       item.has_supported
-                        ? 'border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                        ? 'border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)] hover:bg-[var(--ls-state-success-bg)]'
                         : 'bg-[var(--ls-brand)] text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]'
                     }`}
                   >

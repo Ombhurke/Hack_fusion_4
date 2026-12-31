@@ -50,7 +50,7 @@ export const CitizenEmailClaimPanel: React.FC<CitizenEmailClaimPanelProps> = ({
   return (
     <section
       aria-labelledby={`${inputId}-heading`}
-      className="rounded-xl border border-[var(--ls-border)] bg-white p-6"
+      className="rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6"
     >
       <div className="border-b border-[var(--ls-divider)] pb-3">
         <h2 id={`${inputId}-heading`} className="ls-serif text-lg font-bold text-[var(--ls-ink)]">
@@ -77,12 +77,12 @@ export const CitizenEmailClaimPanel: React.FC<CitizenEmailClaimPanelProps> = ({
                 if (errorMessage) setErrorMessage(null)
               }}
               placeholder={t('citizenSettings.emailClaimPlaceholder')}
-              className="notranslate min-w-0 flex-1 rounded-lg border border-[var(--ls-border)] bg-white px-3 py-2 font-mono text-xs text-[var(--ls-ink)] placeholder:font-sans placeholder:text-[var(--ls-muted)] focus:border-[#24586D] focus:outline-none"
+              className="notranslate min-w-0 flex-1 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-2 font-mono text-xs text-[var(--ls-ink)] placeholder:font-sans placeholder:text-[var(--ls-muted)] focus:border-[var(--ls-brand)] focus:outline-none"
             />
             <button
               type="submit"
               disabled={submitting}
-              className="rounded-lg bg-[#24586D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1C4556] disabled:opacity-50"
+              className="rounded-lg bg-[var(--ls-brand)] px-4 py-2 text-xs font-semibold text-[var(--ls-on-brand)] hover:bg-[#1C4556] disabled:opacity-50"
             >
               {submitting ? t('citizenPortalExtra.claimSubmitting') : t('citizenPortalExtra.claimSubmit')}
             </button>
@@ -90,7 +90,7 @@ export const CitizenEmailClaimPanel: React.FC<CitizenEmailClaimPanelProps> = ({
         </div>
 
         {errorMessage ? (
-          <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900">
+          <p role="alert" className="rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-3 py-2 text-xs text-[var(--ls-state-danger-fg)]">
             {errorMessage}
           </p>
         ) : null}
@@ -98,7 +98,7 @@ export const CitizenEmailClaimPanel: React.FC<CitizenEmailClaimPanelProps> = ({
         {claimResult ? (
           <div
             role="status"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-200 bg-[#F3FAF6] px-4 py-3 text-xs text-emerald-950"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--ls-state-success-border)] bg-[#F3FAF6] px-4 py-3 text-xs text-[var(--ls-state-success-fg)]"
           >
             <div>
               <p className="font-semibold">
@@ -107,7 +107,7 @@ export const CitizenEmailClaimPanel: React.FC<CitizenEmailClaimPanelProps> = ({
                   {claimResult.tracking_ref}
                 </span>
               </p>
-              <p className="mt-0.5 text-[11px] text-emerald-900">
+              <p className="mt-0.5 text-[11px] text-[var(--ls-state-success-fg)]">
                 {t('citizenPortalExtra.claimIdentityProcessing', {
                   identity: claimResult.identity_status,
                   processing: claimResult.processing_status,
@@ -123,7 +123,7 @@ export const CitizenEmailClaimPanel: React.FC<CitizenEmailClaimPanelProps> = ({
                   navigateSpa(`/portal/grievances/${encodeURIComponent(claimResult.tracking_ref)}`)
                 }
               }}
-              className="rounded-lg border border-emerald-700 bg-white px-3 py-1.5 font-semibold text-emerald-900 hover:bg-emerald-50"
+              className="rounded-lg border border-[var(--ls-state-success-border)] bg-[var(--ls-surface)] px-3 py-1.5 font-semibold text-[var(--ls-state-success-fg)] hover:bg-[var(--ls-state-success-bg)]"
             >
               {t('citizenPortalExtra.claimOpenGrievance')}
             </button>

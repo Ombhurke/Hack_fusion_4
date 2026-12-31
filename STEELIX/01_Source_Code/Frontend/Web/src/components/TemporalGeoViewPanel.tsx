@@ -162,7 +162,7 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
   return (
     <section
       aria-label={t('newGrievance.mapLayers.temporalGeo.title')}
-      className="space-y-4 rounded-lg border border-[var(--ls-border)] bg-white p-4 text-xs"
+      className="space-y-4 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 text-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
@@ -189,7 +189,7 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
             type="date"
             value={dateFrom}
             onChange={(e) => setDateFrom(e.target.value)}
-            className="w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+            className="w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
           />
         </div>
 
@@ -202,7 +202,7 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
             type="date"
             value={dateTo}
             onChange={(e) => setDateTo(e.target.value)}
-            className="w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+            className="w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
           />
         </div>
 
@@ -214,7 +214,7 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
             id={grainId}
             value={grain}
             onChange={(e) => setGrain(e.target.value as TimeGrain)}
-            className="w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+            className="w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
           >
             <option value="daily">{t('newGrievance.mapLayers.temporalGeo.grainDaily')}</option>
             <option value="weekly">{t('newGrievance.mapLayers.temporalGeo.grainWeekly')}</option>
@@ -229,7 +229,7 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
               setActivePeriod(null)
               void loadTemporalViews({ nextActive: null })
             }}
-            className="w-full rounded-md bg-[var(--ls-brand-800)] px-3 py-1.5 text-xs font-medium text-white hover:bg-[var(--ls-brand-700)]"
+            className="w-full rounded-md bg-[var(--ls-brand)] px-3 py-1.5 text-xs font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
           >
             {t('newGrievance.mapLayers.temporalGeo.applyFilters')}
           </button>
@@ -245,7 +245,7 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
               onClick={() => {
                 if (activeIdx > 0) handleSelectPeriod(periods[activeIdx - 1].period_start)
               }}
-              className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)] disabled:cursor-not-allowed disabled:opacity-50"
             >
               {t('newGrievance.mapLayers.temporalGeo.previousPeriod')}
             </button>
@@ -257,7 +257,7 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
                   handleSelectPeriod(periods[activeIdx + 1].period_start)
                 }
               }}
-              className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)] disabled:cursor-not-allowed disabled:opacity-50"
             >
               {t('newGrievance.mapLayers.temporalGeo.nextPeriod')}
             </button>
@@ -271,7 +271,7 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
               id={activePeriodId}
               value={currentPeriod ?? ''}
               onChange={(e) => handleSelectPeriod(e.target.value)}
-              className="w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+              className="w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
             >
               {periods.map((p) => (
                 <option key={p.period_start} value={p.period_start}>
@@ -293,7 +293,7 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
                 setComparePeriod(next)
                 void loadTemporalViews({ nextCompare: next })
               }}
-              className="w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+              className="w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
             >
               <option value="">{t('newGrievance.mapLayers.temporalGeo.noComparison')}</option>
               {periods.map((p) => (
@@ -315,7 +315,7 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
       {error ? (
         <p
           role="alert"
-          className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-amber-950"
+          className="rounded border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-3 py-2 text-[var(--ls-state-warning-fg)]"
         >
           {error}
         </p>
@@ -328,7 +328,7 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
       ) : null}
 
       {data?.comparison_summary ? (
-        <p className="rounded border border-[var(--ls-brand-800)]/30 bg-[var(--ls-brand-100)] px-3 py-2 text-[var(--ls-ink)]">
+        <p className="rounded border border-[var(--ls-brand)]/30 bg-[var(--ls-brand-100)] px-3 py-2 text-[var(--ls-ink)]">
           {data.comparison_summary.suppressed
             ? t('newGrievance.mapLayers.temporalGeo.comparisonSuppressed')
             : t('newGrievance.mapLayers.temporalGeo.comparisonSummary', {
@@ -342,7 +342,7 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
       <div
         role="region"
         aria-label={t('newGrievance.mapLayers.temporalGeo.mapAriaLabel')}
-        className="overflow-hidden rounded-lg border border-[var(--ls-border)] bg-slate-100"
+        className="overflow-hidden rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)]"
       >
         <MapContainer
           center={[DEFAULT_MAP_VIEWPORT.fallbackCenter.lat, DEFAULT_MAP_VIEWPORT.fallbackCenter.lng]}
@@ -388,7 +388,7 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
       {data && data.missing_boundary_jurisdictions.length > 0 ? (
         <div
           role="status"
-          className="rounded-md border border-amber-300 bg-amber-50 p-2.5 text-[11px] text-amber-950"
+          className="rounded-md border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] p-2.5 text-[11px] text-[var(--ls-state-warning-fg)]"
         >
           <p className="font-semibold">
             {t('newGrievance.mapLayers.temporalGeo.missingBoundariesTitle')}
@@ -412,7 +412,7 @@ export const TemporalGeoViewPanel: React.FC<TemporalGeoViewPanelProps> = ({
             <span key={bucket.id} className="inline-flex items-center gap-1.5">
               <span
                 aria-hidden="true"
-                className="inline-block h-3 w-3 rounded-xs border border-slate-400"
+                className="inline-block h-3 w-3 rounded-xs border border-[var(--ls-border-interactive)]"
                 style={{ backgroundColor: bucket.color }}
               />
               <span>{bucket.label}</span>

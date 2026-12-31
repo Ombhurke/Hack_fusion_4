@@ -74,14 +74,14 @@ const CitizenSettingsContent: React.FC = () => {
             <button
               type="button"
               onClick={() => navigateSpa('/portal/settings?section=profile')}
-              className="rounded-lg border border-[var(--ls-border)] bg-white px-3.5 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+              className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3.5 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
             >
               {t('nav.profile')}
             </button>
             <button
               type="button"
               onClick={() => navigateSpa('/portal')}
-              className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-[var(--ls-border)] bg-white px-3.5 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+              className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3.5 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
             >
               <span aria-hidden="true">&larr;</span>
               <span>{t('common.backToDashboard')}</span>
@@ -107,8 +107,8 @@ const CitizenSettingsContent: React.FC = () => {
                 onClick={() => selectSection(id)}
                 className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
                   active
-                    ? 'border-[#24586D] bg-[#24586D] text-white'
-                    : 'border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]'
+                    ? 'border-[var(--ls-brand)] bg-[var(--ls-brand)] text-[var(--ls-on-brand)]'
+                    : 'border-[var(--ls-border)] bg-[var(--ls-surface)] text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]'
                 }`}
               >
                 {label}
@@ -118,7 +118,7 @@ const CitizenSettingsContent: React.FC = () => {
         </div>
 
         {section === 'all' || section === 'language' ? (
-          <section className="space-y-3 rounded-xl border border-[var(--ls-border)] bg-white p-4 sm:p-5">
+          <section className="space-y-3 rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 sm:p-5">
             <div className="border-b border-[var(--ls-divider)] pb-2.5">
               <h2 className="ls-serif text-lg font-bold text-[var(--ls-ink)]">
                 {t('citizenSettings.preferredLanguage')}

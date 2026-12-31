@@ -447,7 +447,7 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
       <div
         role="region"
         aria-label={t('newGrievance.mapRegionAriaLabel')}
-        className="relative z-0 overflow-hidden rounded-lg border border-slate-300 bg-slate-100"
+        className="relative z-0 overflow-hidden rounded-lg border border-[var(--ls-border-strong)] bg-[var(--ls-surface-subtle)]"
       >
         <MapContainer
           center={[openCenter.lat, openCenter.lng]}
@@ -510,11 +510,11 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
                 pathOptions={{ color: '#0f2942', weight: 2, fillOpacity: 0.08 }}
               >
                 <Popup>
-                  <div className="space-y-0.5 text-xs text-slate-900">
+                  <div className="space-y-0.5 text-xs text-[var(--ls-heading)]">
                     <div className="font-semibold" translate="no">
                       {localizedName}
                     </div>
-                    <div className="text-[11px] text-slate-600">
+                    <div className="text-[11px] text-[var(--ls-ink-secondary)]">
                       {t('newGrievance.mapLayers.talukaPanel.codeLabel')}:{' '}
                       <span translate="no">{boundary.code}</span>
                     </div>
@@ -546,12 +546,12 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
               }}
             >
               <Popup>
-                <div className="space-y-0.5 text-xs text-slate-900">
+                <div className="space-y-0.5 text-xs text-[var(--ls-heading)]">
                   <p className="font-semibold">{feature.department_name}</p>
                   <p>
                     {feature.jurisdiction_name} ({feature.jurisdiction_code})
                   </p>
-                  <p className="text-[11px] text-slate-600">{feature.coverage_source}</p>
+                  <p className="text-[11px] text-[var(--ls-ink-secondary)]">{feature.coverage_source}</p>
                 </div>
               </Popup>
             </GeoJSON>
@@ -574,7 +574,7 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
                 }}
               >
                 <Popup>
-                  <div className="text-xs font-medium text-slate-900">
+                  <div className="text-xs font-medium text-[var(--ls-heading)]">
                     {t('newGrievance.mapLayers.heatmap.cellPopupCount', { count: cell.count })}
                   </div>
                 </Popup>
@@ -620,7 +620,7 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
               }}
             >
               <Popup>
-                <div className="text-xs font-medium text-slate-900">
+                <div className="text-xs font-medium text-[var(--ls-heading)]">
                   {t('myGrievances.radiusSearch.circlePopup', {
                     radius: formatRadiusPresetLabel(searchRadiusMetres, {
                       metresUnit: t('myGrievances.radiusSearch.metresUnit'),
@@ -651,23 +651,23 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
               >
                 <Popup>
                   <div className="space-y-1 text-xs">
-                    <div translate="no" className="notranslate font-mono font-semibold text-slate-900">
+                    <div translate="no" className="notranslate font-mono font-semibold text-[var(--ls-heading)]">
                       {item.tracking_ref}
                     </div>
-                    <div translate="no" className="notranslate font-medium text-slate-800">
+                    <div translate="no" className="notranslate font-medium text-[var(--ls-ink)]">
                       {item.title}
                     </div>
-                    <div className="text-slate-600">
+                    <div className="text-[var(--ls-ink-secondary)]">
                       {item.category_name} · {item.status_label}
                     </div>
-                    <div className="font-medium text-blue-900">
+                    <div className="font-medium text-[var(--ls-state-info-fg)]">
                       {t('myGrievances.radiusSearch.distanceAway', { distance: distanceText })}
                     </div>
                     {onOpenGrievanceDetail ? (
                       <button
                         type="button"
                         onClick={() => onOpenGrievanceDetail(item.tracking_ref)}
-                        className="mt-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-800 hover:bg-slate-50"
+                        className="mt-1 rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
                       >
                         {t('myGrievances.openDetails')}
                       </button>
@@ -692,20 +692,20 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
             >
               <Popup>
                 <div className="space-y-1 text-xs">
-                  <div translate="no" className="notranslate font-mono font-semibold text-slate-900">
+                  <div translate="no" className="notranslate font-mono font-semibold text-[var(--ls-heading)]">
                     {item.tracking_ref}
                   </div>
-                  <div translate="no" className="notranslate font-medium text-slate-800">
+                  <div translate="no" className="notranslate font-medium text-[var(--ls-ink)]">
                     {item.title}
                   </div>
-                  <div className="text-slate-600">
+                  <div className="text-[var(--ls-ink-secondary)]">
                     {item.category_name} · {item.status_label}
                   </div>
                   {onOpenGrievanceDetail ? (
                     <button
                       type="button"
                       onClick={() => onOpenGrievanceDetail(item.tracking_ref)}
-                      className="mt-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-800 hover:bg-slate-50"
+                      className="mt-1 rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
                     >
                       {t('myGrievances.openDetails')}
                     </button>
@@ -754,7 +754,7 @@ export const LocationMapPicker: React.FC<LocationMapPickerProps> = ({
           type="button"
           disabled={!view}
           onClick={() => view && onMovePin({ lat: (view.north + view.south) / 2, lng: (view.east + view.west) / 2 })}
-          className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-slate-100 disabled:opacity-50"
+          className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)] disabled:opacity-50"
         >
           {t('newGrievance.pinAtCentre')}
         </button>

@@ -121,13 +121,13 @@ export const CitizenReceiptPage: React.FC = () => {
         </header>
 
         {!ref || !token ? (
-          <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+          <p role="alert" className="rounded-lg border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] p-4 text-sm text-[var(--ls-state-warning-fg)]">
             Open the signed receipt link sent to your WhatsApp or email.
           </p>
         ) : loading ? (
           <p className="py-6 text-sm text-[var(--ls-muted)]">Loading completion receipt…</p>
         ) : error ? (
-          <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-900">
+          <p role="alert" className="rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-4 text-sm text-[var(--ls-state-danger-fg)]">
             {error}
           </p>
         ) : data ? (
@@ -213,9 +213,9 @@ export const CitizenReceiptPage: React.FC = () => {
             ) : null}
 
             {result ? (
-              <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-950">
+              <div role="status" className="rounded-xl border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] p-4 text-sm text-[var(--ls-state-success-fg)]">
                 <p className="font-medium">Response recorded</p>
-                <p className="mt-1 text-xs text-emerald-900">
+                <p className="mt-1 text-xs text-[var(--ls-state-success-fg)]">
                   {result.trigger_escalation
                     ? 'Your dispute has been escalated for supervisor review without resetting your original SLA.'
                     : 'Thank you. A star rating alone never closes a case; resolution follows verified policy gates.'}

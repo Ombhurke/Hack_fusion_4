@@ -25,20 +25,20 @@ export interface GrievanceCommunicationThreadProps {
 
 function senderBadgeClasses(senderType: MessageSenderType): string {
   if (senderType === 'DEPARTMENT_OFFICER') {
-    return 'border-[var(--ls-brand-800)]/30 bg-[var(--ls-brand-100)] text-[var(--ls-brand-900)]'
+    return 'border-[var(--ls-brand)]/30 bg-[var(--ls-brand-100)] text-[var(--ls-brand-900)]'
   }
   if (senderType === 'SYSTEM') {
-    return 'border-[var(--ls-border)] bg-slate-100 text-[var(--ls-ink)]'
+    return 'border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink)]'
   }
-  return 'border-emerald-200 bg-emerald-50 text-emerald-900'
+  return 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]'
 }
 
 function itemContainerClasses(senderType: MessageSenderType): string {
   if (senderType === 'CITIZEN') {
-    return 'border-emerald-200 bg-emerald-50/40'
+    return 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)]'
   }
   if (senderType === 'DEPARTMENT_OFFICER') {
-    return 'border-[var(--ls-brand-800)]/30 bg-[var(--ls-brand-100)]/40'
+    return 'border-[var(--ls-brand)]/30 bg-[var(--ls-brand-100)]/40'
   }
   return 'border-[var(--ls-border)] bg-[var(--ls-surface-paper)]'
 }
@@ -208,7 +208,7 @@ export const GrievanceCommunicationThread: React.FC<GrievanceCommunicationThread
   return (
     <section
       aria-labelledby={`${composerId}-heading`}
-      className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs"
+      className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 shadow-xs"
     >
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--ls-border)] pb-4">
         <div>
@@ -220,7 +220,7 @@ export const GrievanceCommunicationThread: React.FC<GrievanceCommunicationThread
           </p>
         </div>
         {unreadCount > 0 ? (
-          <span className="inline-flex items-center rounded-full border border-[var(--ls-brand-800)]/30 bg-[var(--ls-brand-100)] px-2.5 py-0.5 text-xs font-medium text-[var(--ls-brand-900)]">
+          <span className="inline-flex items-center rounded-full border border-[var(--ls-brand)]/30 bg-[var(--ls-brand-100)] px-2.5 py-0.5 text-xs font-medium text-[var(--ls-brand-900)]">
             {t('communication.unreadBadge', { count: unreadCount })}
           </span>
         ) : null}
@@ -239,13 +239,13 @@ export const GrievanceCommunicationThread: React.FC<GrievanceCommunicationThread
       {loadError ? (
         <div
           role="alert"
-          className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-xs text-red-900"
+          className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-4 text-xs text-[var(--ls-state-danger-fg)]"
         >
           <span>{loadError}</span>
           <button
             type="button"
             onClick={() => void loadPage(0, false)}
-            className="rounded-md border border-red-300 bg-white px-3 py-1.5 text-xs font-medium text-red-900"
+            className="rounded-md border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-state-danger-fg)]"
           >
             {t('common.retry')}
           </button>
@@ -277,7 +277,7 @@ export const GrievanceCommunicationThread: React.FC<GrievanceCommunicationThread
                     >
                       {resolveSenderName(item)}
                     </span>
-                    <span className="rounded bg-white/80 px-2 py-0.5 text-[11px] font-medium text-[var(--ls-ink)] ring-1 ring-slate-200">
+                    <span className="rounded bg-[var(--ls-surface)]/80 px-2 py-0.5 text-[11px] font-medium text-[var(--ls-ink)] ring-1 ring-[var(--ls-focus-ring)]">
                       {resolveKindLabel(item.message_kind)}
                     </span>
                   </div>
@@ -310,7 +310,7 @@ export const GrievanceCommunicationThread: React.FC<GrievanceCommunicationThread
                       type="button"
                       disabled={markingMessageId === item.id}
                       onClick={() => void handleMarkRead(item.id)}
-                      className="rounded border border-[var(--ls-brand-800)]/45 bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-brand-900)] hover:bg-[var(--ls-brand-100)] disabled:opacity-60"
+                      className="rounded border border-[var(--ls-brand)]/45 bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ls-brand-900)] hover:bg-[var(--ls-brand-100)] disabled:opacity-60"
                     >
                       {markingMessageId === item.id
                         ? t('communication.markingRead')
@@ -330,7 +330,7 @@ export const GrievanceCommunicationThread: React.FC<GrievanceCommunicationThread
             type="button"
             disabled={isLoadingMore}
             onClick={() => void loadPage(messages.length, true)}
-            className="rounded-md border border-[var(--ls-border)] bg-white px-3.5 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] disabled:opacity-60"
+            className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3.5 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] disabled:opacity-60"
           >
             {isLoadingMore
               ? t('communication.loadingMore')
@@ -352,7 +352,7 @@ export const GrievanceCommunicationThread: React.FC<GrievanceCommunicationThread
               id={kindSelectId}
               value={messageKind}
               onChange={(e) => setMessageKind(e.target.value as CitizenMessageKind)}
-              className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs text-[var(--ls-ink)]"
+              className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs text-[var(--ls-ink)]"
             >
               <option value="REPLY">{t('communication.kind.REPLY')}</option>
               <option value="CLARIFICATION">{t('communication.kind.CLARIFICATION')}</option>
@@ -370,11 +370,11 @@ export const GrievanceCommunicationThread: React.FC<GrievanceCommunicationThread
           }}
           placeholder={t('communication.replyPlaceholder')}
           aria-invalid={composerError ? 'true' : 'false'}
-          className="w-full rounded-lg border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)] placeholder:text-slate-400 focus:border-[var(--ls-brand-800)] focus:outline-none"
+          className="w-full rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-2 text-sm text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:border-[var(--ls-brand)] focus:outline-none"
         />
 
         {composerError ? (
-          <p role="alert" className="text-xs font-medium text-red-900">
+          <p role="alert" className="text-xs font-medium text-[var(--ls-state-danger-fg)]">
             {composerError}
           </p>
         ) : null}
@@ -382,7 +382,7 @@ export const GrievanceCommunicationThread: React.FC<GrievanceCommunicationThread
         <div className="flex flex-wrap items-center justify-between gap-3">
           <span
             className={`font-mono text-xs ${
-              trimmedLength > MAX_MESSAGE_LENGTH ? 'font-semibold text-red-900' : 'text-[var(--ls-muted)]'
+              trimmedLength > MAX_MESSAGE_LENGTH ? 'font-semibold text-[var(--ls-state-danger-fg)]' : 'text-[var(--ls-muted)]'
             }`}
           >
             {t('communication.charCount', {
@@ -394,7 +394,7 @@ export const GrievanceCommunicationThread: React.FC<GrievanceCommunicationThread
             type="submit"
             disabled={isSending}
             aria-busy={isSending ? 'true' : 'false'}
-            className="rounded-md bg-[var(--ls-brand-800)] px-4 py-2 text-xs font-semibold text-white hover:bg-[var(--ls-brand-700)] disabled:opacity-60"
+            className="rounded-md bg-[var(--ls-brand)] px-4 py-2 text-xs font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] disabled:opacity-60"
           >
             {isSending ? t('communication.sendingButton') : t('communication.sendButton')}
           </button>

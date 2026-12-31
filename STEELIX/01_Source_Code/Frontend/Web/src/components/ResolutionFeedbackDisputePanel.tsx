@@ -37,15 +37,15 @@ export interface ResolutionFeedbackDisputePanelProps {
 
 function disputeStatusBadgeClasses(status: DisputeReviewStatus): string {
   if (status === 'ACCEPTED_REOPENED') {
-    return 'border-emerald-200 bg-emerald-50 text-emerald-900'
+    return 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]'
   }
   if (status === 'REJECTED') {
-    return 'border-red-200 bg-red-50 text-red-900'
+    return 'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)]'
   }
   if (status === 'UNDER_REVIEW') {
-    return 'border-[var(--ls-brand-800)]/30 bg-[var(--ls-brand-100)] text-[var(--ls-brand-900)]'
+    return 'border-[var(--ls-brand)]/30 bg-[var(--ls-brand-100)] text-[var(--ls-brand-900)]'
   }
-  return 'border-amber-200 bg-amber-50 text-amber-900'
+  return 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]'
 }
 
 export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputePanelProps> = ({
@@ -313,7 +313,7 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
   return (
     <section
       aria-labelledby={`${baseId}-heading`}
-      className="rounded-xl border border-[var(--ls-border)] bg-white p-6"
+      className="rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6"
     >
       <div className="border-b border-[var(--ls-divider)] pb-4">
         <h2 id={`${baseId}-heading`} className="text-sm font-semibold text-[var(--ls-ink)]">
@@ -339,13 +339,13 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
       {loadError ? (
         <div
           role="alert"
-          className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-xs text-red-900"
+          className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-4 text-xs text-[var(--ls-state-danger-fg)]"
         >
           <span>{loadError}</span>
           <button
             type="button"
             onClick={() => void loadOverview()}
-            className="rounded-md border border-red-300 bg-white px-3 py-1.5 text-xs font-medium text-red-900"
+            className="rounded-md border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-state-danger-fg)]"
           >
             {t('common.retry')}
           </button>
@@ -356,7 +356,7 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
         <div
           role="status"
           aria-live="polite"
-          className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs font-medium text-emerald-900"
+          className="mt-4 rounded-lg border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] p-3 text-xs font-medium text-[var(--ls-state-success-fg)]"
         >
           {feedbackSuccess}
         </div>
@@ -366,7 +366,7 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
         <div
           role="status"
           aria-live="polite"
-          className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs font-medium text-amber-900"
+          className="mt-4 rounded-lg border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] p-3 text-xs font-medium text-[var(--ls-state-warning-fg)]"
         >
           {disputeSuccess}
         </div>
@@ -395,7 +395,7 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
             </span>
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center rounded border border-[var(--ls-brand-800)]/30 bg-[var(--ls-brand-100)] px-2 py-0.5 text-xs font-semibold text-[var(--ls-brand-900)]">
+            <span className="inline-flex items-center rounded border border-[var(--ls-brand)]/30 bg-[var(--ls-brand-100)] px-2 py-0.5 text-xs font-semibold text-[var(--ls-brand-900)]">
               {t('resolutionFeedback.submittedRatingValue', {
                 rating: overview.feedback.rating,
               })}
@@ -403,8 +403,8 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
             <span
               className={`inline-flex items-center rounded border px-2 py-0.5 text-xs font-medium ${
                 overview.feedback.resolution_confirmed
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                  : 'border-amber-200 bg-amber-50 text-amber-900'
+                  ? 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]'
+                  : 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]'
               }`}
             >
               {overview.feedback.resolution_confirmed
@@ -447,8 +447,8 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
                     }}
                     className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
                       selected
-                        ? 'border-[var(--ls-brand-800)] bg-[var(--ls-brand-800)] text-white'
-                        : 'border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]'
+                        ? 'border-[var(--ls-brand)] bg-[var(--ls-brand)] text-[var(--ls-on-brand)]'
+                        : 'border-[var(--ls-border)] bg-[var(--ls-surface)] text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]'
                     }`}
                   >
                     <Star
@@ -513,12 +513,12 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
               }}
               placeholder={t('resolutionFeedback.commentPlaceholder')}
               aria-invalid={feedbackError ? 'true' : 'false'}
-              className="mt-1.5 w-full rounded-lg border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)] placeholder:text-slate-400 focus:border-[var(--ls-brand-800)] focus:outline-none"
+              className="mt-1.5 w-full rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-2 text-sm text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:border-[var(--ls-brand)] focus:outline-none"
             />
           </div>
 
           {feedbackError ? (
-            <p role="alert" className="text-xs font-medium text-red-900">
+            <p role="alert" className="text-xs font-medium text-[var(--ls-state-danger-fg)]">
               {feedbackError}
             </p>
           ) : null}
@@ -528,7 +528,7 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
               type="submit"
               disabled={isSubmittingFeedback}
               aria-busy={isSubmittingFeedback ? 'true' : 'false'}
-              className="rounded-md bg-[var(--ls-brand-800)] px-4 py-2 text-xs font-semibold text-white hover:bg-[var(--ls-brand-700)] disabled:opacity-60"
+              className="rounded-md bg-[var(--ls-brand)] px-4 py-2 text-xs font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] disabled:opacity-60"
             >
               {isSubmittingFeedback
                 ? t('resolutionFeedback.submittingFeedback')
@@ -547,7 +547,7 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
               setIsDisputeOpen((prev) => !prev)
               setDisputeError(null)
             }}
-            className="rounded-md border border-[var(--ls-border)] bg-white px-3.5 py-2 text-xs font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+            className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
           >
             {isDisputeOpen
               ? t('resolutionFeedback.cancelDisputeToggle')
@@ -557,7 +557,7 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
           {isDisputeOpen ? (
             <form
               onSubmit={(e) => void handleDisputeSubmit(e)}
-              className="mt-4 space-y-3 rounded-lg border border-amber-200 bg-amber-50/40 p-4"
+              className="mt-4 space-y-3 rounded-lg border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] p-4"
               noValidate
             >
               <h3 className="text-xs font-semibold text-[var(--ls-ink)]">
@@ -584,7 +584,7 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
                   }}
                   placeholder={t('resolutionFeedback.disputeReasonPlaceholder')}
                   aria-invalid={disputeError ? 'true' : 'false'}
-                  className="mt-1.5 w-full rounded-lg border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)] placeholder:text-slate-400 focus:border-[var(--ls-brand-800)] focus:outline-none"
+                  className="mt-1.5 w-full rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-2 text-sm text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:border-[var(--ls-brand)] focus:outline-none"
                 />
               </div>
 
@@ -601,11 +601,11 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
                   value={supportingExplanation}
                   onChange={(e) => setSupportingExplanation(e.target.value)}
                   placeholder={t('resolutionFeedback.disputeExplanationPlaceholder')}
-                  className="mt-1.5 w-full rounded-lg border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)] placeholder:text-slate-400 focus:border-[var(--ls-brand-800)] focus:outline-none"
+                  className="mt-1.5 w-full rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-2 text-sm text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:border-[var(--ls-brand)] focus:outline-none"
                 />
               </div>
 
-              <div className="space-y-2.5 rounded-lg border border-amber-200 bg-white p-3">
+              <div className="space-y-2.5 rounded-lg border border-[var(--ls-state-warning-border)] bg-[var(--ls-surface)] p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <p className="text-xs font-semibold text-[var(--ls-ink)]">
@@ -617,7 +617,7 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
                   </div>
                   <label
                     htmlFor={`${baseId}-dispute-files`}
-                    className="cursor-pointer rounded border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-2.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-slate-100"
+                    className="cursor-pointer rounded border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-2.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
                   >
                     {t('resolutionFeedback.evidenceAttachAction')}
                   </label>
@@ -631,7 +631,7 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
                   />
                 </div>
                 {disputeUploadError ? (
-                  <p role="alert" className="text-xs font-medium text-red-900">
+                  <p role="alert" className="text-xs font-medium text-[var(--ls-state-danger-fg)]">
                     {disputeUploadError}
                   </p>
                 ) : null}
@@ -661,7 +661,7 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
               </div>
 
               {disputeError ? (
-                <p role="alert" className="text-xs font-medium text-red-900">
+                <p role="alert" className="text-xs font-medium text-[var(--ls-state-danger-fg)]">
                   {disputeError}
                 </p>
               ) : null}
@@ -671,7 +671,7 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
                   type="submit"
                   disabled={isSubmittingDispute}
                   aria-busy={isSubmittingDispute ? 'true' : 'false'}
-                  className="rounded-md border border-amber-700 bg-amber-700 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-800 disabled:opacity-60"
+                  className="rounded-md border border-amber-700 bg-[var(--ls-amber-800)] px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-60"
                 >
                   {isSubmittingDispute
                     ? t('resolutionFeedback.submittingDispute')
@@ -703,7 +703,7 @@ export const ResolutionFeedbackDisputePanel: React.FC<ResolutionFeedbackDisputeP
                     </span>
                     {item.review_status === 'PENDING' &&
                     overview.o3_integration_status === 'PENDING_O3_ENGINE' ? (
-                      <span className="rounded bg-white px-2 py-0.5 text-[11px] font-medium text-[var(--ls-muted)] ring-1 ring-slate-200">
+                      <span className="rounded bg-[var(--ls-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-muted)] ring-1 ring-[var(--ls-focus-ring)]">
                         {t('resolutionFeedback.o3PendingTag')}
                       </span>
                     ) : null}

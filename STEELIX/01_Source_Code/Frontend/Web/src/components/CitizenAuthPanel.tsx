@@ -199,9 +199,9 @@ export const CitizenAuthPanel: React.FC<CitizenAuthPanelProps> = ({
             <div
               role="status"
               aria-live="polite"
-              className="flex items-start gap-3 rounded-md border border-emerald-200 bg-[#EEF5EC] p-3.5"
+              className="flex items-start gap-3 rounded-md border border-[var(--ls-state-success-border)] bg-[#EEF5EC] p-3.5"
             >
-              <MailIcon className="mt-0.5 h-5 w-5 shrink-0 text-emerald-800" />
+              <MailIcon className="mt-0.5 h-5 w-5 shrink-0 text-[var(--ls-state-success-fg)]" />
               <div>
                 <h2 className="text-base font-semibold text-[var(--ls-ink)]">
                   {t('auth.checkEmailTitle')}
@@ -216,7 +216,7 @@ export const CitizenAuthPanel: React.FC<CitizenAuthPanelProps> = ({
               <p
                 id={errorId}
                 role="alert"
-                className="rounded-md border border-red-300 bg-[#FDECEC] px-3 py-2 text-xs text-red-900"
+                className="rounded-md border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-3 py-2 text-xs text-[var(--ls-state-danger-fg)]"
               >
                 {formatAuthError(activeError)}
               </p>
@@ -227,7 +227,7 @@ export const CitizenAuthPanel: React.FC<CitizenAuthPanelProps> = ({
                 type="button"
                 disabled={isSending || cooldownSeconds > 0}
                 onClick={() => void triggerMagicLink(sentToEmail)}
-                className="rounded-md border border-[var(--ls-border)] bg-white px-3.5 py-2 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)] disabled:opacity-50"
+                className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3.5 py-2 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)] disabled:opacity-50"
               >
                 {cooldownSeconds > 0
                   ? t('auth.resendInSeconds', { seconds: cooldownSeconds })
@@ -255,7 +255,7 @@ export const CitizenAuthPanel: React.FC<CitizenAuthPanelProps> = ({
             {!authConfigured ? (
               <p
                 role="alert"
-                className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+                className="rounded-md border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-3 py-2 text-xs text-[var(--ls-state-warning-fg)]"
               >
                 {t('auth.missingConfig')}
               </p>
@@ -265,7 +265,7 @@ export const CitizenAuthPanel: React.FC<CitizenAuthPanelProps> = ({
               <p
                 id={errorId}
                 role="alert"
-                className="rounded-md border border-red-300 bg-[#FDECEC] px-3 py-2 text-xs text-red-900"
+                className="rounded-md border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-3 py-2 text-xs text-[var(--ls-state-danger-fg)]"
               >
                 {formatAuthError(activeError)}
               </p>
@@ -296,7 +296,7 @@ export const CitizenAuthPanel: React.FC<CitizenAuthPanelProps> = ({
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder={t('auth.emailPlaceholder')}
-                  className="notranslate mt-1.5 w-full rounded-md border border-[var(--ls-border-strong)]/45 bg-white px-3.5 py-2.5 text-sm text-[var(--ls-ink)] placeholder:text-stone-400 focus:border-[var(--ls-brand-800)] focus:outline-none"
+                  className="notranslate mt-1.5 w-full rounded-md border border-[var(--ls-border-strong)]/45 bg-[var(--ls-surface)] px-3.5 py-2.5 text-sm text-[var(--ls-ink)] placeholder:text-stone-400 focus:border-[var(--ls-brand)] focus:outline-none"
                 />
               </div>
 
@@ -304,7 +304,7 @@ export const CitizenAuthPanel: React.FC<CitizenAuthPanelProps> = ({
                 type="submit"
                 disabled={isSending || !authConfigured}
                 aria-busy={isSending}
-                className="w-full rounded-md bg-[var(--ls-brand-800)] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)] disabled:opacity-50"
+                className="w-full rounded-md bg-[var(--ls-brand)] px-4 py-2.5 text-sm font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] disabled:opacity-50"
               >
                 {isSending ? t('auth.sendingLink') : t('auth.sendLoginLink')}
               </button>
@@ -340,7 +340,7 @@ export const CitizenAuthPanel: React.FC<CitizenAuthPanelProps> = ({
     <PublicLayout activePath="/" showAuthActions={false}>
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded focus:bg-[var(--ls-brand-800)] focus:px-3 focus:py-2 focus:text-xs focus:font-medium focus:text-white"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded focus:bg-[var(--ls-brand)] focus:px-3 focus:py-2 focus:text-xs focus:font-medium focus:text-[var(--ls-on-brand)]"
       >
         {t('nav.skipToContent')}
       </a>
@@ -363,7 +363,7 @@ export const CitizenAuthPanel: React.FC<CitizenAuthPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => emailInputRef.current?.focus()}
-                  className="rounded-md bg-[var(--ls-brand-800)] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)]"
+                  className="rounded-md bg-[var(--ls-brand)] px-5 py-2.5 text-sm font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
                 >
                   {'Report a problem'}
                 </button>
@@ -409,7 +409,7 @@ export const CitizenAuthPanel: React.FC<CitizenAuthPanelProps> = ({
               <a
                 key={svc.slug}
                 href={`/services/${svc.slug}`}
-                className="group rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 transition-colors hover:border-[var(--ls-brand-800)]"
+                className="group rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 transition-colors hover:border-[var(--ls-brand)]"
               >
                 <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[var(--ls-brand-100)] text-[var(--ls-brand-800)]">
                   {renderServiceIcon(svc.slug)}
@@ -437,7 +437,7 @@ export const CitizenAuthPanel: React.FC<CitizenAuthPanelProps> = ({
             ].map((step) => (
               <div key={step.n} className="space-y-1.5">
                 <div className="flex items-center gap-2.5">
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--ls-brand-800)] text-xs font-bold text-white">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--ls-brand)] text-xs font-bold text-[var(--ls-on-brand)]">
                     {step.n}
                   </span>
                   <h3 className="text-base font-bold text-[var(--ls-ink)]">{step.title}</h3>
@@ -451,7 +451,7 @@ export const CitizenAuthPanel: React.FC<CitizenAuthPanelProps> = ({
         {/* Assistant Intro & Public Transparency */}
         <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <div className="flex items-start gap-4 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-brand-50)] p-6">
-            <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-[var(--ls-brand-800)] text-white">
+            <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-[var(--ls-brand)] text-[var(--ls-on-brand)]">
               <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={1.75} aria-hidden="true">
                 <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
               </svg>
@@ -466,7 +466,7 @@ export const CitizenAuthPanel: React.FC<CitizenAuthPanelProps> = ({
               <button
                 type="button"
                 onClick={() => emailInputRef.current?.focus()}
-                className="rounded-md bg-[var(--ls-brand-800)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)]"
+                className="rounded-md bg-[var(--ls-brand)] px-4 py-2 text-sm font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
               >
                 {'Sign in to start'}
               </button>

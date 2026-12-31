@@ -57,7 +57,7 @@ export const LifecycleEvidenceGallery: React.FC<LifecycleEvidenceGalleryProps> =
       ) : null}
 
       {signError ? (
-        <div role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900">
+        <div role="alert" className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-3 py-2 text-xs text-[var(--ls-state-danger-fg)]">
           {signError}
         </div>
       ) : null}
@@ -91,7 +91,7 @@ export const LifecycleEvidenceGallery: React.FC<LifecycleEvidenceGalleryProps> =
                       type="button"
                       disabled={busyId === item.id}
                       onClick={() => void handleInspect(item)}
-                      className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-slate-50 disabled:opacity-60"
+                      className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)] disabled:opacity-60"
                     >
                       {busyId === item.id
                         ? 'Loading...'
@@ -103,7 +103,7 @@ export const LifecycleEvidenceGallery: React.FC<LifecycleEvidenceGalleryProps> =
                       <button
                         type="button"
                         onClick={() => void onRemoveStaged(item.id)}
-                        className="rounded border border-red-200 bg-white px-2.5 py-1 text-[11px] font-medium text-red-800 hover:bg-red-50"
+                        className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ls-state-danger-fg)] hover:bg-[var(--ls-state-danger-bg)]"
                       >
                         {removeLabel}
                       </button>
@@ -112,7 +112,7 @@ export const LifecycleEvidenceGallery: React.FC<LifecycleEvidenceGalleryProps> =
                 </div>
 
                 {activePreview ? (
-                  <div className="mt-2.5 rounded border border-[var(--ls-border)] bg-white p-2">
+                  <div className="mt-2.5 rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] p-2">
                     {activePreview.verified_mime_type.startsWith('image/') ? (
                       <img
                         src={activePreview.signed_url}
@@ -190,7 +190,7 @@ export const StagedUploadQueueList: React.FC<StagedUploadQueueListProps> = ({
       {rows.map((row) => (
         <li
           key={row.localId}
-          className="rounded-md border border-[var(--ls-border)] bg-white p-2.5 text-xs"
+          className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] p-2.5 text-xs"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2.5">
@@ -220,7 +220,7 @@ export const StagedUploadQueueList: React.FC<StagedUploadQueueListProps> = ({
                 <button
                   type="button"
                   onClick={() => onRetry(row.localId)}
-                  className="rounded border border-[var(--ls-brand-800)] bg-white px-2.5 py-1 text-[11px] font-semibold text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-100)]"
+                  className="rounded border border-[var(--ls-brand)] bg-[var(--ls-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-100)]"
                 >
                   Retry Upload
                 </button>
@@ -228,14 +228,14 @@ export const StagedUploadQueueList: React.FC<StagedUploadQueueListProps> = ({
               <button
                 type="button"
                 onClick={() => onRemoveLocal(row.localId)}
-                className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1 text-[11px] text-[var(--ls-ink)] hover:bg-slate-50"
+                className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-[11px] text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
               >
                 Remove
               </button>
             </div>
           </div>
           {row.status === 'uploading' ? (
-            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--ls-surface-muted)]">
               <div
                 className="h-full bg-[var(--ls-brand-800)] transition-all"
                 style={{ width: `${row.progress}%` }}

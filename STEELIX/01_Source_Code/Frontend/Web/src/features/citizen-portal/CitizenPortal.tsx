@@ -941,12 +941,12 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
           aria-label={t('nav.verifyingSignIn')}
           className="min-h-screen flex items-center justify-center bg-[#f5f6f8] px-4"
         >
-          <div className="w-full max-w-md border border-[#e5e5e5] bg-white p-7 shadow-sm space-y-5 animate-pulse">
+          <div className="w-full max-w-md border border-[#e5e5e5] bg-[var(--ls-surface)] p-7 shadow-sm space-y-5 animate-pulse">
             <div className="mx-auto h-6 w-32 rounded bg-[#e5e5e5]" />
             <div className="mx-auto h-3 w-56 rounded bg-[#e5e5e5]" />
             <div className="h-10 w-full rounded bg-[#e5e5e5]" />
             <div className="h-10 w-full rounded bg-[#e5e5e5]" />
-            <div className="h-10 w-full rounded bg-[#14213d]/20" />
+            <div className="h-10 w-full rounded bg-[var(--ls-heading)]/20" />
           </div>
           <span className="sr-only">{t('nav.verifyingSignIn')}</span>
         </div>
@@ -957,7 +957,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
         {authCallbackError && (
           <div
             role="alert"
-            className="mx-auto mt-4 max-w-md border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-700"
+            className="mx-auto mt-4 max-w-md border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-4 py-2.5 text-xs font-medium text-[var(--ls-state-danger-fg)]"
           >
             {authCallbackError.message}
           </div>
@@ -975,12 +975,12 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
         aria-label={t('nav.verifyingSignIn')}
         className="min-h-screen flex items-center justify-center bg-[#f5f6f8] px-4"
       >
-        <div className="w-full max-w-md border border-[#e5e5e5] bg-white p-7 shadow-sm space-y-5 animate-pulse">
+        <div className="w-full max-w-md border border-[#e5e5e5] bg-[var(--ls-surface)] p-7 shadow-sm space-y-5 animate-pulse">
           <div className="mx-auto h-6 w-32 rounded bg-[#e5e5e5]" />
           <div className="mx-auto h-3 w-56 rounded bg-[#e5e5e5]" />
           <div className="h-10 w-full rounded bg-[#e5e5e5]" />
           <div className="h-10 w-full rounded bg-[#e5e5e5]" />
-          <div className="h-10 w-full rounded bg-[#14213d]/20" />
+          <div className="h-10 w-full rounded bg-[var(--ls-heading)]/20" />
         </div>
         <span className="sr-only">{t('nav.verifyingSignIn')}</span>
       </div>
@@ -1007,8 +1007,8 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
             <div className="mx-auto h-8 w-64 rounded bg-[var(--ls-hover)]" />
             <div className="mx-auto h-4 w-80 max-w-full rounded bg-[var(--ls-hover)]" />
           </div>
-          <div className="h-32 rounded-2xl border border-[var(--ls-divider)] bg-white p-5" />
-          <div className="rounded-xl border border-[var(--ls-divider)] bg-white p-5 space-y-3">
+          <div className="h-32 rounded-2xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-5" />
+          <div className="rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-5 space-y-3">
             <div className="h-5 w-40 rounded bg-[var(--ls-hover)]" />
             {[0, 1, 2].map((row) => (
               <div key={row} className="flex items-center justify-between gap-4 border-t border-[var(--ls-divider)] pt-3">
@@ -1034,13 +1034,13 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
       >
         <div
           role="alert"
-          className="space-y-4 rounded-xl border border-red-200 bg-red-50 p-6 text-sm text-red-900"
+          className="space-y-4 rounded-xl border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-6 text-sm text-[var(--ls-state-danger-fg)]"
         >
           <p>{profileError}</p>
           <button
             type="button"
             onClick={() => void loadProfile()}
-            className="rounded-md border border-red-300 bg-white px-3.5 py-1.5 text-xs font-medium text-red-900"
+            className="rounded-md border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--ls-state-danger-fg)]"
           >
             {t('common.retry')}
           </button>
@@ -1301,13 +1301,13 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
       {signOutError ? (
         <div
           role="alert"
-          className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-900"
+          className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-4 py-2.5 text-xs text-[var(--ls-state-danger-fg)]"
         >
           <span>{signOutError}</span>
           <button
             type="button"
             onClick={() => void handleSignOut()}
-            className="rounded border border-red-300 bg-white px-2.5 py-1 text-[11px] font-medium text-red-900 hover:bg-red-100"
+            className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ls-state-danger-fg)] hover:bg-[var(--ls-state-danger-bg)]"
           >
             {t('common.retry')}
           </button>
@@ -1317,7 +1317,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
         <div
           role="status"
           aria-live="polite"
-          className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-sm text-amber-950"
+          className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-4 py-3 text-sm text-[var(--ls-state-warning-fg)]"
         >
           <p className="min-w-0 flex-1 text-xs leading-relaxed sm:text-sm">
             {profile.phone_verification_required && profile.profile_fields_complete && profile.email_verified
@@ -1327,7 +1327,7 @@ const CitizenPortalContent: React.FC<PortalBridgeCallbacks> = ({
           <button
             type="button"
             onClick={() => navigateTo('profile')}
-            className="shrink-0 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-medium text-amber-950 transition-colors hover:bg-amber-100"
+            className="shrink-0 rounded-lg border border-[var(--ls-state-warning-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-state-warning-fg)] transition-colors hover:bg-[var(--ls-state-warning-bg)]"
           >
             {t('citizenPortalExtra.completeProfile')}
           </button>

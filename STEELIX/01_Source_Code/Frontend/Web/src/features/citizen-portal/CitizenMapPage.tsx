@@ -53,7 +53,7 @@ const CitizenMapContent: React.FC = () => {
             <button
               type="button"
               aria-current="page"
-              className="rounded-md bg-white px-3 py-1.5 font-semibold text-[var(--ls-ink)] shadow-2xs"
+              className="rounded-md bg-[var(--ls-surface)] px-3 py-1.5 font-semibold text-[var(--ls-ink)] shadow-2xs"
             >
               {t('myGrievances.viewMap')}
             </button>

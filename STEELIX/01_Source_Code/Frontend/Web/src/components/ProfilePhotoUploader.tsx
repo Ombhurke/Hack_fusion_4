@@ -176,7 +176,7 @@ export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
   return (
     <div className="mb-6 rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface-paper)]/60 p-4">
       <div className="flex flex-wrap items-center gap-4">
-        <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-full border-2 border-[#14213d] bg-[#14213d] text-white shadow-xs">
+        <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-full border-2 border-[var(--ls-heading)] bg-[var(--ls-heading)] text-[var(--ls-on-brand)] shadow-xs">
           {avatarUrl ? (
             <img
               src={avatarUrl}
@@ -208,7 +208,7 @@ export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
             <button
               type="button"
               onClick={openFilePicker}
-              className="rounded-md bg-[var(--ls-brand-800)] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[var(--ls-brand-700)]"
+              className="rounded-md bg-[var(--ls-brand)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ls-on-brand)] transition hover:bg-[var(--ls-brand-hover)]"
             >
               {avatarUrl ? 'Change Photo' : 'Add Photo'}
             </button>
@@ -216,14 +216,14 @@ export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
               <button
                 type="button"
                 onClick={() => void handleRemove()}
-                className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] transition hover:border-red-300 hover:bg-red-50 hover:text-red-800"
+                className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] transition hover:border-[var(--ls-state-danger-border)] hover:bg-[var(--ls-state-danger-bg)] hover:text-[var(--ls-state-danger-fg)]"
               >
                 Remove
               </button>
             )}
           </div>
           {errorMsg && (
-            <p role="alert" className="text-xs font-medium text-red-700">
+            <p role="alert" className="text-xs font-medium text-[var(--ls-state-danger-fg)]">
               {errorMsg}
             </p>
           )}
@@ -237,7 +237,7 @@ export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
           aria-label={t('photoCrop.dialogAria')}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
         >
-          <div className="w-full max-w-sm rounded-2xl border border-[var(--ls-border)] bg-white p-5 shadow-xl space-y-4">
+          <div className="w-full max-w-sm rounded-2xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-5 shadow-[var(--ls-shadow-popover)] space-y-4">
             <div className="flex items-center justify-between border-b border-[var(--ls-border)] pb-3">
               <h2 className="ls-serif text-lg font-bold text-[var(--ls-ink)]">
                 Crop Profile Photo
@@ -258,7 +258,7 @@ export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
                 onPointerUp={handlePointerUp}
                 onPointerCancel={handlePointerUp}
                 style={{ width: CROP_VIEWPORT, height: CROP_VIEWPORT }}
-                className="relative cursor-grab overflow-hidden rounded-full border-4 border-[#14213d] bg-slate-900 select-none touch-none active:cursor-grabbing"
+                className="relative cursor-grab overflow-hidden rounded-full border-4 border-[var(--ls-heading)] bg-[var(--ls-brand)] select-none touch-none active:cursor-grabbing"
               >
                 <img
                   ref={imgElementRef}
@@ -304,7 +304,7 @@ export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
                     setZoom(nextZoom)
                     setOffset((prev) => clampOffset(prev.x, prev.y, nextZoom))
                   }}
-                  className="flex-1 accent-[#14213d]"
+                  className="flex-1 accent-[var(--ls-heading)]"
                 />
                 <span className="w-10 text-right text-xs tabular-nums text-[var(--ls-muted)]">
                   {zoom.toFixed(1)}x
@@ -316,7 +316,7 @@ export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
               <button
                 type="button"
                 onClick={() => setCropSrc(null)}
-                className="rounded-md border border-[var(--ls-border)] bg-white px-4 py-2 text-xs font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-4 py-2 text-xs font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
               >
                 Cancel
               </button>
@@ -324,7 +324,7 @@ export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
                 type="button"
                 disabled={saving}
                 onClick={() => void handleSaveCropped()}
-                className="rounded-md bg-[var(--ls-brand-800)] px-4 py-2 text-xs font-semibold text-white hover:bg-[var(--ls-brand-700)] disabled:opacity-60"
+                className="rounded-md bg-[var(--ls-brand)] px-4 py-2 text-xs font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] disabled:opacity-60"
               >
                 {saving ? 'Saving...' : 'Crop & Save'}
               </button>

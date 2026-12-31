@@ -111,16 +111,16 @@ function StatusBadge({
 }) {
   const styles =
     tone === 'verified'
-      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+      ? 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]'
       : tone === 'pending'
-        ? 'border-amber-200 bg-amber-50 text-amber-900'
-        : 'border-slate-200 bg-slate-100 text-slate-700'
+        ? 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]'
+        : 'border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink-secondary)]'
   const dot =
     tone === 'verified'
-      ? 'bg-emerald-600'
+      ? 'bg-[var(--ls-state-success-icon)]'
       : tone === 'pending'
-        ? 'bg-amber-600'
-        : 'bg-slate-500'
+        ? 'bg-[var(--ls-state-warning-icon)]'
+        : 'bg-[var(--ls-muted)]'
   return (
     <span
       className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium ${styles}`}
@@ -631,7 +631,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-[var(--ls-border)] bg-white px-4 py-2 text-sm font-medium text-[var(--ls-ink)] transition-colors hover:bg-[var(--ls-surface-paper)]"
+            className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-4 py-2 text-sm font-medium text-[var(--ls-ink)] transition-colors hover:bg-[var(--ls-surface-paper)]"
           >
             <span aria-hidden="true">&larr;</span>
             <span>{t('common.backToDashboard')}</span>
@@ -647,18 +647,18 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm font-medium text-slate-900">
+              <span className="text-sm font-medium text-[var(--ls-heading)]">
                 {profile.submission_eligible
                   ? 'Ready for grievance submission'
                   : profile.profile_complete && !profile.phone_verified && profile.phone_verification_required
                     ? 'Mobile OTP verification required before new submissions'
                     : 'Profile completion required before new submissions'}
               </span>
-              <span className="font-mono text-xs tabular-nums text-slate-600">
+              <span className="font-mono text-xs tabular-nums text-[var(--ls-ink-secondary)]">
                 {completedChecklist}/{totalChecklist} ({progressPct}%)
               </span>
             </div>
-            <p className="text-xs text-slate-600">
+            <p className="text-xs text-[var(--ls-ink-secondary)]">
               {profile.submission_eligible
                 ? profile.phone_verified
                   ? 'Your profile and verified mobile number satisfy submission eligibility.'
@@ -689,9 +689,9 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             />
           </div>
         </div>
-        <div className="mt-4 h-2 w-full overflow-hidden rounded-full bg-slate-100">
+        <div className="mt-4 h-2 w-full overflow-hidden rounded-full bg-[var(--ls-surface-subtle)]">
           <div
-            className="h-full rounded-full bg-[#24586D] transition-[width]"
+            className="h-full rounded-full bg-[var(--ls-brand)] transition-[width]"
             style={{ width: `${progressPct}%` }}
           />
         </div>
@@ -700,7 +700,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             {missingReqs.map((code) => (
               <span
                 key={code}
-                className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-xs text-slate-700"
+                className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-2 py-1 text-xs text-[var(--ls-ink-secondary)]"
               >
                 {REQUIREMENT_LABELS[code] ?? code}
               </span>
@@ -713,7 +713,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         <div
           id={errorId}
           role="alert"
-          className="flex items-start gap-2.5 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900"
+          className="flex items-start gap-2.5 rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-4 py-3 text-sm text-[var(--ls-state-danger-fg)]"
         >
           <span className="mt-0.5 shrink-0">
             <LineIcon path={ICON_ALERT} />
@@ -726,7 +726,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         <div
           role="status"
           aria-live="polite"
-          className="flex items-start gap-2.5 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"
+          className="flex items-start gap-2.5 rounded-lg border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] px-4 py-3 text-sm text-[var(--ls-state-success-fg)]"
         >
           <span className="mt-0.5 shrink-0">
             <LineIcon path={ICON_CHECK} />
@@ -751,8 +751,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                 onClick={() => setActiveSection(item.id)}
                 className={`flex shrink-0 items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors lg:w-full ${
                   active
-                    ? 'bg-slate-900 text-white'
-                    : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                    ? 'bg-[var(--ls-brand)] text-[var(--ls-on-brand)]'
+                    : 'text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-surface-subtle)] hover:text-[var(--ls-heading)]'
                 }`}
               >
                 <span className="shrink-0" aria-hidden="true">
@@ -768,12 +768,12 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         <div className="min-w-0 space-y-6 lg:col-span-9">
           <form onSubmit={(e) => void handleSubmit(e)} noValidate className="space-y-6">
             {(activeSection === 'account' || isFirstTimeSetup) && (
-              <section className="rounded-xl border border-slate-200 bg-white p-6">
-                <div className="border-b border-slate-100 pb-4">
-                  <h2 className="text-base font-semibold text-slate-900">
+              <section className="rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6">
+                <div className="border-b border-[var(--ls-divider)] pb-4">
+                  <h2 className="text-base font-semibold text-[var(--ls-heading)]">
                     Account and verified contact
                   </h2>
-                  <p className="mt-1 text-sm text-slate-600">
+                  <p className="mt-1 text-sm text-[var(--ls-ink-secondary)]">
                     Email confirmation from Google or password sign-in verifies your email address
                     only. Mobile verification requires a real OTP confirmation.
                   </p>
@@ -782,8 +782,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                 <div className="mt-5 space-y-5">
                   <div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <label htmlFor={emailId} className="text-sm font-medium text-slate-900">
-                        Email address <span className="text-red-700">*</span>
+                      <label htmlFor={emailId} className="text-sm font-medium text-[var(--ls-heading)]">
+                        Email address <span className="text-[var(--ls-state-danger-fg)]">*</span>
                       </label>
                       <StatusBadge
                         tone={profile.email_verified ? 'verified' : 'pending'}
@@ -796,18 +796,18 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                       translate="no"
                       readOnly
                       value={profile.email ?? ''}
-                      className="notranslate mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600"
+                      className="notranslate mt-1.5 w-full rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-3 py-2 text-sm text-[var(--ls-ink-secondary)]"
                     />
-                    <p className="mt-1.5 text-xs text-slate-500">
+                    <p className="mt-1.5 text-xs text-[var(--ls-muted)]">
                       To switch your verified email, confirm the new address through the verification
                       link sent by Supabase Auth before it replaces the active address.
                     </p>
                   </div>
 
-                  <div className="border-t border-slate-100 pt-5">
+                  <div className="border-t border-[var(--ls-divider)] pt-5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <label htmlFor={phoneId} className="text-sm font-medium text-slate-900">
-                        Mobile number <span className="text-red-700">*</span>
+                      <label htmlFor={phoneId} className="text-sm font-medium text-[var(--ls-heading)]">
+                        Mobile number <span className="text-[var(--ls-state-danger-fg)]">*</span>
                       </label>
                       <StatusBadge
                         tone={
@@ -842,7 +842,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                           if (otpError) setOtpError(null)
                         }}
                         placeholder="+919876543210"
-                        className="notranslate min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-900 focus:border-[#24586D] focus:outline-none"
+                        className="notranslate min-w-0 flex-1 rounded-lg border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-2 font-mono text-sm text-[var(--ls-heading)] focus:border-[var(--ls-brand)] focus:outline-none"
                       />
                       <button
                         type="button"
@@ -853,7 +853,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                           isCurrentInputVerified
                         }
                         onClick={() => void handleRequestPhoneOtp()}
-                        className="shrink-0 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                        className="shrink-0 rounded-lg border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-4 py-2 text-sm font-medium text-[var(--ls-ink)] transition-colors hover:bg-[var(--ls-surface-subtle)] disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         {isCurrentInputVerified
                           ? 'Verified'
@@ -868,28 +868,28 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                     </div>
 
                     {phonePendingSwitch ? (
-                      <p className="mt-2 text-xs text-amber-800">
+                      <p className="mt-2 text-xs text-[var(--ls-state-warning-fg)]">
                         Your previously verified mobile ({effectiveVerifiedPhone}) stays active
                         until the new number completes OTP verification.
                       </p>
                     ) : null}
 
                     {challengeMatchesDifferentInput ? (
-                      <p className="mt-2 text-xs text-amber-800">
+                      <p className="mt-2 text-xs text-[var(--ls-state-warning-fg)]">
                         The pending code below belongs to {otpChallenge?.target_masked}. Send a new
                         OTP to verify the updated number.
                       </p>
                     ) : null}
 
                     {!phoneOtpAvailable ? (
-                      <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-700">
-                        <p className="font-medium text-slate-900">
+                      <div className="mt-3 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-3.5 text-xs text-[var(--ls-ink-secondary)]">
+                        <p className="font-medium text-[var(--ls-heading)]">
                           SMS OTP verification is currently unavailable
                         </p>
                         <p className="mt-1 leading-relaxed">{phoneOtpReason}</p>
                         <p className="mt-1.5">
                           Need assistance completing verification?{' '}
-                          <a href="/help" className="font-medium text-[#24586D] underline">
+                          <a href="/help" className="font-medium text-[var(--ls-brand)] underline">
                             Visit LokSuno Help & Support
                           </a>
                           .
@@ -898,20 +898,20 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                     ) : null}
 
                     {otpError ? (
-                      <p role="alert" className="mt-2 text-xs font-medium text-red-700">
+                      <p role="alert" className="mt-2 text-xs font-medium text-[var(--ls-state-danger-fg)]">
                         {otpError}
                       </p>
                     ) : null}
                     {otpMessage ? (
-                      <p role="status" className="mt-2 text-xs font-medium text-emerald-700">
+                      <p role="status" className="mt-2 text-xs font-medium text-[var(--ls-state-success-fg)]">
                         {otpMessage}
                       </p>
                     ) : null}
 
                     {otpChallenge && otpChallenge.status === 'PENDING' ? (
-                      <div className="mt-3 flex flex-col gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3.5 sm:flex-row sm:items-end">
+                      <div className="mt-3 flex flex-col gap-2 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-3.5 sm:flex-row sm:items-end">
                         <div className="flex-1">
-                          <label htmlFor={otpCodeId} className="block text-xs font-medium text-slate-700">
+                          <label htmlFor={otpCodeId} className="block text-xs font-medium text-[var(--ls-ink-secondary)]">
                             Enter OTP sent to {otpChallenge.target_masked}
                           </label>
                           <input
@@ -926,14 +926,14 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                               if (otpError) setOtpError(null)
                             }}
                             placeholder="Enter 4-digit SMS code"
-                            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-900 focus:border-[#24586D] focus:outline-none"
+                            className="mt-1 w-full rounded-lg border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-2 font-mono text-sm text-[var(--ls-heading)] focus:border-[var(--ls-brand)] focus:outline-none"
                           />
                         </div>
                         <button
                           type="button"
                           disabled={otpBusy}
                           onClick={() => void handleConfirmPhoneOtp()}
-                          className="rounded-lg bg-[#24586D] px-4 py-2 text-sm font-medium text-white hover:bg-[#1E4B5D] disabled:opacity-50"
+                          className="rounded-lg bg-[var(--ls-brand)] px-4 py-2 text-sm font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] disabled:opacity-50"
                         >
                           {otpBusy ? 'Verifying...' : 'Verify code'}
                         </button>
@@ -945,10 +945,10 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             )}
 
             {(activeSection === 'personal' || isFirstTimeSetup) && (
-              <section className="rounded-xl border border-slate-200 bg-white p-6">
-                <div className="border-b border-slate-100 pb-4">
-                  <h2 className="text-base font-semibold text-slate-900">Personal details</h2>
-                  <p className="mt-1 text-sm text-slate-600">
+              <section className="rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6">
+                <div className="border-b border-[var(--ls-divider)] pb-4">
+                  <h2 className="text-base font-semibold text-[var(--ls-heading)]">Personal details</h2>
+                  <p className="mt-1 text-sm text-[var(--ls-ink-secondary)]">
                     No Aadhaar, PAN, or government ID upload is required to register or report civic
                     issues.
                   </p>
@@ -963,8 +963,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div>
-                      <label htmlFor={nameId} className="block text-sm font-medium text-slate-900">
-                        Full name <span className="text-red-700">*</span>
+                      <label htmlFor={nameId} className="block text-sm font-medium text-[var(--ls-heading)]">
+                        Full name <span className="text-[var(--ls-state-danger-fg)]">*</span>
                       </label>
                       <input
                         ref={nameInputRef}
@@ -981,19 +981,19 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                           if (invalidField === 'name') setInvalidField(null)
                         }}
                         placeholder={t('profile.fullNamePlaceholder')}
-                        className="notranslate mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#24586D] focus:outline-none"
+                        className="notranslate mt-1.5 w-full rounded-lg border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-2 text-sm text-[var(--ls-heading)] focus:border-[var(--ls-brand)] focus:outline-none"
                       />
                     </div>
 
                     <div>
-                      <label htmlFor={genderId} className="block text-sm font-medium text-slate-900">
-                        Gender <span className="text-xs font-normal text-slate-500">(optional)</span>
+                      <label htmlFor={genderId} className="block text-sm font-medium text-[var(--ls-heading)]">
+                        Gender <span className="text-xs font-normal text-[var(--ls-muted)]">(optional)</span>
                       </label>
                       <select
                         id={genderId}
                         value={gender}
                         onChange={(e) => setGender(e.target.value as GenderCode | '')}
-                        className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#24586D] focus:outline-none"
+                        className="mt-1.5 w-full rounded-lg border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-2 text-sm text-[var(--ls-heading)] focus:border-[var(--ls-brand)] focus:outline-none"
                       >
                         <option value="">Prefer not to specify</option>
                         <option value="female">Female</option>
@@ -1008,10 +1008,10 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             )}
 
             {(activeSection === 'home' || isFirstTimeSetup) && (
-              <section className="rounded-xl border border-slate-200 bg-white p-6">
-                <div className="border-b border-slate-100 pb-4">
-                  <h2 className="text-base font-semibold text-slate-900">Home area and language</h2>
-                  <p className="mt-1 text-sm text-slate-600">
+              <section className="rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6">
+                <div className="border-b border-[var(--ls-divider)] pb-4">
+                  <h2 className="text-base font-semibold text-[var(--ls-heading)]">Home area and language</h2>
+                  <p className="mt-1 text-sm text-[var(--ls-ink-secondary)]">
                     Updating your home area never modifies existing grievance incident locations or
                     routing. Exact home GPS is never required.
                   </p>
@@ -1019,14 +1019,14 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
                 <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
-                    <label htmlFor={countryId} className="block text-sm font-medium text-slate-900">
-                      Country <span className="text-red-700">*</span>
+                    <label htmlFor={countryId} className="block text-sm font-medium text-[var(--ls-heading)]">
+                      Country <span className="text-[var(--ls-state-danger-fg)]">*</span>
                     </label>
                     <select
                       id={countryId}
                       value={countryCode}
                       onChange={(e) => setCountryCode(e.target.value)}
-                      className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#24586D] focus:outline-none"
+                      className="mt-1.5 w-full rounded-lg border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-2 text-sm text-[var(--ls-heading)] focus:border-[var(--ls-brand)] focus:outline-none"
                     >
                       {COUNTRY_OPTIONS.map((c) => (
                         <option key={c.code} value={c.code}>
@@ -1037,14 +1037,14 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                   </div>
 
                   <div>
-                    <label htmlFor={residencyId} className="block text-sm font-medium text-slate-900">
-                      Residency <span className="text-xs font-normal text-slate-500">(optional)</span>
+                    <label htmlFor={residencyId} className="block text-sm font-medium text-[var(--ls-heading)]">
+                      Residency <span className="text-xs font-normal text-[var(--ls-muted)]">(optional)</span>
                     </label>
                     <select
                       id={residencyId}
                       value={residencyStatus}
                       onChange={(e) => setResidencyStatus(e.target.value as ResidencyStatusCode | '')}
-                      className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#24586D] focus:outline-none"
+                      className="mt-1.5 w-full rounded-lg border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-2 text-sm text-[var(--ls-heading)] focus:border-[var(--ls-brand)] focus:outline-none"
                     >
                       <option value="">Select residency status</option>
                       <option value="resident_citizen">Resident citizen</option>
@@ -1054,8 +1054,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                   </div>
 
                   <div>
-                    <label htmlFor={stateId} className="block text-sm font-medium text-slate-900">
-                      State <span className="text-red-700">*</span>
+                    <label htmlFor={stateId} className="block text-sm font-medium text-[var(--ls-heading)]">
+                      State <span className="text-[var(--ls-state-danger-fg)]">*</span>
                     </label>
                     <input
                       id={stateId}
@@ -1063,13 +1063,13 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                       value={homeStateName}
                       onChange={(e) => setHomeStateName(e.target.value)}
                       placeholder="Maharashtra"
-                      className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#24586D] focus:outline-none"
+                      className="mt-1.5 w-full rounded-lg border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-2 text-sm text-[var(--ls-heading)] focus:border-[var(--ls-brand)] focus:outline-none"
                     />
                   </div>
 
                   <div>
-                    <label htmlFor={districtId} className="block text-sm font-medium text-slate-900">
-                      District <span className="text-red-700">*</span>
+                    <label htmlFor={districtId} className="block text-sm font-medium text-[var(--ls-heading)]">
+                      District <span className="text-[var(--ls-state-danger-fg)]">*</span>
                     </label>
                     {districtOptions.length > 0 ? (
                       <select
@@ -1084,7 +1084,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                             setHomeJurisdictionId('')
                           }
                         }}
-                        className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#24586D] focus:outline-none"
+                        className="mt-1.5 w-full rounded-lg border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-2 text-sm text-[var(--ls-heading)] focus:border-[var(--ls-brand)] focus:outline-none"
                       >
                         <option value="">Select district</option>
                         {districtOptions.map((d) => (
@@ -1099,14 +1099,14 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                         type="text"
                         readOnly
                         value={derivedDistrictName || 'Derived from selected taluka'}
-                        className="mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600"
+                        className="mt-1.5 w-full rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-3 py-2 text-sm text-[var(--ls-ink-secondary)]"
                       />
                     )}
                   </div>
 
                   <div>
-                    <label htmlFor={homeTalukaId} className="block text-sm font-medium text-slate-900">
-                      Taluka <span className="text-red-700">*</span>
+                    <label htmlFor={homeTalukaId} className="block text-sm font-medium text-[var(--ls-heading)]">
+                      Taluka <span className="text-[var(--ls-state-danger-fg)]">*</span>
                     </label>
                     <select
                       id={homeTalukaId}
@@ -1119,7 +1119,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                           setHomeDistrictId(match.parent_jurisdiction_id)
                         }
                       }}
-                      className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#24586D] focus:outline-none"
+                      className="mt-1.5 w-full rounded-lg border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-2 text-sm text-[var(--ls-heading)] focus:border-[var(--ls-brand)] focus:outline-none"
                     >
                       <option value="">Select taluka</option>
                       {filteredTalukas.map((j) => (
@@ -1132,8 +1132,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                   </div>
 
                   <div>
-                    <label htmlFor={homeLocalityId} className="block text-sm font-medium text-slate-900">
-                      Locality / Area <span className="text-red-700">*</span>
+                    <label htmlFor={homeLocalityId} className="block text-sm font-medium text-[var(--ls-heading)]">
+                      Locality / Area <span className="text-[var(--ls-state-danger-fg)]">*</span>
                     </label>
                     <input
                       id={homeLocalityId}
@@ -1143,13 +1143,13 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                       value={homeLocality}
                       onChange={(e) => setHomeLocality(e.target.value)}
                       placeholder="Neighborhood, colony, or village"
-                      className="notranslate mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#24586D] focus:outline-none"
+                      className="notranslate mt-1.5 w-full rounded-lg border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-2 text-sm text-[var(--ls-heading)] focus:border-[var(--ls-brand)] focus:outline-none"
                     />
                   </div>
 
                   <div>
-                    <label htmlFor={homePostalId} className="block text-sm font-medium text-slate-900">
-                      PIN code {countryCode === 'IN' ? <span className="text-red-700">*</span> : null}
+                    <label htmlFor={homePostalId} className="block text-sm font-medium text-[var(--ls-heading)]">
+                      PIN code {countryCode === 'IN' ? <span className="text-[var(--ls-state-danger-fg)]">*</span> : null}
                     </label>
                     <input
                       ref={postalInputRef}
@@ -1166,13 +1166,13 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                         if (invalidField === 'postal') setInvalidField(null)
                       }}
                       placeholder={countryCode === 'IN' ? '6-digit PIN code' : 'Postal code'}
-                      className="notranslate mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-900 focus:border-[#24586D] focus:outline-none"
+                      className="notranslate mt-1.5 w-full rounded-lg border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-2 font-mono text-sm text-[var(--ls-heading)] focus:border-[var(--ls-brand)] focus:outline-none"
                     />
                   </div>
 
                   <div>
-                    <label htmlFor={langId} className="block text-sm font-medium text-slate-900">
-                      Preferred language <span className="text-red-700">*</span>
+                    <label htmlFor={langId} className="block text-sm font-medium text-[var(--ls-heading)]">
+                      Preferred language <span className="text-[var(--ls-state-danger-fg)]">*</span>
                     </label>
                     <select
                       id={langId}
@@ -1183,7 +1183,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                           value: e.target.value as LanguageCode,
                         })
                       }
-                      className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#24586D] focus:outline-none"
+                      className="mt-1.5 w-full rounded-lg border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-2 text-sm text-[var(--ls-heading)] focus:border-[var(--ls-brand)] focus:outline-none"
                     >
                       {NATIVE_LANGUAGES.map((lang) => (
                         <option key={lang.code} value={lang.code}>
@@ -1194,8 +1194,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                   </div>
 
                   <div className="sm:col-span-2">
-                    <label htmlFor={streetId} className="block text-sm font-medium text-slate-900">
-                      Street address <span className="text-xs font-normal text-slate-500">(optional)</span>
+                    <label htmlFor={streetId} className="block text-sm font-medium text-[var(--ls-heading)]">
+                      Street address <span className="text-xs font-normal text-[var(--ls-muted)]">(optional)</span>
                     </label>
                     <input
                       id={streetId}
@@ -1204,7 +1204,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                       value={streetAddress}
                       onChange={(e) => setStreetAddress(e.target.value)}
                       placeholder="Building, flat, or street name"
-                      className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#24586D] focus:outline-none"
+                      className="mt-1.5 w-full rounded-lg border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-2 text-sm text-[var(--ls-heading)] focus:border-[var(--ls-brand)] focus:outline-none"
                     />
                   </div>
                 </div>
@@ -1215,8 +1215,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               activeSection === 'personal' ||
               activeSection === 'home' ||
               isFirstTimeSetup) && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-5 py-3.5">
-                <p className="text-xs text-slate-600">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-5 py-3.5">
+                <p className="text-xs text-[var(--ls-ink-secondary)]">
                   {isDirty ? 'You have unsaved profile changes.' : 'All saved profile details are up to date.'}
                 </p>
                 <div className="flex items-center gap-2">
@@ -1224,7 +1224,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                     <button
                       type="button"
                       onClick={handleCancelEdits}
-                      className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                      className="rounded-lg border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-4 py-2 text-sm font-medium text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-surface-subtle)]"
                     >
                       Cancel
                     </button>
@@ -1233,7 +1233,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                     type="submit"
                     disabled={isSaving}
                     aria-busy={isSaving}
-                    className="rounded-lg bg-[#24586D] px-5 py-2 text-sm font-medium text-white transition-colors hover:bg-[#1E4B5D] disabled:opacity-50"
+                    className="rounded-lg bg-[var(--ls-brand)] px-5 py-2 text-sm font-medium text-[var(--ls-on-brand)] transition-colors hover:bg-[var(--ls-brand-hover)] disabled:opacity-50"
                   >
                     {isSaving
                       ? t('profile.saving')
@@ -1247,10 +1247,10 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           </form>
 
           {(activeSection === 'security' || (isFirstTimeSetup && requirePasswordSetup)) && (
-            <section className="rounded-xl border border-slate-200 bg-white p-6">
-              <div className="border-b border-slate-100 pb-4">
-                <h2 className="text-base font-semibold text-slate-900">Security</h2>
-                <p className="mt-1 text-sm text-slate-600">
+            <section className="rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6">
+              <div className="border-b border-[var(--ls-divider)] pb-4">
+                <h2 className="text-base font-semibold text-[var(--ls-heading)]">Security</h2>
+                <p className="mt-1 text-sm text-[var(--ls-ink-secondary)]">
                   {requirePasswordSetup
                     ? 'You signed in with Google. Set a password if you also want to sign in using email and password.'
                     : 'Update your sign-in password or sign out of this browser session.'}
@@ -1259,19 +1259,19 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
               <div className="mt-5 space-y-4">
                 {passwordError ? (
-                  <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900">
+                  <p role="alert" className="rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-3 py-2 text-xs text-[var(--ls-state-danger-fg)]">
                     {passwordError}
                   </p>
                 ) : null}
                 {passwordSuccess ? (
-                  <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+                  <p role="status" className="rounded-lg border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] px-3 py-2 text-xs text-[var(--ls-state-success-fg)]">
                     {passwordSuccess}
                   </p>
                 ) : null}
 
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
-                    <label htmlFor={passwordId} className="block text-sm font-medium text-slate-900">
+                    <label htmlFor={passwordId} className="block text-sm font-medium text-[var(--ls-heading)]">
                       New password
                     </label>
                     <div className="relative mt-1.5">
@@ -1283,19 +1283,19 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                         value={newPassword}
                         onChange={(e) => setNewPassword(e.target.value)}
                         placeholder="At least 6 characters"
-                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 pr-14 text-sm text-slate-900 focus:border-[#24586D] focus:outline-none"
+                        className="w-full rounded-lg border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-2 pr-14 text-sm text-[var(--ls-heading)] focus:border-[var(--ls-brand)] focus:outline-none"
                       />
                       <button
                         type="button"
                         onClick={() => setShowPassword((prev) => !prev)}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-1 text-xs font-medium text-slate-600 hover:text-slate-900"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-1 text-xs font-medium text-[var(--ls-ink-secondary)] hover:text-[var(--ls-heading)]"
                       >
                         {showPassword ? 'Hide' : 'Show'}
                       </button>
                     </div>
                   </div>
                   <div>
-                    <label htmlFor={confirmPasswordId} className="block text-sm font-medium text-slate-900">
+                    <label htmlFor={confirmPasswordId} className="block text-sm font-medium text-[var(--ls-heading)]">
                       Confirm password
                     </label>
                     <input
@@ -1306,7 +1306,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
                       placeholder="Re-enter password"
-                      className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#24586D] focus:outline-none"
+                      className="mt-1.5 w-full rounded-lg border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-2 text-sm text-[var(--ls-heading)] focus:border-[var(--ls-brand)] focus:outline-none"
                     />
                   </div>
                 </div>
@@ -1317,12 +1317,12 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                       type="button"
                       disabled={passwordSaving}
                       onClick={() => void handleSavePasswordOnly()}
-                      className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+                      className="rounded-lg border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-4 py-2 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)] disabled:opacity-50"
                     >
                       {passwordSaving ? 'Updating...' : 'Update password'}
                     </button>
                   ) : (
-                    <span className="text-xs text-slate-500">
+                    <span className="text-xs text-[var(--ls-muted)]">
                       Password saves together with your profile above.
                     </span>
                   )}
@@ -1330,7 +1330,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                     <button
                       type="button"
                       onClick={onSignOut}
-                      className="rounded-lg border border-red-200 bg-white px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-50"
+                      className="rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] px-4 py-2 text-sm font-medium text-[var(--ls-state-danger-fg)] hover:bg-[var(--ls-state-danger-bg)]"
                     >
                       Sign out
                     </button>

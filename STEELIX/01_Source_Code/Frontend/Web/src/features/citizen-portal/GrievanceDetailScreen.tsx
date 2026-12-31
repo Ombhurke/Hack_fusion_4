@@ -140,7 +140,7 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
       <div
         role="status"
         aria-live="polite"
-        className="rounded-xl border border-slate-200 bg-white p-8 text-sm text-slate-600 shadow-xs"
+        className="rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-8 text-sm text-[var(--ls-ink-secondary)] shadow-xs"
       >
         {t('grievanceDetail.loading')}
       </div>
@@ -149,22 +149,22 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
 
   if (errorMessage || !detail) {
     return (
-      <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
-        <p role="alert" className="text-sm text-red-900">
+      <div className="space-y-4 rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 shadow-xs">
+        <p role="alert" className="text-sm text-[var(--ls-state-danger-fg)]">
           {errorMessage || t('grievanceDetail.notLoaded')}
         </p>
         <div className="flex gap-3">
           <button
             type="button"
             onClick={onBack}
-            className="rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-800"
+            className="rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3.5 py-2 text-xs font-medium text-[var(--ls-ink)]"
           >
             {t('grievanceDetail.backToList')}
           </button>
           <button
             type="button"
             onClick={onRetry}
-            className="rounded-md bg-[var(--ls-brand-800)] px-3.5 py-2 text-xs font-medium text-white"
+            className="rounded-md bg-[var(--ls-brand)] px-3.5 py-2 text-xs font-medium text-[var(--ls-on-brand)]"
           >
             {t('common.retry')}
           </button>
@@ -238,7 +238,7 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
   const resolutionSection = showResolutionFeedback ? (
     <div className="space-y-4">
       {latestVisibleAttempt ? (
-        <section className="space-y-3 rounded-xl border border-[var(--ls-border)] bg-white p-5">
+        <section className="space-y-3 rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ls-divider)] pb-3">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
@@ -294,7 +294,7 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
               </summary>
               <div className="mt-2 space-y-2.5">
                 {priorVisibleAttempts.map((att) => (
-                  <div key={att.id} className="space-y-1.5 rounded bg-white p-2.5">
+                  <div key={att.id} className="space-y-1.5 rounded bg-[var(--ls-surface)] p-2.5">
                     <div className="flex justify-between gap-2 text-[11px] text-[var(--ls-muted)]">
                       <span className="font-semibold text-[var(--ls-ink)]">
                         {t('resolutionFeedback.attemptLabel', { number: att.attempt_number })}
@@ -383,7 +383,7 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
             }
 
             return (
-              <div className="space-y-3 rounded-xl border border-[var(--ls-border)] bg-white p-4">
+              <div className="space-y-3 rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-[var(--ls-ink)]">
                     {t('citizenPortalExtra.resolutionChecklist')}
@@ -392,7 +392,7 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
                     type="button"
                     disabled={aiVerifying}
                     onClick={triggerVerify}
-                    className="rounded-lg bg-[#24586D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1C4556] disabled:opacity-50"
+                    className="rounded-lg bg-[var(--ls-brand)] px-3 py-1.5 text-xs font-semibold text-[var(--ls-on-brand)] hover:bg-[#1C4556] disabled:opacity-50"
                   >
                     {aiVerifying ? 'Checking...' : 'Compare Resolution Checklist'}
                   </button>
@@ -400,13 +400,13 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
                 {aiVerifyError ? (
                   <div
                     role="alert"
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-3 py-2 text-xs text-[var(--ls-state-danger-fg)]"
                   >
                     <span>{aiVerifyError}</span>
                     <button
                       type="button"
                       onClick={triggerVerify}
-                      className="rounded border border-red-300 bg-white px-2.5 py-1 text-[11px] font-medium text-red-900 hover:bg-red-100"
+                      className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ls-state-danger-fg)] hover:bg-[var(--ls-state-danger-bg)]"
                     >
                       {t('citizenPortalExtra.retryVerification')}
                     </button>
@@ -426,7 +426,7 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
         <button
           type="button"
           onClick={onBack}
-          className="rounded-lg border border-[var(--ls-border)] bg-white px-3.5 py-1.5 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+          className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3.5 py-1.5 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
         >
           {t('grievanceDetail.backToListWithArrow')}
         </button>
@@ -436,7 +436,7 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
             <button
               type="button"
               onClick={() => onAskSahayak(detail.tracking_ref)}
-              className="rounded-lg border border-[var(--ls-border)] bg-white px-3.5 py-1.5 text-xs font-medium text-[#24586D] hover:bg-[var(--ls-surface-paper)]"
+              className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--ls-brand)] hover:bg-[var(--ls-surface-paper)]"
             >
               {t('grievanceDetail.askSahayak')}
             </button>
@@ -454,12 +454,12 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
       {justSubmitted ? (
         <section
           role="status"
-          className="rounded-xl border border-emerald-200 bg-[#F3FAF6] p-6"
+          className="rounded-xl border border-[var(--ls-state-success-border)] bg-[#F3FAF6] p-6"
         >
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="space-y-2">
-              <div className="inline-flex items-center gap-2 text-emerald-800">
-                <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-emerald-600 text-xs font-bold text-white">
+              <div className="inline-flex items-center gap-2 text-[var(--ls-state-success-fg)]">
+                <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[var(--ls-state-success-icon)] text-xs font-bold text-white">
                   ✓
                 </span>
                 <h2 className="ls-serif text-lg font-bold text-[var(--ls-ink)]">
@@ -475,7 +475,7 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
               <button
                 type="button"
                 onClick={() => void handleCopyRef(detail.tracking_ref)}
-                className="rounded-lg border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
               >
                 {copiedRef
                   ? t('grievanceDetail.copiedReference')
@@ -490,7 +490,7 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
                 <button
                   type="button"
                   onClick={onBackHome}
-                  className="rounded-lg border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                  className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
                 >
                   {t('grievanceDetail.backToHome')}
                 </button>
@@ -503,7 +503,7 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
       {receiptError ? (
         <p
           role="alert"
-          className="rounded-lg border border-red-300 bg-[#FDECEC] px-4 py-2.5 text-sm text-red-900"
+          className="rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-4 py-2.5 text-sm text-[var(--ls-state-danger-fg)]"
         >
           {receiptError}
         </p>
@@ -513,7 +513,7 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
         <div className="flex flex-wrap items-center gap-2.5">
           <span
             translate="no"
-            className="notranslate rounded border border-[var(--ls-border)] bg-white px-2.5 py-0.5 font-mono text-xs font-semibold text-[var(--ls-ink)]"
+            className="notranslate rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-0.5 font-mono text-xs font-semibold text-[var(--ls-ink)]"
           >
             {detail.tracking_ref}
           </span>
@@ -539,7 +539,7 @@ export const GrievanceDetailScreen: React.FC<GrievanceDetailScreenProps> = ({
         </p>
 
         {needsCitizenAction ? (
-          <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50/70 px-4 py-2.5 text-xs text-amber-950">
+          <div className="mt-4 rounded-lg border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-4 py-2.5 text-xs text-[var(--ls-state-warning-fg)]">
             {detail.canonical_status === 'RESOLVED'
               ? 'An officer recorded a resolution for this grievance. Review the resolution summary below to confirm feedback or request a dispute if the issue remains.'
               : 'Additional clarification was requested by the department. Please review and reply in the department messages thread below.'}

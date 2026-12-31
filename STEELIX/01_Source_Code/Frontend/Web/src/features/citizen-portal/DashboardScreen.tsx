@@ -110,13 +110,13 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       {errorMessage ? (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-300 bg-[#FDECEC] px-4 py-3 text-sm text-red-900"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-4 py-3 text-sm text-[var(--ls-state-danger-fg)]"
         >
           <span>{errorMessage}</span>
           <button
             type="button"
             onClick={onRetry}
-            className="rounded-lg border border-red-300 bg-white px-3 py-1 text-xs font-semibold text-red-900 hover:bg-red-50"
+            className="rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] px-3 py-1 text-xs font-semibold text-[var(--ls-state-danger-fg)] hover:bg-[var(--ls-state-danger-bg)]"
           >
             {t('common.retry')}
           </button>
@@ -137,7 +137,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               return (
                 <div
                   key={`attn-${item.id}`}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#D4E2E7] bg-[#F2F7F9] px-4 py-3"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#D4E2E7] bg-[var(--ls-surface-subtle)] px-4 py-3"
                 >
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-[var(--ls-ink)]">{promptLabel}</p>
@@ -154,7 +154,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                   <button
                     type="button"
                     onClick={() => onOpenDetail(item.tracking_ref)}
-                    className="rounded-lg bg-[#24586D] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1E4B5D]"
+                    className="rounded-lg bg-[var(--ls-brand)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
                   >
                     {isResolved ? t('dashboard.reviewAction') : t('dashboard.respondAction')}
                   </button>
@@ -217,7 +217,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <button
               type="button"
               onClick={onViewAll}
-              className="text-xs font-medium text-[#24586D] hover:text-[#1E4B5D] hover:underline"
+              className="text-xs font-medium text-[var(--ls-brand)] hover:text-[var(--ls-brand-hover)] hover:underline"
             >
               {t('dashboard.viewAll')}
             </button>
@@ -227,7 +227,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         {receiptError ? (
           <p
             role="alert"
-            className="rounded-lg border border-red-300 bg-[#FDECEC] px-4 py-2.5 text-sm text-red-900"
+            className="rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-4 py-2.5 text-sm text-[var(--ls-state-danger-fg)]"
           >
             {receiptError}
           </p>
@@ -238,7 +238,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             role="status"
             aria-live="polite"
             aria-label={t('dashboard.loadingGrievances')}
-            className="divide-y divide-[var(--ls-divider)] rounded-xl border border-[var(--ls-divider)] bg-white p-4 motion-safe:animate-pulse"
+            className="divide-y divide-[var(--ls-divider)] rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4 motion-safe:animate-pulse"
           >
             {[0, 1, 2].map((row) => (
               <div
@@ -255,7 +255,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <span className="sr-only">{t('dashboard.loadingGrievances')}</span>
           </div>
         ) : recent.length === 0 ? (
-          <div className="rounded-xl border border-[var(--ls-divider)] bg-white px-5 py-8 text-center">
+          <div className="rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-5 py-8 text-center">
             <p className="text-sm font-semibold text-[var(--ls-ink)]">
               {t('dashboard.emptyTitle')}
             </p>
@@ -265,13 +265,13 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <button
               type="button"
               onClick={onRaiseGrievance}
-              className="mt-4 rounded-lg bg-[#24586D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E4B5D]"
+              className="mt-4 rounded-lg bg-[var(--ls-brand)] px-4 py-2 text-xs font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
             >
               {t('dashboard.createFirstGrievance')}
             </button>
           </div>
         ) : (
-          <ul className="divide-y divide-[var(--ls-divider)] rounded-xl border border-[var(--ls-divider)] bg-white">
+          <ul className="divide-y divide-[var(--ls-divider)] rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface)]">
             {recent.map((item) => {
               const categoryLabel = resolveCategoryLabel(
                 item.category_id,
@@ -327,7 +327,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenDetail(item.tracking_ref)}
-                      className="rounded-lg border border-[var(--ls-divider)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:border-[#24586D] hover:text-[#24586D]"
+                      className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:border-[var(--ls-brand)] hover:text-[var(--ls-brand)]"
                     >
                       {t('dashboard.viewDetails')}
                     </button>
