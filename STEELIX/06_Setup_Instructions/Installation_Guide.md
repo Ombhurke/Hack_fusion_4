@@ -87,14 +87,13 @@ Pop-Location
 ```
 
 4. On a new demonstration database only, the database owner can rerun the source import with `--apply` in place of `--dry-run`. The separate policy importer accepts `--apply` after validation. Use V1 first if demonstrating a change on an existing case. Import only policy definitions. Keep `policy_cases.csv` as test data. For the first administrator use `backend/scripts/bootstrap_admin.py` with the private bootstrap settings. Provision staff and scope their department access before testing officer actions.
-5. Start the API, workflow worker and web UI together. For a laptop-only session, set the host in the shell first.
+5. From the `STEELIX` project root, start the API, workflow worker and web UI together. Add `--tunnel` to expose only the restricted Meta and Voice webhook relays; install `ngrok` and `cloudflared` and make them available on `PATH` first. The tunnel option does not expose the API or frontend.
 
 ```powershell
-$env:LOKSUNO_BACKEND_BIND_HOST = "127.0.0.1"
-& $py run_project.py --no-reload
+python run_project.py --free-ports --tunnel
 ```
 
-Open [the web app](http://127.0.0.1:5173), [API health](http://127.0.0.1:8000/health) and [API documentation](http://127.0.0.1:8000/docs). Use `/portal/report` for intake and `/portal/grievances` for tracking. Staff use `/officer/grievances` and `/admin` with authorized accounts. Stop the launcher with Ctrl+C.
+The launcher uses `Backend/.venv` when present, otherwise the current Python interpreter. Install backend dependencies in that environment and run `pnpm install --frozen-lockfile` in `01_Source_Code/Frontend/Web` first. Open [the web app](http://127.0.0.1:5173), [API health](http://127.0.0.1:8000/health) and [API documentation](http://127.0.0.1:8000/docs). Use `/portal/report` for intake and `/portal/grievances` for tracking. Staff use `/officer/grievances` and `/admin` with authorized accounts. Stop the launcher with Ctrl+C.
 
 ## Optional mobile development preview
 
