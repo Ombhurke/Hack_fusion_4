@@ -11,6 +11,7 @@ import {
 } from '../../services/authService'
 import { CitizenLoginPage } from '../public/AuthPages'
 import { deriveStationStates, hasRejectionOrReassignment, workflowStage, type StationId } from './agenticEventMapper'
+import { followLiveCase } from './workflowPlayback'
 import { getAgenticNavItems, getOfficerUserMenuItems } from './officerNav'
 import { OfficerShellSkeleton } from './OfficerSkeleton'
 import type { Pick } from './operations/cityEngine'
@@ -64,15 +65,23 @@ export const AgenticCommandCenterContent: React.FC = () => {
     const fresh = gate(events)
     if (!replayActive.current) for (const e of fresh.slice(-8)) city.current?.play(e)
   }, [gate])
-  const feed = useOperationsFeed({ enabled: signedIn, paused, onNewEvents })
+  const watch = useRef<string | null>(null)
+  const feed = useOperationsFeed({ enabled: signedIn, paused, onNewEvents, watch })
 
   const cases = useMemo(() => feed.city?.grievances ?? [], [feed.city])
   const selectedId = selection?.kind === 'grievance' ? selection.id : null
-  const selected = cases.find((c) => c.grievance_id === selectedId) ?? null
+  const isWorkflowView = chosenMap === 'workflow'
+  const chosen = cases.find((c) => c.grievance_id === selectedId) ?? null
+  // The workflow shows the case with live activity until someone chooses one.
+  const followedId = useMemo(
+    () => (isWorkflowView && !selection && !group ? followLiveCase(feed.events, cases.map((c) => c.grievance_id)) : null),
+    [isWorkflowView, selection, group, feed.events, cases],
+  )
+  const selected = chosen ?? cases.find((c) => c.grievance_id === followedId) ?? null
+  const shownId = selected?.grievance_id ?? null
   const visible = cases
 
   // A selected case opens its own map. Otherwise the user's choice counts, then the busiest map.
-  const isWorkflowView = chosenMap === 'workflow'
   const isTalukaMap = chosenMap === 'full-taluka'
   const isHotspotMap = chosenMap === 'hotspot'
   const isDistrictMap = isTalukaMap || isHotspotMap
@@ -81,6 +90,7 @@ export const AgenticCommandCenterContent: React.FC = () => {
 
   // Full history of the selected grievance.
   const reference = selected?.tracking_ref ?? null
+  useEffect(() => { watch.current = isWorkflowView ? reference : null }, [isWorkflowView, reference])
   const caseVersion = feed.events.filter((e) => e.tracking_ref === reference).at(-1)?.event_id ?? ''
   useEffect(() => {
     if (!signedIn || !reference || reference.length < 3) return
@@ -105,6 +115,8 @@ export const AgenticCommandCenterContent: React.FC = () => {
   const replay = useReplay(history.length)
   const { active: replaying, index: replayIndex, exit: exitReplay } = replay
   useEffect(() => { replayActive.current = replaying }, [replaying])
+  // A replay stays on its case even when another one becomes the busiest.
+  if (replaying && followedId) setSelection({ kind: 'grievance', id: followedId })
   const played = useMemo(() => (replaying ? history.slice(0, replayIndex + 1) : history), [replaying, replayIndex, history])
   useEffect(() => {
     if (replaying && history[replayIndex]) city.current?.play(history[replayIndex])
@@ -118,8 +130,8 @@ export const AgenticCommandCenterContent: React.FC = () => {
   }, [replaying, played, cases])
 
   const selectedLiveEvents = useMemo(
-    () => selectedId ? feed.events.filter((event) => event.grievance_id === selectedId) : [],
-    [selectedId, feed.events],
+    () => shownId ? feed.events.filter((event) => event.grievance_id === shownId) : [],
+    [shownId, feed.events],
   )
   const stageEvents = useMemo(
     () => isWorkflowView && !replaying && selectedLiveEvents.length
@@ -182,7 +194,7 @@ export const AgenticCommandCenterContent: React.FC = () => {
   }
 
   const incidents = feed.incidents?.items ?? []
-  const caseIncidents = incidents.filter((i) => i.grievance_id === selectedId && i.condition_active && i.status !== 'RESOLVED')
+  const caseIncidents = incidents.filter((i) => i.grievance_id === shownId && i.condition_active && i.status !== 'RESOLVED')
   const linked = selected?.shared_incident_id ? cases.filter((c) => c.shared_incident_id === selected.shared_incident_id) : []
   const headline = (feed.overview?.metrics ?? []).slice(0, 6)
   const attention = visible.filter((c) => c.incident_count || c.pending_approvals || c.evidence.pending_review)
@@ -292,20 +304,20 @@ export const AgenticCommandCenterContent: React.FC = () => {
                       Grievance
                       <select
                         className="min-w-0 max-w-full rounded-md border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2 py-1.5"
-                        value={selected?.grievance_id ?? ''}
+                        value={chosen?.grievance_id ?? ''}
                         onChange={(e) => {
                           if (e.target.value) showCase(e.target.value)
                           else clear()
                         }}
                       >
-                        <option value="">Select a grievance to see recorded stages</option>
+                        <option value="">{selected && !chosen ? `Following live: ${selected.tracking_ref}` : 'Follow live activity'}</option>
                         {cases.map((item) => (
-                          <option key={item.grievance_id} value={item.grievance_id}>{item.tracking_ref} ? {item.title}</option>
+                          <option key={item.grievance_id} value={item.grievance_id}>{item.tracking_ref}: {item.title}</option>
                         ))}
                       </select>
                     </label>
                     <div className="min-h-0 flex-1">
-                      <Suspense fallback={<div role="status" className="p-4 text-sm">Loading workflow?</div>}>
+                      <Suspense fallback={<div role="status" className="p-4 text-sm">Loading workflow…</div>}>
                         <AgenticDigitalTwin3D
                           stationStates={states}
                           caseId={selected?.grievance_id ?? null}
@@ -428,8 +440,8 @@ export const AgenticCommandCenterContent: React.FC = () => {
 
               {group ? (
                 <GroupInspector cases={cases.filter((c) => group.includes(c.grievance_id))} onOpen={showCase} onRemove={(id) => setGroup(group.filter((x) => x !== id))} onClose={clear} />
-              ) : selected ? (
-                <GrievanceInspector key={selected.grievance_id} record={selected} execution={execution} executionError={executionError} incidents={caseIncidents} linked={linked} onShowLinked={() => select(linked.map((c) => c.grievance_id))} replaying={replaying} onClose={clear} />
+              ) : chosen ? (
+                <GrievanceInspector key={chosen.grievance_id} record={chosen} execution={execution} executionError={executionError} incidents={caseIncidents} linked={linked} onShowLinked={() => select(linked.map((c) => c.grievance_id))} replaying={replaying} onClose={clear} />
               ) : selection && selection.kind !== 'grievance' ? (
                 <ObjectInspector pick={selection} cases={cases} placed={placeCases(cases, map).placed} incidents={incidents} overview={feed.overview} onSelectCase={(id) => pick({ kind: 'grievance', id })} onClose={clear} />
               ) : (

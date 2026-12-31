@@ -57,10 +57,12 @@ const EMPTY: Snapshot = { city: null, overview: null, incidents: null, briefing:
  * Initial load, then cursor polling. A periodic full read picks up records that were
  * written late with an older timestamp, which a forward cursor alone would miss.
  */
-export function useOperationsFeed({ enabled, paused, onNewEvents }: {
+export function useOperationsFeed({ enabled, paused, onNewEvents, watch }: {
   enabled: boolean
   paused: boolean
   onNewEvents?: (events: OperationsEvent[]) => void
+  /** Tracking reference of a case to read again on every poll, because a delivery updates its old record. */
+  watch?: { readonly current: string | null }
 }) {
   const [snapshot, setSnapshot] = useState<Snapshot>(EMPTY)
   const [events, setEvents] = useState<OperationsEvent[]>([])
@@ -106,15 +108,17 @@ export function useOperationsFeed({ enabled, paused, onNewEvents }: {
           }
         }
         if (full || !newest) incoming.push(...(await fetchTimeline({ limit: PAGE }, signal)).events)
+        if (watch?.current) incoming.push(...(await fetchTimeline({ grievance: watch.current, limit: PAGE }, signal)).events)
       } catch (reason) {
         note('Timeline', reason)
       }
       if (signal.aborted) return
       const merged = mergeEvents(eventsRef.current, incoming)
-      if (merged.added.length) {
+      const before = new Map(eventsRef.current.map((e) => [e.event_id, JSON.stringify(e)]))
+      if (merged.events.some((e) => before.get(e.event_id) !== JSON.stringify(e))) {
         eventsRef.current = merged.events
         setEvents(merged.events)
-        if (!first) notifyRef.current?.(merged.added)
+        if (!first && merged.added.length) notifyRef.current?.(merged.added)
       }
       if (full || first || merged.added.length) {
         const [city, overview, incidents, briefing] = await Promise.allSettled([
@@ -146,7 +150,7 @@ export function useOperationsFeed({ enabled, paused, onNewEvents }: {
         setSyncing(false)
       }
     }
-  }, [])
+  }, [watch])
 
   useEffect(() => {
     if (!enabled || paused || denied) return

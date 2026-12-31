@@ -13,6 +13,8 @@ import {
   createStationMaterials,
   type StationBuildResult,
 } from './digitalTwinStations'
+import { addStageProgress, createRouteFill } from './digitalTwinProgress'
+import { createPlayback } from './workflowPlayback'
 import type { SharedDomainEvent } from './agenticApi'
 
 interface AgenticDigitalTwin3DProps {
@@ -166,10 +168,12 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
     // Build all 9 recognizable workflow stations
     const hitTargets: THREE.Object3D[] = []
     const builtStations = new Map<StationId, StationBuildResult>()
+    const showProgress = new Map<StationId, ReturnType<typeof addStageProgress>>()
     for (const meta of WORKFLOW_STATIONS) {
       const built = buildStationModel(meta.id, meta.pos, mats)
       scene.add(built.group)
       builtStations.set(meta.id, built)
+      showProgress.set(meta.id, addStageProgress(built.group))
       hitTargets.push(...built.hitTargets)
     }
 
@@ -181,6 +185,7 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
       fromId: StationId
       toId: StationId
       offset: number
+      fill: ReturnType<typeof createRouteFill>
     }> = []
 
     for (let i = 0; i < WORKFLOW_STATIONS.length - 1; i++) {
@@ -208,7 +213,9 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
         new THREE.MeshBasicMaterial({ color: 0x06b6d4 }),
       )
       scene.add(pulse)
-      pulses.push({ curve, mesh: pulse, tubeMat, fromId: a.id, toId: b.id, offset: i * 0.13 })
+      const fill = createRouteFill(curve)
+      scene.add(fill.mesh)
+      pulses.push({ fill, curve, mesh: pulse, tubeMat, fromId: a.id, toId: b.id, offset: i * 0.13 })
     }
 
     // Contractor rejection / reassignment detour arc (Discovery <-> Comms)
@@ -330,6 +337,7 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
 
     const projected = new THREE.Vector3()
     const receiveCompletions = trackWorkflowCompletions()
+    const playback = createPlayback()
     const completionStarts = new Map<StationId, number>()
     let previousLive: typeof liveRef.current | undefined
     let rafId = 0
@@ -359,11 +367,16 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
       const selId = selectedRef.current
       const rm = reducedRef.current || pausedRef.current
       const live = liveRef.current
-      if (rm || previousLive?.caseId !== live.caseId || live.replaying) completionStarts.clear()
+      if (rm || previousLive?.caseId !== live.caseId) completionStarts.clear()
       if (previousLive !== live) {
         const completed = receiveCompletions(live.caseId, live.liveEvents, live.replaying)
-        if (!rm) completed.forEach((id, index) => completionStarts.set(id, elapsed + index * 0.16))
+        // A stage that is already full only pulses again. A new one is filled by the playback below.
+        if (!rm) for (const id of completed) if (playback.stage(id).fill === 1) completionStarts.set(id, elapsed)
         previousLive = live
+      }
+      const playSeconds = reducedRef.current ? Infinity : pausedRef.current ? 0 : dt
+      for (const id of playback.step(live.caseId, (stage) => states[stage].state === 'completed', playSeconds)) {
+        if (!rm) completionStarts.set(id, elapsed)
       }
 
       for (const [id, built] of builtStations.entries()) {
@@ -378,6 +391,9 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
         built.group.position.y = emphasis * 0.22
         built.group.scale.setScalar(1 + emphasis * 0.07)
 
+        const { fill } = playback.stage(id)
+        const underWay = ['processing', 'waiting', 'review_required'].includes(st.state)
+        showProgress.get(id)?.(fill, emphasis, underWay ? spec.colorHex : null, st.state === 'processing' && !rm ? elapsed * 1.8 : 0, camera.position)
         built.beaconMat.color.setHex(spec.colorHex)
         built.beaconMat.emissive.setHex(spec.colorHex)
         const processing = st.state === 'processing' && !rm
@@ -389,6 +405,7 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
 
         const label = labels.current.get(id)
         if (label) {
+          label.dataset.done = String(fill === 1)
           projected.set(built.group.position.x, 0, built.group.position.z + 1.38).project(camera)
           label.hidden = projected.z > 1 || projected.z < -1 || (!overview && curDist < 10 && !isSel)
           label.style.left = (projected.x + 1) * 50 + '%'
@@ -409,16 +426,16 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
         const sameAssignment = !origin?.assignment_id || !destination?.assignment_id || origin.assignment_id === destination.assignment_id
         const connected = origin && destination && sameAssignment && from.state !== 'failed'
           && Date.parse(origin.occurred_at) <= Date.parse(destination.occurred_at)
-        const start = completionStarts.get(p.fromId)
-        const transfer = start === undefined ? -1 : (elapsed - start - 0.42) / 0.88
-        const completionPulse = transfer >= 0 && transfer < 1
+        const { route } = playback.stage(p.fromId)
+        const completionPulse = route > 0 && route < 1
+        p.fill.draw(layerOn ? route : 0)
         p.mesh.visible = layerOn && !rm && (completionPulse || (Boolean(connected) && to.state === 'processing'))
         p.tubeMat.opacity = !layerOn ? 0 : connected ? 0.85 : 0.3
         p.tubeMat.color.setHex(connected ? STATE_VISUALS[to.state].colorHex : 0x7195ac)
         if (p.mesh.visible) {
           p.mesh.material.color.setHex(completionPulse ? STATE_VISUALS.completed.colorHex : 0x06b6d4)
           p.mesh.scale.setScalar(completionPulse ? 1.65 : 1)
-          const progress = completionPulse ? transfer : (elapsed * 0.36 + p.offset) % 1
+          const progress = completionPulse ? route : (elapsed * 0.36 + p.offset) % 1
           p.curve.getPointAt(progress, p.mesh.position)
         }
       }
@@ -454,6 +471,7 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
     ? WORKFLOW_STATIONS.find((s) => s.id === hoveredStation.id)
     : null
   const hoveredState = hoveredStation ? stationStates[hoveredStation.id] : null
+  const completedCount = WORKFLOW_STATIONS.filter(({ id }) => stationStates[id].state === 'completed').length
 
   return (
     <div className="relative flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] shadow-sm">
@@ -464,8 +482,8 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
           <span className="font-semibold text-[var(--ls-ink)]">
             {viewMode === '3d' ? '3D Civic Operations Digital Twin' : '2D Workflow Map (Fallback)'}
           </span>
-          <span className="rounded-full border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-[var(--ls-brand)]">
-            9 stages
+          <span className="rounded-full border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--ls-brand)]">
+            {completedCount} of 9 complete
           </span>
         </div>
 
@@ -550,6 +568,13 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
         </div>
       </div>
 
+      <div aria-hidden="true" className="h-1 shrink-0 bg-[var(--ls-surface-subtle)]">
+        <div
+          className="h-full bg-[#14896a] transition-[width] duration-700 ease-out"
+          style={{ width: `${(completedCount / WORKFLOW_STATIONS.length) * 100}%` }}
+        />
+      </div>
+
       {/* 3D Viewport or Accessible 2D Grid */}
       {viewMode === '3d' ? (
         <div className="relative min-h-0 flex-1 overflow-hidden @container">
@@ -571,9 +596,17 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
                 aria-label={label + ' · ' + status.label}
                 aria-pressed={selectedStationId === id}
                 onClick={() => onSelectStation(id)}
-                className="absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-full border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2 py-1 text-[11px] font-semibold text-[var(--ls-ink)] shadow-sm aria-pressed:border-[var(--ls-brand)] aria-pressed:bg-[var(--ls-selected)]"
+                className="group absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap transition-colors duration-500 data-[done=true]:border-[#14896a] data-[done=true]:bg-[#e6f5ef] data-[done=true]:text-[#0f5e49] rounded-full border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2 py-1 text-[11px] font-semibold text-[var(--ls-ink)] shadow-sm aria-pressed:border-[var(--ls-brand)] aria-pressed:bg-[var(--ls-selected)]"
               >
-                <span style={{ color: '#' + status.colorHex.toString(16).padStart(6, '0') }}>{status.icon}</span>
+                {stationStates[id].state === 'completed' ? (
+                  // The check appears when the animation reaches this stage.
+                  <>
+                    <span className="hidden group-data-[done=true]:inline">✓</span>
+                    <span className="group-data-[done=true]:hidden">○</span>
+                  </>
+                ) : (
+                  <span style={{ color: '#' + status.colorHex.toString(16).padStart(6, '0') }}>{status.icon}</span>
+                )}
                 {' '}{order}<span className="hidden @[730px]:inline"> · {shortLabel}</span>
               </button>
             )
@@ -646,7 +679,9 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
               className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
                 isSel
                   ? 'border-[#0e7490] bg-[#0e7490] text-white'
-                  : 'border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink-secondary)] hover:border-[var(--ls-brand)]'
+                  : st.state === 'completed'
+                    ? 'border-[#14896a]/40 bg-[#e6f5ef] text-[#0f5e49] hover:border-[#14896a]'
+                    : 'border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink-secondary)] hover:border-[var(--ls-brand)]'
               }`}
             >
               <span aria-hidden="true">{spec.icon}</span>
