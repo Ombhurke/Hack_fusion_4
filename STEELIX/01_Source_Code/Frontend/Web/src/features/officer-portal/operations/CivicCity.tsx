@@ -4,12 +4,12 @@ import type { CityMap } from './cityMap'
 import type { CityEngine, CityLayers, Pick } from './cityEngine'
 import { NONE_LOCATED, type LocatedCases } from './caseLocations'
 import {
-  confirmedIncident, INFRA_COLORS, INFRA_LABELS, infraFor, nearbyCases, OPERATIONAL_LABELS, operationalState, placeCases, placeDepartments, shortArea, standApart, visualFor, worstPriority, type PlacedCase,
-  type Marker, type InfraKind, type OperationalState,
+  confirmedIncident, INFRA_COLORS, INFRA_ICONS, INFRA_LABELS, infraFor, nearbyCases, OPERATIONAL_LABELS, operationalState, placeCases, placeDepartments, shortArea, standApart, visualFor, worstPriority, type PlacedCase,
+  type Marker, type InfraKind, type OperationalState, MAX_GAP, PIN_GAP,
 } from './cityModel'
 import { PRIORITY_COLORS } from './format'
 import type { CityCase, OperationsEvent } from './operationsApi'
-import { SmallButton } from './parts'
+import { IssueList, SmallButton } from './parts'
 
 export interface CityHandle { play(event: OperationsEvent): void; focusCase(id: string): void }
 
@@ -41,16 +41,6 @@ interface Props {
   ref?: React.Ref<CityHandle>
 }
 
-const ICONS: Record<InfraKind, string> = {
-  water: 'M12 3c3 4 6 7.2 6 10.6A6 6 0 0 1 6 13.6C6 10.2 9 7 12 3Z',
-  road: 'M9 4 5 20M15 4l4 16M12 5v3M12 11v3M12 17v3',
-  streetlight: 'M7 21V7a4 4 0 0 1 8 0v1M11 8h8l-1.5 3h-5L11 8Z',
-  drainage: 'M4 8h16M4 12h16M4 16h16M7 5v14M12 5v14M17 5v14',
-  sanitation: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13M10.5 11v5M13.5 11v5',
-  environment: 'M12 21v-7M12 14c-5 0-6-3-6-5s2-6 6-6 6 4 6 6-1 5-6 5Z',
-  animal: 'M12 12c-3 0-5 2.5-5 5 0 2 2 2.5 5 2.5s5-.5 5-2.5c0-2.5-2-5-5-5ZM6 9.5v1M10 5.5v1.5M14 5.5v1.5M18 9.5v1',
-  facility: 'M4 20h16M5 20V10l7-5 7 5v10M10 20v-5h4v5',
-}
 const STATE_MARK: Partial<Record<OperationalState, string>> = {
   delayed: '!', pending_verification: '?', pending_approval: '?', working: '▶', closed: '✓',
 }
@@ -69,10 +59,6 @@ function hasWebGL() {
     return false
   }
 }
-
-/** Pins at one spot stand this far apart on the screen, but never further than MAX_GAP metres on the ground. */
-const PIN_GAP = 46
-const MAX_GAP = 260
 
 export const CivicCity: React.FC<Props> = ({
   map: area, cases, all = cases, located = NONE_LOCATED, cityOnly = false, onCityOnly, crews, selectedId, motion, fullscreen, onToggleFullscreen, group = null, onGroup, onPick, onClearSelection, banner, ref,
@@ -247,7 +233,7 @@ export const CivicCity: React.FC<Props> = ({
           className={`relative flex items-center justify-center rounded-full border-2 shadow-md ${approximate ? 'border-dashed bg-white' : 'border-white'} ${size} ${chosen ? 'ring-2 ring-[#1d5b79]' : ''}`}
         >
           <svg viewBox="0 0 24 24" className={chosen || many ? 'h-5 w-5' : 'h-4 w-4'} fill="none" stroke={approximate ? color : '#fff'} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d={ICONS[p.infra]} />
+            <path d={INFRA_ICONS[p.infra]} />
           </svg>
         </span>
         {id === selectedId ? (
@@ -383,32 +369,14 @@ export const CivicCity: React.FC<Props> = ({
             {confirmedIncident(listed.map((p) => p.record)) ? `One incident, ${listed.length} grievances` : `${listed.length} similar grievances`}
             <SmallButton autoFocus onClick={() => setOpenCluster(null)}>Close</SmallButton>
           </div>
-          <ul className="max-h-64 space-y-1 overflow-y-auto">
-            {listed.map(({ record, infra }) => {
-              const id = record.grievance_id
-              return (
-                <li key={id}>
-                  <button
-                    type="button"
-                    aria-pressed={id === selectedId || Boolean(group?.includes(id))}
-                    className="flex w-full items-start gap-2 rounded px-2 py-1.5 text-left text-xs text-[var(--ls-ink)] hover:bg-[var(--ls-hover)] aria-pressed:bg-[var(--ls-hover)]"
-                    onClick={(e) => {
-                      const add = e.shiftKey || e.ctrlKey || e.metaKey
-                      if (!add && !group) setOpenCluster(null)
-                      onPick({ kind: 'grievance', id }, add)
-                    }}
-                  >
-                    <span aria-hidden="true" className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: PRIORITY_COLORS[record.priority] }} />
-                    <span className="min-w-0">
-                      <span className="block truncate font-semibold">{record.title}</span>
-                      <span className="block text-[var(--ls-ink-secondary)]">{record.tracking_ref} · {record.priority.toLowerCase()} · {OPERATIONAL_LABELS[operationalState(record)]}</span>
-                      <span className="sr-only">{INFRA_LABELS[infra]}</span>
-                    </span>
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
+          <IssueList
+            items={listed}
+            isPressed={(id) => id === selectedId || Boolean(group?.includes(id))}
+            onPick={(id, add) => {
+              if (!add && !group) setOpenCluster(null)
+              onPick({ kind: 'grievance', id }, add)
+            }}
+          />
         </div>
       ) : null}
 

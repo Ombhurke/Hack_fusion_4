@@ -13,7 +13,7 @@ vi.mock('../../../services/authService', async (importOriginal) => ({
   subscribeCitizenAuthState: () => () => undefined,
 }))
 
-vi.mock('./CivicCity', () => ({ CivicCity: ({ map }: { map: { id: string } }) => <div>City {map.id}</div> }))
+vi.mock('./CivicCity', () => ({ CivicCity: ({ map, cityOnly }: { map: { id: string }; cityOnly: boolean }) => <div>City {map.id}{cityOnly ? ', some issues hidden' : ''}</div> }))
 vi.mock('./NandedTalukaMap', () => ({ NandedTalukaMap: ({ mode }: { mode: string }) => <div>Taluka {mode}</div> }))
 vi.mock('./operationsApi', async (importOriginal) => ({
   ...await importOriginal<typeof import('./operationsApi')>(),

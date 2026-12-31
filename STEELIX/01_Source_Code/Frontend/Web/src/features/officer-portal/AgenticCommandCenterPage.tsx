@@ -57,7 +57,8 @@ export const AgenticCommandCenterContent: React.FC = () => {
   const [motion, setMotion] = useState(() => !prefersReducedMotion())
   const [selection, setSelection] = useState<Pick | null>(null)
   const [chosenMap, setChosenMap] = useState<string | null>(null)
-  const [cityOnly, setCityOnly] = useState(true)
+  // Off at first, so that the number on a map's tab is the number of issues that it shows.
+  const [cityOnly, setCityOnly] = useState(false)
   const [group, setGroup] = useState<string[] | null>(null)
   const [stage, setStage] = useState<StationId | null>(null)
   const [executions, setExecutions] = useState<Record<string, Execution | string>>({})

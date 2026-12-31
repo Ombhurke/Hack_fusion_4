@@ -1,6 +1,6 @@
 import L, { type Layer, type LeafletMouseEvent, type PathOptions } from 'leaflet'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { CircleMarker, MapContainer, Marker, Popup, TileLayer, Tooltip, ZoomControl, useMap } from 'react-leaflet'
+import { CircleMarker, MapContainer, Marker, TileLayer, ZoomControl, useMap } from 'react-leaflet'
 import { ACTIVE_TILE_PROVIDER } from '../../location/map-config'
 import { fetchCitizenMapLayers } from '../../../services/loksunoApi'
 import type { MapBoundaryFeatureItem } from '../../../types/citizen'
@@ -13,6 +13,7 @@ import {
   normalizeTalukaKey,
   type HotspotLevel,
 } from './talukaHotspot'
+import { TalukaIssuePins, type TalukaPin } from './TalukaIssuePins'
 
 /** Free public ArcGIS World Imagery tile service for Satellite view. */
 const SATELLITE_TILE_URL =
@@ -69,34 +70,6 @@ function extractPolygonRings(geometry: Record<string, unknown>): Array<Array<[nu
     }
   }
   return out
-}
-
-/** Crisp Google-Maps-style SVG teardrop pin icon. */
-function makePinIcon(color: string, options: { selected: boolean; approximate: boolean }) {
-  const size = options.selected ? 34 : 28
-  const stroke = options.selected ? '#12263a' : '#ffffff'
-  const strokeWidth = options.selected ? 2.4 : 1.8
-  const fill = options.approximate ? '#ffffff' : color
-  const dot = options.approximate ? color : '#ffffff'
-  const dash = options.approximate ? 'stroke-dasharray="3 2"' : ''
-  const outerStroke = options.approximate ? color : stroke
-  return L.divIcon({
-    className: 'loksuno-map-pin',
-    html: `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${Math.round(size * 1.25)}" viewBox="0 0 28 35" style="filter:drop-shadow(0 2px 3px rgba(15,23,42,0.35));display:block;">
-      <path d="M14 1C6.8 1 1 6.7 1 13.8c0 9.4 11.4 19.3 12.2 20 .5.4 1.1.4 1.6 0C15.6 33.1 27 23.2 27 13.8 27 6.7 21.2 1 14 1z" fill="${fill}" stroke="${outerStroke}" stroke-width="${strokeWidth}" ${dash}/>
-      <circle cx="14" cy="13.5" r="5" fill="${dot}"/>
-    </svg>`,
-    iconSize: [size, Math.round(size * 1.25)],
-    iconAnchor: [size / 2, Math.round(size * 1.25) - 1],
-    popupAnchor: [0, -Math.round(size * 1.05)],
-  })
-}
-
-interface PinnedCase {
-  record: CityCase
-  lat: number
-  lon: number
-  approximate: boolean
 }
 
 /**
@@ -320,7 +293,7 @@ const TalukaBoundariesLayer: React.FC<{
 interface ViewportControllerProps {
   boundaries: MapBoundaryFeatureItem[]
   nandedBoundary: MapBoundaryFeatureItem | null
-  pinnedCases: PinnedCase[]
+  pinnedCases: TalukaPin[]
   focusedTalukaKey: string | null
   resetNandedSignal: number
   fitAllSignal: number
@@ -488,7 +461,7 @@ export const NandedTalukaMap: React.FC<NandedTalukaMapProps> = ({
     [boundaries],
   )
 
-  const pinnedCases = useMemo<PinnedCase[]>(() => {
+  const pinnedCases = useMemo<TalukaPin[]>(() => {
     return cases
       .map((c) => {
         if (c.position && isWithinDistrict(c.position.latitude, c.position.longitude)) {
@@ -505,7 +478,7 @@ export const NandedTalukaMap: React.FC<NandedTalukaMapProps> = ({
         }
         return null
       })
-      .filter((x): x is PinnedCase => Boolean(x))
+      .filter((x): x is TalukaPin => Boolean(x))
   }, [cases, located])
 
   const resolvedCoords = useMemo(() => {
@@ -550,41 +523,15 @@ export const NandedTalukaMap: React.FC<NandedTalukaMapProps> = ({
       )
   }, [boundaries, hotspotSummary, isHotspot])
 
-  // Fan out identical GPS points slightly so overlapping issues remain individually clickable.
-  const displayPins = useMemo(() => {
-    const groups = new Map<string, PinnedCase[]>()
-    for (const pin of pinnedCases) {
-      const bucket = `${pin.lat.toFixed(5)},${pin.lon.toFixed(5)}`
-      groups.set(bucket, [...(groups.get(bucket) ?? []), pin])
-    }
-    const out: Array<PinnedCase & { displayLat: number; displayLon: number }> = []
-    for (const list of groups.values()) {
-      if (list.length === 1) {
-        out.push({ ...list[0], displayLat: list[0].lat, displayLon: list[0].lon })
-      } else {
-        const radius = 0.00018
-        list.forEach((pin, idx) => {
-          const angle = (2 * Math.PI * idx) / list.length
-          out.push({
-            ...pin,
-            displayLat: pin.lat + Math.sin(angle) * radius,
-            displayLon: pin.lon + Math.cos(angle) * radius,
-          })
-        })
-      }
-    }
-    return out
-  }, [pinnedCases])
-
   const exactCount = pinnedCases.filter((p) => !p.approximate).length
   const approxCount = pinnedCases.filter((p) => p.approximate).length
   const unpinnedCount = Math.max(0, cases.length - pinnedCases.length)
 
   const selectedCasePos = useMemo<[number, number] | null>(() => {
     if (!selectedId) return null
-    const match = displayPins.find((p) => p.record.grievance_id === selectedId)
-    return match ? [match.displayLat, match.displayLon] : null
-  }, [selectedId, displayPins])
+    const match = pinnedCases.find((p) => p.record.grievance_id === selectedId)
+    return match ? [match.lat, match.lon] : null
+  }, [selectedId, pinnedCases])
 
   const buildPolygonStyle = (name: string): PathOptions => {
     const key = normalizeTalukaKey(name)
@@ -974,65 +921,12 @@ export const NandedTalukaMap: React.FC<NandedTalukaMapProps> = ({
               )
             })}
 
-          {/* Real-Time Google-Maps-Style Teardrop Issue Pins */}
-          {displayPins
-            .filter((p) => !isHotspot || showPins || p.record.grievance_id === selectedId)
-            .map(({ record, displayLat, displayLon, approximate }) => {
-              const isSelected = record.grievance_id === selectedId
-              const color = PRIORITY_COLORS[record.priority] ?? '#24586D'
-              const matchedKey = hotspotSummary.caseTalukaKey.get(record.grievance_id)
-              const matchedName = matchedKey
-                ? hotspotSummary.byKey.get(matchedKey)?.name
-                : undefined
-              return (
-                <Marker
-                  key={record.grievance_id}
-                  position={[displayLat, displayLon]}
-                  icon={makePinIcon(color, { selected: isSelected, approximate })}
-                  zIndexOffset={isSelected ? 1000 : approximate ? 600 : 800}
-                  eventHandlers={{
-                    click: () => onSelectCase(record.grievance_id),
-                  }}
-                >
-                  {isSelected ? (
-                    <Tooltip key="name" permanent direction="bottom" className="w-max max-w-56 !whitespace-normal text-center font-semibold">
-                      {record.title}
-                    </Tooltip>
-                  ) : null}
-                  <Popup>
-                    <div className="min-w-[210px] space-y-1 text-xs text-slate-900">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono font-semibold text-[#24586D]">
-                          {record.tracking_ref}
-                        </span>
-                        <span
-                          className="rounded px-1.5 py-0.5 text-[10px] font-semibold text-white"
-                          style={{ backgroundColor: color }}
-                        >
-                          {record.priority}
-                        </span>
-                      </div>
-                      <p className="font-medium leading-snug text-slate-900">{record.title}</p>
-                      <p className="text-[11px] text-slate-600">
-                        {record.area_label || matchedName || record.taluka || 'Nanded'}
-                        {matchedName && record.area_label && !record.area_label.toLowerCase().includes(matchedName.toLowerCase())
-                          ? ` · ${matchedName}`
-                          : ''}
-                      </p>
-                      <p className="text-[10px] text-slate-500">
-                        {record.status} · {approximate ? 'Address lookup (approx.)' : 'Confirmed GPS'}
-                      </p>
-                      <a
-                        href={`/officer/grievances/${encodeURIComponent(record.tracking_ref)}`}
-                        className="mt-1 inline-block font-semibold text-[#24586D] underline"
-                      >
-                        Open case
-                      </a>
-                    </div>
-                  </Popup>
-                </Marker>
-              )
-            })}
+          <TalukaIssuePins
+            pins={isHotspot && !showPins ? pinnedCases.filter((p) => p.record.grievance_id === selectedId) : pinnedCases}
+            selectedId={selectedId}
+            talukaName={(id) => hotspotSummary.byKey.get(hotspotSummary.caseTalukaKey.get(id) ?? '')?.name}
+            onSelectCase={onSelectCase}
+          />
         </MapContainer>
       )}
 
@@ -1076,6 +970,7 @@ export const NandedTalukaMap: React.FC<NandedTalukaMapProps> = ({
             </span>
           </>
         )}
+        <span className="text-slate-600">Number = similar issues close together</span>
       </div>
     </div>
   )

@@ -1,7 +1,8 @@
 import React from 'react'
 import { StatusBadge, type BadgeTone } from '../../../components/ui'
 import type { SyncStatus } from './operationsApi'
-import { formatAge, humanize } from './format'
+import { INFRA_LABELS, OPERATIONAL_LABELS, operationalState, type PlacedCase } from './cityModel'
+import { formatAge, humanize, PRIORITY_COLORS } from './format'
 
 const SYNC: Record<SyncStatus, { tone: BadgeTone; label: string }> = {
   live: { tone: 'success', label: 'Live' },
@@ -69,3 +70,30 @@ export const Unavailable: React.FC<{ sources: string[] }> = ({ sources }) =>
       Not readable for your account or right now: {sources.map(humanize).join(', ')}. Missing records are not shown as zero.
     </p>
   ) : null
+
+/** The issues that share one marker on a map. `add` is set when the person holds Shift or Ctrl. */
+export const IssueList: React.FC<{
+  items: Pick<PlacedCase, 'record' | 'infra'>[]
+  isPressed: (id: string) => boolean
+  onPick: (id: string, add: boolean) => void
+}> = ({ items, isPressed, onPick }) => (
+  <ul className="max-h-64 space-y-1 overflow-y-auto">
+    {items.map(({ record, infra }) => (
+      <li key={record.grievance_id}>
+        <button
+          type="button"
+          aria-pressed={isPressed(record.grievance_id)}
+          className="flex w-full items-start gap-2 rounded px-2 py-1.5 text-left text-xs text-[var(--ls-ink)] hover:bg-[var(--ls-hover)] aria-pressed:bg-[var(--ls-hover)]"
+          onClick={(e) => onPick(record.grievance_id, e.shiftKey || e.ctrlKey || e.metaKey)}
+        >
+          <span aria-hidden="true" className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: PRIORITY_COLORS[record.priority] }} />
+          <span className="min-w-0">
+            <span className="block truncate font-semibold">{record.title}</span>
+            <span className="block text-[var(--ls-ink-secondary)]">{record.tracking_ref} · {record.priority.toLowerCase()} · {OPERATIONAL_LABELS[operationalState(record)]}</span>
+            <span className="sr-only">{INFRA_LABELS[infra]}</span>
+          </span>
+        </button>
+      </li>
+    ))}
+  </ul>
+)

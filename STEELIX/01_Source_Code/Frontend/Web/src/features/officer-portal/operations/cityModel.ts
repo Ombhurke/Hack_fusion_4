@@ -16,6 +16,18 @@ export const INFRA_COLORS: Record<InfraKind, string> = {
   sanitation: '#2f8a4e', environment: '#3d8f5a', animal: '#96613a', facility: '#1d5b79',
 }
 
+/** Drawn as lines in a 24 by 24 box. */
+export const INFRA_ICONS: Record<InfraKind, string> = {
+  water: 'M12 3c3 4 6 7.2 6 10.6A6 6 0 0 1 6 13.6C6 10.2 9 7 12 3Z',
+  road: 'M9 4 5 20M15 4l4 16M12 5v3M12 11v3M12 17v3',
+  streetlight: 'M7 21V7a4 4 0 0 1 8 0v1M11 8h8l-1.5 3h-5L11 8Z',
+  drainage: 'M4 8h16M4 12h16M4 16h16M7 5v14M12 5v14M17 5v14',
+  sanitation: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13M10.5 11v5M13.5 11v5',
+  environment: 'M12 21v-7M12 14c-5 0-6-3-6-5s2-6 6-6 6 4 6 6-1 5-6 5Z',
+  animal: 'M12 12c-3 0-5 2.5-5 5 0 2 2 2.5 5 2.5s5-.5 5-2.5c0-2.5-2-5-5-5ZM6 9.5v1M10 5.5v1.5M14 5.5v1.5M18 9.5v1',
+  facility: 'M4 20h16M5 20V10l7-5 7 5v10M10 20v-5h4v5',
+}
+
 const INFRA_RULES: [RegExp, InfraKind][] = [
   [/drain|sewer|flood|disaster/i, 'drainage'],
   [/water/i, 'water'],
@@ -190,15 +202,21 @@ export function spreadOffsets(n: number, gap: number): Point[] {
   return places.slice(0, n)
 }
 
+/** Pins at one spot stand this far apart on the screen, but never further than MAX_GAP metres on the ground. */
+export const PIN_GAP = 46
+export const MAX_GAP = 260
+
+/** What grouping needs to know about an issue, on any map. */
+type Pinned = Pick<PlacedCase, 'record' | 'infra' | 'x' | 'z'>
 export interface Marker extends Point { key: string; ids: string[] }
 /**
  * One marker for the issues of one kind at one place: closer than `gap` metres. Other kinds at that
  * place stand beside it. A confirmed incident shares one marker. The selection leads its group and
  * keeps its exact place.
  */
-export function standApart(cases: { p: PlacedCase; gap: number }[], selectedId?: string | null): Marker[] {
+export function standApart(cases: { p: Pinned; gap: number }[], selectedId?: string | null): Marker[] {
   const chosen = cases.filter(({ p }) => p.record.grievance_id === selectedId)
-  const spots: (Point & { gap: number; members: PlacedCase[] })[] = []
+  const spots: (Point & { gap: number; members: Pinned[] })[] = []
   for (const { p, gap } of [...chosen, ...cases.filter((c) => !chosen.includes(c))]) {
     const near = spots.find((s) => Math.hypot(s.x - p.x, s.z - p.z) < s.gap)
     if (near) near.members.push(p)
@@ -214,7 +232,7 @@ export function standApart(cases: { p: PlacedCase; gap: number }[], selectedId?:
   })
 }
 
-export const worstPriority = (cases: PlacedCase[]) =>
+export const worstPriority = (cases: { record: CityCase }[]) =>
   ['CRITICAL', 'HIGH', 'MEDIUM'].find((level) => cases.some((p) => p.record.priority === level)) ?? 'LOW'
 
 /** The incident that every case shares, or null. Closeness on the map is never an incident. */
