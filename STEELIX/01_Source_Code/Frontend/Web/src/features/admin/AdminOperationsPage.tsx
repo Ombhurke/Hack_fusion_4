@@ -1,4 +1,20 @@
 import React, { useCallback, useEffect, useState } from 'react'
+import {
+  Activity,
+  Ban,
+  Bot,
+  CircleAlert,
+  Clock3,
+  Gauge,
+  LayoutDashboard,
+  Mail,
+  Network,
+  Plug,
+  RefreshCw,
+  ShieldCheck,
+  Terminal,
+  TriangleAlert,
+} from 'lucide-react'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { useLocale } from '../../i18n/localeContextState'
 import {
@@ -129,6 +145,7 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
         <Button
           variant="secondary"
           size="sm"
+          leadingIcon={<RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />}
           onClick={() => {
             if (activeView === 'delivery') {
               void loadOutboxData()
@@ -158,12 +175,12 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
             navigateSpa(`/admin/operations?view=${view}`)
           }}
           options={[
-            { value: 'overview', label: t('adminOperations.tabOverview') },
-            { value: 'manager', label: 'Manager Agent' },
-            { value: 'executions', label: t('adminOperations.tabExecutions') },
-            { value: 'delivery', label: t('adminOperations.tabDelivery') },
-            { value: 'integrations', label: t('adminOperations.tabIntegrations') },
-            { value: 'policy_monitor', label: t('adminOperations.tabPolicyMonitor') },
+            { value: 'overview', label: t('adminOperations.tabOverview'), icon: <LayoutDashboard className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" /> },
+            { value: 'manager', label: 'Manager Agent', icon: <Network className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" /> },
+            { value: 'executions', label: t('adminOperations.tabExecutions'), icon: <Activity className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" /> },
+            { value: 'delivery', label: t('adminOperations.tabDelivery'), icon: <Mail className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" /> },
+            { value: 'integrations', label: t('adminOperations.tabIntegrations'), icon: <Plug className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" /> },
+            { value: 'policy_monitor', label: t('adminOperations.tabPolicyMonitor'), icon: <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" /> },
           ]}
         />
 
@@ -194,35 +211,39 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
 
             {/* Hairline metric bar — never fabricates 0 when loading or unavailable (AQA-11) */}
             <div className="grid grid-cols-2 divide-x divide-y divide-[var(--ls-divider)] rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] sm:grid-cols-4 sm:divide-y-0">
-              <div className="px-4 py-3">
-                <div className="text-xs font-medium text-[var(--ls-muted)]">
+              <div className="px-4 py-3.5">
+                <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--ls-muted)]">
+                  <Activity className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                   {t('adminOperations.kpiActiveBlockedRuns')}
                 </div>
-                <div className="mt-1 text-xl font-semibold ls-tabular text-[var(--ls-ink)]">
+                <div className="ls-kpi-value mt-1.5 text-2xl text-[var(--ls-ink)]">
                   {opsData ? activeOrBlockedRuns.length : opsError ? t('adminOperations.unavailable') : '…'}
                 </div>
               </div>
-              <div className="px-4 py-3">
-                <div className="text-xs font-medium text-[var(--ls-muted)]">
+              <div className="px-4 py-3.5">
+                <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--ls-muted)]">
+                  <Clock3 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                   {t('adminOperations.kpiWaitingApproval')}
                 </div>
-                <div className="mt-1 text-xl font-semibold ls-tabular text-[var(--ls-ink)]">
+                <div className="ls-kpi-value mt-1.5 text-2xl text-[var(--ls-ink)]">
                   {opsData ? opsData.pending_approvals_count : opsError ? t('adminOperations.unavailable') : '…'}
                 </div>
               </div>
-              <div className="px-4 py-3">
-                <div className="text-xs font-medium text-[var(--ls-muted)]">
+              <div className="px-4 py-3.5">
+                <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--ls-muted)]">
+                  <CircleAlert className="h-3.5 w-3.5 shrink-0 text-[var(--ls-state-warning-icon)]" strokeWidth={1.75} aria-hidden="true" />
                   {t('adminOperations.kpiFailedJobs')}
                 </div>
-                <div className="mt-1 text-xl font-semibold ls-tabular text-[var(--ls-ink)]">
+                <div className="ls-kpi-value mt-1.5 text-2xl text-[var(--ls-ink)]">
                   {opsData ? opsData.queue_health.failed_jobs : opsError ? t('adminOperations.unavailable') : '…'}
                 </div>
               </div>
-              <div className="px-4 py-3">
-                <div className="text-xs font-medium text-[var(--ls-muted)]">
+              <div className="px-4 py-3.5">
+                <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--ls-muted)]">
+                  <Ban className="h-3.5 w-3.5 shrink-0 text-[var(--ls-state-danger-icon)]" strokeWidth={1.75} aria-hidden="true" />
                   {t('adminOperations.kpiDeadLetterJobs')}
                 </div>
-                <div className="mt-1 text-xl font-semibold ls-tabular text-[var(--ls-ink)]">
+                <div className="ls-kpi-value mt-1.5 text-2xl text-[var(--ls-ink)]">
                   {opsData
                     ? opsData.queue_health.dead_letter_jobs
                     : opsError
@@ -236,7 +257,8 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
               {/* Needs intervention list */}
               <section className="space-y-3 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4 lg:col-span-7">
                 <div className="flex items-center justify-between border-b border-[var(--ls-divider)] pb-2.5">
-                  <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
+                  <h2 className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--ls-ink)]">
+                    <TriangleAlert className="h-4 w-4 shrink-0 text-[var(--ls-state-warning-icon)]" strokeWidth={1.75} aria-hidden="true" />
                     {t('adminOperations.needsIntervention')}
                   </h2>
                   <Button
@@ -256,7 +278,7 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
                     {t('adminOperations.loadingOverview')}
                   </p>
                 ) : (!opsData && opsError) || (!outbox && outboxError) ? (
-                  <p className="py-4 text-xs text-[var(--ls-state-danger-fg,theme(colors.red.700))]">
+                  <p className="py-4 text-xs text-[var(--ls-state-danger-fg)]">
                     {t('adminOperations.interventionIncomplete', {
                       missing:
                         !opsData && opsError && !outbox && outboxError
@@ -373,13 +395,15 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
               {/* Honest Runtime Readiness Panel */}
               <section className="space-y-3 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-4 lg:col-span-5">
                 <div className="border-b border-[var(--ls-divider)] pb-2.5">
-                  <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
+                  <h2 className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--ls-ink)]">
+                    <Gauge className="h-4 w-4 shrink-0 text-[var(--ls-muted)]" strokeWidth={1.75} aria-hidden="true" />
                     {t('adminOperations.runtimeReadiness')}
                   </h2>
                 </div>
                 <div className="divide-y divide-[var(--ls-divider)] text-xs">
                   <div className="flex items-center justify-between py-2.5">
-                    <span className="text-[var(--ls-muted)]">
+                    <span className="inline-flex items-center gap-1.5 text-[var(--ls-muted)]">
+                      <Bot className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                       {t('adminOperations.activeAiEmployees')}
                     </span>
                     <button
@@ -423,7 +447,8 @@ export const AdminOperationsPage: React.FC<AdminOperationsPageProps> = ({
                     />
                   </div>
                   <div className="flex items-center justify-between py-2.5">
-                    <span className="text-[var(--ls-muted)]">
+                    <span className="inline-flex items-center gap-1.5 text-[var(--ls-muted)]">
+                      <Terminal className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                       {t('adminOperations.executionTraces')}
                     </span>
                     <button

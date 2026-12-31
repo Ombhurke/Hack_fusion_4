@@ -1,4 +1,5 @@
 import React, { useContext, useState } from 'react'
+import { AlertTriangle, FileEdit, GitMerge, ShieldAlert } from 'lucide-react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
@@ -57,26 +58,37 @@ const OfficerEscalationsReviewContent: React.FC<OfficerEscalationsReviewPageProp
     >
       <div className="space-y-5">
         <div
-          className="flex flex-wrap gap-2 border-b border-[var(--ls-border)] pb-3"
+          className="flex flex-wrap gap-1 border-b border-[var(--ls-border)]"
           role="tablist"
           aria-label="Review queue sections"
         >
-          {REVIEW_TABS.map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              role="tab"
-              aria-selected={activeTab === key}
-              onClick={() => setActiveTab(key)}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                activeTab === key
-                  ? 'bg-[#14213d] text-white'
-                  : 'border border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
+          {REVIEW_TABS.map(([key, label]) => {
+            const TabIcon =
+              key === 'triage'
+                ? ShieldAlert
+                : key === 'escalations'
+                  ? AlertTriangle
+                  : key === 'corrections'
+                    ? FileEdit
+                    : GitMerge
+            return (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={activeTab === key}
+                onClick={() => setActiveTab(key)}
+                className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-2.5 text-xs font-medium transition-colors ${
+                  activeTab === key
+                    ? 'border-[var(--ls-heading)] text-[var(--ls-heading)]'
+                    : 'border-transparent text-[var(--ls-muted)] hover:text-[var(--ls-ink)]'
+                }`}
+              >
+                <TabIcon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                {label}
+              </button>
+            )
+          })}
         </div>
 
         {activeTab === 'triage' && <StaffTriageQueueSection />}

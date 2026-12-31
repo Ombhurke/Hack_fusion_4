@@ -44,7 +44,7 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
   return (
     <section
       aria-label={t('officerCalendar.views.month')}
-      className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs"
+      className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 shadow-xs"
     >
       <div className="mb-3 flex items-center justify-between border-b border-[var(--ls-border)] pb-2.5">
         <h2 className="text-base font-semibold text-[var(--ls-ink)]">{monthHeading}</h2>
@@ -61,7 +61,7 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
           <div
             key={`blank-${idx}`}
             aria-hidden="true"
-            className="hidden min-h-24 rounded-lg bg-[var(--ls-surface-paper)] sm:block"
+            className="hidden min-h-24 rounded-lg bg-[var(--ls-surface-subtle)] sm:block"
           />
         ))}
 
@@ -71,19 +71,19 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
           return (
             <div
               key={day.date}
-              className="flex min-h-28 flex-col rounded-lg border border-[var(--ls-border)] bg-white p-2"
+              className="flex min-h-28 flex-col rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-2"
             >
               <div className="flex items-center justify-between gap-1">
                 <button
                   type="button"
                   onClick={() => onSelectDay(day.date)}
                   aria-label={`${day.date} (${day.total_events} ${t('officerCalendar.eventsLabel')})`}
-                  className="rounded px-1.5 py-0.5 text-xs font-semibold tabular-nums text-[var(--ls-ink)] hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-slate-500"
+                  className="rounded px-1.5 py-0.5 text-xs font-semibold tabular-nums text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-focus-ring)]"
                 >
                   {dayNum}
                 </button>
                 {day.total_events > 0 ? (
-                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-[var(--ls-ink)]">
+                  <span className="rounded bg-[var(--ls-surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-[var(--ls-ink)]">
                     {day.total_events}
                   </span>
                 ) : null}
@@ -92,12 +92,12 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
               {day.critical_high_count > 0 || day.overdue_count > 0 ? (
                 <div className="mt-1 flex flex-wrap gap-1 text-[10px]">
                   {day.critical_high_count > 0 ? (
-                    <span className="rounded bg-amber-50 px-1 text-amber-800">
+                    <span className="rounded bg-[var(--ls-state-warning-bg)] px-1 text-[var(--ls-state-warning-fg)]">
                       P1/P2: {day.critical_high_count}
                     </span>
                   ) : null}
                   {day.overdue_count > 0 ? (
-                    <span className="rounded bg-red-50 px-1 text-red-800">
+                    <span className="rounded bg-[var(--ls-state-danger-bg)] px-1 text-[var(--ls-state-danger-fg)]">
                       {t('officerCalendar.overdueShort')}: {day.overdue_count}
                     </span>
                   ) : null}

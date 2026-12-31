@@ -37,14 +37,14 @@ export const AiInvestigationPanel: React.FC<AiInvestigationPanelProps> = ({
 }) => {
   if (!plan) {
     return (
-      <section className="rounded-lg border border-[var(--ls-border)] bg-white p-4 text-xs text-[var(--ls-muted)]">
+      <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 text-xs text-[var(--ls-muted)]">
         No AI investigation plan has been recorded for this case yet.
       </section>
     )
   }
 
   return (
-    <section className="rounded-lg border border-[var(--ls-border)] bg-white p-4 space-y-4">
+    <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ls-border)] pb-3">
         <div>
           <h3 className="text-sm font-semibold text-[var(--ls-ink)]">{title}</h3>
@@ -110,7 +110,7 @@ export const AiInvestigationPanel: React.FC<AiInvestigationPanelProps> = ({
       ) : null}
 
       {(plan.evidence_limitations?.length ?? 0) > 0 ? (
-        <div className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 space-y-1">
+        <div className="rounded border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-3 py-2 text-xs text-[var(--ls-state-warning-fg)] space-y-1">
           <p className="font-semibold">Evidence & Retrieval Limitations</p>
           {plan.evidence_limitations!.map((lim) => (
             <p key={lim}>{lim}</p>

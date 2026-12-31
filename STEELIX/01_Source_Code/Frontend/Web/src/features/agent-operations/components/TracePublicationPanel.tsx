@@ -86,7 +86,7 @@ export const TracePublicationPanel: React.FC<TracePublicationPanelProps> = ({ wo
     <div className="space-y-4">
       <form
         onSubmit={handlePublish}
-        className="rounded-lg border border-[var(--ls-border)] bg-white p-4 space-y-3 text-xs"
+        className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 space-y-3 text-xs"
       >
         <div>
           <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
@@ -105,7 +105,7 @@ export const TracePublicationPanel: React.FC<TracePublicationPanelProps> = ({ wo
               aria-label="Select execution run to publish"
               value={selectedRunId || eligible[0]?.employee_run_id || eligible[0]?.work_item.id || ''}
               onChange={(e) => setSelectedRunId(e.target.value)}
-              className="w-full rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-1.5 text-xs"
+              className="w-full rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs"
             >
               {eligible.length === 0 ? <option value="">No executions available</option> : null}
               {eligible.map((w) => {
@@ -125,7 +125,7 @@ export const TracePublicationPanel: React.FC<TracePublicationPanelProps> = ({ wo
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Water pipeline investigation trace"
-              className="w-full rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-1.5 text-xs"
+              className="w-full rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs"
             />
           </label>
           <label className="space-y-1">
@@ -134,7 +134,7 @@ export const TracePublicationPanel: React.FC<TracePublicationPanelProps> = ({ wo
               aria-label="Execution trace expiry"
               value={expiryMinutes}
               onChange={(e) => setExpiryMinutes(Number(e.target.value))}
-              className="w-full rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-1.5 text-xs"
+              className="w-full rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs"
             >
               <option value={15}>15 minutes</option>
               <option value={60}>1 hour</option>
@@ -144,20 +144,20 @@ export const TracePublicationPanel: React.FC<TracePublicationPanelProps> = ({ wo
           </label>
         </div>
 
-        {error ? <p className="text-rose-700">{error}</p> : null}
-        {message ? <p className="text-emerald-800">{message}</p> : null}
+        {error ? <p className="text-[var(--ls-state-danger-fg)]">{error}</p> : null}
+        {message ? <p className="text-[var(--ls-state-success-fg)]">{message}</p> : null}
 
         <button
           type="submit"
           disabled={busy || eligible.length === 0}
-          className="rounded-md border border-[var(--ls-brand)] bg-[var(--ls-brand)] px-3.5 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+          className="rounded-md border border-[var(--ls-brand)] bg-[var(--ls-brand)] px-3.5 py-1.5 text-xs font-medium text-[var(--ls-on-brand)] disabled:opacity-50"
         >
           {busy ? 'Publishing...' : 'Publish trace link'}
         </button>
       </form>
 
       {shares.length > 0 ? (
-        <div className="divide-y divide-[var(--ls-border)] rounded-lg border border-[var(--ls-border)] bg-white text-xs">
+        <div className="divide-y divide-[var(--ls-border)] rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] text-xs">
           {shares.map((s) => (
             <div key={s.share_token} className="flex flex-wrap items-center justify-between gap-2 p-3">
               <div>
@@ -179,7 +179,7 @@ export const TracePublicationPanel: React.FC<TracePublicationPanelProps> = ({ wo
                         )
                         setMessage(`Copied ${window.location.origin}${s.viewer_path}`)
                       }}
-                      className="rounded border border-[var(--ls-border-strong)] bg-white px-2.5 py-1 font-medium text-[var(--ls-ink)]"
+                      className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1 font-medium text-[var(--ls-ink)]"
                     >
                       Copy URL
                     </button>
@@ -187,7 +187,7 @@ export const TracePublicationPanel: React.FC<TracePublicationPanelProps> = ({ wo
                       href={s.viewer_path}
                       target="_blank"
                       rel="noreferrer"
-                      className="rounded border border-[var(--ls-brand)] bg-white px-2.5 py-1 font-medium text-[var(--ls-brand)]"
+                      className="rounded border border-[var(--ls-brand)] bg-[var(--ls-surface)] px-2.5 py-1 font-medium text-[var(--ls-brand)]"
                     >
                       Open viewer
                     </a>
@@ -195,7 +195,7 @@ export const TracePublicationPanel: React.FC<TracePublicationPanelProps> = ({ wo
                       type="button"
                       disabled={busy}
                       onClick={() => void handleRevoke(s.share_token)}
-                      className="rounded border border-rose-300 bg-rose-50 px-2.5 py-1 font-medium text-rose-900 disabled:opacity-50"
+                      className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-2.5 py-1 font-medium text-[var(--ls-state-danger-fg)] disabled:opacity-50"
                     >
                       Revoke
                     </button>

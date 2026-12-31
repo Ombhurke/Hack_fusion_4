@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import { RefreshCw } from 'lucide-react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import { LocaleProvider } from '../../i18n/LocaleContext'
@@ -275,7 +276,7 @@ const AgentOperationsCenterContent: React.FC = () => {
         {error ? (
           <div
             role="alert"
-            className="rounded-lg border border-rose-300 bg-rose-50 px-4 py-3 text-xs text-rose-900"
+            className="rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-4 py-3 text-xs text-[var(--ls-state-danger-fg)]"
           >
             {error}
           </div>
@@ -298,7 +299,7 @@ const AgentOperationsCenterContent: React.FC = () => {
               >
                 {tab.label}
                 {tab.id === 'inbox' && inbox && inbox.total_count > 0 ? (
-                  <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900 tabular-nums">
+                  <span className="ml-1.5 rounded border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ls-state-warning-fg)] tabular-nums">
                     {inbox.total_count}
                   </span>
                 ) : null}
@@ -308,8 +309,9 @@ const AgentOperationsCenterContent: React.FC = () => {
           <button
             type="button"
             onClick={() => void refreshAll()}
-            className="mb-1.5 rounded-md border border-[var(--ls-border-strong)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+            className="mb-1.5 inline-flex items-center gap-1.5 rounded-[var(--ls-radius-button)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
           >
+            <RefreshCw className="h-3.5 w-3.5 shrink-0 text-[var(--ls-muted)]" strokeWidth={1.75} aria-hidden="true" />
             Refresh
           </button>
         </div>
@@ -317,7 +319,7 @@ const AgentOperationsCenterContent: React.FC = () => {
         {loading ? (
           <div
             role="status"
-            className="rounded-xl border border-[var(--ls-border)] bg-white p-6 text-xs text-[var(--ls-muted)]"
+            className="rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 text-xs text-[var(--ls-muted)]"
           >
             Loading operational records...
           </div>
@@ -326,7 +328,7 @@ const AgentOperationsCenterContent: React.FC = () => {
         {!loading && activeTab === 'workspace' ? (
           <section className="space-y-4">
             {/* Unified workspace header bar */}
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--ls-border)] bg-white px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] px-4 py-3">
               <div className="flex flex-wrap items-center gap-3">
                 <label className="flex items-center gap-1.5 text-xs text-[var(--ls-muted)]">
                   <span>Grievance</span>
@@ -338,7 +340,7 @@ const AgentOperationsCenterContent: React.FC = () => {
                       setSelectedRunId('all')
                       setActiveReplayEvent(null)
                     }}
-                    className="rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+                    className="rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
                   >
                     <option value="all">All grievances</option>
                     {grievanceOptions.map((ref) => (
@@ -357,7 +359,7 @@ const AgentOperationsCenterContent: React.FC = () => {
                       setSelectedRunId(e.target.value)
                       setActiveReplayEvent(null)
                     }}
-                    className="rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+                    className="rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
                   >
                     <option value="all">All runs ({runOptions.length})</option>
                     {runOptions.map((opt) => (
@@ -387,7 +389,7 @@ const AgentOperationsCenterContent: React.FC = () => {
                   onClick={() => setMode('live')}
                   className={`rounded px-2.5 py-1 font-medium transition-colors ${
                     mode === 'live'
-                      ? 'bg-white text-[var(--ls-ink)] shadow-xs'
+                      ? 'bg-[var(--ls-surface)] text-[var(--ls-ink)] shadow-xs'
                       : 'text-[var(--ls-muted)]'
                   }`}
                 >
@@ -398,7 +400,7 @@ const AgentOperationsCenterContent: React.FC = () => {
                   onClick={() => setMode('replay')}
                   className={`rounded px-2.5 py-1 font-medium transition-colors ${
                     mode === 'replay'
-                      ? 'bg-white text-[var(--ls-ink)] shadow-xs'
+                      ? 'bg-[var(--ls-surface)] text-[var(--ls-ink)] shadow-xs'
                       : 'text-[var(--ls-muted)]'
                   }`}
                 >
@@ -408,7 +410,7 @@ const AgentOperationsCenterContent: React.FC = () => {
             </div>
 
             {mode === 'replay' ? (
-              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-900">
+              <div className="rounded-lg border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-3.5 py-2 text-xs text-[var(--ls-state-warning-fg)]">
                 Replay mode active. Auto-refresh is paused so playback is not interrupted.
               </div>
             ) : null}
@@ -443,16 +445,16 @@ const AgentOperationsCenterContent: React.FC = () => {
           <section className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap gap-2 text-xs tabular-nums">
-                <span className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-[var(--ls-ink)]">
+                <span className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-[var(--ls-ink)]">
                   Total: {inbox?.total_count ?? 0}
                 </span>
-                <span className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 text-amber-900">
+                <span className="rounded-md border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-2.5 py-1 text-[var(--ls-state-warning-fg)]">
                   Approvals: {inbox?.pending_approvals_count ?? 0}
                 </span>
-                <span className="rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1 text-rose-900">
+                <span className="rounded-md border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-2.5 py-1 text-[var(--ls-state-danger-fg)]">
                   Failed: {inbox?.failed_count ?? 0}
                 </span>
-                <span className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-[var(--ls-muted)]">
+                <span className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-[var(--ls-muted)]">
                   Blocked: {inbox?.blocked_count ?? 0}
                 </span>
               </div>
@@ -460,7 +462,7 @@ const AgentOperationsCenterContent: React.FC = () => {
                 aria-label="Filter interventions by type"
                 value={kindFilter}
                 onChange={(e) => setKindFilter(e.target.value)}
-                className="rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+                className="rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
               >
                 <option value="all">All types</option>
                 <option value="pending_approval">Pending approvals</option>
@@ -474,18 +476,18 @@ const AgentOperationsCenterContent: React.FC = () => {
             {actionMessage ? (
               <div
                 role="status"
-                className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900"
+                className="rounded-md border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] px-3 py-2 text-xs text-[var(--ls-state-success-fg)]"
               >
                 {actionMessage}
               </div>
             ) : null}
 
             {!inbox || inbox.items.length === 0 ? (
-              <div className="rounded-xl border border-[var(--ls-border)] bg-white p-6 text-xs text-[var(--ls-muted)]">
+              <div className="rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 text-xs text-[var(--ls-muted)]">
                 No interventions match the current filter.
               </div>
             ) : (
-              <div className="divide-y divide-[var(--ls-border)] rounded-xl border border-[var(--ls-border)] bg-white">
+              <div className="divide-y divide-[var(--ls-border)] rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)]">
                 {inbox.items.map((item) => {
                   const isBusy = busyItemId === item.item_id
                   const wait = formatWaitingDuration(item.created_at)
@@ -513,7 +515,7 @@ const AgentOperationsCenterContent: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => jumpToWorkspace(item)}
-                            className="rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-1 font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+                            className="rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1 font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
                           >
                             View in workspace
                           </button>
@@ -522,7 +524,7 @@ const AgentOperationsCenterContent: React.FC = () => {
                               type="button"
                               disabled={isBusy}
                               onClick={() => void handleRetry(item.item_id, item.work_item_id!)}
-                              className="rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-1 font-medium text-[var(--ls-ink)] disabled:opacity-60"
+                              className="rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1 font-medium text-[var(--ls-ink)] disabled:opacity-60"
                             >
                               Retry
                             </button>
@@ -549,7 +551,7 @@ const AgentOperationsCenterContent: React.FC = () => {
         {!loading && activeTab === 'analytics' ? (
           <section className="space-y-4">
             {!analytics || !analytics.data_available ? (
-              <div className="rounded-xl border border-[var(--ls-border)] bg-white p-6 text-xs text-[var(--ls-muted)]">
+              <div className="rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 text-xs text-[var(--ls-muted)]">
                 Insufficient execution data recorded yet. Metrics display only verified backend
                 records.
               </div>
@@ -580,7 +582,7 @@ const AgentOperationsCenterContent: React.FC = () => {
                   ].map((m) => (
                     <div
                       key={m.label}
-                      className="rounded-xl border border-[var(--ls-border)] bg-white p-3.5"
+                      className="rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-3.5"
                     >
                       <p className="text-[11px] text-[var(--ls-muted)]">{m.label}</p>
                       <p className="mt-1 text-lg font-semibold text-[var(--ls-ink)] tabular-nums">
@@ -603,7 +605,7 @@ const AgentOperationsCenterContent: React.FC = () => {
         {!loading && activeTab === 'sanitized' ? (
           <section className="space-y-4">
             <TracePublicationPanel workItems={overview?.work_items ?? []} />
-            <div className="rounded-xl border border-[var(--ls-border)] bg-white px-4 py-3 text-xs text-[var(--ls-muted)]">
+            <div className="rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] px-4 py-3 text-xs text-[var(--ls-muted)]">
               Staff-authenticated preview of strict allowlist execution trace projection.
               Restricted events omitted:{' '}
               <span className="font-semibold text-[var(--ls-ink)] tabular-nums">
@@ -612,11 +614,11 @@ const AgentOperationsCenterContent: React.FC = () => {
               .
             </div>
             {!sanitized || sanitized.events.length === 0 ? (
-              <div className="rounded-xl border border-[var(--ls-border)] bg-white p-6 text-xs text-[var(--ls-muted)]">
+              <div className="rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 text-xs text-[var(--ls-muted)]">
                 No public-allowlisted trace events available.
               </div>
             ) : (
-              <div className="divide-y divide-[var(--ls-border)] rounded-xl border border-[var(--ls-border)] bg-white">
+              <div className="divide-y divide-[var(--ls-border)] rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)]">
                 {sanitized.events.map((ev, i) => (
                   <div
                     key={`${ev.run_id}:${ev.call_id ?? i}`}

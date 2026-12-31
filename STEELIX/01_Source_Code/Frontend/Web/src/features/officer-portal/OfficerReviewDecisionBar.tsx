@@ -456,10 +456,10 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
             else if (drawer === 'forward') void handleForward()
             else if (drawer === 'escalate') void handleEscalate()
           }}
-          className={`rounded-md px-3.5 py-1.5 text-xs font-semibold text-white disabled:opacity-50 ${
+          className={`rounded-md px-3.5 py-1.5 text-xs font-semibold disabled:opacity-50 ${
             drawer === 'reject'
-              ? 'bg-red-700 hover:bg-red-800'
-              : 'bg-[var(--ls-brand)] hover:bg-[var(--ls-brand-hover)]'
+              ? 'bg-[var(--ls-red-700)] text-white hover:opacity-90'
+              : 'bg-[var(--ls-brand)] text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]'
           }`}
         >
           {busy ? 'Processing...' : 'Confirm'}
@@ -542,7 +542,7 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
                         setMoreOpen(false)
                         toggleDrawer('escalate')
                       }}
-                      className="flex w-full items-center px-3.5 py-2 text-left text-sm text-amber-800 hover:bg-[var(--ls-state-warning-bg)]"
+                      className="flex w-full items-center px-3.5 py-2 text-left text-sm text-[var(--ls-state-warning-fg)] hover:bg-[var(--ls-state-warning-bg)]"
                     >
                       Escalate
                     </button>
@@ -622,34 +622,34 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
             <button
               type="button"
               onClick={() => toggleDrawer('request_info')}
-              className="min-h-11 rounded-md border border-slate-300 bg-white px-4 text-base font-medium text-slate-800 hover:bg-slate-50"
+              className="min-h-11 rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-4 text-base font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
             >
               Ask for details
             </button>
             <button
               type="button"
               onClick={() => toggleDrawer('forward')}
-              className="min-h-11 rounded-md border border-slate-300 bg-white px-4 text-base font-medium text-slate-800 hover:bg-slate-50"
+              className="min-h-11 rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-4 text-base font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
             >
               Send to another department
             </button>
             <button
               type="button"
               onClick={() => toggleDrawer('escalate')}
-              className="min-h-11 rounded-md border border-amber-300 bg-amber-50 px-4 text-base font-medium text-amber-950 hover:bg-amber-100"
+              className="min-h-11 rounded-md border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-4 text-base font-medium text-[var(--ls-state-warning-fg)] hover:opacity-90"
             >
               Escalate
             </button>
             <button
               type="button"
               onClick={() => toggleDrawer('reject')}
-              className="min-h-11 rounded-md border border-red-200 bg-red-50 px-4 text-base font-medium text-red-900 hover:bg-red-100"
+              className="min-h-11 rounded-md border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-4 text-base font-medium text-[var(--ls-state-danger-fg)] hover:opacity-90"
             >
               Reject
             </button>
           </div>
         ) : (
-          <span className="text-xs font-medium text-slate-500">
+          <span className="text-xs font-medium text-[var(--ls-muted)]">
             This case is finished ({canonicalStatus.toLowerCase()})
           </span>
         )}
@@ -660,8 +660,8 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
           role={message.kind === 'error' ? 'alert' : 'status'}
           className={`rounded border px-3 py-2 text-xs ${
             message.kind === 'error'
-              ? 'border-red-200 bg-red-50 text-red-900'
-              : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+              ? 'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)]'
+              : 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]'
           }`}
         >
           {message.text}

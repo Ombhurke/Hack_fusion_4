@@ -222,7 +222,7 @@ export const Open311AdapterSandbox: React.FC = () => {
         <p className="mt-1 text-xs text-[var(--ls-muted)]">{t('open311.sandboxSubtitle')}</p>
         <div
           role="note"
-          className="mt-3 rounded-[var(--ls-radius-control)] border border-[var(--ls-state-warning-border,theme(colors.amber.300))] bg-[var(--ls-state-warning-bg,theme(colors.amber.50))] px-3 py-2 text-xs text-amber-950"
+          className="mt-3 rounded-[var(--ls-radius-control)] border border-[var(--ls-state-warning-border,theme(colors.amber.300))] bg-[var(--ls-state-warning-bg,theme(colors.amber.50))] px-3 py-2 text-xs text-[var(--ls-state-warning-fg)]"
         >
           <span className="font-semibold">Live database write warning:</span> Submitting creates a
           real persisted grievance record and audit trail in the active database. Use Payload Preview
@@ -231,13 +231,13 @@ export const Open311AdapterSandbox: React.FC = () => {
       </div>
 
       {catalogError && (
-        <div role="alert" className="rounded-[var(--ls-radius-control)] border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+        <div role="alert" className="rounded-[var(--ls-radius-control)] border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-3 text-xs text-[var(--ls-state-danger-fg)]">
           Authoritative service catalog could not be loaded: {catalogError}
         </div>
       )}
 
       {errorMsg && (
-        <div role="alert" className="rounded-[var(--ls-radius-control)] border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+        <div role="alert" className="rounded-[var(--ls-radius-control)] border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-3 text-xs text-[var(--ls-state-danger-fg)]">
           {errorMsg}
         </div>
       )}
@@ -265,7 +265,7 @@ export const Open311AdapterSandbox: React.FC = () => {
                 }}
                 className={`rounded-[var(--ls-radius-control)] border p-3 text-left transition-colors ${
                   selectedService === svc.service_code
-                    ? 'border-[var(--ls-brand-800)] bg-[var(--ls-brand-50)]'
+                    ? 'border-[var(--ls-brand)] bg-[var(--ls-brand-50)]'
                     : 'border-[var(--ls-divider)] bg-[var(--ls-surface)] hover:bg-[var(--ls-hover)]'
                 }`}
               >
@@ -446,7 +446,7 @@ export const Open311AdapterSandbox: React.FC = () => {
         <button
           type="submit"
           disabled={isSubmitting || validation.issues.length > 0 || !confirmLiveWrite}
-          className="rounded-[var(--ls-radius-control)] bg-[var(--ls-brand-800)] px-4 py-2 text-xs font-medium text-white hover:opacity-95 disabled:opacity-50"
+          className="rounded-[var(--ls-radius-control)] bg-[var(--ls-brand)] px-4 py-2 text-xs font-medium text-[var(--ls-on-brand)] hover:opacity-95 disabled:opacity-50"
         >
           {isSubmitting
             ? t('open311.submitting')
@@ -456,7 +456,7 @@ export const Open311AdapterSandbox: React.FC = () => {
 
       {/* Submission Result */}
       {submissionResult && (
-        <div className="rounded-[var(--ls-radius-control)] border border-emerald-200 bg-emerald-50 p-3 text-xs">
+        <div className="rounded-[var(--ls-radius-control)] border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] p-3 text-xs">
           <div className="font-semibold text-[var(--ls-brand-800)]">
             {t('open311.createdTitle')}
           </div>
@@ -465,7 +465,7 @@ export const Open311AdapterSandbox: React.FC = () => {
             <span className="font-mono font-semibold">{submissionResult.service_request_id}</span>
           </div>
           {submissionResult.service_notice && (
-            <div className="mt-1 text-emerald-700">{submissionResult.service_notice}</div>
+            <div className="mt-1 text-[var(--ls-state-success-fg)]">{submissionResult.service_notice}</div>
           )}
         </div>
       )}
@@ -490,7 +490,7 @@ export const Open311AdapterSandbox: React.FC = () => {
           <button
             type="submit"
             disabled={lookupState === 'loading'}
-            className="rounded-[var(--ls-radius-control)] bg-slate-800 px-4 py-2 text-xs font-medium text-white hover:opacity-95 disabled:opacity-50"
+            className="rounded-[var(--ls-radius-control)] bg-[var(--ls-brand)] px-4 py-2 text-xs font-medium text-[var(--ls-on-brand)] hover:opacity-95 disabled:opacity-50"
           >
             {lookupState === 'loading' ? 'Looking up…' : t('open311.lookupButton')}
           </button>
@@ -511,7 +511,7 @@ export const Open311AdapterSandbox: React.FC = () => {
       {lookupState === 'error' && lookupError && (
         <div
           role="alert"
-          className="rounded-[var(--ls-radius-control)] border border-red-200 bg-red-50 p-3 text-xs text-red-700"
+          className="rounded-[var(--ls-radius-control)] border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-3 text-xs text-[var(--ls-state-danger-fg)]"
         >
           Lookup failed: {lookupError}
         </div>

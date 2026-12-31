@@ -29,8 +29,8 @@ export function PromptPreview({ preview, isValidating }: PromptPreviewProps) {
           <span
             className={`rounded border px-2 py-0.5 text-xs font-medium ${
               preview.valid
-                ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                : 'border-rose-300 bg-rose-50 text-rose-800'
+                ? 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]'
+                : 'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)]'
             }`}
           >
             {preview.valid ? 'Validation Passed' : `${preview.errors.length} Validation Error(s)`}
@@ -72,7 +72,7 @@ export function PromptPreview({ preview, isValidating }: PromptPreviewProps) {
             </div>
           </div>
 
-          <pre className="max-h-72 overflow-auto whitespace-pre-wrap rounded border border-[var(--ls-border)] bg-[#f8fafc] p-3 font-mono text-xs leading-relaxed text-[#0f172a]">
+          <pre className="max-h-72 overflow-auto whitespace-pre-wrap rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-3 font-mono text-xs leading-relaxed text-[var(--ls-heading)]">
             {preview.effective_prompt_preview}
           </pre>
 

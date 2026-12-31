@@ -7,15 +7,15 @@ export interface DelegationTreePanelProps {
 }
 
 const ASSIGNMENT_BADGE: Record<AiTaskAssignmentRecord['status'], string> = {
-  queued: 'border-slate-200 bg-slate-50 text-slate-700',
-  running: 'border-[#bfdbfe] bg-[#eff6ff] text-[#1d4ed8]',
-  waiting_children: 'border-[#fde68a] bg-[#fffbeb] text-[#92400e]',
-  waiting_approval: 'border-[#fed7aa] bg-[#fff7ed] text-[#9a3412]',
-  resume_due: 'border-[#fde68a] bg-[#fffbeb] text-[#92400e]',
-  completed: 'border-[#bbf7d0] bg-[#f0fdf4] text-[#166534]',
-  failed: 'border-[#fecaca] bg-[#fef2f2] text-[#991b1b]',
-  cancelled: 'border-slate-200 bg-slate-50 text-slate-600',
-  blocked: 'border-[#fecaca] bg-[#fef2f2] text-[#991b1b]',
+  queued: 'border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink-secondary)]',
+  running: 'border-[var(--ls-state-info-border)] bg-[var(--ls-state-info-bg)] text-[var(--ls-state-info-fg)]',
+  waiting_children: 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]',
+  waiting_approval: 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]',
+  resume_due: 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]',
+  completed: 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]',
+  failed: 'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)]',
+  cancelled: 'border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink-secondary)]',
+  blocked: 'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)]',
 }
 
 export const DelegationTreePanel: React.FC<DelegationTreePanelProps> = ({
@@ -38,7 +38,7 @@ export const DelegationTreePanel: React.FC<DelegationTreePanelProps> = ({
           <div
             key={node.id}
             style={{ marginLeft: `${Math.min(node.depth, 3) * 20}px` }}
-            className="rounded-md border border-[var(--ls-border)] bg-white p-3.5 space-y-1.5"
+            className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] p-3.5 space-y-1.5"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex flex-wrap items-center gap-2">
@@ -71,7 +71,7 @@ export const DelegationTreePanel: React.FC<DelegationTreePanelProps> = ({
                   <button
                     type="button"
                     onClick={() => onOpenGrievance(ref)}
-                    className="font-semibold text-[#14213d] underline underline-offset-2 hover:text-[#8b1e24]"
+                    className="font-semibold text-[var(--ls-heading)] underline underline-offset-2 hover:text-[var(--ls-state-danger-fg)]"
                   >
                     Open {ref}
                   </button>
@@ -84,13 +84,13 @@ export const DelegationTreePanel: React.FC<DelegationTreePanelProps> = ({
             <p className="text-xs text-[var(--ls-ink)]">{node.brief}</p>
 
             {node.result_summary && (
-              <div className="rounded border border-slate-200 bg-[var(--ls-surface-paper)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]">
+              <div className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]">
                 <strong>Result:</strong> {node.result_summary}
               </div>
             )}
 
             {node.outcome_detail && (
-              <div className="rounded border border-[#fecaca] bg-[#fef2f2] px-2.5 py-1.5 text-xs text-[#991b1b]">
+              <div className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-2.5 py-1.5 text-xs text-[var(--ls-state-danger-fg)]">
                 {node.outcome_detail}
               </div>
             )}

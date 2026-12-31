@@ -184,7 +184,7 @@ export const ContractorEvidenceReviewSection: React.FC<ContractorEvidenceReviewS
 
   if (error && items.length === 0) {
     return (
-      <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900">
+      <p role="alert" className="rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-3 py-2 text-xs text-[var(--ls-state-danger-fg)]">
         {error}
       </p>
     )
@@ -202,7 +202,7 @@ export const ContractorEvidenceReviewSection: React.FC<ContractorEvidenceReviewS
         </p>
       ) : null}
       {error ? (
-        <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900">
+        <p role="alert" className="rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-3 py-2 text-xs text-[var(--ls-state-danger-fg)]">
           {error}
         </p>
       ) : null}
@@ -225,8 +225,8 @@ export const ContractorEvidenceReviewSection: React.FC<ContractorEvidenceReviewS
                     <span
                       className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
                         role === 'BEFORE'
-                          ? 'border-sky-200 bg-sky-50 text-sky-900'
-                          : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                          ? 'border-[var(--ls-state-info-border)] bg-[var(--ls-state-info-bg)] text-[var(--ls-state-info-fg)]'
+                          : 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]'
                       }`}
                     >
                       {role}
@@ -250,7 +250,7 @@ export const ContractorEvidenceReviewSection: React.FC<ContractorEvidenceReviewS
                     </p>
                   ) : null}
                   {isPending && gps.flagged ? (
-                    <p className="text-[11px] font-medium text-amber-800">
+                    <p className="text-[11px] font-medium text-[var(--ls-state-warning-fg)]">
                       Location check flagged — inspect the photo carefully before approving.
                     </p>
                   ) : null}
@@ -277,7 +277,7 @@ export const ContractorEvidenceReviewSection: React.FC<ContractorEvidenceReviewS
                         type="button"
                         disabled={actionBusyId === ev.id}
                         onClick={() => void handleDecision(ev, 'APPROVE')}
-                        className="rounded-md bg-emerald-700 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-800 disabled:opacity-50"
+                        className="rounded-md bg-[var(--ls-green-700)] px-2.5 py-1 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
                       >
                         {actionBusyId === ev.id
                           ? 'Saving…'
@@ -293,7 +293,7 @@ export const ContractorEvidenceReviewSection: React.FC<ContractorEvidenceReviewS
                           setRejectReason('')
                           setError(null)
                         }}
-                        className="rounded-md border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-800 hover:bg-red-50 disabled:opacity-50"
+                        className="rounded-md border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ls-state-danger-fg)] hover:bg-[var(--ls-state-danger-bg)] disabled:opacity-50"
                       >
                         {role === 'BEFORE' ? 'Reject BEFORE' : 'Reject to Rework'}
                       </button>
@@ -315,7 +315,7 @@ export const ContractorEvidenceReviewSection: React.FC<ContractorEvidenceReviewS
                     type="button"
                     disabled={actionBusyId === ev.id}
                     onClick={() => void handleDecision(ev, 'REJECT')}
-                    className="rounded-md bg-red-700 px-2.5 py-1 text-xs font-medium text-white hover:bg-red-800 disabled:opacity-50"
+                    className="rounded-md bg-[var(--ls-red-700)] px-2.5 py-1 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
                   >
                     {actionBusyId === ev.id ? 'Saving…' : 'Confirm reject'}
                   </button>

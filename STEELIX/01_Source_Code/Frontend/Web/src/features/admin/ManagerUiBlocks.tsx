@@ -243,8 +243,8 @@ async function blockFetch(path: string, init: RequestInit = {}): Promise<Respons
 }
 
 function diffLineClass(kind: DiffLineItem['kind']): string {
-  if (kind === 'added') return 'bg-emerald-50 text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200'
-  if (kind === 'removed') return 'bg-red-50 text-red-900 dark:bg-red-950/40 dark:text-red-200'
+  if (kind === 'added') return 'bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]'
+  if (kind === 'removed') return 'bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)]'
   if (kind === 'header') return 'bg-[var(--ls-surface-subtle)] text-[var(--ls-muted)]'
   return 'text-[var(--ls-ink-secondary)]'
 }
@@ -475,7 +475,7 @@ const ConfigDiffCardComponent: React.FC<{
         </div>
       )}
       {card.validation_errors.length > 0 && (
-        <div className="mt-2 rounded border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] text-red-900">
+        <div className="mt-2 rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-2.5 py-1.5 text-[11px] text-[var(--ls-state-danger-fg)]">
           {card.validation_errors.join(' · ')}
         </div>
       )}
@@ -802,7 +802,7 @@ const PolicyComparisonComponent: React.FC<{ data: PolicyComparisonData }> = ({ d
 const ErrorReportComponent: React.FC<{ data: ErrorReportData }> = ({ data }) => (
   <div
     role="alert"
-    className="rounded-lg border border-red-200 bg-red-50/70 p-3 text-xs text-red-950 dark:border-red-900 dark:bg-red-950/30 dark:text-red-100"
+    className="rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-3 text-xs text-[var(--ls-state-danger-fg)]"
   >
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span className="font-semibold">{data.title}</span>
@@ -942,18 +942,18 @@ const WorkforceTableComponent: React.FC<{
                     {r.open_grievances}
                   </td>
                   <td className="py-1.5 pr-2 text-right font-mono text-[10px] tabular-nums">
-                    <span className={r.completed_jobs_with_open_cases ? 'font-medium text-amber-800 dark:text-amber-300' : 'text-[var(--ls-ink-secondary)]'}>
+                    <span className={r.completed_jobs_with_open_cases ? 'font-medium text-[var(--ls-state-warning-fg)]' : 'text-[var(--ls-ink-secondary)]'}>
                       {r.completed_jobs}
                     </span>
                     {r.completed_jobs_with_open_cases && (
-                      <div className="text-[10px] text-amber-800 dark:text-amber-300">Not resolved</div>
+                      <div className="text-[10px] text-[var(--ls-state-warning-fg)]">Not resolved</div>
                     )}
                   </td>
                   <td className="py-1.5 pr-2 text-right font-mono text-[10px] text-[var(--ls-ink-secondary)] tabular-nums">
                     {r.waiting_threads}
                   </td>
                   <td className="py-1.5 pr-2 text-right font-mono text-[10px] tabular-nums">
-                    <span className={r.dead_letter_jobs > 0 ? 'font-medium text-red-700 dark:text-red-300' : 'text-[var(--ls-muted)]'}>
+                    <span className={r.dead_letter_jobs > 0 ? 'font-medium text-[var(--ls-state-danger-fg)]' : 'text-[var(--ls-muted)]'}>
                       {r.dead_letter_jobs}
                     </span>
                   </td>

@@ -10,10 +10,10 @@ export interface CalendarEventCardProps {
 }
 
 const PRIORITY_BADGE_STYLES: Record<string, string> = {
-  CRITICAL: 'border-red-300 bg-red-50 text-red-800',
-  HIGH: 'border-amber-300 bg-amber-50 text-amber-800',
-  MEDIUM: 'border-[var(--ls-border)] bg-slate-100 text-[var(--ls-ink)]',
-  LOW: 'border-[var(--ls-border)] bg-[var(--ls-surface-paper)] text-[var(--ls-muted)]',
+  CRITICAL: 'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)]',
+  HIGH: 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]',
+  MEDIUM: 'border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink)]',
+  LOW: 'border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] text-[var(--ls-muted)]',
 }
 
 export const CalendarEventCard: React.FC<CalendarEventCardProps> = ({
@@ -25,7 +25,7 @@ export const CalendarEventCard: React.FC<CalendarEventCardProps> = ({
   const isSla = event.event_type === 'SLA_DUE'
   const priorityStyle =
     (event.priority && PRIORITY_BADGE_STYLES[event.priority]) ||
-    'border-[var(--ls-border)] bg-[var(--ls-surface-paper)] text-[var(--ls-ink)]'
+    'border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink)]'
 
   const eventDisplayDate = event.event_timestamp
     ? formatDateTime(event.event_timestamp)
@@ -45,12 +45,12 @@ export const CalendarEventCard: React.FC<CalendarEventCardProps> = ({
         type="button"
         onClick={() => onSelectEvent?.(event)}
         aria-label={accessibleLabel}
-        className={`w-full rounded border px-1.5 py-1 text-left text-[11px] transition-colors focus:outline-none focus:ring-2 focus:ring-slate-500 ${
+        className={`w-full rounded border px-1.5 py-1 text-left text-[11px] transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--ls-focus-ring)] ${
           event.is_overdue
-            ? 'border-red-300 bg-red-50 text-red-900 hover:bg-red-100'
+            ? 'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)] hover:opacity-90'
             : isSla
-              ? 'border-amber-300 bg-amber-50 text-amber-950 hover:bg-amber-100'
-              : 'border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]'
+              ? 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)] hover:opacity-90'
+              : 'border-[var(--ls-border)] bg-[var(--ls-surface)] text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]'
         }`}
       >
         <div className="flex items-center justify-between gap-1">
@@ -67,7 +67,7 @@ export const CalendarEventCard: React.FC<CalendarEventCardProps> = ({
   return (
     <article
       aria-label={accessibleLabel}
-      className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-2xs"
+      className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 shadow-2xs"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="space-y-1">
@@ -78,8 +78,8 @@ export const CalendarEventCard: React.FC<CalendarEventCardProps> = ({
             <span
               className={`rounded border px-2 py-0.5 text-[11px] font-medium ${
                 isSla
-                  ? 'border-amber-300 bg-amber-50 text-amber-900'
-                  : 'border-[var(--ls-border)] bg-slate-100 text-[var(--ls-ink)]'
+                  ? 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]'
+                  : 'border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink)]'
               }`}
             >
               {isSla
@@ -92,7 +92,7 @@ export const CalendarEventCard: React.FC<CalendarEventCardProps> = ({
               </span>
             ) : null}
             {event.is_overdue ? (
-              <span className="rounded border border-red-300 bg-red-50 px-2 py-0.5 text-[11px] font-medium text-red-800">
+              <span className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-state-danger-fg)]">
                 {t('officerCalendar.overdueBadge')}
               </span>
             ) : null}
@@ -104,7 +104,7 @@ export const CalendarEventCard: React.FC<CalendarEventCardProps> = ({
           <button
             type="button"
             onClick={() => onSelectEvent(event)}
-            className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] focus:outline-none focus:ring-2 focus:ring-slate-500"
+            className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-focus-ring)]"
           >
             {t('officerCalendar.inspectDetails')}
           </button>

@@ -19,38 +19,38 @@ function getRunStatusPresentation(status: RunStatus): { label: string; classes: 
     case 'completed':
       return {
         label: 'Confirmed Success',
-        classes: 'border-emerald-300 bg-emerald-50 text-emerald-800',
+        classes: 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]',
       }
     case 'running':
       return {
         label: 'Running Execution',
-        classes: 'border-slate-300 bg-slate-100 text-[#14213d]',
+        classes: 'border-[var(--ls-border-strong)] bg-[var(--ls-surface-subtle)] text-[var(--ls-heading)]',
       }
     case 'queued':
       return {
         label: 'Proposed / Queued',
-        classes: 'border-slate-300 bg-slate-100 text-[#14213d]',
+        classes: 'border-[var(--ls-border-strong)] bg-[var(--ls-surface-subtle)] text-[var(--ls-heading)]',
       }
     case 'waiting_for_input':
       return {
         label: 'Waiting for Approval / Input',
-        classes: 'border-amber-300 bg-amber-50 text-amber-800',
+        classes: 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]',
       }
     case 'interrupted':
       return {
         label: 'Paused for Review',
-        classes: 'border-amber-300 bg-amber-50 text-amber-800',
+        classes: 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]',
       }
     case 'cancelled':
       return {
         label: 'Cancelled',
-        classes: 'border-slate-300 bg-slate-100 text-[var(--ls-muted)]',
+        classes: 'border-[var(--ls-border-strong)] bg-[var(--ls-surface-subtle)] text-[var(--ls-muted)]',
       }
     case 'failed':
     default:
       return {
         label: 'Failed / Blocked Execution',
-        classes: 'border-rose-300 bg-rose-50 text-[#8b1e24]',
+        classes: 'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)]',
       }
   }
 }
@@ -71,7 +71,7 @@ export function ActivityRunCard({
 
   return (
     <div
-      className="min-w-0 overflow-hidden rounded-lg border border-[var(--ls-divider)] bg-white p-3 text-xs"
+      className="min-w-0 overflow-hidden rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-3 text-xs"
       data-testid={`activity-run-${run.id}`}
     >
       <div className="flex min-w-0 items-center justify-between gap-2">
@@ -92,7 +92,7 @@ export function ActivityRunCard({
       {run.status === 'interrupted' ? (
         <div
           role="status"
-          className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-900"
+          className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] p-2.5 text-xs text-[var(--ls-state-warning-fg)]"
         >
           <div>
             <span className="font-mono font-semibold">{run.error_code ?? 'INTERRUPTED_RESUMABLE'}</span>
@@ -103,7 +103,7 @@ export function ActivityRunCard({
               type="button"
               disabled={isResuming}
               onClick={() => onResumeRun(run.id)}
-              className="rounded bg-[#14213d] px-2.5 py-1 text-[11px] font-medium text-white hover:opacity-95 disabled:opacity-50"
+              className="rounded bg-[var(--ls-heading)] px-2.5 py-1 text-[11px] font-medium text-[var(--ls-on-brand)] hover:opacity-95 disabled:opacity-50"
             >
               {isResuming ? 'Resuming…' : 'Resume Run'}
             </button>
@@ -114,7 +114,7 @@ export function ActivityRunCard({
       {run.status === 'failed' && (run.error_code || run.error_detail) ? (
         <div
           role="alert"
-          className="mt-2 rounded border border-rose-300 bg-rose-50 p-2.5 text-xs text-[#8b1e24]"
+          className="mt-2 rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-2.5 text-xs text-[var(--ls-state-danger-fg)]"
         >
           <span className="font-mono font-semibold">{run.error_code ?? 'RUN_FAILED'}</span>
           {run.error_detail ? `: ${run.error_detail}` : ''}

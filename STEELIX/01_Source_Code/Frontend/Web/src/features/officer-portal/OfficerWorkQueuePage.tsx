@@ -863,7 +863,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
 
   if (!authSession?.isAuthenticated) {
     return (
-      <div className="min-h-screen bg-[var(--ls-surface-paper)]">
+      <div className="min-h-screen bg-[var(--ls-surface-subtle)]">
         <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-[var(--ls-muted)]">
           {t('officerQueue.authNotice')}
         </div>
@@ -1038,7 +1038,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                           handleResetFilters()
                           close()
                         }}
-                        className="text-xs font-medium text-[var(--ls-brand-700)] hover:underline"
+                        className="text-xs font-medium text-[var(--ls-ink-secondary)] hover:underline"
                       >
                         {t('officerQueue.resetFilters')}
                       </button>
@@ -1304,7 +1304,7 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
                       onClick={() => updateFilter('priority', summary.key)}
                       className={`inline-flex items-center gap-2 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
                         active
-                          ? 'border-[var(--ls-brand-800)] bg-[var(--ls-brand-100)] text-[var(--ls-ink)]'
+                          ? 'border-[var(--ls-border-strong)] bg-[var(--ls-selected)] text-[var(--ls-ink)]'
                           : 'border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]'
                       }`}
                     >
@@ -1649,12 +1649,12 @@ export const OfficerWorkQueueContent: React.FC<OfficerWorkQueueContentProps> = (
           {accessDenied ? (
             <section
               role="alert"
-              className="rounded-lg border border-red-200 bg-red-50 p-6 shadow-xs"
+              className="rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-6 shadow-xs"
             >
-              <h2 className="text-base font-semibold text-red-900">
+              <h2 className="text-base font-semibold text-[var(--ls-state-danger-fg)]">
                 {t('officerQueue.accessDeniedHeading')}
               </h2>
-              <p className="mt-1.5 text-sm text-red-800">{t('officerQueue.accessDeniedBody')}</p>
+              <p className="mt-1.5 text-sm text-[var(--ls-state-danger-fg)]">{t('officerQueue.accessDeniedBody')}</p>
             </section>
           ) : selectedCase ? (
             <div className="min-h-0 flex-1 lg:overflow-y-auto">

@@ -1,4 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  ArrowLeft,
+  BookOpen,
+  Bot,
+  CirclePause,
+  CirclePlay,
+  LayoutDashboard,
+  Plug,
+  Settings2,
+  Users,
+} from 'lucide-react'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import {
   Button,
@@ -918,6 +929,7 @@ export function AdminAiEmployeesPage({
             <Button
               variant="secondary"
               size="sm"
+              leadingIcon={<ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />}
               onClick={() => guardDirtyNavigation(() => navigateSpa('/admin/departments'))}
             >
               All departments
@@ -927,6 +939,13 @@ export function AdminAiEmployeesPage({
             <Button
               variant={selectedPersistedEmployee.status === 'paused' ? 'primary' : 'secondary'}
               size="sm"
+              leadingIcon={
+                selectedPersistedEmployee.status === 'paused' ? (
+                  <CirclePlay className="h-3.5 w-3.5" strokeWidth={1.75} />
+                ) : (
+                  <CirclePause className="h-3.5 w-3.5" strokeWidth={1.75} />
+                )
+              }
               onClick={() => void handleToggleLifecycle()}
               disabled={isTogglingLifecycle}
             >
@@ -989,7 +1008,7 @@ export function AdminAiEmployeesPage({
                           onClick={() => handleSelectDepartment(dept)}
                           className={`w-full rounded-[var(--ls-radius-control)] border px-2.5 py-2 text-left transition-colors ${
                             isSel
-                              ? 'border-[var(--ls-brand-800)] bg-[var(--ls-brand-50)]'
+                              ? 'border-[var(--ls-border-strong)] bg-[var(--ls-selected)]'
                               : 'border-transparent hover:bg-[var(--ls-hover)]'
                           }`}
                         >
@@ -1038,12 +1057,12 @@ export function AdminAiEmployeesPage({
                     }
                   }}
                   options={[
-                    { value: 'overview', label: 'Overview' },
-                    { value: 'members', label: 'Members' },
-                    { value: 'employee', label: 'AI employee' },
-                    { value: 'knowledge', label: 'Knowledge' },
-                    { value: 'integrations', label: 'Integrations' },
-                    { value: 'settings', label: 'Department settings' },
+                    { value: 'overview', label: 'Overview', icon: <LayoutDashboard className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" /> },
+                    { value: 'members', label: 'Members', icon: <Users className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" /> },
+                    { value: 'employee', label: 'AI employee', icon: <Bot className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" /> },
+                    { value: 'knowledge', label: 'Knowledge', icon: <BookOpen className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" /> },
+                    { value: 'integrations', label: 'Integrations', icon: <Plug className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" /> },
+                    { value: 'settings', label: 'Department settings', icon: <Settings2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" /> },
                   ]}
                 />
               ) : null}
@@ -1193,7 +1212,7 @@ export function AdminAiEmployeesPage({
                             onClick={() => setActiveSection(sec.id)}
                             className={`rounded-[var(--ls-radius-control)] border px-2.5 py-1.5 text-xs font-medium transition-colors ${
                               activeSection === sec.id
-                                ? 'border-[var(--ls-brand-800)] bg-[var(--ls-brand-800)] text-white'
+                                ? 'border-[var(--ls-brand)] bg-[var(--ls-brand)] text-[var(--ls-on-brand)]'
                                 : 'border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)]'
                             }`}
                           >

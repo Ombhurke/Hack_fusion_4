@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ChevronLeft, ChevronRight, SlidersHorizontal } from 'lucide-react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import { CitizenLoginPage } from '../public/AuthPages'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
@@ -313,7 +314,7 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
 
   if (!authSession?.isAuthenticated) {
     return (
-      <div className="min-h-screen bg-[var(--ls-surface-paper)]">
+      <div className="min-h-screen bg-[var(--ls-surface-subtle)]">
         <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-[var(--ls-muted)]">
           {t('officerQueue.authNotice')}
         </div>
@@ -328,13 +329,13 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
         {loadError ? (
           <div
             role="alert"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-xs text-red-900"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-4 text-xs text-[var(--ls-state-danger-fg)]"
           >
             <span>{loadError}</span>
             <button
               type="button"
               onClick={() => void loadCalendar()}
-              className="rounded-md border border-red-300 bg-white px-3 py-1.5 text-xs font-medium text-red-900"
+              className="rounded-md border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-state-danger-fg)]"
             >
               {t('common.retry')}
             </button>
@@ -342,7 +343,7 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
         ) : null}
 
         {!accessDenied && (
-          <section className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs space-y-3">
+          <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 shadow-xs space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-3">
                 <div className="flex items-center gap-2" role="group" aria-label={t('officerCalendar.heading')}>
@@ -354,8 +355,8 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
                       onClick={() => updateCalendarView(mode)}
                       className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
                         view === mode
-                          ? 'bg-[var(--ls-brand-800)] text-white'
-                          : 'border border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]'
+                          ? 'bg-[var(--ls-brand)] text-[var(--ls-on-brand)]'
+                          : 'border border-[var(--ls-border)] bg-[var(--ls-surface)] text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]'
                       }`}
                     >
                       {t(`officerCalendar.views.${mode}`)}
@@ -369,7 +370,7 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
                   <button
                     type="button"
                     onClick={() => updateCalendarView('month', anchorDate)}
-                    className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                    className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
                   >
                     &larr; Month
                   </button>
@@ -377,21 +378,21 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
                 <button
                   type="button"
                   onClick={() => updateCalendarView(view, shiftAnchor(view, anchorDate, -1))}
-                  className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                  className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
                 >
                   {t('officerCalendar.prevPeriod')}
                 </button>
                 <button
                   type="button"
                   onClick={() => updateCalendarView(view, getTodayIso())}
-                  className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                  className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
                 >
                   {t('officerCalendar.today')}
                 </button>
                 <button
                   type="button"
                   onClick={() => updateCalendarView(view, shiftAnchor(view, anchorDate, 1))}
-                  className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                  className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
                 >
                   {t('officerCalendar.nextPeriod')}
                 </button>
@@ -435,7 +436,7 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
             {selectedEvent ? (
               <section
                 ref={selectedEventSectionRef}
-                className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs"
+                className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-5 shadow-xs"
               >
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
@@ -449,14 +450,14 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
                           `/officer/grievances/${encodeURIComponent(selectedEvent.tracking_ref)}`,
                         )
                       }
-                      className="rounded-md bg-[var(--ls-brand-800)] px-2.5 py-1 text-xs font-medium text-white hover:bg-[var(--ls-brand-700)]"
+                      className="rounded-md bg-[var(--ls-brand)] px-2.5 py-1 text-xs font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
                     >
                       Open Case
                     </button>
                     <button
                       type="button"
                       onClick={() => setSelectedEvent(null)}
-                      className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)]"
+                      className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)]"
                     >
                       {t('officerQueue.closePreview')}
                     </button>
@@ -485,16 +486,16 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
         {accessDenied ? (
           <section
             role="alert"
-            className="rounded-lg border border-red-200 bg-red-50 p-6 shadow-xs"
+            className="rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-6 shadow-xs"
           >
-            <h1 className="text-base font-semibold text-red-900">
+            <h1 className="text-base font-semibold text-[var(--ls-state-danger-fg)]">
               {t('officerQueue.accessDeniedHeading')}
             </h1>
-            <p className="mt-1.5 text-sm text-red-800">{t('officerQueue.accessDeniedBody')}</p>
+            <p className="mt-1.5 text-sm text-[var(--ls-state-danger-fg)]">{t('officerQueue.accessDeniedBody')}</p>
           </section>
         ) : (
           <>
-            <section className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3 shadow-xs">
+            <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-4 py-3 shadow-xs">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-3">
                   <span
@@ -504,8 +505,8 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
                   >
                     {periodLabel}
                   </span>
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-state-success-fg)]">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[var(--ls-state-success-icon)]" />
                     Live
                   </span>
                 </div>
@@ -516,8 +517,9 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
                     type="button"
                     aria-expanded={filtersOpen}
                     onClick={() => setFiltersOpen((prev) => !prev)}
-                    className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                    className="inline-flex items-center gap-1.5 rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
                   >
+                    <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-[var(--ls-muted)]" strokeWidth={1.75} aria-hidden="true" />
                     {filtersOpen ? 'Hide filters' : 'Filters'}
                     {activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
                   </button>
@@ -525,7 +527,7 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
                   <div
                     role="group"
                     aria-label={t('officerCalendar.viewSwitcherLabel')}
-                    className="inline-flex rounded-md border border-[var(--ls-border)] bg-slate-100 p-0.5"
+                    className="inline-flex rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-0.5"
                   >
                     {(['month', 'week', 'day'] as CalendarViewMode[]).map((mode) => (
                       <button
@@ -533,9 +535,9 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
                         type="button"
                         aria-pressed={view === mode}
                         onClick={() => updateCalendarView(mode)}
-                        className={`rounded px-2.5 py-1 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-slate-500 ${
+                        className={`rounded px-2.5 py-1 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[var(--ls-focus-ring)] ${
                           view === mode
-                            ? 'bg-white text-[var(--ls-ink)] shadow-2xs'
+                            ? 'bg-[var(--ls-surface)] text-[var(--ls-ink)] shadow-2xs'
                             : 'text-[var(--ls-muted)] hover:text-[var(--ls-ink)]'
                         }`}
                       >
@@ -549,38 +551,41 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
                       <button
                         type="button"
                         onClick={() => updateCalendarView('month', anchorDate)}
-                        className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] focus:outline-none focus:ring-2 focus:ring-slate-500"
+                        className="inline-flex items-center gap-1 rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-focus-ring)]"
                       >
-                        &larr; Month
+                        <ChevronLeft className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                        Month
                       </button>
                     ) : null}
                     <button
                       type="button"
                       onClick={() => updateCalendarView(view, shiftAnchor(view, anchorDate, -1))}
-                      className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] focus:outline-none focus:ring-2 focus:ring-slate-500"
+                      className="inline-flex items-center gap-1 rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-focus-ring)]"
                     >
+                      <ChevronLeft className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                       {t('officerCalendar.prevPeriod')}
                     </button>
                     <button
                       type="button"
                       onClick={() => updateCalendarView(view, getTodayIso())}
-                      className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] focus:outline-none focus:ring-2 focus:ring-slate-500"
+                      className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-focus-ring)]"
                     >
                       {t('officerCalendar.today')}
                     </button>
                     <button
                       type="button"
                       onClick={() => updateCalendarView(view, shiftAnchor(view, anchorDate, 1))}
-                      className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] focus:outline-none focus:ring-2 focus:ring-slate-500"
+                      className="inline-flex items-center gap-1 rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-focus-ring)]"
                     >
                       {t('officerCalendar.nextPeriod')}
+                      <ChevronRight className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                     </button>
                   </div>
                 </div>
               </div>
 
               {data && data.summary.missing_sla_count > 0 && data.data_availability.sla_unavailable_reason ? (
-                <div className="mt-2.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+                <div className="mt-2.5 rounded-lg border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-3 py-2 text-xs text-[var(--ls-state-warning-fg)]">
                   {data.data_availability.sla_unavailable_reason}
                 </div>
               ) : null}
@@ -598,13 +603,13 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
             {loadError ? (
               <section
                 role="alert"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-4 text-sm text-[var(--ls-state-danger-fg)]"
               >
                 <span>{loadError}</span>
                 <button
                   type="button"
                   onClick={() => void loadCalendar()}
-                  className="rounded-md border border-red-300 bg-white px-3 py-1 text-xs font-medium text-red-800 hover:bg-red-100"
+                  className="rounded-md border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] px-3 py-1 text-xs font-medium text-[var(--ls-state-danger-fg)] hover:bg-[var(--ls-state-danger-bg)]"
                 >
                   {t('officerPerformance.retry')}
                 </button>
@@ -618,7 +623,7 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
                 {/* Workload Summary Indicators */}
                 <section aria-label={t('officerCalendar.summaryHeading')}>
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-                    <div className="rounded-lg border border-[var(--ls-border)] bg-white px-3.5 py-2.5 shadow-xs">
+                    <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3.5 py-2.5 shadow-xs">
                       <p className="text-[11px] text-[var(--ls-muted)]">
                         {t('officerCalendar.summary.assigned')}
                       </p>
@@ -626,15 +631,15 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
                         {data.summary.assigned_count}
                       </p>
                     </div>
-                    <div className="rounded-lg border border-[var(--ls-border)] bg-white px-3.5 py-2.5 shadow-xs">
+                    <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3.5 py-2.5 shadow-xs">
                       <p className="text-[11px] text-[var(--ls-muted)]">
                         {t('officerCalendar.summary.unassigned')}
                       </p>
-                      <p className="mt-0.5 text-xl font-semibold tabular-nums text-amber-700">
+                      <p className="mt-0.5 text-xl font-semibold tabular-nums text-[var(--ls-state-warning-fg)]">
                         {data.summary.unassigned_count}
                       </p>
                     </div>
-                    <div className="rounded-lg border border-[var(--ls-border)] bg-white px-3.5 py-2.5 shadow-xs">
+                    <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3.5 py-2.5 shadow-xs">
                       <p className="text-[11px] text-[var(--ls-muted)]">
                         {t('officerCalendar.summary.criticalHigh')}
                       </p>
@@ -642,23 +647,23 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
                         {data.summary.critical_high_count}
                       </p>
                     </div>
-                    <div className="rounded-lg border border-[var(--ls-border)] bg-white px-3.5 py-2.5 shadow-xs">
+                    <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3.5 py-2.5 shadow-xs">
                       <p className="text-[11px] text-[var(--ls-muted)]">
                         {t('officerCalendar.summary.upcomingDeadlines')}
                       </p>
-                      <p className="mt-0.5 text-xl font-semibold tabular-nums text-[var(--ls-brand-800)]">
+                      <p className="mt-0.5 text-xl font-semibold tabular-nums text-[var(--ls-ink)]">
                         {data.summary.upcoming_verified_deadlines}
                       </p>
                     </div>
-                    <div className="rounded-lg border border-[var(--ls-border)] bg-white px-3.5 py-2.5 shadow-xs">
+                    <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3.5 py-2.5 shadow-xs">
                       <p className="text-[11px] text-[var(--ls-muted)]">
                         {t('officerCalendar.summary.overdueDeadlines')}
                       </p>
-                      <p className="mt-0.5 text-xl font-semibold tabular-nums text-red-700">
+                      <p className="mt-0.5 text-xl font-semibold tabular-nums text-[var(--ls-state-danger-fg)]">
                         {data.summary.overdue_verified_deadlines}
                       </p>
                     </div>
-                    <div className="rounded-lg border border-[var(--ls-border)] bg-white px-3.5 py-2.5 shadow-xs">
+                    <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3.5 py-2.5 shadow-xs">
                       <p className="text-[11px] text-[var(--ls-muted)]">
                         {t('officerCalendar.summary.missingSla')}
                       </p>
@@ -670,7 +675,7 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
                 </section>
 
                 {data.is_empty ? (
-                  <section className="rounded-lg border border-[var(--ls-border)] bg-white p-8 text-center shadow-xs">
+                  <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-8 text-center shadow-xs">
                     <h2 className="text-base font-semibold text-[var(--ls-ink)]">
                       {t('officerCalendar.emptyHeading')}
                     </h2>
@@ -705,7 +710,7 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
                   <section
                     ref={selectedEventSectionRef}
                     aria-label={t('officerCalendar.selectedEventHeading')}
-                    className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs"
+                    className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-5 shadow-xs"
                   >
                     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                       <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
@@ -719,14 +724,14 @@ export const OfficerWorkloadCalendarContent: React.FC<OfficerWorkloadCalendarPro
                               `/officer/grievances/${encodeURIComponent(selectedEvent.tracking_ref)}`,
                             )
                           }
-                          className="rounded-md bg-[var(--ls-brand-800)] px-2.5 py-1 text-xs font-medium text-white hover:bg-[var(--ls-brand-700)]"
+                          className="rounded-md bg-[var(--ls-brand)] px-2.5 py-1 text-xs font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
                         >
                           Open Case
                         </button>
                         <button
                           type="button"
                           onClick={() => setSelectedEvent(null)}
-                          className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                          className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
                         >
                           {t('officerQueue.closePreview')}
                         </button>

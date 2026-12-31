@@ -137,7 +137,7 @@ export const FieldContactsPanel: React.FC<FieldContactsPanelProps> = ({
             type="text"
             value={displayName}
             onChange={(e) => setDisplayName(e.target.value)}
-            className="w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-white px-3 py-2 text-xs text-[var(--ls-ink)]"
+            className="w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 py-2 text-xs text-[var(--ls-ink)]"
           />
         </label>
         <label className="block space-y-1 text-xs">
@@ -146,7 +146,7 @@ export const FieldContactsPanel: React.FC<FieldContactsPanelProps> = ({
             type="file"
             accept=".csv,.tsv,.xlsx,.txt"
             onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
-            className="w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+            className="w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
           />
         </label>
         <Button
@@ -188,7 +188,7 @@ export const FieldContactsPanel: React.FC<FieldContactsPanelProps> = ({
                   .join(', ') || 'none'}
               </div>
               {sh.uncertain.map((u, idx) => (
-                <div key={idx} className="text-amber-800">
+                <div key={idx} className="text-[var(--ls-state-warning-fg)]">
                   {u}
                 </div>
               ))}

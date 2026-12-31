@@ -615,7 +615,7 @@ export const DepartmentProvisioningAndSplitPanel: React.FC<
                   {selectedJurisdictionObjects.slice(0, 12).map((j) => (
                     <span
                       key={j.id}
-                      className="inline-flex items-center gap-1 rounded-[var(--ls-radius-control)] border border-[var(--ls-brand-800)] bg-[var(--ls-brand-50)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-brand-800)]"
+                      className="inline-flex items-center gap-1 rounded-[var(--ls-radius-control)] border border-[var(--ls-brand)] bg-[var(--ls-brand-50)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-brand-800)]"
                     >
                       {j.name}
                       <button
@@ -667,7 +667,7 @@ export const DepartmentProvisioningAndSplitPanel: React.FC<
                               key={j.id}
                               className={`flex cursor-pointer items-center gap-2 rounded-[var(--ls-radius-control)] border px-2 py-1.5 text-xs transition-colors ${
                                 active
-                                  ? 'border-[var(--ls-brand-800)] bg-[var(--ls-brand-50)] text-[var(--ls-ink)]'
+                                  ? 'border-[var(--ls-brand)] bg-[var(--ls-brand-50)] text-[var(--ls-ink)]'
                                   : 'border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)]'
                               }`}
                             >
@@ -910,7 +910,7 @@ export const DepartmentProvisioningAndSplitPanel: React.FC<
                           onClick={() => toggleSuccessorJurisdiction('A', j.id)}
                           className={`rounded border px-2 py-0.5 text-[11px] ${
                             successorAJurisdictions.includes(j.id)
-                              ? 'border-[var(--ls-brand-800)] bg-[var(--ls-brand-800)] text-white'
+                              ? 'border-[var(--ls-brand)] bg-[var(--ls-brand)] text-[var(--ls-on-brand)]'
                               : 'border-[var(--ls-border)] bg-[var(--ls-surface)] text-[var(--ls-ink-secondary)]'
                           }`}
                         >
@@ -967,7 +967,7 @@ export const DepartmentProvisioningAndSplitPanel: React.FC<
                           onClick={() => toggleSuccessorJurisdiction('B', j.id)}
                           className={`rounded border px-2 py-0.5 text-[11px] ${
                             successorBJurisdictions.includes(j.id)
-                              ? 'border-[var(--ls-brand-800)] bg-[var(--ls-brand-800)] text-white'
+                              ? 'border-[var(--ls-brand)] bg-[var(--ls-brand)] text-[var(--ls-on-brand)]'
                               : 'border-[var(--ls-border)] bg-[var(--ls-surface)] text-[var(--ls-ink-secondary)]'
                           }`}
                         >

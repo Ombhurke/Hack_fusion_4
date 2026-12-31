@@ -148,9 +148,9 @@ function createTurnUuid(): string {
 }
 
 function outcomeDotClass(outcome: ChatToolCallRecord['outcome']): string {
-  if (outcome === 'SUCCEEDED') return 'bg-emerald-600'
-  if (outcome === 'BLOCKED' || outcome === 'DENIED') return 'bg-amber-600'
-  return 'bg-red-600'
+  if (outcome === 'SUCCEEDED') return 'bg-[var(--ls-state-success-icon)]'
+  if (outcome === 'BLOCKED' || outcome === 'DENIED') return 'bg-[var(--ls-state-warning-icon)]'
+  return 'bg-[var(--ls-state-danger-icon)]'
 }
 
 const SidebarIcon: React.FC = () => (
@@ -666,7 +666,7 @@ export const ManagerChatWorkspace: React.FC<ManagerChatWorkspaceProps> = ({
         <div className="flex-1 overflow-y-auto">
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-6 py-6">
             {errorText && (
-              <div role="alert" className="rounded-lg border border-red-200 bg-red-50/70 px-3.5 py-2.5 text-xs text-red-900">
+              <div role="alert" className="rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-3.5 py-2.5 text-xs text-[var(--ls-state-danger-fg)]">
                 {errorText}
               </div>
             )}

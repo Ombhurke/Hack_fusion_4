@@ -336,12 +336,12 @@ export const ManagerProposalDrawer: React.FC<ManagerProposalDrawerProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-slate-900/40"
+      className="fixed inset-0 z-50 flex justify-end bg-black/40"
       role="dialog"
       aria-modal="true"
       aria-label="Review and edit AI employee proposal"
     >
-      <div className="flex h-full w-full max-w-4xl flex-col border-l border-[var(--ls-divider)] bg-[var(--ls-surface)] shadow-xl">
+      <div className="flex h-full w-full max-w-4xl flex-col border-l border-[var(--ls-divider)] bg-[var(--ls-surface)] shadow-[var(--ls-shadow-popover)]">
         {/* Header */}
         <header className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--ls-divider)] px-5 py-4">
           <div className="min-w-0">
@@ -405,7 +405,7 @@ export const ManagerProposalDrawer: React.FC<ManagerProposalDrawerProps> = ({
               onClick={() => setActiveTab(id)}
               className={`rounded-[var(--ls-radius-control)] px-3 py-1.5 text-xs font-medium transition-colors ${
                 activeTab === id
-                  ? 'bg-[var(--ls-brand-800)] text-white'
+                  ? 'bg-[var(--ls-brand)] text-[var(--ls-on-brand)]'
                   : 'text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)]'
               }`}
             >

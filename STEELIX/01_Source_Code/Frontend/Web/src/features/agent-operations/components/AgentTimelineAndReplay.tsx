@@ -18,13 +18,13 @@ const SPEED_MS: Record<string, number> = {
 function eventTone(eventType: string): string {
   const low = eventType.toLowerCase()
   if (low.includes('fail') || low.includes('error') || low.includes('denied') || low.includes('block')) {
-    return 'border-rose-200 bg-rose-50 text-rose-800'
+    return 'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)]'
   }
   if (low.includes('retry') || low.includes('recover') || low.includes('resume') || low.includes('replan')) {
-    return 'border-amber-200 bg-amber-50 text-amber-800'
+    return 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]'
   }
   if (low.includes('complet') || low.includes('succeed') || low.includes('approv')) {
-    return 'border-emerald-200 bg-emerald-50 text-emerald-800'
+    return 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]'
   }
   return 'border-[var(--ls-border)] bg-[var(--ls-canvas)] text-[var(--ls-muted)]'
 }
@@ -88,7 +88,7 @@ export const AgentTimelineAndReplay: React.FC<AgentTimelineAndReplayProps> = ({
 
   if (ordered.length === 0) {
     return (
-      <div className="rounded-xl border border-[var(--ls-border)] bg-white px-4 py-3 text-xs text-[var(--ls-muted)]">
+      <div className="rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] px-4 py-3 text-xs text-[var(--ls-muted)]">
         No execution events recorded yet for this selection. Timeline and replay populate
         automatically once persisted events exist.
       </div>
@@ -97,7 +97,7 @@ export const AgentTimelineAndReplay: React.FC<AgentTimelineAndReplayProps> = ({
 
   return (
     <div className="space-y-3">
-      <div className="space-y-2.5 rounded-xl border border-[var(--ls-border)] bg-white px-4 py-3">
+      <div className="space-y-2.5 rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] px-4 py-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
@@ -118,7 +118,7 @@ export const AgentTimelineAndReplay: React.FC<AgentTimelineAndReplayProps> = ({
                 setCursor(0)
                 onInteractReplay?.()
               }}
-              className="rounded-md border border-[var(--ls-border-strong)] bg-white px-2 py-1.5 text-xs text-[var(--ls-ink)]"
+              className="rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2 py-1.5 text-xs text-[var(--ls-ink)]"
             >
               <option value="all">All actors</option>
               {actorOptions.map((a) => (
@@ -131,7 +131,7 @@ export const AgentTimelineAndReplay: React.FC<AgentTimelineAndReplayProps> = ({
               aria-label="Replay speed"
               value={speed}
               onChange={(e) => setSpeed(e.target.value)}
-              className="rounded-md border border-[var(--ls-border-strong)] bg-white px-2 py-1.5 text-xs text-[var(--ls-ink)]"
+              className="rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2 py-1.5 text-xs text-[var(--ls-ink)]"
             >
               <option value="0.5">0.5x</option>
               <option value="1">1x</option>
@@ -145,7 +145,7 @@ export const AgentTimelineAndReplay: React.FC<AgentTimelineAndReplayProps> = ({
                 setPlaying((p) => !p)
                 onInteractReplay?.()
               }}
-              className="rounded-md border border-[var(--ls-brand)] bg-[var(--ls-brand)] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40"
+              className="rounded-md border border-[var(--ls-brand)] bg-[var(--ls-brand)] px-3 py-1.5 text-xs font-medium text-[var(--ls-on-brand)] disabled:opacity-40"
             >
               {playing ? 'Pause' : 'Play'}
             </button>
@@ -157,7 +157,7 @@ export const AgentTimelineAndReplay: React.FC<AgentTimelineAndReplayProps> = ({
                 setCursor((c) => Math.max(0, c - 1))
                 onInteractReplay?.()
               }}
-              className="rounded-md border border-[var(--ls-border-strong)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] disabled:opacity-40"
+              className="rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] disabled:opacity-40"
             >
               Previous
             </button>
@@ -169,7 +169,7 @@ export const AgentTimelineAndReplay: React.FC<AgentTimelineAndReplayProps> = ({
                 setCursor((c) => Math.min(filtered.length - 1, c + 1))
                 onInteractReplay?.()
               }}
-              className="rounded-md border border-[var(--ls-border-strong)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] disabled:opacity-40"
+              className="rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] disabled:opacity-40"
             >
               Next
             </button>
@@ -210,7 +210,7 @@ export const AgentTimelineAndReplay: React.FC<AgentTimelineAndReplayProps> = ({
       </div>
 
       {!compact ? (
-        <ol className="divide-y divide-[var(--ls-border)] rounded-xl border border-[var(--ls-border)] bg-white max-h-60 overflow-y-auto">
+        <ol className="divide-y divide-[var(--ls-border)] rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] max-h-60 overflow-y-auto">
           {filtered.map((ev, idx) => (
             <li key={ev.seq_id}>
               <button
@@ -233,7 +233,7 @@ export const AgentTimelineAndReplay: React.FC<AgentTimelineAndReplayProps> = ({
           ))}
         </ol>
       ) : (
-        <details className="rounded-xl border border-[var(--ls-border)] bg-white">
+        <details className="rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)]">
           <summary className="cursor-pointer px-4 py-2 text-xs font-medium text-[var(--ls-muted)]">
             Event log ({filtered.length})
           </summary>

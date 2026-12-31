@@ -26,7 +26,7 @@ export const AuditEventList: React.FC<AuditEventListProps> = ({ events }) => {
         return (
           <li
             key={ev.event_id}
-            className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs"
+            className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-5 shadow-xs"
           >
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="space-y-1">
@@ -34,7 +34,7 @@ export const AuditEventList: React.FC<AuditEventListProps> = ({ events }) => {
                   <span className="font-semibold tabular-nums text-[var(--ls-ink)]">
                     {ev.tracking_ref}
                   </span>
-                  <span className="rounded border border-[var(--ls-border)] bg-slate-100 px-2 py-0.5 font-medium text-[var(--ls-ink)]">
+                  <span className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-2 py-0.5 font-medium text-[var(--ls-ink)]">
                     {ev.event_type}
                   </span>
                   <span className="text-[var(--ls-muted)]">
@@ -56,7 +56,7 @@ export const AuditEventList: React.FC<AuditEventListProps> = ({ events }) => {
                 type="button"
                 aria-expanded={isExpanded}
                 onClick={() => toggleEvent(ev.event_id)}
-                className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] focus:outline-none focus:ring-2 focus:ring-slate-500"
+                className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-focus-ring)]"
               >
                 {isExpanded ? t('officerAudit.hideDiff') : t('officerAudit.showDiff')} (
                 {ev.field_diffs.length})

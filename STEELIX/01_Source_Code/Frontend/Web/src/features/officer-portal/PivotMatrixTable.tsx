@@ -27,20 +27,20 @@ export const PivotMatrixTable: React.FC<PivotMatrixTableProps> = ({
   return (
     <section
       aria-label={t('officerPivot.matrixHeading')}
-      className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs"
+      className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-5 shadow-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
         <h2 className="text-base font-semibold text-[var(--ls-ink)]">
           {t('officerPivot.matrixHeading')}
         </h2>
-        <span className="rounded-full border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-2.5 py-0.5 text-xs text-[var(--ls-ink)]">
+        <span className="rounded-full border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-2.5 py-0.5 text-xs text-[var(--ls-ink)]">
           {t(`officerPivot.sources.${report.data_source}`)}
         </span>
       </div>
 
       <div className="overflow-x-auto">
         <table className="min-w-full divide-y divide-[var(--ls-border)] text-left text-xs">
-          <thead className="bg-[var(--ls-surface-paper)] text-[var(--ls-muted)]">
+          <thead className="bg-[var(--ls-surface-subtle)] text-[var(--ls-muted)]">
             <tr>
               <th scope="col" className="px-3 py-2.5 font-medium">
                 {t(`officerPivot.dimensions.${report.row_dimension}`)}
@@ -57,9 +57,9 @@ export const PivotMatrixTable: React.FC<PivotMatrixTableProps> = ({
               ) : null}
             </tr>
           </thead>
-          <tbody className="divide-y divide-[var(--ls-border)] bg-white">
+          <tbody className="divide-y divide-[var(--ls-border)] bg-[var(--ls-surface)]">
             {report.rows.map((row) => (
-              <tr key={row.row_key} className="hover:bg-[var(--ls-surface-paper)]">
+              <tr key={row.row_key} className="hover:bg-[var(--ls-surface-subtle)]">
                 <th scope="row" className="px-3 py-2.5 font-medium text-[var(--ls-ink)]">
                   {row.row_label}
                 </th>
@@ -68,7 +68,7 @@ export const PivotMatrixTable: React.FC<PivotMatrixTableProps> = ({
                   return (
                     <td key={`${cell.row_key}-${cell.col_key}`} className="px-3 py-2.5 text-right">
                       {cell.suppressed ? (
-                        <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] text-[var(--ls-muted)]">
+                        <span className="rounded bg-[var(--ls-surface-subtle)] px-2 py-0.5 text-[11px] text-[var(--ls-muted)]">
                           {t('officerPerformance.suppressedCell')}
                         </span>
                       ) : cell.drillable ? (
@@ -80,7 +80,7 @@ export const PivotMatrixTable: React.FC<PivotMatrixTableProps> = ({
                             report.measure,
                             t('officerPerformance.notAvailableShort'),
                           )} — ${t('officerPivot.drilldownAction')}`}
-                          className="rounded px-2 py-0.5 font-semibold tabular-nums text-[var(--ls-brand-800)] underline decoration-blue-300 hover:bg-[var(--ls-brand-100)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand-800)]"
+                          className="rounded px-2 py-0.5 font-semibold tabular-nums text-[var(--ls-ink)] underline decoration-blue-300 hover:bg-[var(--ls-selected)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand-800)]"
                         >
                           {formatCellValue(
                             cell.value,

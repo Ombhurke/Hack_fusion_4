@@ -33,15 +33,15 @@ export function ToolActivityList({ items }: ToolActivityListProps) {
             <div className="flex min-w-0 items-center justify-between gap-2">
               <span
                 title={item.tool_name}
-                className="min-w-0 flex-1 truncate font-mono text-[11px] font-semibold text-[#14213d]"
+                className="min-w-0 flex-1 truncate font-mono text-[11px] font-semibold text-[var(--ls-heading)]"
               >
                 {item.tool_name}
               </span>
               <span
                 className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
                   item.allowed
-                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                    : 'border-rose-200 bg-rose-50 text-[#8b1e24]'
+                    ? 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]'
+                    : 'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)]'
                 }`}
               >
                 {item.allowed ? 'Done' : item.policy_outcome}

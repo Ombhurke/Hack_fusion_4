@@ -21,33 +21,33 @@ interface MultiAgentGraphViewProps {
 }
 
 const STATE_BADGE: Record<VisualActivityState, string> = {
-  Completed: 'border-emerald-200 bg-emerald-50 text-emerald-900',
-  Recovered: 'border-emerald-200 bg-emerald-50 text-emerald-800',
-  'Awaiting approval': 'border-amber-200 bg-amber-50 text-amber-900',
-  'Waiting for information': 'border-amber-200 bg-amber-50 text-amber-900',
-  'Revising investigation': 'border-amber-200 bg-amber-50 text-amber-900',
-  Failed: 'border-rose-200 bg-rose-50 text-rose-900',
-  'Delegating work': 'border-sky-200 bg-sky-50 text-sky-900',
-  Investigating: 'border-sky-200 bg-sky-50 text-sky-900',
-  'Retrieving knowledge': 'border-sky-200 bg-sky-50 text-sky-900',
-  'Comparing historical cases': 'border-sky-200 bg-sky-50 text-sky-900',
-  'Understanding grievance': 'border-slate-200 bg-slate-100 text-slate-800',
-  Pending: 'border-slate-200 bg-slate-50 text-slate-500 border-dashed',
+  Completed: 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]',
+  Recovered: 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]',
+  'Awaiting approval': 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]',
+  'Waiting for information': 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]',
+  'Revising investigation': 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]',
+  Failed: 'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)]',
+  'Delegating work': 'border-[var(--ls-state-info-border)] bg-[var(--ls-state-info-bg)] text-[var(--ls-state-info-fg)]',
+  Investigating: 'border-[var(--ls-state-info-border)] bg-[var(--ls-state-info-bg)] text-[var(--ls-state-info-fg)]',
+  'Retrieving knowledge': 'border-[var(--ls-state-info-border)] bg-[var(--ls-state-info-bg)] text-[var(--ls-state-info-fg)]',
+  'Comparing historical cases': 'border-[var(--ls-state-info-border)] bg-[var(--ls-state-info-bg)] text-[var(--ls-state-info-fg)]',
+  'Understanding grievance': 'border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink)]',
+  Pending: 'border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] text-[var(--ls-muted)] border-dashed',
 }
 
 const NODE_SURFACE: Record<VisualActivityState, string> = {
-  Completed: 'border-emerald-300 bg-white',
-  Recovered: 'border-emerald-300 bg-white',
-  'Awaiting approval': 'border-amber-300 bg-amber-50/40',
-  'Waiting for information': 'border-amber-300 bg-amber-50/40',
-  'Revising investigation': 'border-amber-300 bg-amber-50/40',
-  Failed: 'border-rose-300 bg-rose-50/40',
-  'Delegating work': 'border-sky-300 bg-white',
-  Investigating: 'border-sky-300 bg-white',
-  'Retrieving knowledge': 'border-sky-300 bg-white',
-  'Comparing historical cases': 'border-sky-300 bg-white',
-  'Understanding grievance': 'border-[var(--ls-border-strong)] bg-white',
-  Pending: 'border-slate-200 bg-slate-50/70 opacity-65',
+  Completed: 'border-[var(--ls-state-success-border)] bg-[var(--ls-surface)]',
+  Recovered: 'border-[var(--ls-state-success-border)] bg-[var(--ls-surface)]',
+  'Awaiting approval': 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)]',
+  'Waiting for information': 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)]',
+  'Revising investigation': 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)]',
+  Failed: 'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)]',
+  'Delegating work': 'border-[var(--ls-state-info-border)] bg-[var(--ls-surface)]',
+  Investigating: 'border-[var(--ls-state-info-border)] bg-[var(--ls-surface)]',
+  'Retrieving knowledge': 'border-[var(--ls-state-info-border)] bg-[var(--ls-surface)]',
+  'Comparing historical cases': 'border-[var(--ls-state-info-border)] bg-[var(--ls-surface)]',
+  'Understanding grievance': 'border-[var(--ls-border-strong)] bg-[var(--ls-surface)]',
+  Pending: 'border-[var(--ls-border)] bg-[var(--ls-surface-subtle)]/70 opacity-65',
 }
 
 /**
@@ -159,7 +159,7 @@ export const MultiAgentGraphView: React.FC<MultiAgentGraphViewProps> = ({
 
   if (roots.length === 0) {
     return (
-      <div className="rounded-xl border border-[var(--ls-border)] bg-white p-6 text-sm text-[var(--ls-muted)]">
+      <div className="rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 text-sm text-[var(--ls-muted)]">
         No multi-agent execution graphs recorded yet. Once coordination runs for a grievance or
         delegates to a department AI employee, the real execution topology appears here.
       </div>
@@ -169,7 +169,7 @@ export const MultiAgentGraphView: React.FC<MultiAgentGraphViewProps> = ({
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
       <div className="space-y-3 lg:col-span-8">
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ls-border)] bg-white px-4 py-2 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] px-4 py-2 text-xs">
           <span className="font-medium text-[var(--ls-muted)] tabular-nums">
             Execution Canvas · {roots.length} root run(s) · {assignments.length} node(s) ·{' '}
             {Math.round(zoom * 100)}%
@@ -179,14 +179,14 @@ export const MultiAgentGraphView: React.FC<MultiAgentGraphViewProps> = ({
               type="button"
               aria-label="Zoom out graph"
               onClick={() => setZoom((z) => Math.max(0.75, Number((z - 0.1).toFixed(2))))}
-              className="rounded-md border border-[var(--ls-border-strong)] bg-white px-2 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+              className="rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
             >
               −
             </button>
             <button
               type="button"
               onClick={() => setZoom(1)}
-              className="rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+              className="rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
             >
               Fit
             </button>
@@ -194,7 +194,7 @@ export const MultiAgentGraphView: React.FC<MultiAgentGraphViewProps> = ({
               type="button"
               aria-label="Zoom in graph"
               onClick={() => setZoom((z) => Math.min(1.4, Number((z + 0.1).toFixed(2))))}
-              className="rounded-md border border-[var(--ls-border-strong)] bg-white px-2 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+              className="rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
             >
               +
             </button>
@@ -219,7 +219,7 @@ export const MultiAgentGraphView: React.FC<MultiAgentGraphViewProps> = ({
               return (
                 <div
                   key={root.id}
-                  className="rounded-xl border border-[var(--ls-border)] bg-white p-4 space-y-3"
+                  className="rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 space-y-3"
                 >
                   <div className="flex items-start gap-2">
                     <button
@@ -237,7 +237,7 @@ export const MultiAgentGraphView: React.FC<MultiAgentGraphViewProps> = ({
                         </span>
                         <div className="flex items-center gap-1.5">
                           {isHighlighted(root) ? (
-                            <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-900">
+                            <span className="rounded bg-[var(--ls-state-warning-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-state-warning-fg)]">
                               Replay active
                             </span>
                           ) : null}
@@ -264,7 +264,7 @@ export const MultiAgentGraphView: React.FC<MultiAgentGraphViewProps> = ({
                         onClick={() =>
                           setCollapsedRoots((prev) => ({ ...prev, [root.id]: !isCollapsed }))
                         }
-                        className="rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+                        className="rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
                       >
                         {isCollapsed ? `Expand (${kids.length})` : 'Collapse'}
                       </button>
@@ -332,7 +332,7 @@ export const MultiAgentGraphView: React.FC<MultiAgentGraphViewProps> = ({
                                   </span>
                                   <div className="flex items-center gap-1.5">
                                     {isHighlighted(child) ? (
-                                      <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-900">
+                                      <span className="rounded bg-[var(--ls-state-warning-bg)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ls-state-warning-fg)]">
                                         Replay active
                                       </span>
                                     ) : null}
@@ -354,7 +354,7 @@ export const MultiAgentGraphView: React.FC<MultiAgentGraphViewProps> = ({
                                   {visibleReceipts.map((rec, i) => (
                                     <span
                                       key={`${child.id}-tool-${String(rec.call_id ?? i)}`}
-                                      className="inline-flex items-center gap-1 rounded border border-[var(--ls-border)] bg-white px-2 py-0.5 text-[11px] font-mono text-[var(--ls-ink)]"
+                                      className="inline-flex items-center gap-1 rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2 py-0.5 text-[11px] font-mono text-[var(--ls-ink)]"
                                     >
                                       {String(rec.tool_name ?? 'tool')}
                                       <span className="text-[var(--ls-muted)]">
@@ -381,7 +381,7 @@ export const MultiAgentGraphView: React.FC<MultiAgentGraphViewProps> = ({
         </div>
       </div>
 
-      <aside className="rounded-xl border border-[var(--ls-border)] bg-white p-4 space-y-4 lg:col-span-4 h-fit">
+      <aside className="rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 space-y-4 lg:col-span-4 h-fit">
         <div className="flex items-center justify-between gap-2 border-b border-[var(--ls-border)] pb-2.5">
           <h3 className="text-sm font-semibold text-[var(--ls-ink)]">Contextual Inspector</h3>
           {selectedState ? (
@@ -482,8 +482,8 @@ export const MultiAgentGraphView: React.FC<MultiAgentGraphViewProps> = ({
               </div>
             ) : null}
             {activeReplayEvent ? (
-              <div className="space-y-1 rounded-md border border-amber-200 bg-amber-50 p-2.5 text-[11px]">
-                <p className="font-medium text-amber-900">Active replay event</p>
+              <div className="space-y-1 rounded-md border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] p-2.5 text-[11px]">
+                <p className="font-medium text-[var(--ls-state-warning-fg)]">Active replay event</p>
                 <p className="font-mono text-[var(--ls-ink)]">{activeReplayEvent.event_type}</p>
                 <p className="text-[var(--ls-muted)] tabular-nums">
                   #{activeReplayEvent.seq_id} ·{' '}
@@ -495,7 +495,7 @@ export const MultiAgentGraphView: React.FC<MultiAgentGraphViewProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenGrievance(selected.tracking_ref!)}
-                className="w-full rounded-md border border-[var(--ls-border-strong)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+                className="w-full rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
               >
                 Open {selected.tracking_ref}
               </button>

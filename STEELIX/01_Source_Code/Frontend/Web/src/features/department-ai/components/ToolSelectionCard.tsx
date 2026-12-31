@@ -123,8 +123,8 @@ export function ToolSelectionCard({
                     className={`rounded-[var(--ls-radius-control)] border px-2 py-1 text-xs font-medium transition-colors ${
                       hasExplicitGrant && activeMode === m.value
                         ? m.value === 'deny'
-                          ? 'border-[var(--ls-state-danger-fg)] bg-[var(--ls-state-danger-fg)] text-white'
-                          : 'border-[var(--ls-brand-800)] bg-[var(--ls-brand-800)] text-white'
+                          ? 'border-[var(--ls-red-700)] bg-[var(--ls-red-700)] text-white'
+                          : 'border-[var(--ls-brand)] bg-[var(--ls-brand)] text-[var(--ls-on-brand)]'
                         : 'border-[var(--ls-border)] bg-[var(--ls-surface)] text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)]'
                     }`}
                   >

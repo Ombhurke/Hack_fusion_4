@@ -71,7 +71,7 @@ export const SupportGroupSummaryCard: React.FC<{ grievanceRefOrId: string }> = (
       </div>
 
       {data.supports.suspicious_surge_flag ? (
-        <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+        <div role="alert" className="rounded-lg border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-3 py-2 text-[11px] text-[var(--ls-state-warning-fg)]">
           Suspicious vote surge detected — automatic SLA acceleration paused pending officer review.
         </div>
       ) : null}
@@ -85,7 +85,7 @@ export const SupportGroupSummaryCard: React.FC<{ grievanceRefOrId: string }> = (
         </div>
         <div className="rounded-lg bg-[var(--ls-canvas)] p-2">
           <span className="block text-[10px] text-[var(--ls-muted)]">Photo Verified</span>
-          <strong className="font-mono text-sm text-emerald-700">
+          <strong className="font-mono text-sm text-[var(--ls-state-success-fg)]">
             {data.supports.photo_verified_count}
           </strong>
         </div>
@@ -117,7 +117,7 @@ export const SupportGroupSummaryCard: React.FC<{ grievanceRefOrId: string }> = (
           onClick={() => void handleCopy()}
           className="shrink-0 rounded-lg border border-[var(--ls-brand)] px-3 py-1 text-[11px] font-semibold text-[var(--ls-brand)] hover:bg-[var(--ls-selected)]"
         >
-          {copied ? 'Copied Briefing ✓' : 'Copy Contractor Briefing'}
+          {copied ? 'Copied Briefing' : 'Copy Contractor Briefing'}
         </button>
       </div>
     </section>

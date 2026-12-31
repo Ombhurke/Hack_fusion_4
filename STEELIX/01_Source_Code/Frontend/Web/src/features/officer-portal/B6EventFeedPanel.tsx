@@ -32,7 +32,7 @@ export const B6EventFeedPanel: React.FC<B6EventFeedPanelProps> = ({
   return (
     <section
       aria-label="B6 Operational Execution Events"
-      className="rounded-lg border border-[var(--ls-border)] bg-white p-4 space-y-3"
+      className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 space-y-3"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
@@ -48,7 +48,7 @@ export const B6EventFeedPanel: React.FC<B6EventFeedPanelProps> = ({
             aria-label="Filter B6 event visibility"
             value={visibilityFilter}
             onChange={(e) => setVisibilityFilter(e.target.value as 'all' | B6EventVisibility)}
-            className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs text-[var(--ls-ink)]"
+            className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs text-[var(--ls-ink)]"
           >
             <option value="all">All permitted events</option>
             <option value="public">Public only</option>
@@ -58,7 +58,7 @@ export const B6EventFeedPanel: React.FC<B6EventFeedPanelProps> = ({
       </div>
 
       {visibleEvents.length === 0 ? (
-        <div className="rounded border border-dashed border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-3 text-xs text-[var(--ls-muted)]">
+        <div className="rounded border border-dashed border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-3 text-xs text-[var(--ls-muted)]">
           No B6 execution events have been recorded for this case yet. Live runs from D1 appear here automatically without fabricating activity.
         </div>
       ) : (
@@ -67,7 +67,7 @@ export const B6EventFeedPanel: React.FC<B6EventFeedPanelProps> = ({
             <li
               key={ev.event_id}
               data-testid={`b6-event-${ev.event_id}`}
-              className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-3 text-xs space-y-1"
+              className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-3 text-xs space-y-1"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5">

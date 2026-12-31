@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react'
+import { BellOff, Database, KeyRound, LockKeyhole, Scale } from 'lucide-react'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import {
   Button,
@@ -315,10 +316,10 @@ export const AdminGovernancePage: React.FC<AdminGovernancePageProps> = ({
             navigateSpa(`/admin/governance?view=${view}`)
           }}
           options={[
-            { value: 'permissions', label: 'Permissions' },
-            { value: 'retention', label: 'Data retention' },
-            { value: 'holds', label: 'Legal holds' },
-            { value: 'suppressions', label: 'Notification suppressions' },
+            { value: 'permissions', label: 'Permissions', icon: <KeyRound className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" /> },
+            { value: 'retention', label: 'Data retention', icon: <Database className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" /> },
+            { value: 'holds', label: 'Legal holds', icon: <Scale className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" /> },
+            { value: 'suppressions', label: 'Notification suppressions', icon: <BellOff className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" /> },
           ]}
         />
 
@@ -352,7 +353,10 @@ export const AdminGovernancePage: React.FC<AdminGovernancePageProps> = ({
             {holdNotice && <InlineNotice tone="success" description={holdNotice} />}
 
             <section className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-5">
-              <h2 className="text-sm font-semibold text-[var(--ls-ink)]">Place Legal Hold</h2>
+              <h2 className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--ls-ink)]">
+                <LockKeyhole className="h-4 w-4 shrink-0 text-[var(--ls-muted)]" strokeWidth={1.75} aria-hidden="true" />
+                Place Legal Hold
+              </h2>
               <p className="mt-0.5 text-xs text-[var(--ls-muted)]">
                 Protects all grievance attachments and lifecycle resolution/dispute evidence from automated soft-deletion or expired staged cleanup. Full grievance browsing remains restricted to active case-handling staff; enter a Grievance UUID directly or quick-fill from an authorized persisted hold record below.
               </p>
@@ -454,7 +458,8 @@ export const AdminGovernancePage: React.FC<AdminGovernancePageProps> = ({
             {suppNotice && <InlineNotice tone="success" description={suppNotice} />}
 
             <section className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-5">
-              <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
+              <h2 className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--ls-ink)]">
+                <BellOff className="h-4 w-4 shrink-0 text-[var(--ls-muted)]" strokeWidth={1.75} aria-hidden="true" />
                 Add Notification Suppression
               </h2>
               <p className="mt-0.5 text-xs text-[var(--ls-muted)]">

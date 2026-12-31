@@ -109,22 +109,22 @@ export const OfficerCorrectionQueueSection: React.FC<OfficerCorrectionQueueSecti
       {accessDenied ? (
         <section
           role="alert"
-          className="rounded-lg border border-red-200 bg-red-50 p-6 shadow-xs"
+          className="rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-6 shadow-xs"
         >
-          <h1 className="text-base font-semibold text-red-900">
+          <h1 className="text-base font-semibold text-[var(--ls-state-danger-fg)]">
             {t('officerQueue.accessDeniedHeading')}
           </h1>
-          <p className="mt-1.5 text-sm text-red-800">{t('officerQueue.accessDeniedBody')}</p>
+          <p className="mt-1.5 text-sm text-[var(--ls-state-danger-fg)]">{t('officerQueue.accessDeniedBody')}</p>
         </section>
       ) : (
         <>
-          <section className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs">
+          <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 shadow-xs">
             <h1 className="text-lg font-semibold text-[var(--ls-ink)]">
               {t('corrections.officerHeading')}
             </h1>
             <p className="mt-1 text-xs text-[var(--ls-muted)]">{t('corrections.officerSubheading')}</p>
             {data && !data.p1_audit_writer_available ? (
-              <p className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+              <p className="mt-3 rounded-md border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-3 py-2 text-xs text-[var(--ls-state-warning-fg)]">
                 {data.p1_unavailable_reason ?? t('corrections.p1PendingNotice')}
               </p>
             ) : null}
@@ -133,14 +133,14 @@ export const OfficerCorrectionQueueSection: React.FC<OfficerCorrectionQueueSecti
           {actionFeedback ? (
             <p
               role="status"
-              className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3 text-xs text-[var(--ls-ink)]"
+              className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-4 py-3 text-xs text-[var(--ls-ink)]"
             >
               {actionFeedback}
             </p>
           ) : null}
 
           {loadError ? (
-            <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-xs text-red-800">
+            <p role="alert" className="rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-4 text-xs text-[var(--ls-state-danger-fg)]">
               {loadError}
             </p>
           ) : null}
@@ -149,7 +149,7 @@ export const OfficerCorrectionQueueSection: React.FC<OfficerCorrectionQueueSecti
             <OfficerContentSkeleton label={t('corrections.loading')} />
           ) : data ? (
             data.requests.length === 0 ? (
-              <section className="rounded-lg border border-[var(--ls-border)] bg-white p-8 text-center shadow-xs">
+              <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-8 text-center shadow-xs">
                 <p className="text-sm text-[var(--ls-muted)]">{t('corrections.emptyQueue')}</p>
               </section>
             ) : (
@@ -157,14 +157,14 @@ export const OfficerCorrectionQueueSection: React.FC<OfficerCorrectionQueueSecti
                 {data.requests.map((req) => (
                   <li
                     key={req.id}
-                    className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs"
+                    className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-5 shadow-xs"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2 text-xs">
                         <span className="font-semibold tabular-nums text-[var(--ls-ink)]">
                           {req.tracking_ref}
                         </span>
-                        <span className="rounded border border-[var(--ls-border)] bg-slate-100 px-2 py-0.5 font-medium text-[var(--ls-ink)]">
+                        <span className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-2 py-0.5 font-medium text-[var(--ls-ink)]">
                           {t(`corrections.statuses.${req.status}`)}
                         </span>
                       </div>
@@ -175,7 +175,7 @@ export const OfficerCorrectionQueueSection: React.FC<OfficerCorrectionQueueSecti
 
                     <p className="mt-2 text-xs text-[var(--ls-ink)]">{req.correction_reason}</p>
 
-                    <div className="mt-3 space-y-1.5 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-3 text-xs">
+                    <div className="mt-3 space-y-1.5 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-3 text-xs">
                       {req.changes.map((c) => (
                         <div key={c.field_name} className="flex flex-wrap gap-2">
                           <span className="font-semibold text-[var(--ls-ink)]">{c.field_label}:</span>
@@ -208,21 +208,21 @@ export const OfficerCorrectionQueueSection: React.FC<OfficerCorrectionQueueSecti
                                 [req.id]: e.target.value,
                               }))
                             }
-                            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+                            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
                           />
                         </div>
                         <button
                           type="button"
                           disabled={!data.p1_audit_writer_available}
                           onClick={() => void handleDecision(req.id, true)}
-                          className="rounded-md bg-[var(--ls-brand-800)] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40"
+                          className="rounded-md bg-[var(--ls-brand)] px-3 py-1.5 text-xs font-medium text-[var(--ls-on-brand)] disabled:opacity-40"
                         >
                           {t('corrections.approveButton')}
                         </button>
                         <button
                           type="button"
                           onClick={() => void handleDecision(req.id, false)}
-                          className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                          className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
                         >
                           {t('corrections.rejectButton')}
                         </button>
@@ -276,7 +276,7 @@ export const OfficerCorrectionQueuePageContent: React.FC = () => {
 
   if (!authSession?.isAuthenticated) {
     return (
-      <div className="min-h-screen bg-[var(--ls-surface-paper)]">
+      <div className="min-h-screen bg-[var(--ls-surface-subtle)]">
         <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-[var(--ls-muted)]">
           {t('officerQueue.authNotice')}
         </div>

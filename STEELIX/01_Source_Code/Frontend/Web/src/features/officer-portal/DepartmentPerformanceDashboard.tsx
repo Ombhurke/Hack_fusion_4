@@ -181,26 +181,26 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
       {accessDenied ? (
         <section
           role="alert"
-          className="rounded-lg border border-red-200 bg-red-50 p-6 shadow-xs"
+          className="rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-6 shadow-xs"
         >
-          <h1 className="text-base font-semibold text-red-900">
+          <h1 className="text-base font-semibold text-[var(--ls-state-danger-fg)]">
             {t('officerQueue.accessDeniedHeading')}
           </h1>
-          <p className="mt-1.5 text-sm text-red-800">{t('officerQueue.accessDeniedBody')}</p>
+          <p className="mt-1.5 text-sm text-[var(--ls-state-danger-fg)]">{t('officerQueue.accessDeniedBody')}</p>
         </section>
       ) : (
         <>
           {/* Compact Filter Controls */}
           <section
             aria-label={t('officerPerformance.filtersHeading')}
-            className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3 shadow-xs"
+            className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-4 py-3 shadow-xs"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
                 aria-expanded={filtersOpen}
                 onClick={() => setFiltersOpen((prev) => !prev)}
-                className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
               >
                 {filtersOpen ? 'Hide filters' : 'Filters'}
                 {activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
@@ -208,7 +208,7 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
               <button
                 type="button"
                 onClick={resetFilters}
-                className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
               >
                 {t('officerQueue.resetFilters')}
               </button>
@@ -228,7 +228,7 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
                     onChange={(e) =>
                       setFormFilters((prev) => ({ ...prev, department_id: e.target.value }))
                     }
-                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
+                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
                   >
                     <option value="">
                       {data?.can_compare_departments
@@ -256,7 +256,7 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
                     onChange={(e) =>
                       setFormFilters((prev) => ({ ...prev, category: e.target.value }))
                     }
-                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
+                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
                   >
                     <option value="">{t('officerQueue.allCategories')}</option>
                     {uniqueCategoryNames.map((catName) => (
@@ -280,7 +280,7 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
                     onChange={(e) =>
                       setFormFilters((prev) => ({ ...prev, jurisdiction_id: e.target.value }))
                     }
-                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
+                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
                   >
                     <option value="">{t('officerQueue.allJurisdictions')}</option>
                     {(data?.filter_options.jurisdictions ?? []).map((jur) => (
@@ -305,7 +305,7 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
                     onChange={(e) =>
                       setFormFilters((prev) => ({ ...prev, date_from: e.target.value }))
                     }
-                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
+                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
                   />
                 </div>
 
@@ -323,7 +323,7 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
                     onChange={(e) =>
                       setFormFilters((prev) => ({ ...prev, date_to: e.target.value }))
                     }
-                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
+                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
                   />
                 </div>
 
@@ -338,7 +338,7 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
                     id={`${baseId}-sort`}
                     value={sortBy}
                     onChange={(e) => setSortBy(e.target.value as PerformanceSortOption)}
-                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
+                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
                   >
                     <option value="department_name">
                       {t('officerPerformance.sortOptions.department_name')}
@@ -364,13 +364,13 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
           {loadError ? (
             <section
               role="alert"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-4 text-sm text-[var(--ls-state-danger-fg)]"
             >
               <span>{loadError}</span>
               <button
                 type="button"
                 onClick={() => void loadPerformance()}
-                className="rounded-md border border-red-300 bg-white px-3 py-1 text-xs font-medium text-red-800 hover:bg-red-100"
+                className="rounded-md border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] px-3 py-1 text-xs font-medium text-[var(--ls-state-danger-fg)] hover:bg-[var(--ls-state-danger-bg)]"
               >
                 {t('officerPerformance.retry')}
               </button>
@@ -384,7 +384,7 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
               {/* Live Summary KPIs */}
               <section aria-label={t('officerPerformance.summaryHeading')}>
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-                  <div className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3 shadow-xs">
+                  <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-4 py-3 shadow-xs">
                     <p className="text-xs text-[var(--ls-muted)]">
                       {t('officerPerformance.cards.totalIntake')}
                     </p>
@@ -392,7 +392,7 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
                       {data.summary.total_intake}
                     </p>
                   </div>
-                  <div className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3 shadow-xs">
+                  <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-4 py-3 shadow-xs">
                     <p className="text-xs text-[var(--ls-muted)]">
                       {t('officerPerformance.cards.activeBacklog')}
                     </p>
@@ -400,11 +400,11 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
                       {data.summary.active_backlog}
                     </p>
                   </div>
-                  <div className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3 shadow-xs">
+                  <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-4 py-3 shadow-xs">
                     <p className="text-xs text-[var(--ls-muted)]">
                       {t('officerPerformance.cards.resolvedTotal')}
                     </p>
-                    <p className="mt-1 text-2xl font-semibold tabular-nums text-[var(--ls-brand-800)]">
+                    <p className="mt-1 text-2xl font-semibold tabular-nums text-[var(--ls-ink)]">
                       {data.summary.resolved_or_closed_count}
                     </p>
                     <p className="mt-0.5 text-[11px] tabular-nums text-[var(--ls-muted)]">
@@ -412,7 +412,7 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
                       {data.summary.closed_count} {t('officerPerformance.closedLabel')}
                     </p>
                   </div>
-                  <div className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3 shadow-xs">
+                  <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-4 py-3 shadow-xs">
                     <p className="text-xs text-[var(--ls-muted)]">
                       {t('officerPerformance.cards.resolutionRate')}
                     </p>
@@ -422,7 +422,7 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
                         : t('officerPerformance.notAvailableShort')}
                     </p>
                   </div>
-                  <div className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3 shadow-xs">
+                  <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-4 py-3 shadow-xs">
                     <p className="text-xs text-[var(--ls-muted)]">
                       {t('officerPerformance.cards.medianDuration')}
                     </p>
@@ -433,11 +433,11 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
                       )}
                     </p>
                   </div>
-                  <div className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3 shadow-xs">
+                  <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-4 py-3 shadow-xs">
                     <p className="text-xs text-[var(--ls-muted)]">
                       {t('officerPerformance.cards.unassignedBacklog')}
                     </p>
-                    <p className="mt-1 text-2xl font-semibold tabular-nums text-amber-700">
+                    <p className="mt-1 text-2xl font-semibold tabular-nums text-[var(--ls-state-warning-fg)]">
                       {data.summary.unassigned_backlog}
                     </p>
                   </div>
@@ -446,7 +446,7 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
 
               {/* Empty State or Department Breakdown Table */}
               {data.is_empty ? (
-                <section className="rounded-lg border border-[var(--ls-border)] bg-white p-8 text-center shadow-xs">
+                <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-8 text-center shadow-xs">
                   <h2 className="text-base font-semibold text-[var(--ls-ink)]">
                     {t('officerPerformance.emptyHeading')}
                   </h2>
@@ -455,13 +455,13 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
                   </p>
                 </section>
               ) : (
-                <section className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs">
+                <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-5 shadow-xs">
                   <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
                     {t('officerPerformance.comparisonTableHeading')}
                   </h2>
                   <div className="mt-3 overflow-x-auto">
                     <table className="min-w-full divide-y divide-[var(--ls-border)] text-left text-xs">
-                      <thead className="bg-[var(--ls-surface-paper)] text-[var(--ls-muted)]">
+                      <thead className="bg-[var(--ls-surface-subtle)] text-[var(--ls-muted)]">
                         <tr>
                           <th scope="col" className="px-3 py-2 font-medium">
                             {t('officerPerformance.columns.department')}
@@ -492,11 +492,11 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
                           </th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[var(--ls-border)] bg-white">
+                      <tbody className="divide-y divide-[var(--ls-border)] bg-[var(--ls-surface)]">
                         {sortedDepartments.map((dept) => (
                           <tr
                             key={dept.department_id}
-                            className="hover:bg-[var(--ls-surface-paper)]"
+                            className="hover:bg-[var(--ls-surface-subtle)]"
                           >
                             <td className="px-3 py-2.5 font-medium text-[var(--ls-ink)]">
                               <div>{dept.department_name}</div>
@@ -510,7 +510,7 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
                             <td className="px-3 py-2.5 text-right tabular-nums">
                               {dept.active_backlog}
                             </td>
-                            <td className="px-3 py-2.5 text-right tabular-nums text-amber-700">
+                            <td className="px-3 py-2.5 text-right tabular-nums text-[var(--ls-state-warning-fg)]">
                               {dept.unassigned_backlog}
                             </td>
                             <td className="px-3 py-2.5 text-right tabular-nums">
@@ -537,7 +537,7 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
                             <td className="px-3 py-2.5 text-right">
                               <a
                                 href={buildDrillInUrl(dept.department_id, formFilters)}
-                                className="inline-flex items-center rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                                className="inline-flex items-center rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
                               >
                                 {t('officerPerformance.openQueueLink')}
                               </a>
@@ -558,7 +558,7 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
                         .map((dept) => (
                           <div
                             key={`${dept.department_id}-cats`}
-                            className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-3.5 py-3"
+                            className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-3.5 py-3"
                           >
                             <h3 className="text-xs font-semibold text-[var(--ls-ink)]">
                               {dept.department_name} — {t('officerPerformance.categoryBreakdown')}
@@ -571,7 +571,7 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
                                 >
                                   <span className="text-[var(--ls-ink)]">{bucket.label}</span>
                                   {bucket.suppressed ? (
-                                    <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] text-[var(--ls-muted)]">
+                                    <span className="rounded bg-[var(--ls-surface-subtle)] px-2 py-0.5 text-[11px] text-[var(--ls-muted)]">
                                       {t('officerPerformance.suppressedCell')}
                                     </span>
                                   ) : (
@@ -593,7 +593,7 @@ export const DepartmentPerformanceSection: React.FC<DepartmentPerformanceSection
               {(data.data_quality_warnings?.length ?? 0) > 0 ? (
                 <section
                   aria-label={t('officerPerformance.dataQualityHeading')}
-                  className="rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3 shadow-xs"
+                  className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-4 py-3 shadow-xs"
                 >
                   <h2 className="text-xs font-semibold text-[var(--ls-ink)]">
                     {t('officerPerformance.dataQualityHeading')}
@@ -652,7 +652,7 @@ export const DepartmentPerformanceDashboardContent: React.FC = () => {
 
   if (!authSession?.isAuthenticated) {
     return (
-      <div className="min-h-screen bg-[var(--ls-surface-paper)]">
+      <div className="min-h-screen bg-[var(--ls-surface-subtle)]">
         <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-[var(--ls-muted)]">
           {t('officerQueue.authNotice')}
         </div>

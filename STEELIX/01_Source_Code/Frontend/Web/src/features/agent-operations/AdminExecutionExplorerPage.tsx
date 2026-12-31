@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import { Activity, ArrowLeft, RefreshCw } from 'lucide-react'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import {
   Button,
@@ -753,10 +754,20 @@ export const AdminExecutionExplorerPage: React.FC<AdminExecutionExplorerPageProp
         subtitle={`Run ${selectedRunId}`}
         headerAction={
           <div className="flex items-center gap-2">
-            <Button variant="secondary" size="sm" onClick={() => navigateSpa('/admin/executions')}>
-              ← All executions
+            <Button
+              variant="secondary"
+              size="sm"
+              leadingIcon={<ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />}
+              onClick={() => navigateSpa('/admin/executions')}
+            >
+              All executions
             </Button>
-            <Button variant="secondary" size="sm" onClick={() => void loadDetail(selectedRunId)}>
+            <Button
+              variant="secondary"
+              size="sm"
+              leadingIcon={<RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />}
+              onClick={() => void loadDetail(selectedRunId)}
+            >
               Refresh
             </Button>
           </div>
@@ -862,10 +873,20 @@ export const AdminExecutionExplorerPage: React.FC<AdminExecutionExplorerPageProp
       subtitle="Observed workflow runs, autonomous AI employee investigations, tool receipts, and sanitized audit reports."
       headerAction={
         <div className="flex items-center gap-2">
-          <Button variant="secondary" size="sm" onClick={() => navigateSpa('/admin/operations')}>
+          <Button
+            variant="secondary"
+            size="sm"
+            leadingIcon={<Activity className="h-3.5 w-3.5" strokeWidth={1.75} />}
+            onClick={() => navigateSpa('/admin/operations')}
+          >
             Operations
           </Button>
-          <Button variant="secondary" size="sm" onClick={() => void loadList()}>
+          <Button
+            variant="secondary"
+            size="sm"
+            leadingIcon={<RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />}
+            onClick={() => void loadList()}
+          >
             Refresh
           </Button>
         </div>

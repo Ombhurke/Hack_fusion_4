@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ShieldCheck, UserPlus, UserRound, UsersRound } from 'lucide-react'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import {
   Button,
@@ -867,8 +868,14 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
       title="People"
       subtitle="Manage staff roles, department assignments, and platform access."
       headerAction={
-        <Button variant="primary" size="sm" onClick={openAddStaffModal}>
-          + Add Staff Member
+        <Button
+          variant="primary"
+          size="sm"
+          aria-label="+ Add Staff Member"
+          leadingIcon={<UserPlus className="h-3.5 w-3.5" strokeWidth={1.75} />}
+          onClick={openAddStaffModal}
+        >
+          Add Staff Member
         </Button>
       }
       userLabel={auth.email}
@@ -908,9 +915,9 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
               }
             }}
             options={[
-              { value: 'staff', label: 'Staff' },
-              { value: 'citizen', label: 'Citizens' },
-              { value: 'admin', label: 'Platform Admins' },
+              { value: 'staff', label: 'Staff', icon: <UsersRound className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" /> },
+              { value: 'citizen', label: 'Citizens', icon: <UserRound className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" /> },
+              { value: 'admin', label: 'Platform Admins', icon: <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" /> },
             ]}
           />
 
@@ -1581,7 +1588,7 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
                 }}
                 className={`rounded py-1.5 text-xs font-medium transition-colors ${
                   modalMode === 'existing'
-                    ? 'bg-[var(--ls-brand-800)] text-white'
+                    ? 'bg-[var(--ls-brand)] text-[var(--ls-on-brand)]'
                     : 'text-[var(--ls-ink)] hover:bg-[var(--ls-surface)]'
                 }`}
               >
@@ -1600,7 +1607,7 @@ export const AdminPeoplePage: React.FC<AdminPeoplePageProps> = ({
                 }}
                 className={`rounded py-1.5 text-xs font-medium transition-colors ${
                   modalMode === 'invite'
-                    ? 'bg-[var(--ls-brand-800)] text-white'
+                    ? 'bg-[var(--ls-brand)] text-[var(--ls-on-brand)]'
                     : 'text-[var(--ls-ink)] hover:bg-[var(--ls-surface)]'
                 }`}
               >

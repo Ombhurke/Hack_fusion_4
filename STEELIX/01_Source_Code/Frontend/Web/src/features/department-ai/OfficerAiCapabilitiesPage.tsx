@@ -500,7 +500,7 @@ export function OfficerAiCapabilitiesPage() {
                   <button
                     type="button"
                     onClick={handleNewChat}
-                    className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 text-sm font-medium text-[var(--ls-ink)] transition hover:bg-white"
+                    className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 text-sm font-medium text-[var(--ls-ink)] transition hover:bg-[var(--ls-surface)]"
                   >
                     <span>+ New chat</span>
                   </button>
@@ -621,7 +621,7 @@ export function OfficerAiCapabilitiesPage() {
                       aria-label="Authorized Department"
                       value={activeDepartmentView.department_id}
                       onChange={(e) => void handleDepartmentChange(e.target.value)}
-                      className="rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs text-[var(--ls-ink)]"
+                      className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs text-[var(--ls-ink)]"
                     >
                       {data.staff_departments.map((d) => (
                         <option key={d.department_id} value={d.department_id}>
@@ -701,14 +701,14 @@ export function OfficerAiCapabilitiesPage() {
                                     [msg.id]: !prev[msg.id],
                                   }))
                                 }
-                                className="rounded-full border border-[var(--ls-divider)] bg-white px-2 py-0.5 text-[10.5px] font-medium text-[var(--ls-ink-secondary)] hover:text-[var(--ls-ink)]"
+                                className="rounded-full border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ls-ink-secondary)] hover:text-[var(--ls-ink)]"
                               >
                                 {toolsExpanded ? 'Hide tools' : `${toolCount} tool${toolCount === 1 ? '' : 's'}`}
                               </button>
                             )}
                           </div>
                           {toolsExpanded && toolCount > 0 && (
-                            <div className="rounded-lg border border-[var(--ls-divider)] bg-white p-2.5">
+                            <div className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-2.5">
                               <ToolActivityList items={msg.tool_calls_summary} />
                             </div>
                           )}
@@ -787,7 +787,7 @@ export function OfficerAiCapabilitiesPage() {
                         placeholder="Case ref (optional)"
                         value={grievanceRefInput}
                         onChange={(e) => setGrievanceRefInput(e.target.value)}
-                        className="w-36 rounded border border-[var(--ls-divider)] bg-white px-2 py-0.5 font-mono text-[11px] text-[var(--ls-ink)]"
+                        className="w-36 rounded border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2 py-0.5 font-mono text-[11px] text-[var(--ls-ink)]"
                       />
                     )}
                   </div>

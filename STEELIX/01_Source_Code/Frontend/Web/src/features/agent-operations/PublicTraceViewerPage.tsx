@@ -84,7 +84,7 @@ export const PublicTraceViewerPage: React.FC<PublicTraceViewerPageProps> = ({ sh
           </div>
           <div className="flex items-center gap-2">
             {data?.department_name ? (
-              <span className="rounded border border-[var(--ls-border-strong)] bg-white px-2.5 py-1 text-xs font-medium">
+              <span className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-medium">
                 {data.department_name}
               </span>
             ) : null}
@@ -92,13 +92,13 @@ export const PublicTraceViewerPage: React.FC<PublicTraceViewerPageProps> = ({ sh
           </div>
         </header>
 
-        <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+        <div className="rounded-lg border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-4 py-3 text-xs text-[var(--ls-state-warning-fg)]">
           Public-safe view: citizen identity, private descriptions, raw prompts, internal notes,
           approval IDs, and storage URLs are removed server-side before publication.
         </div>
 
         {loading ? (
-          <div className="rounded-lg border border-[var(--ls-border)] bg-white p-6 text-sm text-[var(--ls-muted)]">
+          <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 text-sm text-[var(--ls-muted)]">
             Loading redacted execution trace...
           </div>
         ) : null}
@@ -106,7 +106,7 @@ export const PublicTraceViewerPage: React.FC<PublicTraceViewerPageProps> = ({ sh
         {!loading && error ? (
           <div
             role="alert"
-            className="rounded-lg border border-rose-200 bg-rose-50 p-6 text-sm text-rose-900"
+            className="rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-6 text-sm text-[var(--ls-state-danger-fg)]"
           >
             {error}
           </div>
@@ -115,27 +115,27 @@ export const PublicTraceViewerPage: React.FC<PublicTraceViewerPageProps> = ({ sh
         {!loading && data ? (
           <>
             <section className="flex flex-wrap gap-3 text-xs tabular-nums">
-              <span className="rounded border border-[var(--ls-border)] bg-white px-3 py-1.5">
+              <span className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5">
                 Outcome: <strong>{data.status || 'RECORDED'}</strong>
               </span>
-              <span className="rounded border border-[var(--ls-border)] bg-white px-3 py-1.5">
+              <span className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5">
                 Public steps: <strong>{events.length}</strong>
               </span>
-              <span className="rounded border border-[var(--ls-border)] bg-white px-3 py-1.5">
+              <span className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5">
                 Redacted steps omitted: <strong>{data.omitted_restricted_count}</strong>
               </span>
-              <span className="rounded border border-[var(--ls-border)] bg-white px-3 py-1.5 text-[var(--ls-muted)]">
+              <span className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-[var(--ls-muted)]">
                 Expires {new Date(data.expires_at).toLocaleString()}
               </span>
             </section>
 
             {events.length === 0 ? (
-              <div className="rounded-lg border border-[var(--ls-border)] bg-white p-6 text-sm text-[var(--ls-muted)]">
+              <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 text-sm text-[var(--ls-muted)]">
                 No public-safe steps were recorded for this trace.
               </div>
             ) : (
               <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
-                <ol className="divide-y divide-[var(--ls-border)] rounded-lg border border-[var(--ls-border)] bg-white md:col-span-5">
+                <ol className="divide-y divide-[var(--ls-border)] rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] md:col-span-5">
                   {events.map((ev, idx) => (
                     <li key={`${ev.call_id ?? ev.tool_name}-${idx}`}>
                       <button
@@ -157,7 +157,7 @@ export const PublicTraceViewerPage: React.FC<PublicTraceViewerPageProps> = ({ sh
                 </ol>
 
                 {selected ? (
-                  <aside className="rounded-lg border border-[var(--ls-border)] bg-white p-4 space-y-3 md:col-span-7 h-fit">
+                  <aside className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 space-y-3 md:col-span-7 h-fit">
                     <div className="flex items-center justify-between gap-2 text-xs">
                       <span className="font-mono font-semibold text-[var(--ls-ink)]">
                         {selected.tool_name}

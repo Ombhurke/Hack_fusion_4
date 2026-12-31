@@ -50,7 +50,7 @@ export const StaffTriageQueueSection: React.FC = () => {
     <tr
       key={item.id}
       className={`border-b border-[var(--ls-border)] text-xs ${
-        selectedRef === item.tracking_ref ? 'bg-slate-50' : 'bg-white'
+        selectedRef === item.tracking_ref ? 'bg-[var(--ls-surface-subtle)]' : 'bg-[var(--ls-surface)]'
       }`}
     >
       <td className="px-3 py-2.5 font-semibold text-[var(--ls-ink)] tabular-nums">
@@ -70,7 +70,7 @@ export const StaffTriageQueueSection: React.FC = () => {
       <td className="px-3 py-2.5">
         <span className="font-semibold text-[var(--ls-ink)]">{item.validation_outcome}</span>
         {item.review_reasons.length > 0 && (
-          <div className="text-[11px] text-[#92400e]">{item.review_reasons.join(', ')}</div>
+          <div className="text-[11px] text-[var(--ls-state-warning-fg)]">{item.review_reasons.join(', ')}</div>
         )}
       </td>
       <td className="px-3 py-2.5 text-[var(--ls-ink)]">{item.dispatch_status}</td>
@@ -80,7 +80,7 @@ export const StaffTriageQueueSection: React.FC = () => {
           onClick={() =>
             setSelectedRef((prev) => (prev === item.tracking_ref ? null : item.tracking_ref))
           }
-          className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-semibold text-[var(--ls-ink)] hover:bg-slate-100"
+          className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
         >
           {selectedRef === item.tracking_ref ? 'Hide Review' : 'Review & Route'}
         </button>
@@ -89,7 +89,7 @@ export const StaffTriageQueueSection: React.FC = () => {
   )
 
   return (
-    <section className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-sm space-y-4">
+    <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-5 shadow-sm space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ls-border)] pb-3">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ls-ink-muted)]">
@@ -117,8 +117,8 @@ export const StaffTriageQueueSection: React.FC = () => {
               onClick={() => reloadQueue(mode)}
               className={`rounded-md px-3 py-1.5 text-xs font-semibold ${
                 filterMode === mode
-                  ? 'bg-[#14213d] text-white'
-                  : 'border border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-slate-50'
+                  ? 'bg-[var(--ls-heading)] text-[var(--ls-on-brand)]'
+                  : 'border border-[var(--ls-border)] bg-[var(--ls-surface)] text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]'
               }`}
             >
               {label}
@@ -128,7 +128,7 @@ export const StaffTriageQueueSection: React.FC = () => {
       </div>
 
       {error && (
-        <div role="alert" className="rounded-md border border-[#fecaca] bg-[#fef2f2] p-3 text-xs text-[#991b1b]">
+        <div role="alert" className="rounded-md border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-3 text-xs text-[var(--ls-state-danger-fg)]">
           {error}
         </div>
       )}

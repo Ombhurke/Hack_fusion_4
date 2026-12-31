@@ -235,9 +235,9 @@ export const OfficerRouteGuard: React.FC<{ children: React.ReactNode }> = ({ chi
       <div className="flex min-h-screen items-center justify-center bg-[var(--ls-canvas)] p-6">
         <section
           role="alert"
-          className="w-full max-w-md space-y-4 rounded-lg border border-red-300 bg-[var(--ls-surface)] p-6 text-center shadow-xs"
+          className="w-full max-w-md space-y-4 rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] p-6 text-center shadow-xs"
         >
-          <h1 className="ls-serif text-xl font-bold text-[var(--ls-brand-800)]">
+          <h1 className="ls-serif text-xl font-bold text-[var(--ls-ink)]">
             Officer Access Denied
           </h1>
           <p className="text-sm text-[var(--ls-muted)]">
@@ -247,14 +247,14 @@ export const OfficerRouteGuard: React.FC<{ children: React.ReactNode }> = ({ chi
           <div className="flex justify-center gap-3">
             <a
               href="/"
-              className="rounded-md border border-[var(--ls-border)] bg-white px-4 py-2 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-brand-50)]"
+              className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-4 py-2 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
             >
               Return to Citizen Portal
             </a>
             <button
               type="button"
               onClick={() => void signOutAndRedirectToLogin()}
-              className="rounded-md bg-[var(--ls-brand-800)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)]"
+              className="rounded-md bg-[var(--ls-brand)] px-4 py-2 text-sm font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
             >
               Sign Out
             </button>

@@ -35,7 +35,7 @@ export function RunActivityPanel({
           type="button"
           onClick={onRefresh}
           disabled={refreshing}
-          className="shrink-0 rounded-md border border-[var(--ls-divider)] bg-white px-2.5 py-1 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)] disabled:opacity-50"
+          className="shrink-0 rounded-md border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)] disabled:opacity-50"
         >
           {refreshing ? 'Refreshing…' : 'Refresh'}
         </button>
@@ -53,7 +53,7 @@ export function RunActivityPanel({
             />
           ))
         ) : (
-          <div className="rounded-lg border border-dashed border-[var(--ls-divider)] bg-white p-3 text-xs text-[var(--ls-muted)]">
+          <div className="rounded-lg border border-dashed border-[var(--ls-divider)] bg-[var(--ls-surface)] p-3 text-xs text-[var(--ls-muted)]">
             No runs yet.
           </div>
         )}

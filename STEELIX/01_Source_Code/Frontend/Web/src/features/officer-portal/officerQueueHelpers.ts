@@ -33,15 +33,15 @@ export function getWorkflowLabel(canonicalStatus: string, fallback?: string): st
 export function getPriorityDotClass(priority: PriorityLevel | null): string {
   switch (priority) {
     case 'CRITICAL':
-      return 'bg-red-600'
+      return 'bg-[var(--ls-state-danger-fg)]'
     case 'HIGH':
-      return 'bg-rose-500'
+      return 'bg-[var(--ls-state-danger-icon)]'
     case 'MEDIUM':
-      return 'bg-amber-500'
+      return 'bg-[var(--ls-state-warning-icon)]'
     case 'LOW':
-      return 'bg-slate-400'
+      return 'bg-[var(--ls-muted)]'
     default:
-      return 'bg-slate-300'
+      return 'bg-[var(--ls-border-strong)]'
   }
 }
 

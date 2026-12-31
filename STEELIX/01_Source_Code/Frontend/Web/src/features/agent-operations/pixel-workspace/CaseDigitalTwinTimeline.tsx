@@ -107,7 +107,7 @@ export const CaseDigitalTwinTimeline: React.FC<CaseDigitalTwinTimelineProps> = (
     return (
       <section
         aria-label="Case digital twin timeline"
-        className="space-y-2 rounded-[var(--ls-radius-panel)] border border-rose-200 bg-rose-50 p-4 text-xs text-rose-900"
+        className="space-y-2 rounded-[var(--ls-radius-panel)] border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-4 text-xs text-[var(--ls-state-danger-fg)]"
       >
         <div className="flex items-center justify-between gap-2">
           <p>{error}</p>
@@ -137,7 +137,7 @@ export const CaseDigitalTwinTimeline: React.FC<CaseDigitalTwinTimelineProps> = (
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--ls-divider)] pb-3">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-mono text-xs font-semibold text-[#24586D]">
+            <span className="font-mono text-xs font-semibold text-[var(--ls-brand)]">
               {timeline.tracking_ref}
             </span>
             <h3 className="truncate text-sm font-semibold text-[var(--ls-ink)]">
@@ -175,7 +175,7 @@ export const CaseDigitalTwinTimeline: React.FC<CaseDigitalTwinTimelineProps> = (
       {(timeline.has_more || timeline.truncated_sources.length > 0) ? (
         <div
           role="alert"
-          className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-950"
+          className="rounded border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-3 py-2 text-[11px] text-[var(--ls-state-warning-fg)]"
         >
           <strong>Incomplete history warning:</strong>{' '}
           {timeline.has_more ? 'Additional events exist beyond current page limit. ' : ''}
@@ -188,9 +188,9 @@ export const CaseDigitalTwinTimeline: React.FC<CaseDigitalTwinTimelineProps> = (
       {/* Four strictly separated state dimensions: current live vs honest as-of replay */}
       {isReplayMode && asOfState ? (
         <div className="space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--ls-divider)] bg-slate-50 px-3 py-1.5 text-[11px] text-slate-600">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-3 py-1.5 text-[11px] text-[var(--ls-ink-secondary)]">
             <span>
-              <span className="font-semibold text-slate-800">Current live state:</span>{' '}
+              <span className="font-semibold text-[var(--ls-ink)]">Current live state:</span>{' '}
               {timeline.canonical_status}
               {timeline.workflow_phase ? ` · ${timeline.workflow_phase}` : ''}
               {timeline.epoch !== null ? ` (e${timeline.epoch})` : ''}
@@ -203,27 +203,27 @@ export const CaseDigitalTwinTimeline: React.FC<CaseDigitalTwinTimelineProps> = (
             </span>
           </div>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <div className="rounded border border-amber-200 bg-amber-50/60 px-2.5 py-2">
-              <div className="text-[10px] font-medium text-amber-900">
+            <div className="rounded border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-2.5 py-2">
+              <div className="text-[10px] font-medium text-[var(--ls-state-warning-fg)]">
                 Canonical status (as of step)
               </div>
-              <div className="mt-0.5 text-xs font-semibold text-amber-950">{asOfState.status}</div>
+              <div className="mt-0.5 text-xs font-semibold text-[var(--ls-state-warning-fg)]">{asOfState.status}</div>
             </div>
-            <div className="rounded border border-amber-200 bg-amber-50/60 px-2.5 py-2">
-              <div className="text-[10px] font-medium text-amber-900">Epoch (as of step)</div>
-              <div className="mt-0.5 text-[11px] font-medium text-amber-950">
+            <div className="rounded border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-2.5 py-2">
+              <div className="text-[10px] font-medium text-[var(--ls-state-warning-fg)]">Epoch (as of step)</div>
+              <div className="mt-0.5 text-[11px] font-medium text-[var(--ls-state-warning-fg)]">
                 {asOfState.phaseEpoch}
               </div>
             </div>
-            <div className="rounded border border-amber-200 bg-amber-50/60 px-2.5 py-2">
-              <div className="text-[10px] font-medium text-amber-900">
+            <div className="rounded border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-2.5 py-2">
+              <div className="text-[10px] font-medium text-[var(--ls-state-warning-fg)]">
                 Worker job (as of step)
               </div>
-              <div className="mt-0.5 text-[11px] font-medium text-amber-950">{asOfState.job}</div>
+              <div className="mt-0.5 text-[11px] font-medium text-[var(--ls-state-warning-fg)]">{asOfState.job}</div>
             </div>
-            <div className="rounded border border-amber-200 bg-amber-50/60 px-2.5 py-2">
-              <div className="text-[10px] font-medium text-amber-900">Recorded step event</div>
-              <div className="mt-0.5 text-xs font-medium text-amber-950">{asOfState.activity}</div>
+            <div className="rounded border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-2.5 py-2">
+              <div className="text-[10px] font-medium text-[var(--ls-state-warning-fg)]">Recorded step event</div>
+              <div className="mt-0.5 text-xs font-medium text-[var(--ls-state-warning-fg)]">{asOfState.activity}</div>
             </div>
           </div>
         </div>
@@ -274,8 +274,8 @@ export const CaseDigitalTwinTimeline: React.FC<CaseDigitalTwinTimelineProps> = (
             aria-pressed={selectedEpoch === 'all'}
             className={`rounded border px-2.5 py-1 text-[11px] font-medium transition-colors ${
               selectedEpoch === 'all'
-                ? 'border-[#24586D] bg-[#24586D] text-white'
-                : 'border-[var(--ls-divider)] bg-white text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)]'
+                ? 'border-[var(--ls-brand)] bg-[var(--ls-brand)] text-[var(--ls-on-brand)]'
+                : 'border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)]'
             }`}
           >
             All epochs ({timeline.events.length})
@@ -291,8 +291,8 @@ export const CaseDigitalTwinTimeline: React.FC<CaseDigitalTwinTimelineProps> = (
                 aria-pressed={active}
                 className={`rounded border px-2.5 py-1 text-[11px] font-medium tabular-nums transition-colors ${
                   active
-                    ? 'border-[#24586D] bg-[#24586D] text-white'
-                    : 'border-[var(--ls-divider)] bg-white text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)]'
+                    ? 'border-[var(--ls-brand)] bg-[var(--ls-brand)] text-[var(--ls-on-brand)]'
+                    : 'border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)]'
                 }`}
               >
                 {grp.label} ({grp.event_count})
@@ -304,8 +304,8 @@ export const CaseDigitalTwinTimeline: React.FC<CaseDigitalTwinTimelineProps> = (
 
       {/* Missing instrumentation notice */}
       {timeline.missing_instrumentation.length > 0 ? (
-        <div className="rounded border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-700">
-          <div className="font-medium text-slate-900">Telemetry notes</div>
+        <div className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-3 py-2 text-[11px] text-[var(--ls-ink-secondary)]">
+          <div className="font-medium text-[var(--ls-heading)]">Telemetry notes</div>
           <ul className="mt-1 list-disc space-y-0.5 pl-4">
             {timeline.missing_instrumentation.map((note, idx) => (
               <li key={idx}>{note}</li>
@@ -331,22 +331,22 @@ export const CaseDigitalTwinTimeline: React.FC<CaseDigitalTwinTimelineProps> = (
                   onJumpToEvent(idx)
                 }}
                 className={`cursor-pointer space-y-1 px-2 py-2.5 transition-colors hover:bg-[var(--ls-hover)] ${
-                  isActiveStep ? 'rounded bg-[#EEF5F7] ring-1 ring-[#24586D]/30' : ''
+                  isActiveStep ? 'rounded bg-[var(--ls-selected)] ring-1 ring-[var(--ls-brand)]/30' : ''
                 }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-700">
+                    <span className="rounded bg-[var(--ls-surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--ls-ink-secondary)]">
                       {CATEGORY_LABELS[ev.category]}
                     </span>
                     {ev.memory_kind === 'recall' && ev.retrieved_count === 0 ? (
-                      <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-amber-900">
+                      <span className="rounded border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-[var(--ls-state-warning-fg)]">
                         0 useful records
                       </span>
                     ) : null}
                     {ev.memory_kind === 'proposal' &&
                     ev.memory_review_status === 'pending_review' ? (
-                      <span className="rounded border border-sky-200 bg-sky-50 px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-sky-900">
+                      <span className="rounded border border-[var(--ls-state-info-border)] bg-[var(--ls-state-info-bg)] px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-[var(--ls-state-info-fg)]">
                         pending supervisor review
                       </span>
                     ) : null}
@@ -381,7 +381,7 @@ export const CaseDigitalTwinTimeline: React.FC<CaseDigitalTwinTimelineProps> = (
                       e.stopPropagation()
                       setExpandedId(isExpanded ? null : ev.event_id)
                     }}
-                    className="text-[#24586D] underline underline-offset-2"
+                    className="text-[var(--ls-brand)] underline underline-offset-2"
                   >
                     {ev.source_table}:{ev.source_id.slice(0, 12)}
                   </button>
@@ -395,7 +395,7 @@ export const CaseDigitalTwinTimeline: React.FC<CaseDigitalTwinTimelineProps> = (
                         e.stopPropagation()
                         navigateSpa(ev.link_path!)
                       }}
-                      className="font-sans text-[11px] font-medium text-[#24586D] hover:underline"
+                      className="font-sans text-[11px] font-medium text-[var(--ls-brand)] hover:underline"
                     >
                       Open in Execution Explorer →
                     </button>

@@ -233,7 +233,7 @@ export const PolicyMonitorPanel: React.FC<PolicyMonitorPanelProps> = ({ locale =
             {reviews.map((item) => (
               <div
                 key={item.review_id}
-                className="space-y-2 rounded-lg border border-[var(--ls-divider)] bg-white p-3 text-xs"
+                className="space-y-2 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-3 text-xs"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
@@ -281,7 +281,7 @@ export const PolicyMonitorPanel: React.FC<PolicyMonitorPanelProps> = ({ locale =
                 )}
 
                 {item.added_lines.length > 0 && (
-                  <pre className="max-h-28 overflow-y-auto rounded bg-slate-50 p-2 text-[11px] text-slate-800 whitespace-pre-wrap">
+                  <pre className="max-h-28 overflow-y-auto rounded bg-[var(--ls-surface-subtle)] p-2 text-[11px] text-[var(--ls-ink)] whitespace-pre-wrap">
                     {item.added_lines.slice(0, 6).map((l) => `+ ${l}`).join('\n')}
                   </pre>
                 )}
@@ -291,7 +291,7 @@ export const PolicyMonitorPanel: React.FC<PolicyMonitorPanelProps> = ({ locale =
                     href={item.replacement_pdf_url || item.source_url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-[11px] font-medium text-[#0F4C81] underline"
+                    className="text-[11px] font-medium text-[var(--ls-link)] underline"
                   >
                     {item.source_url}
                   </a>

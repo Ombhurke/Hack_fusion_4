@@ -7,9 +7,9 @@ export interface AuditFieldDiffProps {
 }
 
 const KIND_BADGE_STYLES: Record<AuditFieldDiffItem['change_kind'], string> = {
-  added: 'border-emerald-300 bg-emerald-50 text-emerald-900',
-  removed: 'border-red-300 bg-red-50 text-red-900',
-  modified: 'border-[var(--ls-border)] bg-slate-100 text-[var(--ls-ink)]',
+  added: 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]',
+  removed: 'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)]',
+  modified: 'border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink)]',
 }
 
 export const AuditFieldDiff: React.FC<AuditFieldDiffProps> = ({ diffs }) => {
@@ -20,7 +20,7 @@ export const AuditFieldDiff: React.FC<AuditFieldDiffProps> = ({ diffs }) => {
       {diffs.map((diff) => (
         <div
           key={diff.field_name}
-          className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-3 text-xs"
+          className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-3 text-xs"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-semibold text-[var(--ls-ink)]">{diff.field_label}</span>
@@ -32,7 +32,7 @@ export const AuditFieldDiff: React.FC<AuditFieldDiffProps> = ({ diffs }) => {
           </div>
 
           <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <div className="rounded border border-[var(--ls-border)] bg-white p-2.5">
+            <div className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] p-2.5">
               <p className="text-[11px] font-medium text-[var(--ls-muted)]">
                 {t('officerAudit.beforeLabel')}
               </p>
@@ -42,7 +42,7 @@ export const AuditFieldDiff: React.FC<AuditFieldDiffProps> = ({ diffs }) => {
                   : t('officerAudit.emptyValue')}
               </p>
             </div>
-            <div className="rounded border border-[var(--ls-border)] bg-white p-2.5">
+            <div className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] p-2.5">
               <p className="text-[11px] font-medium text-[var(--ls-muted)]">
                 {t('officerAudit.afterLabel')}
               </p>

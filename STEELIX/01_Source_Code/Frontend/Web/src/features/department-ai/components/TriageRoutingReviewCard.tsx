@@ -219,7 +219,7 @@ export const TriageRoutingReviewCard: React.FC<TriageRoutingReviewCardProps> = (
   return (
     <section
       aria-label="AI Classification and Routing Review"
-      className="lg:col-span-2 rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-sm space-y-4"
+      className="lg:col-span-2 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-5 shadow-sm space-y-4"
     >
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--ls-border)] pb-3">
         <div>
@@ -235,7 +235,7 @@ export const TriageRoutingReviewCard: React.FC<TriageRoutingReviewCardProps> = (
             type="button"
             disabled={busyAction !== null}
             onClick={() => void handleReclassify()}
-            className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-3 py-1.5 text-xs font-semibold text-[var(--ls-ink)] hover:bg-slate-100 disabled:opacity-50"
+            className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] px-3 py-1.5 text-xs font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)] disabled:opacity-50"
           >
             {busyAction === 'classify' ? 'Running Classifier...' : 'Re-run Classifier'}
           </button>
@@ -248,7 +248,7 @@ export const TriageRoutingReviewCard: React.FC<TriageRoutingReviewCardProps> = (
                 : undefined
             }
             onClick={() => void handleRetryDispatch()}
-            className="rounded-md border border-[#14213d] bg-white px-3 py-1.5 text-xs font-semibold text-[#14213d] hover:bg-slate-50 disabled:opacity-50"
+            className="rounded-md border border-[var(--ls-heading)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--ls-heading)] hover:bg-[var(--ls-surface-subtle)] disabled:opacity-50"
           >
             {busyAction === 'retry' ? 'Retrying Dispatch...' : 'Retry Employee Dispatch'}
           </button>
@@ -258,7 +258,7 @@ export const TriageRoutingReviewCard: React.FC<TriageRoutingReviewCardProps> = (
       {errorMessage && (
         <div
           role="alert"
-          className="rounded-md border border-[#fecaca] bg-[#fef2f2] px-3 py-2 text-xs text-[#991b1b]"
+          className="rounded-md border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-3 py-2 text-xs text-[var(--ls-state-danger-fg)]"
         >
           {errorMessage}
         </div>
@@ -267,7 +267,7 @@ export const TriageRoutingReviewCard: React.FC<TriageRoutingReviewCardProps> = (
       {statusNotice && (
         <div
           role="status"
-          className="rounded-md border border-[#bbf7d0] bg-[#f0fdf4] px-3 py-2 text-xs text-[#166534]"
+          className="rounded-md border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] px-3 py-2 text-xs text-[var(--ls-state-success-fg)]"
         >
           {statusNotice}
         </div>
@@ -287,7 +287,7 @@ export const TriageRoutingReviewCard: React.FC<TriageRoutingReviewCardProps> = (
       {!loading && run && (
         <div className="space-y-4">
           {run.validation_errors.length > 0 && (
-            <div className="rounded border border-[#fecaca] bg-[#fef2f2] p-2.5 text-xs text-[#991b1b]">
+            <div className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-2.5 text-xs text-[var(--ls-state-danger-fg)]">
               <div className="font-semibold">Policy Validation Errors</div>
               <ul className="mt-1 list-disc pl-4 space-y-0.5">
                 {run.validation_errors.map((errText, idx) => (
@@ -298,7 +298,7 @@ export const TriageRoutingReviewCard: React.FC<TriageRoutingReviewCardProps> = (
           )}
 
           {workItem?.blocked_reason && (
-            <div className="rounded border border-[#fed7aa] bg-[#fff7ed] p-2.5 text-xs text-[#9a3412]">
+            <div className="rounded border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] p-2.5 text-xs text-[var(--ls-state-warning-fg)]">
               <strong>Blocked Dispatch Reason:</strong> {workItem.blocked_reason}
             </div>
           )}
@@ -320,7 +320,7 @@ export const TriageRoutingReviewCard: React.FC<TriageRoutingReviewCardProps> = (
                   aria-label="Authoritative Category"
                   value={selectedCategoryId}
                   onChange={(e) => setSelectedCategoryId(e.target.value)}
-                  className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+                  className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
                 >
                   {detail?.catalogue.categories.map((cat) => (
                     <option key={cat.category_id} value={cat.category_id}>
@@ -341,7 +341,7 @@ export const TriageRoutingReviewCard: React.FC<TriageRoutingReviewCardProps> = (
                   aria-label="Jurisdiction"
                   value={selectedJurisdictionId}
                   onChange={(e) => setSelectedJurisdictionId(e.target.value)}
-                  className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+                  className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
                 >
                   <option value="">Keep existing / unassigned</option>
                   {detail?.catalogue.jurisdictions.map((jur) => (
@@ -358,7 +358,7 @@ export const TriageRoutingReviewCard: React.FC<TriageRoutingReviewCardProps> = (
                   aria-label="Priority Override"
                   value={selectedPriority}
                   onChange={(e) => setSelectedPriority(e.target.value as TriagePriorityLevel)}
-                  className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+                  className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
                 >
                   <option value="CRITICAL">CRITICAL</option>
                   <option value="HIGH">HIGH</option>
@@ -377,7 +377,7 @@ export const TriageRoutingReviewCard: React.FC<TriageRoutingReviewCardProps> = (
                   value={reviewNote}
                   onChange={(e) => setReviewNote(e.target.value)}
                   placeholder="Explain confirmation or department/category correction..."
-                  className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs text-[var(--ls-ink)]"
+                  className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs text-[var(--ls-ink)]"
                 />
               </label>
               <div className="flex flex-wrap gap-2">
@@ -386,7 +386,7 @@ export const TriageRoutingReviewCard: React.FC<TriageRoutingReviewCardProps> = (
                     type="button"
                     disabled={busyAction !== null}
                     onClick={() => void handleRoutingSubmit('confirm')}
-                    className="rounded-md bg-[#14213d] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1d2e54] disabled:opacity-50"
+                    className="rounded-md bg-[var(--ls-heading)] px-3 py-1.5 text-xs font-semibold text-[var(--ls-on-brand)] hover:opacity-90 disabled:opacity-50"
                   >
                     {busyAction === 'confirm' ? 'Confirming...' : 'Confirm AI Recommendation'}
                   </button>
@@ -395,7 +395,7 @@ export const TriageRoutingReviewCard: React.FC<TriageRoutingReviewCardProps> = (
                   type="button"
                   disabled={busyAction !== null}
                   onClick={() => void handleRoutingSubmit('correct')}
-                  className="rounded-md border border-[#8b1e24] bg-white px-3 py-1.5 text-xs font-semibold text-[#8b1e24] hover:bg-[#fef2f2] disabled:opacity-50"
+                  className="rounded-md border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--ls-state-danger-fg)] hover:bg-[var(--ls-state-danger-bg)] disabled:opacity-50"
                 >
                   {busyAction === 'correct' ? 'Applying Correction...' : 'Apply Staff Correction'}
                 </button>
@@ -404,13 +404,13 @@ export const TriageRoutingReviewCard: React.FC<TriageRoutingReviewCardProps> = (
           </div>
 
           {detail && detail.execution_events.length > 0 && (
-            <div className="rounded-md border border-[var(--ls-border)] bg-white p-3">
+            <div className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] p-3">
               <div className="text-xs font-semibold text-[var(--ls-ink)] mb-2">
                 Activity History ({detail.execution_events.length})
               </div>
               <ol className="space-y-1.5 text-[11px] text-[var(--ls-ink-muted)]">
                 {detail.execution_events.map((ev) => (
-                  <li key={ev.seq_id} className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-1 last:border-b-0">
+                  <li key={ev.seq_id} className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ls-divider)] pb-1 last:border-b-0">
                     <span>
                       <strong className="text-[var(--ls-ink)]">{formatExecutionEventType(ev.event_type)}</strong> · {formatActorKind(ev.actor_kind)}
                     </span>

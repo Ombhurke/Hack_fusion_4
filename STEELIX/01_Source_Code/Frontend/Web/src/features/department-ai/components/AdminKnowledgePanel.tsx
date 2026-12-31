@@ -23,12 +23,12 @@ interface AdminKnowledgePanelProps {
 }
 
 const INGEST_BADGE: Record<DepartmentKnowledgeSourceRecord['ingestion_status'], string> = {
-  indexed: 'border-[#bbf7d0] bg-[#f0fdf4] text-[#166534]',
-  pending: 'border-[#fde68a] bg-[#fffbeb] text-[#92400e]',
-  stale: 'border-[#fed7aa] bg-[#fff7ed] text-[#9a3412]',
-  failed_provider: 'border-[#fecaca] bg-[#fef2f2] text-[#991b1b]',
-  revoked: 'border-[#fecaca] bg-[#fef2f2] text-[#991b1b]',
-  deleted: 'border-slate-200 bg-slate-100 text-slate-600',
+  indexed: 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]',
+  pending: 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]',
+  stale: 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]',
+  failed_provider: 'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)]',
+  revoked: 'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)]',
+  deleted: 'border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink-secondary)]',
 }
 
 export const AdminKnowledgePanel: React.FC<AdminKnowledgePanelProps> = ({
@@ -298,26 +298,26 @@ export const AdminKnowledgePanel: React.FC<AdminKnowledgePanelProps> = ({
           type="button"
           disabled={busy}
           onClick={() => void handleReindexAll()}
-          className="rounded border border-[#14213d] bg-white px-3 py-1.5 text-xs font-semibold text-[#14213d] hover:bg-slate-50 disabled:opacity-50"
+          className="rounded border border-[var(--ls-heading)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--ls-heading)] hover:bg-[var(--ls-surface-subtle)] disabled:opacity-50"
         >
           Reindex Active Sources
         </button>
       </div>
 
       {error && (
-        <div className="rounded border border-[#fecaca] bg-[#fef2f2] px-3 py-2 text-xs text-[#991b1b]">
+        <div className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-3 py-2 text-xs text-[var(--ls-state-danger-fg)]">
           {error}
         </div>
       )}
       {notice && (
-        <div className="rounded border border-[#bbf7d0] bg-[#f0fdf4] px-3 py-2 text-xs text-[#166534]">
+        <div className="rounded border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] px-3 py-2 text-xs text-[var(--ls-state-success-fg)]">
           {notice}
         </div>
       )}
 
       <form
         onSubmit={(e) => void handleCreate(e)}
-        className="space-y-3 rounded border border-slate-200 bg-white p-3.5"
+        className="space-y-3 rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] p-3.5"
       >
         <div className="text-xs font-semibold text-[var(--ls-ink)]">Add Approved Knowledge Source</div>
         <div
@@ -332,7 +332,7 @@ export const AdminKnowledgePanel: React.FC<AdminKnowledgePanelProps> = ({
             void handleSelectUploadFile(e.dataTransfer.files?.[0] ?? null)
           }}
           className={`flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed px-3 py-2.5 text-xs transition-colors ${
-            dragging ? 'border-[var(--ls-brand)] bg-sky-50' : 'border-slate-300 bg-slate-50'
+            dragging ? 'border-[var(--ls-brand)] bg-[var(--ls-state-info-bg)]' : 'border-[var(--ls-border-strong)] bg-[var(--ls-surface-subtle)]'
           }`}
         >
           <div className="text-[var(--ls-muted)]">
@@ -349,7 +349,7 @@ export const AdminKnowledgePanel: React.FC<AdminKnowledgePanelProps> = ({
               </span>
             )}
           </div>
-          <label className="cursor-pointer rounded border border-slate-300 bg-white px-2.5 py-1 font-medium text-[var(--ls-ink)] hover:bg-slate-100">
+          <label className="cursor-pointer rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1 font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]">
             Choose file
             <input
               type="file"
@@ -366,7 +366,7 @@ export const AdminKnowledgePanel: React.FC<AdminKnowledgePanelProps> = ({
             onChange={(e) => setSourceKey(e.target.value)}
             placeholder="source-key (e.g. water-leak-sop)"
             aria-label="Knowledge source key"
-            className="rounded border border-slate-300 px-2.5 py-1.5 font-mono text-xs"
+            className="rounded border border-[var(--ls-border-strong)] px-2.5 py-1.5 font-mono text-xs"
           />
           <input
             type="text"
@@ -374,7 +374,7 @@ export const AdminKnowledgePanel: React.FC<AdminKnowledgePanelProps> = ({
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Document title"
             aria-label="Knowledge source title"
-            className="rounded border border-slate-300 px-2.5 py-1.5 text-xs sm:col-span-2"
+            className="rounded border border-[var(--ls-border-strong)] px-2.5 py-1.5 text-xs sm:col-span-2"
           />
         </div>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -382,7 +382,7 @@ export const AdminKnowledgePanel: React.FC<AdminKnowledgePanelProps> = ({
             value={sourceType}
             onChange={(e) => setSourceType(e.target.value as KnowledgeSourceType)}
             aria-label="Source type"
-            className="rounded border border-slate-300 px-2.5 py-1.5 text-xs"
+            className="rounded border border-[var(--ls-border-strong)] px-2.5 py-1.5 text-xs"
           >
             <option value="procedure">Procedure / SOP</option>
             <option value="policy">Department Policy</option>
@@ -394,7 +394,7 @@ export const AdminKnowledgePanel: React.FC<AdminKnowledgePanelProps> = ({
             value={accessClass}
             onChange={(e) => setAccessClass(e.target.value as KnowledgeAccessClass)}
             aria-label="Access classification"
-            className="rounded border border-slate-300 px-2.5 py-1.5 text-xs"
+            className="rounded border border-[var(--ls-border-strong)] px-2.5 py-1.5 text-xs"
           >
             <option value="department_private">Department Private</option>
             <option value="restricted_internal">Restricted Internal</option>
@@ -404,7 +404,7 @@ export const AdminKnowledgePanel: React.FC<AdminKnowledgePanelProps> = ({
             value={jurisdictionId}
             onChange={(e) => setJurisdictionId(e.target.value)}
             aria-label="Jurisdiction scope"
-            className="rounded border border-slate-300 px-2.5 py-1.5 text-xs"
+            className="rounded border border-[var(--ls-border-strong)] px-2.5 py-1.5 text-xs"
           >
             <option value="">All department jurisdictions</option>
             {jurisdictions.map((j) => (
@@ -431,7 +431,7 @@ export const AdminKnowledgePanel: React.FC<AdminKnowledgePanelProps> = ({
           }}
           placeholder="Approved procedure steps, escalation rules, or circular guidance..."
           aria-label="Knowledge content body"
-          className="w-full rounded border border-slate-300 p-2.5 text-xs"
+          className="w-full rounded border border-[var(--ls-border-strong)] p-2.5 text-xs"
         />
         <div className="flex flex-wrap items-center gap-2">
           {uploadFile ? (
@@ -440,7 +440,7 @@ export const AdminKnowledgePanel: React.FC<AdminKnowledgePanelProps> = ({
                 type="button"
                 disabled={busy}
                 onClick={() => void handleIngestUpload()}
-                className="rounded bg-[#14213d] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1e3159] disabled:opacity-50"
+                className="rounded bg-[var(--ls-heading)] px-3 py-1.5 text-xs font-semibold text-[var(--ls-on-brand)] hover:opacity-90 disabled:opacity-50"
               >
                 Upload &amp; Index Full Document
               </button>
@@ -452,7 +452,7 @@ export const AdminKnowledgePanel: React.FC<AdminKnowledgePanelProps> = ({
                   setUploadPreview(null)
                   setUploadEdited(false)
                 }}
-                className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)]"
+                className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)]"
               >
                 Clear file
               </button>
@@ -461,7 +461,7 @@ export const AdminKnowledgePanel: React.FC<AdminKnowledgePanelProps> = ({
             <button
               type="submit"
               disabled={busy}
-              className="rounded bg-[#14213d] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1e3159] disabled:opacity-50"
+              className="rounded bg-[var(--ls-heading)] px-3 py-1.5 text-xs font-semibold text-[var(--ls-on-brand)] hover:opacity-90 disabled:opacity-50"
             >
               Save &amp; Index Knowledge
             </button>
@@ -472,7 +472,7 @@ export const AdminKnowledgePanel: React.FC<AdminKnowledgePanelProps> = ({
       {editing && (
         <form
           onSubmit={(e) => void handleSaveEdit(e)}
-          className="space-y-2 rounded border border-[#14213d] bg-slate-50 p-3 text-xs"
+          className="space-y-2 rounded border border-[var(--ls-heading)] bg-[var(--ls-surface-subtle)] p-3 text-xs"
         >
           <div className="font-semibold text-[var(--ls-ink)]">
             Edit Source v{editing.version}: {editing.source_key}
@@ -482,27 +482,27 @@ export const AdminKnowledgePanel: React.FC<AdminKnowledgePanelProps> = ({
             value={editTitle}
             onChange={(e) => setEditTitle(e.target.value)}
             aria-label="Edit source title"
-            className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5"
+            className="w-full rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5"
           />
           <textarea
             rows={4}
             value={editContent}
             onChange={(e) => setEditContent(e.target.value)}
             aria-label="Edit source content"
-            className="w-full rounded border border-slate-300 bg-white p-2"
+            className="w-full rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] p-2"
           />
           <div className="flex gap-2">
             <button
               type="submit"
               disabled={busy}
-              className="rounded bg-[#14213d] px-3 py-1 font-semibold text-white"
+              className="rounded bg-[var(--ls-heading)] px-3 py-1 font-semibold text-[var(--ls-on-brand)]"
             >
               Save New Revision
             </button>
             <button
               type="button"
               onClick={() => setEditing(null)}
-              className="rounded border border-slate-300 bg-white px-3 py-1"
+              className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-1"
             >
               Cancel
             </button>
@@ -513,7 +513,7 @@ export const AdminKnowledgePanel: React.FC<AdminKnowledgePanelProps> = ({
       {loading ? (
         <p className="text-xs text-[var(--ls-muted)]">Loading knowledge index...</p>
       ) : sources.length === 0 ? (
-        <p className="rounded border border-slate-200 bg-white p-3 text-xs text-[var(--ls-muted)]">
+        <p className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] p-3 text-xs text-[var(--ls-muted)]">
           No department knowledge sources registered yet.
         </p>
       ) : (
@@ -521,12 +521,12 @@ export const AdminKnowledgePanel: React.FC<AdminKnowledgePanelProps> = ({
           {sources.map((src) => (
             <div
               key={src.id}
-              className="rounded border border-slate-200 bg-white p-3 text-xs space-y-1.5"
+              className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] p-3 text-xs space-y-1.5"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <span className="font-semibold text-[var(--ls-ink)]">{src.title}</span>{' '}
-                  <code className="font-mono text-[11px] text-slate-600">
+                  <code className="font-mono text-[11px] text-[var(--ls-ink-secondary)]">
                     {src.source_key} · v{src.version}
                   </code>
                 </div>
@@ -542,7 +542,7 @@ export const AdminKnowledgePanel: React.FC<AdminKnowledgePanelProps> = ({
                 {src.embedding_version ? ` (${src.embedding_version})` : ''}
               </div>
               {src.last_error_detail && (
-                <div className="text-[11px] text-[#991b1b]">
+                <div className="text-[11px] text-[var(--ls-state-danger-fg)]">
                   Indexing error: {src.last_error_detail}
                 </div>
               )}
@@ -555,7 +555,7 @@ export const AdminKnowledgePanel: React.FC<AdminKnowledgePanelProps> = ({
                       setEditTitle(src.title)
                       setEditContent(src.content_body)
                     }}
-                    className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium"
+                    className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1 text-[11px] font-medium"
                   >
                     Edit
                   </button>
@@ -565,7 +565,7 @@ export const AdminKnowledgePanel: React.FC<AdminKnowledgePanelProps> = ({
                     type="button"
                     disabled={busy}
                     onClick={() => void handleRevoke(src.id)}
-                    className="rounded border border-[#8b1e24] bg-white px-2.5 py-1 text-[11px] font-medium text-[#8b1e24]"
+                    className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ls-state-danger-fg)]"
                   >
                     Revoke Access
                   </button>
@@ -574,7 +574,7 @@ export const AdminKnowledgePanel: React.FC<AdminKnowledgePanelProps> = ({
                   type="button"
                   disabled={busy}
                   onClick={() => void handleDelete(src.id)}
-                  className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] text-slate-700"
+                  className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1 text-[11px] text-[var(--ls-ink-secondary)]"
                 >
                   Delete
                 </button>

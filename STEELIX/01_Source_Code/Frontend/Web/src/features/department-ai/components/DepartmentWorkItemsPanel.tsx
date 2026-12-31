@@ -80,7 +80,7 @@ export const DepartmentWorkItemsPanel: React.FC<DepartmentWorkItemsPanelProps> =
   }
 
   return (
-    <section className="rounded-lg border border-[var(--ls-border)] bg-white p-5 space-y-4">
+    <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-5 space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--ls-border)] pb-3">
         <div>
           <p className="text-xs font-medium text-[var(--ls-muted)]">Department AI work queue</p>
@@ -107,8 +107,8 @@ export const DepartmentWorkItemsPanel: React.FC<DepartmentWorkItemsPanelProps> =
               }}
               className={`rounded-md border px-2.5 py-1 text-xs font-medium tabular-nums transition-colors ${
                 bucket === key
-                  ? 'border-[#14213d] bg-[#14213d] text-white'
-                  : 'border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-slate-50'
+                  ? 'border-[var(--ls-heading)] bg-[var(--ls-heading)] text-[var(--ls-on-brand)]'
+                  : 'border-[var(--ls-border)] bg-[var(--ls-surface)] text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]'
               }`}
             >
               {label}
@@ -120,7 +120,7 @@ export const DepartmentWorkItemsPanel: React.FC<DepartmentWorkItemsPanelProps> =
       {pagedError ? (
         <div
           role="alert"
-          className="rounded-md border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-900"
+          className="rounded-md border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-3 py-2 text-xs text-[var(--ls-state-danger-fg)]"
         >
           {pagedError}
         </div>
@@ -156,12 +156,12 @@ export const DepartmentWorkItemsPanel: React.FC<DepartmentWorkItemsPanelProps> =
                   wi.status === 'FAILED' ||
                   wi.status === 'BLOCKED_EMPLOYEE_UNAVAILABLE'
                 return (
-                  <tr key={wi.id} className="border-b border-[var(--ls-border)] bg-white">
+                  <tr key={wi.id} className="border-b border-[var(--ls-border)] bg-[var(--ls-surface)]">
                     <td className="px-3 py-2.5">
                       <button
                         type="button"
                         onClick={() => onOpenGrievance(ref)}
-                        className="font-semibold text-[#14213d] underline underline-offset-2 hover:text-[#8b1e24] tabular-nums"
+                        className="font-semibold text-[var(--ls-heading)] underline underline-offset-2 hover:text-[var(--ls-state-danger-fg)] tabular-nums"
                       >
                         {ref}
                       </button>
@@ -201,7 +201,7 @@ export const DepartmentWorkItemsPanel: React.FC<DepartmentWorkItemsPanelProps> =
                           onClick={() =>
                             void handleRunWorkItem(wi.id, wi.status !== 'QUEUED_FOR_EMPLOYEE')
                           }
-                          className="rounded border border-[#14213d] bg-white px-2.5 py-1 text-xs font-medium text-[#14213d] hover:bg-slate-50 disabled:opacity-50"
+                          className="rounded border border-[var(--ls-heading)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ls-heading)] hover:bg-[var(--ls-surface-subtle)] disabled:opacity-50"
                         >
                           {runningWorkId === wi.id
                             ? 'Running...'

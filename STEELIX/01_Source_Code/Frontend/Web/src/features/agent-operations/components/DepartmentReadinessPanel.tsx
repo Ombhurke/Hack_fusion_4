@@ -49,7 +49,7 @@ export const DepartmentReadinessPanel: React.FC = () => {
 
   if (loading) {
     return (
-      <div className="rounded-lg border border-[var(--ls-border)] bg-white p-6 text-xs text-[var(--ls-muted)]">
+      <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 text-xs text-[var(--ls-muted)]">
         Loading official department AI readiness...
       </div>
     )
@@ -57,7 +57,7 @@ export const DepartmentReadinessPanel: React.FC = () => {
 
   if (error || !report) {
     return (
-      <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
+      <div className="rounded-lg border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] p-4 text-xs text-[var(--ls-state-warning-fg)]">
         {error || 'Department readiness requires platform administrator access.'}
       </div>
     )
@@ -66,25 +66,25 @@ export const DepartmentReadinessPanel: React.FC = () => {
   return (
     <section className="space-y-4">
       <div className="flex flex-wrap gap-3 text-xs tabular-nums">
-        <span className="rounded border border-[var(--ls-border)] bg-white px-3 py-1.5">
+        <span className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5">
           Official departments: <strong>{report.total_official_departments}</strong>
         </span>
-        <span className="rounded border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-emerald-900">
+        <span className="rounded border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] px-3 py-1.5 text-[var(--ls-state-success-fg)]">
           AI published: <strong>{report.operational_count}</strong>
           {typeof report.ai_scope_count === 'number' ? ` / ${report.ai_scope_count}` : ''}
         </span>
         {typeof report.human_operated_count === 'number' ? (
-          <span className="rounded border border-[var(--ls-border)] bg-white px-3 py-1.5 text-[var(--ls-muted)]">
+          <span className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-[var(--ls-muted)]">
             Standard Human Workflow: <strong>{report.human_operated_count}</strong>
           </span>
         ) : (
-          <span className="rounded border border-[var(--ls-border)] bg-white px-3 py-1.5 text-[var(--ls-muted)]">
+          <span className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-[var(--ls-muted)]">
             Unconfigured: <strong>{report.unconfigured_count}</strong>
           </span>
         )}
       </div>
 
-      <div className="overflow-x-auto rounded-lg border border-[var(--ls-border)] bg-white">
+      <div className="overflow-x-auto rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)]">
         <table className="w-full text-left text-xs">
           <thead className="border-b border-[var(--ls-border)] bg-[var(--ls-canvas)] text-[var(--ls-muted)]">
             <tr>
@@ -106,9 +106,9 @@ export const DepartmentReadinessPanel: React.FC = () => {
                   <span
                     className={`rounded border px-2 py-0.5 text-[10px] font-medium ${
                       d.operational
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                        ? 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]'
                         : d.employee_configured
-                          ? 'border-amber-200 bg-amber-50 text-amber-900'
+                          ? 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]'
                           : 'border-[var(--ls-border)] bg-[var(--ls-canvas)] text-[var(--ls-muted)]'
                     }`}
                   >
@@ -164,7 +164,7 @@ export const DepartmentReadinessPanel: React.FC = () => {
                       onClick={() =>
                         setPreviewCode(previewCode === d.department_code ? null : d.department_code)
                       }
-                      className="rounded border border-[var(--ls-border-strong)] bg-white px-2 py-0.5 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+                      className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
                     >
                       {previewCode === d.department_code ? 'Hide draft' : 'Preview draft'}
                     </button>
@@ -179,7 +179,7 @@ export const DepartmentReadinessPanel: React.FC = () => {
       </div>
 
       {selectedTemplate ? (
-        <div className="space-y-2 rounded-lg border border-[var(--ls-border-strong)] bg-white p-4 text-xs">
+        <div className="space-y-2 rounded-lg border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] p-4 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h4 className="font-semibold text-[var(--ls-ink)]">
               Draft Onboarding Template · {selectedTemplate.department_code}{' '}
@@ -198,7 +198,7 @@ export const DepartmentReadinessPanel: React.FC = () => {
                   setCopiedCode(selectedTemplate.department_code)
                   window.setTimeout(() => setCopiedCode(null), 2000)
                 }}
-                className="rounded border border-[var(--ls-border-strong)] bg-white px-2 py-0.5 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+                className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
               >
                 {copiedCode === selectedTemplate.department_code ? 'Copied' : 'Copy draft JSON'}
               </button>

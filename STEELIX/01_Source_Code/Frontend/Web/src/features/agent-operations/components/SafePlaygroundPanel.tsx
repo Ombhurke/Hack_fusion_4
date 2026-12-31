@@ -100,14 +100,14 @@ export const SafePlaygroundPanel: React.FC<SafePlaygroundPanelProps> = ({
 
   return (
     <section className="space-y-4">
-      <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+      <div className="rounded-lg border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-4 py-3 text-xs text-[var(--ls-state-warning-fg)]">
         Sandbox mode: test synthetic complaints before publishing. No real grievances, assignments,
         approvals, or citizen notifications are created.
       </div>
 
       <form
         onSubmit={handleRun}
-        className="rounded-lg border border-[var(--ls-border)] bg-white p-4 space-y-4"
+        className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 space-y-4"
       >
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <label className="space-y-1 text-xs">
@@ -116,7 +116,7 @@ export const SafePlaygroundPanel: React.FC<SafePlaygroundPanelProps> = ({
               <select
                 value={effectiveDeptCode}
                 onChange={(e) => setSelectedDeptCode(e.target.value)}
-                className="w-full rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+                className="w-full rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
               >
                 {deptOptions.map((d) => (
                   <option key={d.code} value={d.code}>
@@ -130,7 +130,7 @@ export const SafePlaygroundPanel: React.FC<SafePlaygroundPanelProps> = ({
                 value={effectiveDeptCode}
                 onChange={(e) => setSelectedDeptCode(e.target.value.toUpperCase())}
                 placeholder="Enter department code (e.g. D002)"
-                className="w-full rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+                className="w-full rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
               />
             )}
           </label>
@@ -140,7 +140,7 @@ export const SafePlaygroundPanel: React.FC<SafePlaygroundPanelProps> = ({
               type="text"
               value={effectiveEmployeeName}
               onChange={(e) => setPersonaOverride(e.target.value)}
-              className="w-full rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+              className="w-full rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
             />
           </label>
           <label className="space-y-1 text-xs">
@@ -148,7 +148,7 @@ export const SafePlaygroundPanel: React.FC<SafePlaygroundPanelProps> = ({
             <select
               value={language}
               onChange={(e) => setLanguage(e.target.value)}
-              className="w-full rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+              className="w-full rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
             >
               <option value="en">English</option>
               <option value="mr">Marathi</option>
@@ -164,7 +164,7 @@ export const SafePlaygroundPanel: React.FC<SafePlaygroundPanelProps> = ({
             value={complaint}
             onChange={(e) => setComplaint(e.target.value)}
             placeholder="Describe a non-personal test issue (e.g., recurring low water pressure near school)."
-            className="w-full rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-2 text-xs text-[var(--ls-ink)]"
+            className="w-full rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-2 text-xs text-[var(--ls-ink)]"
           />
         </label>
 
@@ -175,17 +175,17 @@ export const SafePlaygroundPanel: React.FC<SafePlaygroundPanelProps> = ({
             value={objective}
             onChange={(e) => setObjective(e.target.value)}
             placeholder="Verify applicable SOPs and historical references."
-            className="w-full rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+            className="w-full rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
           />
         </label>
 
-        {error ? <p className="text-xs text-rose-700">{error}</p> : null}
+        {error ? <p className="text-xs text-[var(--ls-state-danger-fg)]">{error}</p> : null}
 
         <div className="flex flex-wrap items-center gap-3">
           <button
             type="submit"
             disabled={running}
-            className="rounded-md border border-[var(--ls-brand)] bg-[var(--ls-brand)] px-3.5 py-1.5 text-xs font-medium text-white disabled:opacity-60"
+            className="rounded-md border border-[var(--ls-brand)] bg-[var(--ls-brand)] px-3.5 py-1.5 text-xs font-medium text-[var(--ls-on-brand)] disabled:opacity-60"
           >
             {running
               ? liveMode
@@ -207,16 +207,16 @@ export const SafePlaygroundPanel: React.FC<SafePlaygroundPanelProps> = ({
       </form>
 
       {result ? (
-        <div className="rounded-lg border border-[var(--ls-border)] bg-white p-4 space-y-3 text-xs">
+        <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 space-y-3 text-xs">
           {isResultStale ? (
-            <p className="rounded border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] text-amber-900">
+            <p className="rounded border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-2.5 py-1 text-[11px] text-[var(--ls-state-warning-fg)]">
               Configuration changed since this result was generated. Re-run to verify the updated
               draft.
             </p>
           ) : null}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-semibold text-[var(--ls-ink)]">{result.label}</span>
-            <span className="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-900">
+            <span className="rounded border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-state-success-fg)]">
               {result.department_name}
             </span>
           </div>
@@ -241,7 +241,7 @@ export const SafePlaygroundPanel: React.FC<SafePlaygroundPanelProps> = ({
                   {result.model_response}
                 </p>
               ) : (
-                <p className="text-amber-800">
+                <p className="text-[var(--ls-state-warning-fg)]">
                   {result.error_summary || 'Model provider unavailable.'}
                 </p>
               )}

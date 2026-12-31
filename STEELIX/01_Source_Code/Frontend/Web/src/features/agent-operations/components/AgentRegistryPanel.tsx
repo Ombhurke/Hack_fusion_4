@@ -2,20 +2,20 @@ import React, { useEffect, useState } from 'react'
 import { fetchAgentRegistry, type AgentRegistryResponse } from '../api'
 
 const HEALTH_BADGE: Record<string, string> = {
-  healthy: 'border-emerald-200 bg-emerald-50 text-emerald-800',
+  healthy: 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]',
   idle: 'border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink-secondary)]',
-  degraded: 'border-amber-200 bg-amber-50 text-amber-900',
-  disabled: 'border-slate-300 bg-slate-100 text-slate-700',
-  unknown: 'border-[var(--ls-divider)] bg-white text-[var(--ls-muted)]',
+  degraded: 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]',
+  disabled: 'border-[var(--ls-border-strong)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink-secondary)]',
+  unknown: 'border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-muted)]',
 }
 
 const CAP_BADGE: Record<string, { label: string; cls: string }> = {
-  operational: { label: 'Operational', cls: 'border-emerald-200 bg-emerald-50 text-emerald-800' },
+  operational: { label: 'Operational', cls: 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]' },
   unavailable_missing_config: {
     label: 'Missing Config',
-    cls: 'border-amber-200 bg-amber-50 text-amber-900',
+    cls: 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]',
   },
-  planned: { label: 'Planned', cls: 'border-slate-300 bg-slate-100 text-slate-700' },
+  planned: { label: 'Planned', cls: 'border-[var(--ls-border-strong)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink-secondary)]' },
 }
 
 export const AgentRegistryPanel: React.FC = () => {
@@ -58,7 +58,7 @@ export const AgentRegistryPanel: React.FC = () => {
     return (
       <div
         role="alert"
-        className="rounded-xl border border-red-300 bg-[#FDECEC] p-4 text-xs text-red-900"
+        className="rounded-xl border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-4 text-xs text-[var(--ls-state-danger-fg)]"
       >
         {error || 'Agent registry data is unavailable.'}
       </div>
@@ -70,9 +70,9 @@ export const AgentRegistryPanel: React.FC = () => {
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {[
           { label: 'Registered Agents', value: data.total_registered, tone: 'text-[var(--ls-ink)]' },
-          { label: 'Active', value: data.active_count, tone: 'text-emerald-800' },
-          { label: 'Disabled', value: data.disabled_count, tone: 'text-slate-600' },
-          { label: 'Degraded Health', value: data.degraded_count, tone: 'text-amber-800' },
+          { label: 'Active', value: data.active_count, tone: 'text-[var(--ls-state-success-fg)]' },
+          { label: 'Disabled', value: data.disabled_count, tone: 'text-[var(--ls-ink-secondary)]' },
+          { label: 'Degraded Health', value: data.degraded_count, tone: 'text-[var(--ls-state-warning-fg)]' },
         ].map((stat) => (
           <div
             key={stat.label}
@@ -85,7 +85,7 @@ export const AgentRegistryPanel: React.FC = () => {
       </div>
 
       {!data.data_available && data.unavailable_reason ? (
-        <p className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950">
+        <p className="rounded-lg border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-3.5 py-2.5 text-xs text-[var(--ls-state-warning-fg)]">
           {data.unavailable_reason}
         </p>
       ) : null}

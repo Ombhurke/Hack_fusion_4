@@ -1,7 +1,17 @@
 import React, { useCallback, useEffect, useState } from 'react'
-import { humanize } from './operations/format'
-import { StatusBadge, type BadgeTone } from '../../components/ui'
+import { Flag, MapPin, RefreshCw, ShieldCheck } from 'lucide-react'
+import { DEFAULT_ICON_STROKE } from '../../components/icons/iconSizes'
+import {
+  Button,
+  InlineNotice,
+  Select,
+  SkeletonText,
+  StatusBadge,
+  Textarea,
+  type BadgeTone,
+} from '../../components/ui'
 import type { PriorityLevel } from '../../types/citizen'
+import { humanize } from './operations/format'
 import {
   fetchPriorityIntelligence,
   submitPriorityDecision,
@@ -123,42 +133,49 @@ export const PriorityIntelligenceCard: React.FC<PriorityIntelligenceCardProps> =
   return (
     <section
       aria-label="Public Safety Priority Intelligence"
-      className="space-y-3 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-5"
+      className="space-y-3 rounded-[var(--ls-radius-card)] border border-[var(--ls-border)] bg-[var(--ls-surface)] p-5"
     >
-      <h3 className="text-lg font-semibold text-[var(--ls-ink)]">Priority</h3>
+      <h3 className="flex items-center gap-2 text-sm font-medium text-[var(--ls-heading)]">
+        <Flag size={16} strokeWidth={DEFAULT_ICON_STROKE} aria-hidden="true" className="text-[var(--ls-muted)]" />
+        <span>Priority</span>
+      </h3>
+
       {data ? (
         <dl className="flex flex-wrap gap-x-8 gap-y-2">
-          {([['Now', data.original_priority], ['Suggested', data.recommended_priority]] as const).map(([label, level]) => (
+          {([
+            ['Now', data.original_priority],
+            ['Suggested', data.recommended_priority],
+          ] as const).map(([label, level]) => (
             <div key={label}>
-              <dt className="text-sm text-[var(--ls-muted)]">{label}</dt>
-              <dd className="mt-0.5"><StatusBadge size="md" label={level ? humanize(level) : 'Not set'} tone={priorityTone(level)} /></dd>
+              <dt className="text-xs text-[var(--ls-muted)]">{label}</dt>
+              <dd className="mt-1">
+                <StatusBadge size="md" label={level ? humanize(level) : 'Not set'} tone={priorityTone(level)} />
+              </dd>
             </div>
           ))}
         </dl>
       ) : null}
 
       {loading ? (
-        <div className="space-y-2 py-2" aria-busy="true">
-          <div className="h-4 w-3/4 animate-pulse rounded bg-slate-100" />
-          <div className="h-12 w-full animate-pulse rounded bg-slate-100" />
+        <div className="py-2" aria-busy="true">
+          <SkeletonText lines={2} />
         </div>
       ) : error ? (
-        <div role="alert" className="flex items-center justify-between rounded border border-red-200 bg-red-50 p-2.5 text-xs text-red-900">
-          <span>{error}</span>
-          <button
-            type="button"
-            onClick={() => void loadIntelligence()}
-            className="rounded border border-red-300 bg-white px-2.5 py-1 text-[11px] font-medium"
-          >
-            Retry
-          </button>
-        </div>
+        <InlineNotice
+          tone="danger"
+          description={error}
+          actionLabel="Retry"
+          onAction={() => void loadIntelligence()}
+        />
       ) : data ? (
         <>
           {data.nearby_verified_assets.length > 0 ? (
-            <div className="rounded border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-950">
-              <p className="font-semibold">Nearby Verified Public Assets (&lt;= 500m)</p>
-              <ul className="mt-1 list-disc pl-4 space-y-0.5 text-[11px]">
+            <div className="rounded-[var(--ls-radius-button)] border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-3 py-2.5 text-xs text-[var(--ls-state-danger-fg)]">
+              <p className="flex items-center gap-1.5 font-medium">
+                <MapPin size={13} strokeWidth={DEFAULT_ICON_STROKE} aria-hidden="true" className="shrink-0" />
+                <span>Nearby Verified Public Assets (&lt;= 500m)</span>
+              </p>
+              <ul className="mt-1.5 list-disc space-y-0.5 pl-5 text-[11px] opacity-95">
                 {data.nearby_verified_assets.map((a) => (
                   <li key={a.asset_id}>
                     {a.asset_name} ({a.asset_type}) · {Math.round(a.distance_metres)}m · {a.verified_source}
@@ -169,93 +186,97 @@ export const PriorityIntelligenceCard: React.FC<PriorityIntelligenceCardProps> =
           ) : null}
 
           {feedback ? (
-            <p
-              role={feedback.kind === 'error' ? 'alert' : 'status'}
-              className={`rounded border px-3 py-2 text-xs ${
-                feedback.kind === 'error'
-                  ? 'border-red-200 bg-red-50 text-red-900'
-                  : 'border-emerald-200 bg-emerald-50 text-emerald-900'
-              }`}
-            >
-              {feedback.text}
-            </p>
+            <InlineNotice
+              tone={feedback.kind === 'error' ? 'danger' : 'success'}
+              description={feedback.text}
+            />
           ) : null}
 
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            <button
-              type="button"
+            <Button
+              size="md"
+              variant="primary"
+              leadingIcon={<ShieldCheck size={15} strokeWidth={DEFAULT_ICON_STROKE} />}
               onClick={() => {
                 setMode(mode === 'approve' ? 'idle' : 'approve')
                 setFeedback(null)
               }}
-              className="min-h-11 rounded-md bg-[#24586D] px-4 text-base font-semibold text-white hover:bg-[#1E4B5D]"
             >
-              {data.original_priority === data.recommended_priority ? 'Keep' : 'Use'} {humanize(data.recommended_priority)}
-            </button>
-            <button
-              type="button"
+              {data.original_priority === data.recommended_priority ? 'Keep' : 'Use'}{' '}
+              {humanize(data.recommended_priority)}
+            </Button>
+            <Button
+              size="md"
+              variant="secondary"
               onClick={() => {
                 setMode(mode === 'override' ? 'idle' : 'override')
                 setFeedback(null)
               }}
-              className="min-h-11 rounded-md border border-slate-300 bg-white px-4 text-base font-medium text-slate-800 hover:bg-slate-50"
             >
               Change priority
-            </button>
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label="Refresh priority evaluation"
+              leadingIcon={<RefreshCw size={13} strokeWidth={DEFAULT_ICON_STROKE} />}
+              onClick={() => void loadIntelligence()}
+            >
+              Refresh
+            </Button>
           </div>
 
           {mode !== 'idle' ? (
-            <div className="space-y-2 rounded border border-slate-200 bg-slate-50 p-3 text-xs">
+            <div className="space-y-3 rounded-[var(--ls-radius-button)] border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-3.5 text-xs">
               {mode === 'override' ? (
                 <div>
-                  <label className="block font-medium text-slate-800" htmlFor="override-prio-sel">
+                  <label className="mb-1 block font-medium text-[var(--ls-ink)]" htmlFor="override-prio-sel">
                     New priority
                   </label>
-                  <select
+                  <Select
                     id="override-prio-sel"
                     value={overridePriority}
                     onChange={(e) => setOverridePriority(e.target.value as PriorityLevel)}
-                    className="mt-1 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                   >
                     <option value="CRITICAL">CRITICAL</option>
                     <option value="HIGH">HIGH</option>
                     <option value="MEDIUM">MEDIUM</option>
                     <option value="LOW">LOW</option>
-                  </select>
+                  </Select>
                 </div>
               ) : null}
 
               <div>
-                <label className="block font-medium text-slate-800" htmlFor="prio-decision-reason">
+                <label className="mb-1 block font-medium text-[var(--ls-ink)]" htmlFor="prio-decision-reason">
                   Your reason (5 characters or more)
                 </label>
-                <textarea
+                <Textarea
                   id="prio-decision-reason"
                   rows={2}
                   value={explanation}
                   onChange={(e) => setExplanation(e.target.value)}
-                  placeholder="Explain why priority is confirmed or overridden..."
-                  className="mt-1 w-full rounded border border-slate-300 bg-white p-2 text-xs"
+                  placeholder="Explain why priority is confirmed or overridden…"
                 />
               </div>
 
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={submitting}
+                <Button
+                  size="sm"
+                  variant="primary"
+                  loading={submitting}
+                  loadingText="Saving…"
                   onClick={() => void handleSubmit(mode === 'approve' ? 'approve_recommendation' : 'override')}
-                  className="rounded bg-[#14213d] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
                 >
-                  {submitting ? 'Saving...' : 'Save priority'}
-                </button>
-                <button
-                  type="button"
+                  Save priority
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
                   disabled={submitting}
                   onClick={() => setMode('idle')}
-                  className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700"
                 >
                   Cancel
-                </button>
+                </Button>
               </div>
             </div>
           ) : null}

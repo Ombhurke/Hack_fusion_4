@@ -133,7 +133,7 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
 
   if (!authSession?.isAuthenticated) {
     return (
-      <div className="min-h-screen bg-[var(--ls-surface-paper)]">
+      <div className="min-h-screen bg-[var(--ls-surface-subtle)]">
         <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-[var(--ls-muted)]">
           {t('officerQueue.authNotice')}
         </div>
@@ -153,16 +153,16 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
         {accessDenied ? (
           <section
             role="alert"
-            className="rounded-lg border border-red-200 bg-red-50 p-6 shadow-xs"
+            className="rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-6 shadow-xs"
           >
-            <h2 className="text-base font-semibold text-red-900">
+            <h2 className="text-base font-semibold text-[var(--ls-state-danger-fg)]">
               {t('officerQueue.accessDeniedHeading')}
             </h2>
-            <p className="mt-1.5 text-sm text-red-800">{t('officerQueue.accessDeniedBody')}</p>
+            <p className="mt-1.5 text-sm text-[var(--ls-state-danger-fg)]">{t('officerQueue.accessDeniedBody')}</p>
           </section>
         ) : (
           <>
-            <section className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs">
+            <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 shadow-xs">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <h2 className="text-base font-semibold text-[var(--ls-ink)]">
@@ -185,14 +185,14 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
                     type="button"
                     aria-expanded={filtersOpen}
                     onClick={() => setFiltersOpen((prev) => !prev)}
-                    className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                    className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
                   >
                     {filtersOpen ? 'Hide filters' : 'Filters'}
                   </button>
                   <button
                     type="button"
                     onClick={() => setFilters(INITIAL_WORKLOAD_FILTERS)}
-                    className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                    className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
                   >
                     {t('officerQueue.resetFilters')}
                   </button>
@@ -212,7 +212,7 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
                     id={`${baseId}-dept`}
                     value={filters.department_id ?? ''}
                     onChange={(e) => updateFilter('department_id', e.target.value)}
-                    className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+                    className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
                   >
                     <option value="">{t('officerQueue.allDepartments')}</option>
                     {(data?.filter_options.departments ?? []).map((dept) => (
@@ -234,7 +234,7 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
                     id={`${baseId}-officer`}
                     value={filters.officer_key ?? ''}
                     onChange={(e) => updateFilter('officer_key', e.target.value)}
-                    className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+                    className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
                   >
                     <option value="">{t('officerWorkload.allOfficers')}</option>
                     {(data?.officer_filter_options ?? []).map((opt) => (
@@ -258,7 +258,7 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
                     onChange={(e) =>
                       updateFilter('priority', e.target.value as PriorityLevel | '')
                     }
-                    className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+                    className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
                   >
                     <option value="">{t('officerQueue.allPriorities')}</option>
                     {(data?.filter_options.priorities ?? []).map((p) => (
@@ -280,7 +280,7 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
                     id={`${baseId}-status`}
                     value={filters.status ?? ''}
                     onChange={(e) => updateFilter('status', e.target.value)}
-                    className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+                    className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
                   >
                     <option value="">{t('officerQueue.allStatuses')}</option>
                     {(data?.filter_options.statuses ?? []).map((st) => (
@@ -302,7 +302,7 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
                     id={`${baseId}-jurisdiction`}
                     value={filters.jurisdiction_id ?? ''}
                     onChange={(e) => updateFilter('jurisdiction_id', e.target.value)}
-                    className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+                    className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
                   >
                     <option value="">{t('officerQueue.allJurisdictions')}</option>
                     {(data?.filter_options.jurisdictions ?? []).map((jur) => (
@@ -324,7 +324,7 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
                     id={`${baseId}-sla`}
                     value={filters.sla_state ?? 'all'}
                     onChange={(e) => updateFilter('sla_state', e.target.value as SlaStateFilter)}
-                    className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+                    className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
                   >
                     <option value="all">{t('officerWorkload.slaAll')}</option>
                     <option value="overdue">{t('officerWorkload.slaOverdue')}</option>
@@ -345,7 +345,7 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
                     type="date"
                     value={filters.date_from ?? ''}
                     onChange={(e) => updateFilter('date_from', e.target.value)}
-                    className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+                    className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
                   />
                 </div>
 
@@ -361,7 +361,7 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
                     type="date"
                     value={filters.date_to ?? ''}
                     onChange={(e) => updateFilter('date_to', e.target.value)}
-                    className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+                    className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
                   />
                 </div>
 
@@ -376,7 +376,7 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
                     id={`${baseId}-sort`}
                     value={filters.sort ?? 'highest_workload'}
                     onChange={(e) => updateFilter('sort', e.target.value as WorkloadSortOption)}
-                    className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+                    className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
                   >
                     <option value="highest_workload">{t('officerWorkload.sortHighest')}</option>
                     <option value="lowest_workload">{t('officerWorkload.sortLowest')}</option>
@@ -394,13 +394,13 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
             {loadError ? (
               <div
                 role="alert"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-xs text-red-900"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-4 text-xs text-[var(--ls-state-danger-fg)]"
               >
                 <span>{loadError}</span>
                 <button
                   type="button"
                   onClick={() => void loadWorkload()}
-                  className="rounded-md border border-red-300 bg-white px-3 py-1.5 text-xs font-medium text-red-900"
+                  className="rounded-md border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-state-danger-fg)]"
                 >
                   {t('common.retry')}
                 </button>
@@ -413,7 +413,7 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
 
             {!isLoading && data ? (
               <>
-                <div className="rounded-lg border border-[var(--ls-border)] bg-white p-4 text-xs text-[var(--ls-ink)] shadow-xs">
+                <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 text-xs text-[var(--ls-ink)] shadow-xs">
                   <p>{t('officerWorkload.fairnessNotice')}</p>
                   {!data.data_availability?.staff_directory_available ? (
                     <p className="mt-1 text-[var(--ls-muted)]">{data.data_availability?.note}</p>
@@ -421,7 +421,7 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
                 </div>
 
                 {summary && summary.total_grievances === 0 ? (
-                  <section className="rounded-lg border border-dashed border-[var(--ls-border)] bg-white p-8 text-center shadow-xs">
+                  <section className="rounded-lg border border-dashed border-[var(--ls-border)] bg-[var(--ls-surface)] p-8 text-center shadow-xs">
                     <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
                       {t('officerWorkload.emptyTitle')}
                     </h2>
@@ -464,7 +464,7 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
                       ].map((metric) => (
                         <div
                           key={metric.label}
-                          className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-xs"
+                          className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 shadow-xs"
                         >
                           <span className="block text-xs text-[var(--ls-muted)]">{metric.label}</span>
                           <span className="mt-1 block font-mono text-xl font-semibold text-[var(--ls-ink)]">
@@ -474,24 +474,24 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
                       ))}
                     </section>
 
-                    <section className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs">
+                    <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 shadow-xs">
                       <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
                         {t('officerWorkload.comparisonHeading')}
                       </h2>
 
                       {data.assignment_recommendations && data.assignment_recommendations.length > 0 ? (
-                        <div className="mt-3 rounded border border-indigo-200 bg-indigo-50/70 p-3 text-xs text-indigo-950">
+                        <div className="mt-3 rounded border border-[var(--ls-state-info-border)] bg-[var(--ls-state-info-bg)]/70 p-3 text-xs text-[var(--ls-state-info-fg)]">
                           <p className="font-semibold">
                             Advisory Assignment Recommendations (Human Confirmation Required)
                           </p>
-                          <p className="mt-0.5 text-[11px] text-indigo-800">
+                          <p className="mt-0.5 text-[11px] text-[var(--ls-state-info-fg)]">
                             {data.data_availability?.recommendation_note}
                           </p>
                           <ul className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
                             {data.assignment_recommendations.map((rec) => (
-                              <li key={rec.officer_key} className="rounded border border-indigo-200 bg-white p-2">
-                                <span className="font-medium text-slate-900">{rec.display_label}</span>
-                                <p className="text-[11px] text-slate-600">{rec.recommendation_reason}</p>
+                              <li key={rec.officer_key} className="rounded border border-[var(--ls-state-info-border)] bg-[var(--ls-surface)] p-2">
+                                <span className="font-medium text-[var(--ls-heading)]">{rec.display_label}</span>
+                                <p className="text-[11px] text-[var(--ls-ink-secondary)]">{rec.recommendation_reason}</p>
                               </li>
                             ))}
                           </ul>
@@ -503,7 +503,7 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
                       ) : null}
 
                       {data.officer_workloads.length === 0 ? (
-                        <div className="mt-4 rounded-lg border border-dashed border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-5 text-center">
+                        <div className="mt-4 rounded-lg border border-dashed border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-5 text-center">
                           <p className="text-sm font-medium text-[var(--ls-ink)]">
                             {t('officerWorkload.noOfficersTitle')}
                           </p>
@@ -551,9 +551,9 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
                                   <td className="py-3 pr-3 font-medium">{row.display_label}</td>
                                   <td className="min-w-[160px] py-3 px-3">
                                     <div className="flex items-center gap-2">
-                                      <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-slate-100">
+                                      <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-[var(--ls-surface-subtle)]">
                                         <div
-                                          className="h-full rounded-full bg-[var(--ls-brand-800)]"
+                                          className="h-full rounded-full bg-[var(--ls-brand)]"
                                           style={{
                                             width: `${Math.min(100, Math.max(0, row.share_of_total_percent))}%`,
                                           }}
@@ -596,7 +596,7 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
                     </section>
 
                     <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-                      <section className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs">
+                      <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 shadow-xs">
                         <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
                           {t('officerWorkload.unassignedHeading')}
                         </h2>
@@ -617,7 +617,7 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
                         </div>
                       </section>
 
-                      <section className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs">
+                      <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 shadow-xs">
                         <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
                           {t('officerWorkload.priorityHeading')}
                         </h2>
@@ -640,7 +640,7 @@ export const OfficerWorkloadDashboardContent: React.FC<OfficerWorkloadDashboardP
                         </dl>
                       </section>
 
-                      <section className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs">
+                      <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 shadow-xs">
                         <h2 className="text-sm font-semibold text-[var(--ls-ink)]">
                           {t('officerWorkload.statusHeading')}
                         </h2>

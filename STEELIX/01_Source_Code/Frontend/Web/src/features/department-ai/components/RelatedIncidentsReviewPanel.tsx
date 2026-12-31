@@ -18,10 +18,10 @@ interface RelatedIncidentsReviewPanelProps {
 }
 
 const LINK_BADGE: Record<string, string> = {
-  PROPOSED: 'border-[#fde68a] bg-[#fffbeb] text-[#92400e]',
-  LINKED: 'border-[#bbf7d0] bg-[#f0fdf4] text-[#166534]',
-  REJECTED: 'border-slate-200 bg-slate-100 text-slate-600',
-  UNLINKED: 'border-[#fed7aa] bg-[#fff7ed] text-[#9a3412]',
+  PROPOSED: 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]',
+  LINKED: 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]',
+  REJECTED: 'border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink-secondary)]',
+  UNLINKED: 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]',
 }
 
 export const RelatedIncidentsReviewPanel: React.FC<RelatedIncidentsReviewPanelProps> = ({
@@ -127,7 +127,7 @@ export const RelatedIncidentsReviewPanel: React.FC<RelatedIncidentsReviewPanelPr
   }
 
   return (
-    <section className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-sm space-y-4">
+    <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-5 shadow-sm space-y-4">
       <div className="border-b border-[var(--ls-border)] pb-3">
         <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ls-ink-muted)]">
           Server-Side Incident Clustering &amp; Duplicate Triage
@@ -141,7 +141,7 @@ export const RelatedIncidentsReviewPanel: React.FC<RelatedIncidentsReviewPanelPr
       </div>
 
       {overview?.cnn_evaluation && (
-        <div className="rounded border border-slate-200 bg-slate-50 p-3 text-xs text-[var(--ls-ink)]">
+        <div className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-3 text-xs text-[var(--ls-ink)]">
           <strong>Visual / CNN Image Similarity Status:</strong>{' '}
           {overview.cnn_evaluation.production_enabled
             ? 'Enabled'
@@ -153,12 +153,12 @@ export const RelatedIncidentsReviewPanel: React.FC<RelatedIncidentsReviewPanelPr
       )}
 
       {error && (
-        <div className="rounded border border-[#fecaca] bg-[#fef2f2] px-3 py-2 text-xs text-[#991b1b]">
+        <div className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-3 py-2 text-xs text-[var(--ls-state-danger-fg)]">
           {error}
         </div>
       )}
       {notice && (
-        <div className="rounded border border-[#bbf7d0] bg-[#f0fdf4] px-3 py-2 text-xs text-[#166534]">
+        <div className="rounded border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] px-3 py-2 text-xs text-[var(--ls-state-success-fg)]">
           {notice}
         </div>
       )}
@@ -170,19 +170,19 @@ export const RelatedIncidentsReviewPanel: React.FC<RelatedIncidentsReviewPanelPr
           onChange={(e) => setRefInput(e.target.value)}
           placeholder="Grievance tracking ref or UUID..."
           aria-label="Grievance reference for related-incident detection"
-          className="min-w-[240px] flex-1 rounded border border-slate-300 px-2.5 py-1.5 text-xs"
+          className="min-w-[240px] flex-1 rounded border border-[var(--ls-border-strong)] px-2.5 py-1.5 text-xs"
         />
         <button
           type="submit"
           disabled={busy || refInput.trim().length < 2}
-          className="rounded bg-[#14213d] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1e3159] disabled:opacity-50"
+          className="rounded bg-[var(--ls-heading)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ls-on-brand)] hover:opacity-90 disabled:opacity-50"
         >
           Find Related Incidents
         </button>
       </form>
 
       {searchResult && (
-        <div className="space-y-2.5 rounded border border-slate-200 bg-slate-50 p-3.5 text-xs">
+        <div className="space-y-2.5 rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-3.5 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-semibold text-[var(--ls-ink)]">
               Candidates for {searchResult.source_tracking_ref} (pool: {searchResult.candidate_pool_size})
@@ -193,7 +193,7 @@ export const RelatedIncidentsReviewPanel: React.FC<RelatedIncidentsReviewPanelPr
             </span>
           </div>
           {searchResult.degraded_reason && (
-            <div className="text-[#9a3412]">
+            <div className="text-[var(--ls-state-warning-fg)]">
               Semantic embedding diagnostic: {searchResult.degraded_reason}
             </div>
           )}
@@ -203,11 +203,11 @@ export const RelatedIncidentsReviewPanel: React.FC<RelatedIncidentsReviewPanelPr
             searchResult.suggestions.map((s) => (
               <div
                 key={s.target_grievance_id}
-                className="rounded border border-slate-200 bg-white p-3 space-y-1.5"
+                className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] p-3 space-y-1.5"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <span className="font-mono font-semibold text-[#14213d]">
+                    <span className="font-mono font-semibold text-[var(--ls-heading)]">
                       {s.target_tracking_ref}
                     </span>{' '}
                     — <span className="font-medium text-[var(--ls-ink)]">{s.target_title}</span>
@@ -238,7 +238,7 @@ export const RelatedIncidentsReviewPanel: React.FC<RelatedIncidentsReviewPanelPr
                         s.matched_signals,
                       )
                     }
-                    className="rounded bg-[#14213d] px-2.5 py-1 text-[11px] font-semibold text-white"
+                    className="rounded bg-[var(--ls-heading)] px-2.5 py-1 text-[11px] font-semibold text-[var(--ls-on-brand)]"
                   >
                     Propose Link
                   </button>
@@ -246,7 +246,7 @@ export const RelatedIncidentsReviewPanel: React.FC<RelatedIncidentsReviewPanelPr
                     <button
                       type="button"
                       onClick={() => onOpenGrievance(s.target_tracking_ref)}
-                      className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] text-[var(--ls-ink)]"
+                      className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1 text-[11px] text-[var(--ls-ink)]"
                     >
                       Inspect {s.target_tracking_ref}
                     </button>
@@ -266,7 +266,7 @@ export const RelatedIncidentsReviewPanel: React.FC<RelatedIncidentsReviewPanelPr
           {overview.links.map((lk) => (
             <div
               key={lk.id}
-              className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 bg-white p-3 text-xs"
+              className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] p-3 text-xs"
             >
               <div>
                 <div className="font-semibold text-[var(--ls-ink)]">
@@ -291,7 +291,7 @@ export const RelatedIncidentsReviewPanel: React.FC<RelatedIncidentsReviewPanelPr
                       type="button"
                       disabled={busy}
                       onClick={() => void handleDecision(lk.id, 'approve')}
-                      className="rounded bg-[#14213d] px-2 py-1 text-[11px] font-semibold text-white"
+                      className="rounded bg-[var(--ls-heading)] px-2 py-1 text-[11px] font-semibold text-[var(--ls-on-brand)]"
                     >
                       Approve
                     </button>
@@ -299,7 +299,7 @@ export const RelatedIncidentsReviewPanel: React.FC<RelatedIncidentsReviewPanelPr
                       type="button"
                       disabled={busy}
                       onClick={() => void handleDecision(lk.id, 'reject')}
-                      className="rounded border border-[#8b1e24] bg-white px-2 py-1 text-[11px] font-semibold text-[#8b1e24]"
+                      className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] px-2 py-1 text-[11px] font-semibold text-[var(--ls-state-danger-fg)]"
                     >
                       Reject
                     </button>
@@ -310,7 +310,7 @@ export const RelatedIncidentsReviewPanel: React.FC<RelatedIncidentsReviewPanelPr
                     type="button"
                     disabled={busy}
                     onClick={() => void handleDecision(lk.id, 'unlink')}
-                    className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px]"
+                    className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2 py-1 text-[11px]"
                   >
                     Unlink
                   </button>

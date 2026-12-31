@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { X } from 'lucide-react'
 import { StatusBadge } from '../../components/ui'
 import { fetchContractorDetail, type ContractorDetailResponse } from './workOrdersApi'
 
@@ -42,30 +43,31 @@ export const ContractorDetailDrawer: React.FC<ContractorDetailDrawerProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Contractor Details & Assignment History"
-      className="fixed inset-0 z-50 flex justify-end bg-slate-900/40"
+      className="fixed inset-0 z-50 flex justify-end bg-black/40"
     >
-      <div className="h-full w-full max-w-xl overflow-y-auto bg-white p-6 shadow-xl space-y-4">
-        <div className="flex items-start justify-between border-b border-slate-200 pb-3">
+      <div className="h-full w-full max-w-xl overflow-y-auto border-l border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 shadow-[var(--ls-shadow-popover)] space-y-4">
+        <div className="flex items-start justify-between border-b border-[var(--ls-border)] pb-3">
           <div>
-            <h2 className="text-base font-semibold text-slate-900">
+            <h2 className="text-base font-semibold text-[var(--ls-heading)]">
               {data?.contractor.full_name ?? 'Contractor Profile'}
             </h2>
-            <p className="text-xs text-slate-600">
+            <p className="text-xs text-[var(--ls-ink-secondary)]">
               {data?.contractor.organization_name ?? data?.contractor.department_name ?? ''}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            className="inline-flex items-center gap-1 rounded-[var(--ls-radius-button)] border border-[var(--ls-border-strong)] px-2.5 py-1 text-xs font-medium text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-surface-subtle)]"
           >
+            <X className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
             Close
           </button>
         </div>
 
-        {loading ? <p className="text-xs text-slate-600">Loading contractor profile...</p> : null}
+        {loading ? <p className="text-xs text-[var(--ls-ink-secondary)]">Loading contractor profile...</p> : null}
         {error ? (
-          <div role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-xs text-red-900">
+          <div role="alert" className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-3 text-xs text-[var(--ls-state-danger-fg)]">
             {error}
           </div>
         ) : null}
@@ -83,29 +85,29 @@ export const ContractorDetailDrawer: React.FC<ContractorDetailDrawerProps> = ({
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <div className="grid grid-cols-2 gap-2 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-3">
               <div>
-                <span className="font-medium text-slate-700">Email:</span>{' '}
+                <span className="font-medium text-[var(--ls-ink-secondary)]">Email:</span>{' '}
                 {data.contractor.email ?? 'Unavailable'}
               </div>
               <div>
-                <span className="font-medium text-slate-700">Phone:</span>{' '}
+                <span className="font-medium text-[var(--ls-ink-secondary)]">Phone:</span>{' '}
                 {data.contractor.whatsapp_phone ?? 'Unavailable'}
               </div>
               <div>
-                <span className="font-medium text-slate-700">Field Team:</span>{' '}
+                <span className="font-medium text-[var(--ls-ink-secondary)]">Field Team:</span>{' '}
                 {data.contractor.field_team ?? '—'}
               </div>
               <div>
-                <span className="font-medium text-slate-700">Zone / Ward:</span>{' '}
+                <span className="font-medium text-[var(--ls-ink-secondary)]">Zone / Ward:</span>{' '}
                 {data.contractor.zone_or_ward ?? '—'}
               </div>
               <div>
-                <span className="font-medium text-slate-700">Service Areas:</span>{' '}
+                <span className="font-medium text-[var(--ls-ink-secondary)]">Service Areas:</span>{' '}
                 {(data.contractor.service_areas ?? []).join(', ') || 'None specified'}
               </div>
               <div>
-                <span className="font-medium text-slate-700">Base Coordinates:</span>{' '}
+                <span className="font-medium text-[var(--ls-ink-secondary)]">Base Coordinates:</span>{' '}
                 {data.contractor.base_latitude != null && data.contractor.base_longitude != null
                   ? `${data.contractor.base_latitude.toFixed(4)}, ${data.contractor.base_longitude.toFixed(4)} (${data.contractor.service_radius_km ?? '—'} km radius)`
                   : 'Unavailable'}
@@ -113,9 +115,9 @@ export const ContractorDetailDrawer: React.FC<ContractorDetailDrawerProps> = ({
             </div>
 
             <div>
-              <h3 className="mb-1.5 font-semibold text-slate-900">Performance Summary</h3>
+              <h3 className="mb-1.5 font-semibold text-[var(--ls-heading)]">Performance Summary</h3>
               {data.performance && data.performance.data_status === 'SUFFICIENT_DATA' ? (
-                <div className="grid grid-cols-3 gap-2 rounded border border-slate-200 p-3">
+                <div className="grid grid-cols-3 gap-2 rounded border border-[var(--ls-border)] p-3">
                   <div>Total Assigned: {data.performance.total_assigned}</div>
                   <div>Completed: {data.performance.completed_count}</div>
                   <div>
@@ -126,18 +128,18 @@ export const ContractorDetailDrawer: React.FC<ContractorDetailDrawerProps> = ({
                   </div>
                 </div>
               ) : (
-                <p className="rounded border border-slate-200 bg-slate-50 p-2.5 text-slate-600">
+                <p className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-2.5 text-[var(--ls-ink-secondary)]">
                   Insufficient historical outcomes to compute a reliability rating.
                 </p>
               )}
             </div>
 
             <div>
-              <h3 className="mb-2 font-semibold text-slate-900">
+              <h3 className="mb-2 font-semibold text-[var(--ls-heading)]">
                 Work Order &amp; Assignment History ({data.recent_work_orders.length})
               </h3>
               {data.recent_work_orders.length === 0 ? (
-                <p className="rounded border border-slate-200 bg-slate-50 p-3 text-slate-600">
+                <p className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-3 text-[var(--ls-ink-secondary)]">
                   No work order history recorded yet for this contractor.
                 </p>
               ) : (
@@ -145,14 +147,14 @@ export const ContractorDetailDrawer: React.FC<ContractorDetailDrawerProps> = ({
                   {data.recent_work_orders.map((wo) => (
                     <li
                       key={wo.work_order_id}
-                      className="rounded border border-slate-200 p-2.5 flex items-center justify-between gap-2"
+                      className="rounded border border-[var(--ls-border)] p-2.5 flex items-center justify-between gap-2"
                     >
                       <div>
-                        <span className="font-mono font-semibold text-[#24586D]">
+                        <span className="font-mono font-semibold text-[var(--ls-ink)]">
                           {wo.work_order_number}
                         </span>{' '}
-                        <span className="text-slate-600">({wo.tracking_ref})</span>
-                        <div className="text-slate-800">{wo.title}</div>
+                        <span className="text-[var(--ls-ink-secondary)]">({wo.tracking_ref})</span>
+                        <div className="text-[var(--ls-ink)]">{wo.title}</div>
                       </div>
                       <StatusBadge label={wo.status} tone="info" />
                     </li>

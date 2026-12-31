@@ -32,7 +32,7 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
           key={key}
           className={
             isBadgeTone
-              ? 'mx-0.5 inline-block rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0 font-mono text-[11px] font-semibold text-amber-900'
+              ? 'mx-0.5 inline-block rounded-md border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-1.5 py-0 font-mono text-[11px] font-semibold text-[var(--ls-state-warning-fg)]'
               : 'mx-0.5 inline-block rounded border border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] px-1.5 py-0 font-mono text-[12px] text-[var(--ls-ink)]'
           }
         >
@@ -122,7 +122,7 @@ export function AssistantMarkdown({ content }: AssistantMarkdownProps) {
       blocks.push(
         <div
           key={`tbl-${i}`}
-          className="overflow-x-auto rounded-lg border border-[var(--ls-divider)] bg-white"
+          className="overflow-x-auto rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)]"
         >
           <table className="w-full border-collapse text-left text-[12.5px]">
             <thead>
@@ -212,7 +212,7 @@ export function AssistantMarkdown({ content }: AssistantMarkdownProps) {
       blocks.push(
         <blockquote
           key={`bq-${i}`}
-          className="rounded-r-md border-l-2 border-amber-400 bg-amber-50/70 px-3 py-1.5 text-[12.5px] text-amber-950"
+          className="rounded-r-md border-l-2 border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-3 py-1.5 text-[12.5px] text-[var(--ls-state-warning-fg)]"
         >
           {renderInline(quoteLines.join(' '), `bq-${i}`)}
         </blockquote>,

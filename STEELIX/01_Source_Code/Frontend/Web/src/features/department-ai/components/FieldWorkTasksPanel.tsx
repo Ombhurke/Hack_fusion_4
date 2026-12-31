@@ -165,7 +165,7 @@ export const FieldWorkTasksPanel: React.FC<FieldWorkTasksPanelProps> = ({
   }
 
   return (
-    <section className="space-y-3 rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-sm lg:col-span-2">
+    <section className="space-y-3 rounded-[var(--ls-radius-card)] border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 lg:col-span-2">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ls-divider)] pb-2">
         <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
           Field Work &amp; Human Actions
@@ -196,7 +196,7 @@ export const FieldWorkTasksPanel: React.FC<FieldWorkTasksPanelProps> = ({
           aria-label="Field task assignee"
           value={newContactId}
           onChange={(e) => setNewContactId(e.target.value)}
-          className="rounded border border-[var(--ls-divider)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
+          className="rounded border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)]"
         >
           <option value="">Internal officer task</option>
           {contacts.map((c) => (

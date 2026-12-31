@@ -206,7 +206,7 @@ export const OfficerSchedulingPanel: React.FC<OfficerSchedulingPanelProps> = ({
   return (
     <section
       aria-label="Field Work Scheduling & Planning"
-      className="space-y-4 rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs"
+      className="space-y-4 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-5 shadow-xs"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
@@ -231,8 +231,8 @@ export const OfficerSchedulingPanel: React.FC<OfficerSchedulingPanelProps> = ({
           role={banner.kind === 'error' ? 'alert' : 'status'}
           className={`rounded border px-3 py-2 text-xs ${
             banner.kind === 'error'
-              ? 'border-red-200 bg-red-50 text-red-900'
-              : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+              ? 'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)]'
+              : 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]'
           }`}
         >
           {banner.text}
@@ -241,10 +241,10 @@ export const OfficerSchedulingPanel: React.FC<OfficerSchedulingPanelProps> = ({
 
       <form
         onSubmit={(e) => void handleCreateSchedule(e)}
-        className="grid grid-cols-1 gap-3 rounded border border-slate-200 bg-slate-50 p-3.5 text-xs sm:grid-cols-2 lg:grid-cols-12"
+        className="grid grid-cols-1 gap-3 rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-3.5 text-xs sm:grid-cols-2 lg:grid-cols-12"
       >
         <div className="sm:col-span-2 lg:col-span-5">
-          <label id="sched-ref-label" className="block font-medium text-slate-800" htmlFor="sched-ref">
+          <label id="sched-ref-label" className="block font-medium text-[var(--ls-ink)]" htmlFor="sched-ref">
             Grievance Ref
           </label>
           {workspace && workspace.pending_field_work.length > 0 && !defaultTrackingRef ? (
@@ -266,13 +266,13 @@ export const OfficerSchedulingPanel: React.FC<OfficerSchedulingPanelProps> = ({
               value={selectedRef}
               onChange={(e) => setSelectedRef(e.target.value)}
               placeholder="LS-2026-..."
-              className="mt-1 min-h-[34px] w-full rounded-[var(--ls-radius-control)] border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              className="mt-1 min-h-[34px] w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs"
             />
           )}
         </div>
 
         <div className="lg:col-span-3">
-          <label className="block font-medium text-slate-800" htmlFor="sched-date">
+          <label className="block font-medium text-[var(--ls-ink)]" htmlFor="sched-date">
             Field Visit Date
           </label>
           <input
@@ -281,13 +281,13 @@ export const OfficerSchedulingPanel: React.FC<OfficerSchedulingPanelProps> = ({
             required
             value={visitDate}
             onChange={(e) => setVisitDate(e.target.value)}
-            className="mt-1 min-h-[34px] w-full rounded-[var(--ls-radius-control)] border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+            className="mt-1 min-h-[34px] w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs"
           />
         </div>
 
         <div className="grid grid-cols-2 gap-2 lg:col-span-4">
           <div>
-            <label className="block font-medium text-slate-800" htmlFor="sched-start">
+            <label className="block font-medium text-[var(--ls-ink)]" htmlFor="sched-start">
               Start Time
             </label>
             <input
@@ -296,11 +296,11 @@ export const OfficerSchedulingPanel: React.FC<OfficerSchedulingPanelProps> = ({
               required
               value={startTime}
               onChange={(e) => setStartTime(e.target.value)}
-              className="mt-1 min-h-[34px] w-full rounded-[var(--ls-radius-control)] border border-slate-300 bg-white px-2 py-1.5 text-xs"
+              className="mt-1 min-h-[34px] w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2 py-1.5 text-xs"
             />
           </div>
           <div>
-            <label className="block font-medium text-slate-800" htmlFor="sched-end">
+            <label className="block font-medium text-[var(--ls-ink)]" htmlFor="sched-end">
               End Time
             </label>
             <input
@@ -309,7 +309,7 @@ export const OfficerSchedulingPanel: React.FC<OfficerSchedulingPanelProps> = ({
               required
               value={endTime}
               onChange={(e) => setEndTime(e.target.value)}
-              className="mt-1 min-h-[34px] w-full rounded-[var(--ls-radius-control)] border border-slate-300 bg-white px-2 py-1.5 text-xs"
+              className="mt-1 min-h-[34px] w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2 py-1.5 text-xs"
             />
           </div>
         </div>
@@ -317,7 +317,7 @@ export const OfficerSchedulingPanel: React.FC<OfficerSchedulingPanelProps> = ({
         <div className="lg:col-span-6">
           <label
             id="sched-contractor-label"
-            className="block font-medium text-slate-800"
+            className="block font-medium text-[var(--ls-ink)]"
             htmlFor="sched-contractor"
           >
             Contractor / Field Contact
@@ -344,7 +344,7 @@ export const OfficerSchedulingPanel: React.FC<OfficerSchedulingPanelProps> = ({
         <div className="lg:col-span-6">
           <label
             id="sched-officer-label"
-            className="block font-medium text-slate-800"
+            className="block font-medium text-[var(--ls-ink)]"
             htmlFor="sched-officer"
           >
             Supervising Officer
@@ -365,7 +365,7 @@ export const OfficerSchedulingPanel: React.FC<OfficerSchedulingPanelProps> = ({
         </div>
 
         <div className="sm:col-span-2 lg:col-span-8">
-          <label className="block font-medium text-slate-800" htmlFor="sched-notes">
+          <label className="block font-medium text-[var(--ls-ink)]" htmlFor="sched-notes">
             Visit Instructions / Notes
           </label>
           <input
@@ -374,12 +374,12 @@ export const OfficerSchedulingPanel: React.FC<OfficerSchedulingPanelProps> = ({
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             placeholder="Inspection scope, required proof, safety access notes..."
-            className="mt-1 min-h-[34px] w-full rounded-[var(--ls-radius-control)] border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+            className="mt-1 min-h-[34px] w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs"
           />
         </div>
 
         <div className="flex flex-wrap items-end justify-between gap-2 sm:col-span-2 lg:col-span-4">
-          <label className="inline-flex min-h-[34px] items-center gap-1.5 text-[11px] text-slate-700">
+          <label className="inline-flex min-h-[34px] items-center gap-1.5 text-[11px] text-[var(--ls-ink-secondary)]">
             <input
               type="checkbox"
               checked={allowConflict}
@@ -390,7 +390,7 @@ export const OfficerSchedulingPanel: React.FC<OfficerSchedulingPanelProps> = ({
           <button
             type="submit"
             disabled={busy}
-            className="min-h-[34px] rounded-[var(--ls-radius-control)] bg-[#24586D] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#1E4B5D] disabled:opacity-50"
+            className="min-h-[34px] rounded-[var(--ls-radius-control)] bg-[var(--ls-brand)] px-3.5 py-1.5 text-xs font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] disabled:opacity-50"
           >
             {busy ? 'Scheduling...' : 'Schedule Visit'}
           </button>
@@ -398,33 +398,33 @@ export const OfficerSchedulingPanel: React.FC<OfficerSchedulingPanelProps> = ({
       </form>
 
       {loading ? (
-        <div className="h-24 animate-pulse rounded bg-slate-100" />
+        <div className="h-24 animate-pulse rounded bg-[var(--ls-surface-subtle)]" />
       ) : error ? (
-        <div role="alert" className="flex items-center justify-between rounded border border-red-200 bg-red-50 p-3 text-xs text-red-900">
+        <div role="alert" className="flex items-center justify-between rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-3 text-xs text-[var(--ls-state-danger-fg)]">
           <span>{error}</span>
           <button
             type="button"
             onClick={() => void loadWorkspace()}
-            className="rounded border border-red-300 bg-white px-2.5 py-1 text-xs"
+            className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs"
           >
             Retry
           </button>
         </div>
       ) : workspace && workspace.schedules.length === 0 ? (
-        <div className="rounded border border-dashed border-slate-200 bg-slate-50 p-4 text-center text-xs text-slate-500">
+        <div className="rounded border border-dashed border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-4 text-center text-xs text-[var(--ls-muted)]">
           No field visits scheduled in this date window yet. Use the form above to schedule a visit.
         </div>
       ) : workspace ? (
-        <ul className="divide-y divide-slate-200 rounded border border-slate-200">
+        <ul className="divide-y divide-[var(--ls-divider)] rounded border border-[var(--ls-border)]">
           {workspace.schedules.map((s) => (
             <li key={s.id} className="space-y-2 p-3 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="min-w-0 flex-1">
-                  <span translate="no" className="notranslate font-mono font-semibold text-[#24586D]">
+                  <span translate="no" className="notranslate font-mono font-semibold text-[var(--ls-ink)]">
                     {s.tracking_ref}
                   </span>{' '}
-                  <span className="font-medium text-slate-900">{s.grievance_title}</span>
-                  <div className="mt-0.5 text-[11px] text-slate-600">
+                  <span className="font-medium text-[var(--ls-heading)]">{s.grievance_title}</span>
+                  <div className="mt-0.5 text-[11px] text-[var(--ls-ink-secondary)]">
                     {s.scheduled_date} · {s.time_window_start.slice(0, 5)}–{s.time_window_end.slice(0, 5)} ·{' '}
                     {s.department_name}
                     {s.contractor_name ? ` · Contractor: ${s.contractor_name}` : ''}
@@ -450,7 +450,7 @@ export const OfficerSchedulingPanel: React.FC<OfficerSchedulingPanelProps> = ({
                         setReschedReason('')
                         setReschedAllowConflict(false)
                       }}
-                      className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-50"
+                      className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
                     >
                       Reschedule
                     </button>
@@ -459,18 +459,18 @@ export const OfficerSchedulingPanel: React.FC<OfficerSchedulingPanelProps> = ({
               </div>
 
               {s.contractor_response_note ? (
-                <p className="text-[11px] text-slate-500">{s.contractor_response_note}</p>
+                <p className="text-[11px] text-[var(--ls-muted)]">{s.contractor_response_note}</p>
               ) : null}
 
               {s.has_conflict ? (
-                <div className="rounded border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] text-red-900">
+                <div className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-2.5 py-1.5 text-[11px] text-[var(--ls-state-danger-fg)]">
                   {s.conflicts.map((c) => c.detail).join(' ')}
                 </div>
               ) : null}
 
               {s.history.length > 0 ? (
-                <details className="text-[11px] text-slate-500">
-                  <summary className="cursor-pointer font-medium text-slate-700">
+                <details className="text-[11px] text-[var(--ls-muted)]">
+                  <summary className="cursor-pointer font-medium text-[var(--ls-ink-secondary)]">
                     Schedule Audit Trail ({s.history.length})
                   </summary>
                   <ul className="mt-1 space-y-0.5 pl-3">
@@ -492,9 +492,9 @@ export const OfficerSchedulingPanel: React.FC<OfficerSchedulingPanelProps> = ({
       {rescheduleTarget ? (
         <form
           onSubmit={(e) => void handleReschedule(e)}
-          className="space-y-2.5 rounded border border-amber-300 bg-amber-50 p-3 text-xs"
+          className="space-y-2.5 rounded border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] p-3 text-xs"
         >
-          <p className="font-semibold text-amber-950">
+          <p className="font-semibold text-[var(--ls-state-warning-fg)]">
             Reschedule {rescheduleTarget.tracking_ref} ({rescheduleTarget.scheduled_date})
           </p>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -503,21 +503,21 @@ export const OfficerSchedulingPanel: React.FC<OfficerSchedulingPanelProps> = ({
               required
               value={reschedDate}
               onChange={(e) => setReschedDate(e.target.value)}
-              className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs"
             />
             <input
               type="time"
               required
               value={reschedStart}
               onChange={(e) => setReschedStart(e.target.value)}
-              className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs"
             />
             <input
               type="time"
               required
               value={reschedEnd}
               onChange={(e) => setReschedEnd(e.target.value)}
-              className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs"
             />
           </div>
           <textarea
@@ -526,10 +526,10 @@ export const OfficerSchedulingPanel: React.FC<OfficerSchedulingPanelProps> = ({
             value={reschedReason}
             onChange={(e) => setReschedReason(e.target.value)}
             placeholder="Mandatory reason for rescheduling (min 5 chars)..."
-            className="w-full rounded border border-slate-300 bg-white p-2 text-xs"
+            className="w-full rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] p-2 text-xs"
           />
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-700">
+            <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--ls-ink-secondary)]">
               <input
                 type="checkbox"
                 checked={reschedAllowConflict}
@@ -541,7 +541,7 @@ export const OfficerSchedulingPanel: React.FC<OfficerSchedulingPanelProps> = ({
               <button
                 type="submit"
                 disabled={busy}
-                className="rounded bg-[#14213d] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+                className="rounded bg-[var(--ls-brand)] px-3 py-1.5 text-xs font-medium text-[var(--ls-on-brand)] disabled:opacity-50"
               >
                 {busy ? 'Saving...' : 'Confirm Reschedule'}
               </button>
@@ -549,7 +549,7 @@ export const OfficerSchedulingPanel: React.FC<OfficerSchedulingPanelProps> = ({
                 type="button"
                 disabled={busy}
                 onClick={() => setRescheduleTarget(null)}
-                className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs"
               >
                 Cancel
               </button>

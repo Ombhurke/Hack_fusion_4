@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { ArrowLeft } from 'lucide-react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import { LanguageSelector } from '../../components/LanguageSelector'
 import { ProfilePhotoUploader } from '../../components/ProfilePhotoUploader'
@@ -82,7 +83,7 @@ export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings
               href="/officer"
               className="inline-flex shrink-0 items-center gap-2 rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3.5 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
             >
-              <span aria-hidden="true">&larr;</span>
+              <ArrowLeft className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
               <span>Back to Work Queue</span>
             </a>
           }
@@ -101,13 +102,13 @@ export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings
               {savedNotice && (
                 <div
                   role="status"
-                  className="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-900"
+                  className="flex items-center justify-between rounded-lg border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] px-4 py-2.5 text-xs font-medium text-[var(--ls-state-success-fg)]"
                 >
                   <span>{savedNotice}</span>
                   <button
                     type="button"
                     onClick={() => setSavedNotice(null)}
-                    className="text-[var(--ls-brand-800)] hover:underline"
+                    className="text-[var(--ls-ink)] hover:underline"
                   >
                     Dismiss
                   </button>
@@ -127,7 +128,7 @@ export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings
                     <h2 className="text-base font-bold text-[var(--ls-ink)]">
                       Active Staff Assignments
                     </h2>
-                    <span className="rounded-full bg-[var(--ls-brand-50)] border border-[var(--ls-border)] px-2.5 py-0.5 text-xs font-semibold text-[var(--ls-brand-800)]">
+                    <span className="rounded-full bg-[var(--ls-hover)] border border-[var(--ls-border)] px-2.5 py-0.5 text-xs font-semibold text-[var(--ls-ink)]">
                       {context?.primary_role?.toUpperCase() ?? 'OFFICER'}
                     </span>
                   </div>
@@ -154,7 +155,7 @@ export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings
                       {context.assignments.map((a) => (
                         <li
                           key={a.assignment_id}
-                          className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-brand-50)] p-3.5 text-sm"
+                          className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-hover)] p-3.5 text-sm"
                         >
                           <p className="font-semibold text-[var(--ls-ink)]">{a.department_name}</p>
                           <p className="mt-0.5 text-xs text-[var(--ls-muted)]">
@@ -195,7 +196,7 @@ export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings
                             e.target.value as OfficerWorkspacePrefs['defaultQueue'],
                           )
                         }
-                        className="rounded-lg border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs text-[var(--ls-ink)]"
+                        className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs text-[var(--ls-ink)]"
                       >
                         <option value="work_queue">Work Queue</option>
                         <option value="priority_queue">Priority &amp; SLA Queue</option>
@@ -217,7 +218,7 @@ export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings
                         onChange={(e) =>
                           updatePref('pageSize', Number(e.target.value) as 10 | 20 | 50)
                         }
-                        className="rounded-lg border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs text-[var(--ls-ink)]"
+                        className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs text-[var(--ls-ink)]"
                       >
                         <option value={10}>10</option>
                         <option value={20}>20</option>
@@ -240,7 +241,7 @@ export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings
                         onChange={(e) =>
                           updatePref('density', e.target.value as 'comfortable' | 'compact')
                         }
-                        className="rounded-lg border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs text-[var(--ls-ink)]"
+                        className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs text-[var(--ls-ink)]"
                       >
                         <option value="comfortable">Comfortable</option>
                         <option value="compact">Compact</option>
@@ -272,7 +273,7 @@ export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings
                       />
                     </label>
 
-                    <div className="flex items-start justify-between gap-3 rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-3">
+                    <div className="flex items-start justify-between gap-3 rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-3">
                       <div>
                         <span className="font-medium text-[var(--ls-ink)]">
                           Department email digest
@@ -291,8 +292,8 @@ export const OfficerProfileSettingsPage: React.FC<{ mode?: 'profile' | 'settings
                       <span
                         className={`rounded-full px-2.5 py-0.5 font-semibold ${
                           isOnline
-                            ? 'bg-emerald-50 text-[var(--ls-brand-800)]'
-                            : 'bg-amber-50 text-amber-800'
+                            ? 'bg-[var(--ls-state-success-bg)] text-[var(--ls-ink)]'
+                            : 'bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]'
                         }`}
                       >
                         {isOnline ? 'Online' : 'Offline Mode'}

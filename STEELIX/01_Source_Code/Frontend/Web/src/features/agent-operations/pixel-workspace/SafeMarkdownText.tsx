@@ -32,7 +32,7 @@ function renderInline(line: string, keyPrefix: string): React.ReactNode[] {
       tokens.push(
         <code
           key={`${keyPrefix}-c-${idx}`}
-          className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[10.5px] text-slate-800"
+          className="rounded bg-[var(--ls-surface-subtle)] px-1 py-0.5 font-mono text-[10.5px] text-[var(--ls-ink)]"
         >
           {raw.slice(1, -1)}
         </code>,

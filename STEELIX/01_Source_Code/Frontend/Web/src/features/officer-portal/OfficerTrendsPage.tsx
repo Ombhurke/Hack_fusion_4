@@ -98,16 +98,16 @@ export const OfficerTrendsSection: React.FC<OfficerTrendsSectionProps> = ({
       {accessDenied ? (
         <section
           role="alert"
-          className="rounded-lg border border-red-200 bg-red-50 p-6 shadow-xs"
+          className="rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-6 shadow-xs"
         >
-          <h1 className="text-base font-semibold text-red-900">
+          <h1 className="text-base font-semibold text-[var(--ls-state-danger-fg)]">
             {t('officerQueue.accessDeniedHeading')}
           </h1>
-          <p className="mt-1.5 text-sm text-red-800">{t('officerQueue.accessDeniedBody')}</p>
+          <p className="mt-1.5 text-sm text-[var(--ls-state-danger-fg)]">{t('officerQueue.accessDeniedBody')}</p>
         </section>
       ) : (
         <>
-            <section className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs">
+            <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 shadow-xs">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <h1 className="text-lg font-semibold text-[var(--ls-ink)]">
@@ -124,7 +124,7 @@ export const OfficerTrendsSection: React.FC<OfficerTrendsSectionProps> = ({
             {/* Controls */}
             <section
               aria-label={t('officerTrends.filtersHeading')}
-              className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs"
+              className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-5 shadow-xs"
             >
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <div>
@@ -140,7 +140,7 @@ export const OfficerTrendsSection: React.FC<OfficerTrendsSectionProps> = ({
                     onChange={(e) =>
                       setFilters((p) => ({ ...p, grain: e.target.value as TrendGrain }))
                     }
-                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
+                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
                   >
                     <option value="day">{t('officerTrends.grains.day')}</option>
                     <option value="week">{t('officerTrends.grains.week')}</option>
@@ -159,7 +159,7 @@ export const OfficerTrendsSection: React.FC<OfficerTrendsSectionProps> = ({
                     id={`${baseId}-dept`}
                     value={filters.department_id ?? ''}
                     onChange={(e) => setFilters((p) => ({ ...p, department_id: e.target.value }))}
-                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
+                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
                   >
                     <option value="">{t('officerQueue.allDepartments')}</option>
                     {uniqueDepartments.map((d) => (
@@ -183,7 +183,7 @@ export const OfficerTrendsSection: React.FC<OfficerTrendsSectionProps> = ({
                     onChange={(e) =>
                       setFilters((p) => ({ ...p, priority: e.target.value as PriorityLevel | '' }))
                     }
-                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
+                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
                   >
                     <option value="">{t('officerQueue.allPriorities')}</option>
                     {(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'] as PriorityLevel[]).map((pr) => (
@@ -206,7 +206,7 @@ export const OfficerTrendsSection: React.FC<OfficerTrendsSectionProps> = ({
                     type="date"
                     value={filters.date_from ?? ''}
                     onChange={(e) => setFilters((p) => ({ ...p, date_from: e.target.value }))}
-                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
+                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
                   />
                 </div>
 
@@ -222,7 +222,7 @@ export const OfficerTrendsSection: React.FC<OfficerTrendsSectionProps> = ({
                     type="date"
                     value={filters.date_to ?? ''}
                     onChange={(e) => setFilters((p) => ({ ...p, date_to: e.target.value }))}
-                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
+                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
                   />
                 </div>
 
@@ -230,7 +230,7 @@ export const OfficerTrendsSection: React.FC<OfficerTrendsSectionProps> = ({
                   <button
                     type="button"
                     onClick={() => setFilters(INITIAL_FILTERS)}
-                    className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+                    className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
                   >
                     {t('officerQueue.resetFilters')}
                   </button>
@@ -241,13 +241,13 @@ export const OfficerTrendsSection: React.FC<OfficerTrendsSectionProps> = ({
             {loadError ? (
               <section
                 role="alert"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-4 text-sm text-[var(--ls-state-danger-fg)]"
               >
                 <span>{loadError}</span>
                 <button
                   type="button"
                   onClick={() => void loadTrends()}
-                  className="rounded-md border border-red-300 bg-white px-3 py-1 text-xs font-medium text-red-800"
+                  className="rounded-md border border-red-300 bg-[var(--ls-surface)] px-3 py-1 text-xs font-medium text-[var(--ls-state-danger-fg)]"
                 >
                   {t('officerPerformance.retry')}
                 </button>
@@ -264,7 +264,7 @@ export const OfficerTrendsSection: React.FC<OfficerTrendsSectionProps> = ({
                 </div>
 
                 {data.is_empty ? (
-                  <section className="rounded-lg border border-[var(--ls-border)] bg-white p-8 text-center shadow-xs">
+                  <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-8 text-center shadow-xs">
                     <h2 className="text-base font-semibold text-[var(--ls-ink)]">
                       {t('officerTrends.emptyHeading')}
                     </h2>
@@ -274,7 +274,7 @@ export const OfficerTrendsSection: React.FC<OfficerTrendsSectionProps> = ({
                   <>
                     <section
                       aria-label={t('officerTrends.seriesHeading')}
-                      className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs"
+                      className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 shadow-xs"
                     >
                       <h2 className="text-base font-semibold text-[var(--ls-ink)]">
                         {t('officerTrends.seriesHeading')}
@@ -294,9 +294,9 @@ export const OfficerTrendsSection: React.FC<OfficerTrendsSectionProps> = ({
                                 {b.resolution_rate_pct !== null ? `${b.resolution_rate_pct}%` : '—'}
                               </span>
                             </div>
-                            <div className="h-2.5 w-full overflow-hidden rounded bg-slate-100">
+                            <div className="h-2.5 w-full overflow-hidden rounded bg-[var(--ls-surface-subtle)]">
                               <div
-                                className="h-2.5 rounded bg-slate-800"
+                                className="h-2.5 rounded bg-[var(--ls-chart-series-1)]"
                                 style={{
                                   width: `${Math.round((b.intake_count / maxIntake) * 100)}%`,
                                 }}
@@ -308,7 +308,7 @@ export const OfficerTrendsSection: React.FC<OfficerTrendsSectionProps> = ({
                     </section>
 
                     {data.category_breakdown.length > 0 ? (
-                      <section className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs">
+                      <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 shadow-xs">
                         <h2 className="text-base font-semibold text-[var(--ls-ink)]">
                           {t('officerTrends.categoryHeading')}
                         </h2>
@@ -320,7 +320,7 @@ export const OfficerTrendsSection: React.FC<OfficerTrendsSectionProps> = ({
                             >
                               <span className="text-[var(--ls-ink)]">{cat.category_name}</span>
                               {cat.suppressed ? (
-                                <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] text-[var(--ls-muted)]">
+                                <span className="rounded bg-[var(--ls-surface-subtle)] px-2 py-0.5 text-[11px] text-[var(--ls-muted)]">
                                   {t('officerPerformance.suppressedCell')}
                                 </span>
                               ) : (

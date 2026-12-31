@@ -16,7 +16,7 @@ export function ValidationBanner({ errorMessage, issues, warnings = [] }: Valida
       {(errorMessage || issues.length > 0) ? (
         <div
           role="alert"
-          className="rounded-lg border border-rose-300 bg-rose-50 p-3 text-xs text-rose-900"
+          className="rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-3 text-xs text-[var(--ls-state-danger-fg)]"
         >
           <p className="font-semibold">{errorMessage || 'Server validation rejected this configuration.'}</p>
           {issues.length > 0 ? (
@@ -32,7 +32,7 @@ export function ValidationBanner({ errorMessage, issues, warnings = [] }: Valida
       ) : null}
 
       {warnings.length > 0 ? (
-        <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+        <div className="rounded-lg border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] p-3 text-xs text-[var(--ls-state-warning-fg)]">
           <p className="font-semibold">Configuration Warnings</p>
           <ul className="mt-1 list-disc space-y-1 pl-4">
             {warnings.map((w, idx) => (
@@ -83,11 +83,11 @@ export function RevisionHistoryPanel({
                   Revision v{rev.revision_number}
                 </span>
                 {isActive ? (
-                  <span className="rounded border border-emerald-300 bg-emerald-50 px-1.5 py-0.5 text-[11px] font-medium text-emerald-800">
+                  <span className="rounded border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--ls-state-success-fg)]">
                     Active Published Revision
                   </span>
                 ) : null}
-                <span className="rounded border border-[var(--ls-border)] bg-slate-50 px-1.5 py-0.5 text-[11px] text-[var(--ls-muted)]">
+                <span className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--ls-muted)]">
                   Immutable
                 </span>
               </div>
@@ -100,7 +100,7 @@ export function RevisionHistoryPanel({
                     type="button"
                     disabled={rollingBackId === rev.id}
                     onClick={() => onRollback(rev.id)}
-                    className="rounded border border-[#14213d] bg-white px-2 py-1 text-[11px] font-semibold text-[#14213d] hover:bg-slate-50 disabled:opacity-50"
+                    className="rounded border border-[var(--ls-heading)] bg-[var(--ls-surface)] px-2 py-1 text-[11px] font-semibold text-[var(--ls-heading)] hover:bg-[var(--ls-surface-subtle)] disabled:opacity-50"
                   >
                     {rollingBackId === rev.id ? 'Rolling back…' : `Roll Back to v${rev.revision_number}`}
                   </button>

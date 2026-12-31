@@ -72,7 +72,7 @@ export function ConnectorBindingsPanel({
 
   return (
     <div className="space-y-4">
-      <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+      <div className="rounded-lg border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] p-3 text-xs text-[var(--ls-state-warning-fg)]">
         <strong>Secret Reference Policy:</strong> Only store secret references (e.g.{' '}
         <code className="font-mono">secret-ref:dept-water-mcp</code>,{' '}
         <code className="font-mono">vault:kv/dept/gmail</code>, or{' '}
@@ -96,7 +96,7 @@ export function ConnectorBindingsPanel({
                     <span className="text-sm font-semibold text-[var(--ls-ink)]">
                       {binding.display_name}
                     </span>
-                    <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-700">
+                    <code className="rounded bg-[var(--ls-surface-subtle)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--ls-ink-secondary)]">
                       {binding.connector_key}
                     </code>
                     <span className="rounded border border-[var(--ls-border)] px-1.5 py-0.5 text-[11px] uppercase text-[var(--ls-muted)]">
@@ -105,10 +105,10 @@ export function ConnectorBindingsPanel({
                     <span
                       className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${
                         verificationStatus === 'verified'
-                          ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                          ? 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]'
                           : verificationStatus === 'failed'
-                            ? 'border-rose-300 bg-rose-50 text-rose-800'
-                            : 'border-amber-300 bg-amber-50 text-amber-800'
+                            ? 'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)]'
+                            : 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]'
                       }`}
                     >
                       {verificationStatus === 'verified'
@@ -142,8 +142,8 @@ export function ConnectorBindingsPanel({
                     onClick={() => handleToggleEnabled(binding.connector_key)}
                     className={`rounded border px-2.5 py-1 text-xs font-medium ${
                       binding.is_enabled
-                        ? 'border-[#14213d] bg-[#14213d] text-white'
-                        : 'border-[var(--ls-border)] bg-white text-[var(--ls-muted)]'
+                        ? 'border-[var(--ls-heading)] bg-[var(--ls-heading)] text-[var(--ls-on-brand)]'
+                        : 'border-[var(--ls-border)] bg-[var(--ls-surface)] text-[var(--ls-muted)]'
                     }`}
                   >
                     {binding.is_enabled ? 'Enabled' : 'Disabled'}
@@ -151,7 +151,7 @@ export function ConnectorBindingsPanel({
                   <button
                     type="button"
                     onClick={() => handleRemove(binding.connector_key)}
-                    className="rounded border border-rose-200 bg-white px-2.5 py-1 text-xs text-rose-700 hover:bg-rose-50"
+                    className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs text-[var(--ls-state-danger-fg)] hover:bg-[var(--ls-state-danger-bg)]"
                   >
                     Remove
                   </button>
@@ -179,7 +179,7 @@ export function ConnectorBindingsPanel({
               value={newKey}
               onChange={(e) => setNewKey(e.target.value)}
               placeholder="e.g. water-gis-mcp"
-              className="mt-1 w-full rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 font-mono text-xs"
+              className="mt-1 w-full rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 font-mono text-xs"
             />
           </div>
           <div>
@@ -190,7 +190,7 @@ export function ConnectorBindingsPanel({
               id="conn-type"
               value={newType}
               onChange={(e) => setNewType(e.target.value as ConnectorType)}
-              className="mt-1 w-full rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs"
+              className="mt-1 w-full rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs"
             >
               {CONNECTOR_TYPES.map((t) => (
                 <option key={t.value} value={t.value}>
@@ -209,7 +209,7 @@ export function ConnectorBindingsPanel({
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               placeholder="e.g. Municipal Water GIS Index"
-              className="mt-1 w-full rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs"
+              className="mt-1 w-full rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs"
             />
           </div>
           <div>
@@ -222,7 +222,7 @@ export function ConnectorBindingsPanel({
               value={newEndpoint}
               onChange={(e) => setNewEndpoint(e.target.value)}
               placeholder="e.g. mcp://water-gis.internal"
-              className="mt-1 w-full rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 font-mono text-xs"
+              className="mt-1 w-full rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 font-mono text-xs"
             />
           </div>
           <div>
@@ -235,7 +235,7 @@ export function ConnectorBindingsPanel({
               value={newSecretRef}
               onChange={(e) => setNewSecretRef(e.target.value)}
               placeholder="secret-ref:water-gis-token"
-              className="mt-1 w-full rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 font-mono text-xs"
+              className="mt-1 w-full rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 font-mono text-xs"
             />
           </div>
           <div>
@@ -248,7 +248,7 @@ export function ConnectorBindingsPanel({
               value={newScopes}
               onChange={(e) => setNewScopes(e.target.value)}
               placeholder="pipelines.read, valves.status"
-              className="mt-1 w-full rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 font-mono text-xs"
+              className="mt-1 w-full rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 font-mono text-xs"
             />
           </div>
         </div>
@@ -256,7 +256,7 @@ export function ConnectorBindingsPanel({
           <button
             type="button"
             onClick={handleAdd}
-            className="rounded border border-[#14213d] bg-[#14213d] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1e2f56]"
+            className="rounded border border-[var(--ls-heading)] bg-[var(--ls-heading)] px-3 py-1.5 text-xs font-medium text-[var(--ls-on-brand)] hover:opacity-90"
           >
             Add Connector Reference
           </button>

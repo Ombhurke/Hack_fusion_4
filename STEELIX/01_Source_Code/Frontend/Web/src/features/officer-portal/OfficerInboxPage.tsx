@@ -1,5 +1,7 @@
 import React, { useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { ArrowRight, Inbox, RefreshCw } from 'lucide-react'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
+import { DEFAULT_ICON_STROKE } from '../../components/icons/iconSizes'
 import {
   Button,
   DataTable,
@@ -460,17 +462,19 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
         <div className="flex flex-wrap items-center gap-2">
           {section === 'all' && (
             <Button
-              size="md"
+              size="sm"
               variant="secondary"
               loading={feedLoading}
+              leadingIcon={<RefreshCw size={14} strokeWidth={DEFAULT_ICON_STROKE} />}
               onClick={() => void loadUnifiedInboxFeeds()}
             >
               Refresh
             </Button>
           )}
           <Button
-            size="md"
+            size="sm"
             variant="primary"
+            trailingIcon={<ArrowRight size={14} strokeWidth={DEFAULT_ICON_STROKE} />}
             onClick={() => navigateSpa('/officer/grievances')}
           >
             Browse Grievances
@@ -494,10 +498,10 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
                 role="tab"
                 aria-selected={active}
                 onClick={() => setSection(opt.value as InboxSectionKey)}
-                className={`inline-flex min-h-[44px] shrink-0 items-center whitespace-nowrap border-b-2 px-3.5 py-2 text-sm font-medium transition-colors ${
+                className={`inline-flex min-h-10 shrink-0 items-center whitespace-nowrap border-b-2 px-3.5 py-2 text-sm ls-transition-color ${
                   active
-                    ? 'border-[var(--ls-brand)] bg-[var(--ls-surface)] text-[var(--ls-brand)]'
-                    : 'border-transparent text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)]'
+                    ? 'border-[var(--ls-heading)] font-medium text-[var(--ls-heading)]'
+                    : 'border-transparent font-normal text-[var(--ls-ink-secondary)] hover:text-[var(--ls-ink)]'
                 }`}
               >
                 {opt.label}
@@ -593,11 +597,12 @@ const OfficerInboxContent: React.FC<OfficerInboxPageProps> = ({ initialSection =
                       </p>
                     </div>
                   ) : (
-                    <div className="rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-8 text-center">
-                      <p className="text-base font-medium text-[var(--ls-ink)]">
+                    <div className="rounded-[var(--ls-radius-card)] border border-dashed border-[var(--ls-border-strong)] bg-[var(--ls-surface)] p-10 text-center">
+                      <Inbox size={28} strokeWidth={1.5} aria-hidden="true" className="mx-auto mb-2.5 text-[var(--ls-muted)]" />
+                      <p className="text-sm font-medium text-[var(--ls-heading)]">
                         You’re all caught up
                       </p>
-                      <p className="mt-1.5 text-sm text-[var(--ls-muted)]">
+                      <p className="mt-1 text-xs text-[var(--ls-muted)]">
                         New cases, urgent alerts, and correction requests will appear here.
                       </p>
                     </div>

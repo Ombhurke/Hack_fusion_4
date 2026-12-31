@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import { Bot, Building2, Plus } from 'lucide-react'
 import { WorkspaceShell } from '../../components/WorkspaceShell'
 import {
   Button,
@@ -121,13 +122,16 @@ export const AdminDepartmentsPage: React.FC = () => {
       id: 'department',
       header: 'Department',
       renderCell: (row) => (
-        <div>
-          <div className="font-medium text-[var(--ls-ink)]">{row.dept.department_name}</div>
-          {row.dept.service_scope ? (
-            <div className="text-[11px] text-[var(--ls-muted)] line-clamp-1">
-              {row.dept.service_scope}
-            </div>
-          ) : null}
+        <div className="flex items-start gap-2.5">
+          <Building2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--ls-muted)]" strokeWidth={1.75} aria-hidden="true" />
+          <div>
+            <div className="font-medium text-[var(--ls-ink)]">{row.dept.department_name}</div>
+            {row.dept.service_scope ? (
+              <div className="text-[11px] text-[var(--ls-muted)] line-clamp-1">
+                {row.dept.service_scope}
+              </div>
+            ) : null}
+          </div>
         </div>
       ),
     },
@@ -145,7 +149,8 @@ export const AdminDepartmentsPage: React.FC = () => {
       header: 'AI employee',
       renderCell: (row) =>
         row.employee ? (
-          <span className="text-[var(--ls-ink)]">
+          <span className="inline-flex items-center gap-1.5 text-[var(--ls-ink)]">
+            <Bot className="h-3.5 w-3.5 shrink-0 text-[var(--ls-muted)]" strokeWidth={1.75} aria-hidden="true" />
             {row.employee.employee_name}
             {row.employee.active_published_revision
               ? ` (v${row.employee.active_published_revision.revision_number})`
@@ -179,8 +184,14 @@ export const AdminDepartmentsPage: React.FC = () => {
       title="Departments"
       subtitle="Data-driven civic departments, bound jurisdictions, AI employees, and organizational structure."
       headerAction={
-        <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
-          + New department
+        <Button
+          variant="primary"
+          size="sm"
+          aria-label="+ New department"
+          leadingIcon={<Plus className="h-3.5 w-3.5" strokeWidth={1.75} />}
+          onClick={() => setCreateOpen(true)}
+        >
+          New department
         </Button>
       }
       userLabel={auth.email}

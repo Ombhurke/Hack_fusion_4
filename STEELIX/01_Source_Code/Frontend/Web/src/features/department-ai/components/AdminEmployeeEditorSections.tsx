@@ -1005,7 +1005,7 @@ export function AdminEmployeeEditorSections({
               Publishing saves the validated draft and creates a permanent immutable snapshot that future department AI runs will pin to.
             </p>
             {!isCurrentDraftValidated && (
-              <p className="mt-2 text-xs text-amber-800">
+              <p className="mt-2 text-xs text-[var(--ls-state-warning-fg)]">
                 Run Validate &amp; Preview on the current draft cleanly before publishing a revision.
               </p>
             )}

@@ -220,21 +220,21 @@ export const WhatsAppChannelStatusPanel: React.FC<Props> = ({ caseId }) => {
     config?.provider === 'meta_cloud' ? 'Meta WhatsApp Cloud API' : 'Twilio WhatsApp'
 
   return (
-    <section className="rounded-lg border border-slate-200 bg-white p-4 text-slate-900">
+    <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 text-[var(--ls-heading)]">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h4 className="text-xs font-semibold text-slate-900">
+          <h4 className="text-xs font-semibold text-[var(--ls-heading)]">
             {caseId ? 'WhatsApp' : 'WhatsApp Channel Status'}
           </h4>
           {!caseId ? (
-            <p className="text-[11px] text-slate-500">
+            <p className="text-[11px] text-[var(--ls-muted)]">
               {providerLabel} readiness, template approval state, webhook path, and spend caps.
             </p>
           ) : null}
         </div>
         <div className="flex items-center gap-2">
           {config?.provider ? (
-            <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+            <span className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-ink-secondary)]">
               {config.provider === 'meta_cloud'
                 ? `Meta Cloud${config.graph_api_version ? ` · ${config.graph_api_version}` : ''}`
                 : 'Twilio'}
@@ -243,8 +243,8 @@ export const WhatsAppChannelStatusPanel: React.FC<Props> = ({ caseId }) => {
           <span
             className={`rounded border px-2 py-0.5 text-[11px] font-medium ${
               config?.live_ready
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                : 'border-amber-200 bg-amber-50 text-amber-800'
+                ? 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]'
+                : 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]'
             }`}
           >
             {config?.live_ready ? 'Live ready' : 'Sending disabled'}
@@ -253,14 +253,14 @@ export const WhatsAppChannelStatusPanel: React.FC<Props> = ({ caseId }) => {
       </div>
 
       {config && !config.live_ready ? (
-        <div className="mb-3 rounded border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
-          <p className="font-medium text-slate-800">{providerLabel} is fail-closed.</p>
+        <div className="mb-3 rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-3 text-xs text-[var(--ls-ink-secondary)]">
+          <p className="font-medium text-[var(--ls-ink)]">{providerLabel} is fail-closed.</p>
           {config.missing_settings.length > 0 ? (
-            <p className="mt-1 text-slate-600">
+            <p className="mt-1 text-[var(--ls-ink-secondary)]">
               Missing: {config.missing_settings.join(', ')}
             </p>
           ) : (
-            <p className="mt-1 text-slate-600">
+            <p className="mt-1 text-[var(--ls-ink-secondary)]">
               Enable WHATSAPP_ENABLED and WHATSAPP_SEND_ENABLED once templates and webhook verification are complete.
             </p>
           )}
@@ -268,45 +268,45 @@ export const WhatsAppChannelStatusPanel: React.FC<Props> = ({ caseId }) => {
       ) : null}
 
       {config && !caseId && config.webhook_url ? (
-        <div className="mb-3 rounded border border-slate-200 bg-slate-50 px-3 py-2 text-[11px]">
-          <span className="font-medium text-slate-600">Webhook callback: </span>
-          <code className="break-all font-mono text-slate-800">{config.webhook_url}</code>
+        <div className="mb-3 rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-3 py-2 text-[11px]">
+          <span className="font-medium text-[var(--ls-ink-secondary)]">Webhook callback: </span>
+          <code className="break-all font-mono text-[var(--ls-ink)]">{config.webhook_url}</code>
         </div>
       ) : null}
 
       {config ? (
         <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
-          <div className="rounded border border-slate-200 bg-slate-50 px-3 py-2">
-            <div className="text-[11px] text-slate-500">Test / daily cap</div>
-            <div className="text-xs font-semibold text-slate-900">
+          <div className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-3 py-2">
+            <div className="text-[11px] text-[var(--ls-muted)]">Test / daily cap</div>
+            <div className="text-xs font-semibold text-[var(--ls-heading)]">
               {config.max_total_outbound_messages != null
                 ? `${config.max_total_outbound_messages} total / ${config.max_messages_per_day}/day`
                 : `${config.max_messages_per_day}/day`}
             </div>
           </div>
-          <div className="rounded border border-slate-200 bg-slate-50 px-3 py-2">
-            <div className="text-[11px] text-slate-500">Per-case cap</div>
-            <div className="text-xs font-semibold text-slate-900">
+          <div className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-3 py-2">
+            <div className="text-[11px] text-[var(--ls-muted)]">Per-case cap</div>
+            <div className="text-xs font-semibold text-[var(--ls-heading)]">
               {config.max_messages_per_case_per_day}/day
             </div>
           </div>
-          <div className="rounded border border-slate-200 bg-slate-50 px-3 py-2">
-            <div className="text-[11px] text-slate-500">Recipient allowlist</div>
-            <div className="text-xs font-semibold text-slate-900">
+          <div className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-3 py-2">
+            <div className="text-[11px] text-[var(--ls-muted)]">Recipient allowlist</div>
+            <div className="text-xs font-semibold text-[var(--ls-heading)]">
               {config.allowlist_active
                 ? `${config.allowlist_count ?? 0} exact E.164`
                 : 'Unrestricted'}
             </div>
           </div>
-          <div className="rounded border border-slate-200 bg-slate-50 px-3 py-2">
-            <div className="text-[11px] text-slate-500">Spend cap</div>
-            <div className="text-xs font-semibold text-slate-900">
+          <div className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-3 py-2">
+            <div className="text-[11px] text-[var(--ls-muted)]">Spend cap</div>
+            <div className="text-xs font-semibold text-[var(--ls-heading)]">
               ${config.spend_cap_usd.toFixed(2)}
             </div>
           </div>
-          <div className="rounded border border-slate-200 bg-slate-50 px-3 py-2">
-            <div className="text-[11px] text-slate-500">Est. unit cost</div>
-            <div className="text-xs font-semibold text-slate-900">
+          <div className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-3 py-2">
+            <div className="text-[11px] text-[var(--ls-muted)]">Est. unit cost</div>
+            <div className="text-xs font-semibold text-[var(--ls-heading)]">
               ${(config.estimated_unit_cost_usd ?? 0).toFixed(4)}
             </div>
           </div>
@@ -318,12 +318,12 @@ export const WhatsAppChannelStatusPanel: React.FC<Props> = ({ caseId }) => {
           {Object.entries(config.templates_configured).map(([key, ready]) => (
             <div
               key={key}
-              className="flex items-center justify-between rounded border border-slate-200 px-2.5 py-1.5 text-[11px]"
+              className="flex items-center justify-between rounded border border-[var(--ls-border)] px-2.5 py-1.5 text-[11px]"
             >
-              <span className="truncate text-slate-700">{key.replace(/_/g, ' ')}</span>
+              <span className="truncate text-[var(--ls-ink-secondary)]">{key.replace(/_/g, ' ')}</span>
               <span
                 className={`ml-2 shrink-0 font-medium ${
-                  ready ? 'text-emerald-700' : 'text-slate-500'
+                  ready ? 'text-[var(--ls-state-success-fg)]' : 'text-[var(--ls-muted)]'
                 }`}
               >
                 {ready ? 'Configured' : 'Pending'}
@@ -334,46 +334,46 @@ export const WhatsAppChannelStatusPanel: React.FC<Props> = ({ caseId }) => {
       ) : null}
 
       {metaCredentialBlocked ? (
-        <div className="mb-3 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+        <div className="mb-3 rounded border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-3 py-2 text-xs text-[var(--ls-state-warning-fg)]">
           <span className="font-semibold">Credential blocked: </span>
           Meta Graph API rejected media fetch (HTTP 401 / error 190). Refresh the access token and restart the API/worker before retrying.
         </div>
       ) : null}
 
       {notice ? (
-        <div className="mb-3 rounded border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800">
+        <div className="mb-3 rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-3 py-2 text-xs text-[var(--ls-ink)]">
           {notice}
         </div>
       ) : null}
 
       {loading ? (
-        <p className="text-xs text-slate-500">Loading WhatsApp status...</p>
+        <p className="text-xs text-[var(--ls-muted)]">Loading WhatsApp status...</p>
       ) : error ? (
-        <p className="text-xs text-rose-700">{error}</p>
+        <p className="text-xs text-[var(--ls-state-danger-fg)]">{error}</p>
       ) : caseId && messages.length === 0 ? (
-        <p className="text-xs text-slate-500">No WhatsApp messages recorded for this case.</p>
+        <p className="text-xs text-[var(--ls-muted)]">No WhatsApp messages recorded for this case.</p>
       ) : caseId ? (
-        <div className="divide-y divide-slate-100">
+        <div className="divide-y divide-[var(--ls-divider)]">
           {messages.map((m) => (
             <div key={m.id} className="py-3 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-medium text-slate-800">
+                <span className="font-medium text-[var(--ls-ink)]">
                   {m.direction === 'outbound' ? 'Outbound' : 'Inbound'} ·{' '}
                   {m.flow_kind.replace(/_/g, ' ')}
                 </span>
                 <div className="flex items-center gap-1.5">
                   {m.message_blocked ? (
-                    <span className="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[11px] font-medium text-rose-800">
+                    <span className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--ls-state-danger-fg)]">
                       Message blocked
                     </span>
                   ) : null}
-                  <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-medium text-slate-700">
+                  <span className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--ls-ink-secondary)]">
                     {m.delivery_status}
                   </span>
                 </div>
               </div>
-              <p className="mt-1 text-slate-600">{m.body_preview || '(no text body)'}</p>
-              <p className="mt-1 text-[11px] text-slate-500">
+              <p className="mt-1 text-[var(--ls-ink-secondary)]">{m.body_preview || '(no text body)'}</p>
+              <p className="mt-1 text-[11px] text-[var(--ls-muted)]">
                 {m.masked_counterparty ?? 'unknown'}
                 {m.media_count > 0 ? ` · ${m.media_count} attachment(s)` : ''}
                 {m.provider_message_sid ? ` · SID: ${m.provider_message_sid.slice(0, 14)}...` : ''}
@@ -397,19 +397,19 @@ export const WhatsAppChannelStatusPanel: React.FC<Props> = ({ caseId }) => {
                               : 'Rejected'
                     const badgeClass =
                       att.effective_status === 'VALIDATED'
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                        ? 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]'
                         : att.credential_blocked
-                          ? 'border-amber-200 bg-amber-50 text-amber-900'
-                          : 'border-rose-200 bg-rose-50 text-rose-800'
+                          ? 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]'
+                          : 'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)]'
                     return (
                       <div
                         key={att.attachment_id}
-                        className="rounded border border-slate-200 bg-slate-50 p-2.5"
+                        className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-2.5"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="min-w-0">
-                            <span className="font-medium text-slate-900">{att.filename}</span>
-                            <span className="ml-2 font-mono text-[11px] text-slate-500">
+                            <span className="font-medium text-[var(--ls-heading)]">{att.filename}</span>
+                            <span className="ml-2 font-mono text-[11px] text-[var(--ls-muted)]">
                               {att.verified_mime_type ?? att.declared_mime_type ?? 'unknown'}
                               {att.size_bytes > 0 ? ` · ${formatBytes(att.size_bytes)}` : ''}
                               {att.sha256_prefix ? ` · sha256:${att.sha256_prefix}` : ''}
@@ -420,14 +420,14 @@ export const WhatsAppChannelStatusPanel: React.FC<Props> = ({ caseId }) => {
                             <span className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${badgeClass}`}>
                               {statusLabel}
                             </span>
-                            <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] text-slate-600">
+                            <span className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-1.5 py-0.5 text-[11px] text-[var(--ls-ink-secondary)]">
                               Unverified proof
                             </span>
-                            <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] text-slate-600">
+                            <span className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-1.5 py-0.5 text-[11px] text-[var(--ls-ink-secondary)]">
                               Relevance: {att.semantic_relevance}
                             </span>
                             {att.message_blocked ? (
-                              <span className="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[11px] font-medium text-rose-800">
+                              <span className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--ls-state-danger-fg)]">
                                 Parent blocked
                               </span>
                             ) : null}
@@ -435,17 +435,17 @@ export const WhatsAppChannelStatusPanel: React.FC<Props> = ({ caseId }) => {
                         </div>
 
                         <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
-                          <div className="text-[11px] text-slate-600">
+                          <div className="text-[11px] text-[var(--ls-ink-secondary)]">
                             <span className="font-mono">
                               Original: {att.original_status} · Retries: {att.retry_count}/{att.max_retries}
                             </span>
                             {att.provider_media_id ? (
-                              <span className="ml-2 font-mono text-slate-500">
+                              <span className="ml-2 font-mono text-[var(--ls-muted)]">
                                 Media ID: {att.provider_media_id}
                               </span>
                             ) : null}
                             {att.rejection_reason ? (
-                              <span className="mt-0.5 block text-slate-700">
+                              <span className="mt-0.5 block text-[var(--ls-ink-secondary)]">
                                 {att.rejection_reason}
                               </span>
                             ) : null}
@@ -456,7 +456,7 @@ export const WhatsAppChannelStatusPanel: React.FC<Props> = ({ caseId }) => {
                                 type="button"
                                 disabled={retryingId === att.attachment_id}
                                 onClick={() => void handleRetryAttachment(att)}
-                                className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-50"
+                                className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)] disabled:opacity-50"
                               >
                                 {retryingId === att.attachment_id ? 'Retrying...' : 'Retry fetch'}
                               </button>
@@ -466,7 +466,7 @@ export const WhatsAppChannelStatusPanel: React.FC<Props> = ({ caseId }) => {
                                 type="button"
                                 disabled={previewingId === att.attachment_id}
                                 onClick={() => void handlePreviewAttachment(att)}
-                                className="rounded border border-[#24586D] bg-[#24586D] px-2.5 py-1 text-[11px] font-medium text-white hover:opacity-90 disabled:opacity-50"
+                                className="rounded border border-[var(--ls-brand)] bg-[var(--ls-brand)] px-2.5 py-1 text-[11px] font-medium text-[var(--ls-on-brand)] hover:opacity-90 disabled:opacity-50"
                               >
                                 {previewingId === att.attachment_id ? 'Opening...' : 'Preview'}
                               </button>
@@ -475,8 +475,8 @@ export const WhatsAppChannelStatusPanel: React.FC<Props> = ({ caseId }) => {
                         </div>
 
                         {isActivePreview && preview ? (
-                          <div className="mt-2 rounded border border-slate-200 bg-white p-2">
-                            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                          <div className="mt-2 rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] p-2">
+                            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--ls-ink-secondary)]">
                               <span className="font-mono">
                                 Signed preview · expires {new Date(preview.expiresAt).toLocaleTimeString()}
                               </span>
@@ -485,14 +485,14 @@ export const WhatsAppChannelStatusPanel: React.FC<Props> = ({ caseId }) => {
                                   href={preview.signedUrl}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="font-medium text-[#24586D] underline"
+                                  className="font-medium text-[var(--ls-brand)] underline"
                                 >
                                   Open full image
                                 </a>
                                 <button
                                   type="button"
                                   onClick={() => setPreview(null)}
-                                  className="text-slate-500 hover:text-slate-800"
+                                  className="text-[var(--ls-muted)] hover:text-[var(--ls-ink)]"
                                 >
                                   Close
                                 </button>
@@ -502,10 +502,10 @@ export const WhatsAppChannelStatusPanel: React.FC<Props> = ({ caseId }) => {
                               <img
                                 src={preview.signedUrl}
                                 alt={`Private preview of ${preview.filename}`}
-                                className="max-h-72 w-auto rounded border border-slate-200 object-contain"
+                                className="max-h-72 w-auto rounded border border-[var(--ls-border)] object-contain"
                               />
                             ) : (
-                              <p className="text-[11px] text-slate-600">
+                              <p className="text-[11px] text-[var(--ls-ink-secondary)]">
                                 Use the signed link above to inspect {preview.filename}.
                               </p>
                             )}

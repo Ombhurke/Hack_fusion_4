@@ -34,24 +34,24 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
         return (
           <div
             key={day.date}
-            className="flex min-h-48 flex-col rounded-lg border border-[var(--ls-border)] bg-white p-3 shadow-xs"
+            className="flex min-h-48 flex-col rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-3 shadow-xs"
           >
             <div className="flex items-center justify-between border-b border-[var(--ls-border)] pb-2">
               <button
                 type="button"
                 onClick={() => onSelectDay(day.date)}
-                className="text-xs font-semibold tabular-nums text-[var(--ls-ink)] hover:underline focus:outline-none focus:ring-2 focus:ring-slate-500"
+                className="text-xs font-semibold tabular-nums text-[var(--ls-ink)] hover:underline focus:outline-none focus:ring-2 focus:ring-[var(--ls-focus-ring)]"
               >
                 {day.date}
               </button>
-              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-[var(--ls-ink)]">
+              <span className="rounded bg-[var(--ls-surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-[var(--ls-ink)]">
                 {day.total_events}
               </span>
             </div>
 
             <div className="mt-2 flex-1 space-y-2">
               {dayEvents.length === 0 ? (
-                <p className="text-[11px] text-slate-400">{t('officerCalendar.noDayEvents')}</p>
+                <p className="text-[11px] text-[var(--ls-muted)]">{t('officerCalendar.noDayEvents')}</p>
               ) : (
                 dayEvents.map((ev) => (
                   <CalendarEventCard

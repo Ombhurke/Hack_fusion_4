@@ -641,7 +641,7 @@ export const AdminLiveOfficePage: React.FC<AdminLiveOfficePageProps> = ({
             value={selectedDepartmentId ?? ''}
             onChange={(e) => handleDepartmentChange(e.target.value)}
             disabled={departmentsLoading || departments.length === 0}
-            className="h-9 rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 text-xs font-medium text-[var(--ls-ink)] focus:outline-none focus:ring-2 focus:ring-[#24586D]"
+            className="h-9 rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 text-xs font-medium text-[var(--ls-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)]"
           >
             {departments.length === 0 ? (
               <option value="">
@@ -698,7 +698,7 @@ export const AdminLiveOfficePage: React.FC<AdminLiveOfficePageProps> = ({
         {departmentsError ? (
           <div
             role="alert"
-            className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-900"
+            className="rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-4 py-3 text-xs text-[var(--ls-state-danger-fg)]"
           >
             {departmentsError}
           </div>
@@ -707,7 +707,7 @@ export const AdminLiveOfficePage: React.FC<AdminLiveOfficePageProps> = ({
         {snapshotError ? (
           <div
             role="alert"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-950"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-4 py-2.5 text-xs text-[var(--ls-state-warning-fg)]"
           >
             <span>
               {isStale && snapshot
@@ -844,13 +844,13 @@ export const AdminLiveOfficePage: React.FC<AdminLiveOfficePageProps> = ({
                 placeholder="Search ref or title…"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
-                className="w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:outline-none focus:ring-2 focus:ring-[#24586D]"
+                className="w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)]"
               />
               <select
                 aria-label="Filter grievances by status"
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
-                className="w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-white px-2 py-1 text-[11px] text-[var(--ls-ink)] focus:outline-none focus:ring-2 focus:ring-[#24586D]"
+                className="w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2 py-1 text-[11px] text-[var(--ls-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)]"
               >
                 <option value="all">All statuses</option>
                 <option value="SUBMITTED">Submitted</option>
@@ -880,15 +880,15 @@ export const AdminLiveOfficePage: React.FC<AdminLiveOfficePageProps> = ({
                           onClick={() => handleSelectCase(g.case_id)}
                           className={`w-full min-w-0 space-y-1 overflow-hidden px-3 py-2.5 text-left transition-colors ${
                             selected
-                              ? 'border-l-[3px] border-[#24586D] bg-[#EEF5F7]'
+                              ? 'border-l-2 border-[var(--ls-heading)] bg-[var(--ls-selected)]'
                               : 'border-l-[3px] border-transparent hover:bg-[var(--ls-hover)]'
                           }`}
                         >
                           <div className="flex min-w-0 items-center justify-between gap-1.5">
-                            <span className="truncate font-mono text-[10px] font-semibold text-[#24586D]">
+                            <span className="truncate font-mono text-[10px] font-semibold text-[var(--ls-brand)]">
                               {g.tracking_ref}
                             </span>
-                            <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[9px] font-medium text-slate-700">
+                            <span className="shrink-0 rounded bg-[var(--ls-surface-subtle)] px-1.5 py-0.5 font-mono text-[9px] font-medium text-[var(--ls-ink-secondary)]">
                               {g.priority}
                             </span>
                           </div>
@@ -942,7 +942,7 @@ export const AdminLiveOfficePage: React.FC<AdminLiveOfficePageProps> = ({
                               (sum?.waiting_count ?? 0)
                             : sum?.history_count ?? 0
                     const dotColor =
-                      avail === 'ready' ? '#2E7D5B' : '#94A3B8'
+                      avail === 'ready' ? 'var(--ls-state-success-icon)' : 'var(--ls-muted)'
                     return (
                       <button
                         key={st.stationId}
@@ -952,20 +952,20 @@ export const AdminLiveOfficePage: React.FC<AdminLiveOfficePageProps> = ({
                           setSelectedStationId(st.stationId)
                           setHistoryLimit(20)
                         }}
-                        className={`inline-flex items-center gap-1.5 rounded-[var(--ls-radius-control)] border px-2 py-1 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#24586D] ${
+                        className={`inline-flex items-center gap-1.5 rounded-[var(--ls-radius-control)] border px-2 py-1 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ls-brand)] ${
                           active
-                            ? 'border-[#24586D] bg-[#24586D] text-white'
+                            ? 'border-[var(--ls-brand)] bg-[var(--ls-brand)] text-[var(--ls-on-brand)]'
                             : 'border-[var(--ls-divider)] bg-[var(--ls-canvas)] text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)]'
                         }`}
                       >
                         <span
                           className="h-1.5 w-1.5 shrink-0 rounded-full"
-                          style={{ backgroundColor: active ? '#FFFFFF' : dotColor }}
+                          style={{ backgroundColor: active ? 'var(--ls-on-brand)' : dotColor }}
                         />
                         <span>{st.shortLabel}</span>
                         <span
                           className={`font-mono text-[10px] tabular-nums ${
-                            active ? 'text-white/85' : 'text-[var(--ls-muted)]'
+                            active ? 'text-[var(--ls-on-brand)]/85' : 'text-[var(--ls-muted)]'
                           }`}
                         >
                           {badgeCount}
@@ -1035,7 +1035,7 @@ export const AdminLiveOfficePage: React.FC<AdminLiveOfficePageProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => ev.case_id && handleSelectCase(ev.case_id)}
-                                  className="font-mono text-[10px] text-[#24586D] hover:underline"
+                                  className="font-mono text-[10px] text-[var(--ls-brand)] hover:underline"
                                 >
                                   {ev.tracking_ref}
                                 </button>
@@ -1046,7 +1046,7 @@ export const AdminLiveOfficePage: React.FC<AdminLiveOfficePageProps> = ({
                                   setSelectedStationId(ev.station_id)
                                   setInspectorTab('history')
                                 }}
-                                className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[9px] text-slate-700 hover:bg-slate-200"
+                                className="rounded bg-[var(--ls-surface-subtle)] px-1.5 py-0.5 font-mono text-[9px] text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-surface-muted)]"
                               >
                                 {ev.station_id}
                               </button>
@@ -1087,7 +1087,7 @@ export const AdminLiveOfficePage: React.FC<AdminLiveOfficePageProps> = ({
                   setInspectorWidth((w) => Math.max(INSPECTOR_MIN_WIDTH, w - 16))
                 }
               }}
-              className="hidden w-2 shrink-0 cursor-col-resize rounded bg-transparent hover:bg-[#24586D]/30 focus-visible:bg-[#24586D]/40 focus-visible:outline-none xl:block"
+              className="hidden w-2 shrink-0 cursor-col-resize rounded bg-transparent hover:bg-[var(--ls-brand)]/30 focus-visible:bg-[var(--ls-brand)]/40 focus-visible:outline-none xl:block"
             />
 
             {/* Right resizable, independently scrolling Workstation Inspector */}

@@ -24,27 +24,27 @@ interface DepartmentEmailIntakePanelProps {
 }
 
 const PROCESSING_BADGE: Record<EmailIntakeItemView['processing_status'], string> = {
-  STAGED: 'border-slate-200 bg-slate-50 text-slate-700',
-  TRIAGED: 'border-[#bfdbfe] bg-[#eff6ff] text-[#1d4ed8]',
-  AWAITING_CLAIM: 'border-[#fde68a] bg-[#fffbeb] text-[#92400e]',
-  NEEDS_IDENTITY_REVIEW: 'border-[#fed7aa] bg-[#fff7ed] text-[#9a3412]',
-  CONVERTED_TO_GRIEVANCE: 'border-[#bbf7d0] bg-[#f0fdf4] text-[#166534]',
-  IGNORED_AUTO_REPLY: 'border-slate-200 bg-slate-100 text-slate-600',
-  NON_COMPLAINT: 'border-slate-200 bg-slate-50 text-slate-700',
-  FAILED_PROVIDER: 'border-[#fecaca] bg-[#fef2f2] text-[#991b1b]',
-  FAILED_ATTACHMENT: 'border-[#fecaca] bg-[#fef2f2] text-[#991b1b]',
+  STAGED: 'border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink-secondary)]',
+  TRIAGED: 'border-[var(--ls-state-info-border)] bg-[var(--ls-state-info-bg)] text-[var(--ls-state-info-fg)]',
+  AWAITING_CLAIM: 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]',
+  NEEDS_IDENTITY_REVIEW: 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]',
+  CONVERTED_TO_GRIEVANCE: 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]',
+  IGNORED_AUTO_REPLY: 'border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink-secondary)]',
+  NON_COMPLAINT: 'border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink-secondary)]',
+  FAILED_PROVIDER: 'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)]',
+  FAILED_ATTACHMENT: 'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)]',
 }
 
 const OUTBOUND_BADGE: Record<OutboundEmailView['send_status'], string> = {
-  DRAFT: 'border-slate-200 bg-slate-50 text-slate-700',
-  PENDING_APPROVAL: 'border-[#fde68a] bg-[#fffbeb] text-[#92400e]',
-  APPROVED: 'border-[#bfdbfe] bg-[#eff6ff] text-[#1d4ed8]',
-  SENDING: 'border-[#bfdbfe] bg-[#eff6ff] text-[#1d4ed8]',
-  SENT: 'border-[#bbf7d0] bg-[#f0fdf4] text-[#166534]',
-  RECONCILED_ALREADY_SENT: 'border-[#bbf7d0] bg-[#f0fdf4] text-[#166534]',
-  UNCERTAIN: 'border-[#fed7aa] bg-[#fff7ed] text-[#9a3412]',
-  FAILED: 'border-[#fecaca] bg-[#fef2f2] text-[#991b1b]',
-  REJECTED: 'border-slate-200 bg-slate-100 text-slate-600',
+  DRAFT: 'border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink-secondary)]',
+  PENDING_APPROVAL: 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]',
+  APPROVED: 'border-[var(--ls-state-info-border)] bg-[var(--ls-state-info-bg)] text-[var(--ls-state-info-fg)]',
+  SENDING: 'border-[var(--ls-state-info-border)] bg-[var(--ls-state-info-bg)] text-[var(--ls-state-info-fg)]',
+  SENT: 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]',
+  RECONCILED_ALREADY_SENT: 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]',
+  UNCERTAIN: 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]',
+  FAILED: 'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)]',
+  REJECTED: 'border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink-secondary)]',
 }
 
 export const DepartmentEmailIntakePanel: React.FC<DepartmentEmailIntakePanelProps> = ({
@@ -267,7 +267,7 @@ export const DepartmentEmailIntakePanel: React.FC<DepartmentEmailIntakePanelProp
   }
 
   return (
-    <section className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-sm space-y-4">
+    <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-5 shadow-sm space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ls-border)] pb-3">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ls-ink-muted)]">
@@ -280,7 +280,7 @@ export const DepartmentEmailIntakePanel: React.FC<DepartmentEmailIntakePanelProp
         <div className="flex flex-wrap items-center gap-2">
           {data?.mailbox ? (
             <>
-              <span className="rounded border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-mono text-[var(--ls-ink)]">
+              <span className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-2.5 py-1 text-xs font-mono text-[var(--ls-ink)]">
                 {data.mailbox.email_address ?? 'Pending OAuth'} ({data.mailbox.status})
               </span>
               {data.mailbox.status === 'connected' && (
@@ -288,7 +288,7 @@ export const DepartmentEmailIntakePanel: React.FC<DepartmentEmailIntakePanelProp
                   type="button"
                   disabled={busyId !== null}
                   onClick={() => void handleSyncNow()}
-                  className="rounded bg-[#14213d] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1e3159] disabled:opacity-50"
+                  className="rounded bg-[var(--ls-heading)] px-3 py-1.5 text-xs font-semibold text-[var(--ls-on-brand)] hover:opacity-90 disabled:opacity-50"
                 >
                   {busyId === 'sync' ? 'Syncing...' : 'Sync Mailbox'}
                 </button>
@@ -303,12 +303,12 @@ export const DepartmentEmailIntakePanel: React.FC<DepartmentEmailIntakePanelProp
       </div>
 
       {error && (
-        <div className="rounded border border-[#fecaca] bg-[#fef2f2] px-3 py-2 text-xs text-[#991b1b]">
+        <div className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-3 py-2 text-xs text-[var(--ls-state-danger-fg)]">
           {error}
         </div>
       )}
       {notice && (
-        <div className="rounded border border-[#bbf7d0] bg-[#f0fdf4] px-3 py-2 text-xs text-[#166534]">
+        <div className="rounded border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] px-3 py-2 text-xs text-[var(--ls-state-success-fg)]">
           {notice}
         </div>
       )}
@@ -322,14 +322,14 @@ export const DepartmentEmailIntakePanel: React.FC<DepartmentEmailIntakePanelProp
               Staged Incoming Emails ({data?.intake_items.length ?? 0})
             </h3>
             {!data || data.intake_items.length === 0 ? (
-              <p className="rounded border border-slate-200 bg-slate-50 p-3 text-xs text-[var(--ls-ink-muted)]">
+              <p className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-3 text-xs text-[var(--ls-ink-muted)]">
                 No incoming email intake items staged yet.
               </p>
             ) : (
               data.intake_items.map((item) => (
                 <article
                   key={item.id}
-                  className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-2"
+                  className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)]/70 p-3.5 space-y-2"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
@@ -348,12 +348,12 @@ export const DepartmentEmailIntakePanel: React.FC<DepartmentEmailIntakePanelProp
                         {item.processing_status}
                       </span>
                       {item.is_spoof_suspect && (
-                        <span className="rounded border border-[#fecaca] bg-[#fef2f2] px-2 py-0.5 text-[11px] font-semibold text-[#991b1b]">
+                        <span className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ls-state-danger-fg)]">
                           SPOOF SUSPECT ({item.auth_results_summary})
                         </span>
                       )}
                       {item.privacy_risk === 'HIGH' && (
-                        <span className="rounded border border-[#fed7aa] bg-[#fff7ed] px-2 py-0.5 text-[11px] font-semibold text-[#9a3412]">
+                        <span className="rounded border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ls-state-warning-fg)]">
                           PRIVACY HIGH
                         </span>
                       )}
@@ -361,13 +361,13 @@ export const DepartmentEmailIntakePanel: React.FC<DepartmentEmailIntakePanelProp
                   </div>
 
                   {item.safe_summary && (
-                    <p className="rounded border border-slate-200 bg-white p-2 text-xs text-[var(--ls-ink)]">
+                    <p className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] p-2 text-xs text-[var(--ls-ink)]">
                       {item.safe_summary}
                     </p>
                   )}
 
                   {item.error_detail && (
-                    <div className="text-xs text-[#991b1b]">
+                    <div className="text-xs text-[var(--ls-state-danger-fg)]">
                       Provider diagnostic: {item.error_detail}
                     </div>
                   )}
@@ -379,8 +379,8 @@ export const DepartmentEmailIntakePanel: React.FC<DepartmentEmailIntakePanelProp
                           key={att.id}
                           className={`rounded border px-2 py-0.5 ${
                             att.validation_status === 'VALIDATED'
-                              ? 'border-[#bbf7d0] bg-[#f0fdf4] text-[#166534]'
-                              : 'border-[#fecaca] bg-[#fef2f2] text-[#991b1b]'
+                              ? 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]'
+                              : 'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)]'
                           }`}
                         >
                           {att.filename} · {att.validation_status}
@@ -392,7 +392,7 @@ export const DepartmentEmailIntakePanel: React.FC<DepartmentEmailIntakePanelProp
                   )}
 
                   {issuedTokens[item.id] && (
-                    <div className="rounded border border-[#fde68a] bg-[#fffbeb] p-2 text-xs text-[#92400e]">
+                    <div className="rounded border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] p-2 text-xs text-[var(--ls-state-warning-fg)]">
                       Single-use claim token (copy cleanly for citizen delivery):{' '}
                       <code className="font-mono font-semibold">{issuedTokens[item.id]}</code>
                     </div>
@@ -403,7 +403,7 @@ export const DepartmentEmailIntakePanel: React.FC<DepartmentEmailIntakePanelProp
                       <button
                         type="button"
                         onClick={() => onOpenGrievance(item.grievance_tracking_ref!)}
-                        className="rounded border border-[#14213d] bg-white px-2.5 py-1 text-xs font-semibold text-[#14213d] hover:bg-slate-50"
+                        className="rounded border border-[var(--ls-heading)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-semibold text-[var(--ls-heading)] hover:bg-[var(--ls-surface-subtle)]"
                       >
                         Open {item.grievance_tracking_ref}
                       </button>
@@ -413,7 +413,7 @@ export const DepartmentEmailIntakePanel: React.FC<DepartmentEmailIntakePanelProp
                         type="button"
                         disabled={busyId !== null}
                         onClick={() => void handleRetryIntake(item.id)}
-                        className="rounded border border-[#14213d] bg-white px-2.5 py-1 text-xs font-semibold text-[#14213d]"
+                        className="rounded border border-[var(--ls-heading)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-semibold text-[var(--ls-heading)]"
                       >
                         Retry AI Analysis
                       </button>
@@ -423,7 +423,7 @@ export const DepartmentEmailIntakePanel: React.FC<DepartmentEmailIntakePanelProp
                         type="button"
                         disabled={busyId !== null}
                         onClick={() => void handleIssueClaim(item.id)}
-                        className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-slate-100"
+                        className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
                       >
                         Issue Claim Token
                       </button>
@@ -441,13 +441,13 @@ export const DepartmentEmailIntakePanel: React.FC<DepartmentEmailIntakePanelProp
                           }
                           placeholder="Verified citizen UUID"
                           aria-label={`Verified citizen UUID for ${item.subject}`}
-                          className="w-44 rounded border border-slate-300 bg-white px-2 py-1 font-mono text-[11px]"
+                          className="w-44 rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2 py-1 font-mono text-[11px]"
                         />
                         <button
                           type="button"
                           disabled={busyId !== null}
                           onClick={() => void handleOfficerConvert(item.id)}
-                          className="rounded bg-[#14213d] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#1e3159]"
+                          className="rounded bg-[var(--ls-heading)] px-2.5 py-1 text-xs font-semibold text-[var(--ls-on-brand)] hover:opacity-90"
                         >
                           Convert Case
                         </button>
@@ -457,7 +457,7 @@ export const DepartmentEmailIntakePanel: React.FC<DepartmentEmailIntakePanelProp
                       <button
                         type="button"
                         onClick={() => openReplyDraft(item)}
-                        className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-slate-100"
+                        className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
                       >
                         Draft Reply
                       </button>
@@ -471,7 +471,7 @@ export const DepartmentEmailIntakePanel: React.FC<DepartmentEmailIntakePanelProp
           {replyTargetItem && (
             <form
               onSubmit={(e) => void handleSubmitReplyDraft(e)}
-              className="space-y-2.5 rounded-lg border border-[#14213d] bg-slate-50 p-3.5"
+              className="space-y-2.5 rounded-lg border border-[var(--ls-heading)] bg-[var(--ls-surface-subtle)] p-3.5"
             >
               <div className="text-xs font-semibold text-[var(--ls-ink)]">
                 Draft Outbound Email Reply to {replyTargetItem.reply_to_email || replyTargetItem.sender_email}
@@ -480,28 +480,28 @@ export const DepartmentEmailIntakePanel: React.FC<DepartmentEmailIntakePanelProp
                 type="text"
                 value={replySubject}
                 onChange={(e) => setReplySubject(e.target.value)}
-                className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                className="w-full rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs"
                 aria-label="Reply subject"
               />
               <textarea
                 rows={4}
                 value={replyBody}
                 onChange={(e) => setReplyBody(e.target.value)}
-                className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                className="w-full rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs"
                 aria-label="Reply body"
               />
               <div className="flex gap-2">
                 <button
                   type="submit"
                   disabled={busyId !== null}
-                  className="rounded bg-[#14213d] px-3 py-1.5 text-xs font-semibold text-white"
+                  className="rounded bg-[var(--ls-heading)] px-3 py-1.5 text-xs font-semibold text-[var(--ls-on-brand)]"
                 >
                   Submit for Approval / Draft
                 </button>
                 <button
                   type="button"
                   onClick={() => setReplyTargetItem(null)}
-                  className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs text-[var(--ls-ink)]"
+                  className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs text-[var(--ls-ink)]"
                 >
                   Cancel
                 </button>
@@ -517,7 +517,7 @@ export const DepartmentEmailIntakePanel: React.FC<DepartmentEmailIntakePanelProp
               {data.outbound_emails.map((out) => (
                 <div
                   key={out.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 bg-white p-3 text-xs"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] p-3 text-xs"
                 >
                   <div>
                     <div className="font-semibold text-[var(--ls-ink)]">
@@ -539,7 +539,7 @@ export const DepartmentEmailIntakePanel: React.FC<DepartmentEmailIntakePanelProp
                         type="button"
                         disabled={busyId !== null}
                         onClick={() => void handleSendOutbound(out.id)}
-                        className="rounded bg-[#14213d] px-2.5 py-1 text-xs font-semibold text-white"
+                        className="rounded bg-[var(--ls-heading)] px-2.5 py-1 text-xs font-semibold text-[var(--ls-on-brand)]"
                       >
                         Deliver Now
                       </button>
@@ -549,7 +549,7 @@ export const DepartmentEmailIntakePanel: React.FC<DepartmentEmailIntakePanelProp
                         type="button"
                         disabled={busyId !== null}
                         onClick={() => void handleReconcileOutbound(out.id)}
-                        className="rounded border border-[#8b1e24] bg-white px-2.5 py-1 text-xs font-semibold text-[#8b1e24]"
+                        className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-semibold text-[var(--ls-state-danger-fg)]"
                       >
                         Reconcile Sent
                       </button>

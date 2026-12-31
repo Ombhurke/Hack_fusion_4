@@ -28,7 +28,7 @@ export const AuditEventFilters: React.FC<AuditEventFiltersProps> = ({
   return (
     <section
       aria-label={t('officerAudit.filtersHeading')}
-      className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs"
+      className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-5 shadow-xs"
     >
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <div>
@@ -42,7 +42,7 @@ export const AuditEventFilters: React.FC<AuditEventFiltersProps> = ({
             id={`${baseId}-event-type`}
             value={filters.event_type ?? ''}
             onChange={(e) => onChangeFilter('event_type', e.target.value)}
-            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
           >
             <option value="">{t('officerAudit.allEventTypes')}</option>
             {availableEventTypes.map((et) => (
@@ -64,7 +64,7 @@ export const AuditEventFilters: React.FC<AuditEventFiltersProps> = ({
             id={`${baseId}-actor-type`}
             value={filters.actor_type ?? ''}
             onChange={(e) => onChangeFilter('actor_type', e.target.value as AuditActorType | '')}
-            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
           >
             <option value="">{t('officerAudit.allActorTypes')}</option>
             {ACTOR_TYPES.map((at) => (
@@ -86,7 +86,7 @@ export const AuditEventFilters: React.FC<AuditEventFiltersProps> = ({
             id={`${baseId}-field`}
             value={filters.field_name ?? ''}
             onChange={(e) => onChangeFilter('field_name', e.target.value)}
-            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
           >
             <option value="">{t('officerAudit.allFields')}</option>
             {Object.entries(allowedFields).map(([key, label]) => (
@@ -109,7 +109,7 @@ export const AuditEventFilters: React.FC<AuditEventFiltersProps> = ({
             type="date"
             value={filters.date_from ?? ''}
             onChange={(e) => onChangeFilter('date_from', e.target.value)}
-            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
           />
         </div>
 
@@ -125,7 +125,7 @@ export const AuditEventFilters: React.FC<AuditEventFiltersProps> = ({
             type="date"
             value={filters.date_to ?? ''}
             onChange={(e) => onChangeFilter('date_to', e.target.value)}
-            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
           />
         </div>
 
@@ -133,7 +133,7 @@ export const AuditEventFilters: React.FC<AuditEventFiltersProps> = ({
           <button
             type="button"
             onClick={onReset}
-            className="w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] focus:outline-none focus:ring-2 focus:ring-slate-500"
+            className="w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-focus-ring)]"
           >
             {t('officerQueue.resetFilters')}
           </button>

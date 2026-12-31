@@ -151,16 +151,16 @@ export const OfficerPivotSection: React.FC<OfficerPivotSectionProps> = ({
       {accessDenied ? (
         <section
           role="alert"
-          className="rounded-lg border border-red-200 bg-red-50 p-6 shadow-xs"
+          className="rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-6 shadow-xs"
         >
-          <h1 className="text-base font-semibold text-red-900">
+          <h1 className="text-base font-semibold text-[var(--ls-state-danger-fg)]">
             {t('officerQueue.accessDeniedHeading')}
           </h1>
-          <p className="mt-1.5 text-sm text-red-800">{t('officerQueue.accessDeniedBody')}</p>
+          <p className="mt-1.5 text-sm text-[var(--ls-state-danger-fg)]">{t('officerQueue.accessDeniedBody')}</p>
         </section>
       ) : (
         <>
-            <section className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs">
+            <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 shadow-xs">
               <h1 className="text-lg font-semibold text-[var(--ls-ink)]">{t('officerPivot.heading')}</h1>
               <p className="mt-1 text-xs text-[var(--ls-muted)]">{t('officerPivot.subheading')}</p>
             </section>
@@ -176,13 +176,13 @@ export const OfficerPivotSection: React.FC<OfficerPivotSectionProps> = ({
             {loadError ? (
               <section
                 role="alert"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-4 text-sm text-[var(--ls-state-danger-fg)]"
               >
                 <span>{loadError}</span>
                 <button
                   type="button"
                   onClick={() => void loadPivot()}
-                  className="rounded-md border border-red-300 bg-white px-3 py-1 text-xs font-medium text-red-800"
+                  className="rounded-md border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] px-3 py-1 text-xs font-medium text-[var(--ls-state-danger-fg)]"
                 >
                   {t('officerPerformance.retry')}
                 </button>
@@ -195,12 +195,12 @@ export const OfficerPivotSection: React.FC<OfficerPivotSectionProps> = ({
               !report.measure_available ? (
                 <section
                   role="status"
-                  className="rounded-lg border border-amber-200 bg-amber-50 p-5 text-xs text-amber-950"
+                  className="rounded-lg border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] p-5 text-xs text-[var(--ls-state-warning-fg)]"
                 >
                   {report.unavailable_reason}
                 </section>
               ) : report.is_empty ? (
-                <section className="rounded-lg border border-[var(--ls-border)] bg-white p-8 text-center shadow-xs">
+                <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-8 text-center shadow-xs">
                   <h2 className="text-base font-semibold text-[var(--ls-ink)]">
                     {t('officerPivot.emptyHeading')}
                   </h2>
@@ -275,7 +275,7 @@ export const OfficerPivotReportPageContent: React.FC = () => {
 
   if (!authSession?.isAuthenticated) {
     return (
-      <div className="min-h-screen bg-[var(--ls-surface-paper)]">
+      <div className="min-h-screen bg-[var(--ls-surface-subtle)]">
         <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-[var(--ls-muted)]">
           {t('officerQueue.authNotice')}
         </div>

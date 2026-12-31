@@ -41,14 +41,14 @@ const PAGE_SIZE = 15
 function statusBadgeClass(status: string): string {
   switch (status) {
     case 'approved':
-      return 'border-emerald-200 bg-emerald-50 text-emerald-900'
+      return 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]'
     case 'pending_review':
-      return 'border-amber-200 bg-amber-50 text-amber-900'
+      return 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]'
     case 'rejected':
     case 'revoked':
-      return 'border-rose-200 bg-rose-50 text-rose-900'
+      return 'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)]'
     default:
-      return 'border-slate-200 bg-slate-50 text-slate-700'
+      return 'border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink-secondary)]'
   }
 }
 
@@ -210,7 +210,7 @@ export const MemoryAndFeedbackPanel: React.FC<MemoryAndFeedbackPanelProps> = ({
 
   return (
     <section className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--ls-border)] bg-white px-4 py-3 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] px-4 py-3 text-xs">
         <div className="space-y-0.5">
           <h3 className="text-sm font-semibold text-[var(--ls-ink)]">
             Departmental Memory &amp; Feedback
@@ -236,7 +236,7 @@ export const MemoryAndFeedbackPanel: React.FC<MemoryAndFeedbackPanelProps> = ({
                 setSelectedDepartmentCode(e.target.value)
                 setOffset(0)
               }}
-              className="rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-1 text-xs text-[var(--ls-ink)]"
+              className="rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs text-[var(--ls-ink)]"
             >
               {departments.map((d) => (
                 <option key={d.code} value={d.code}>
@@ -253,7 +253,7 @@ export const MemoryAndFeedbackPanel: React.FC<MemoryAndFeedbackPanelProps> = ({
                 setSelectedDepartmentCode(e.target.value.toUpperCase())
                 setOffset(0)
               }}
-              className="w-28 rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-1 font-mono text-xs text-[var(--ls-ink)]"
+              className="w-28 rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1 font-mono text-xs text-[var(--ls-ink)]"
             />
           )}
         </label>
@@ -262,7 +262,7 @@ export const MemoryAndFeedbackPanel: React.FC<MemoryAndFeedbackPanelProps> = ({
       {unavailableMsg ? (
         <div
           role="status"
-          className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900"
+          className="rounded-lg border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-4 py-3 text-xs text-[var(--ls-state-warning-fg)]"
         >
           <strong>Persistent storage unavailable:</strong> {unavailableMsg}
         </div>
@@ -271,7 +271,7 @@ export const MemoryAndFeedbackPanel: React.FC<MemoryAndFeedbackPanelProps> = ({
       {error ? (
         <div
           role="alert"
-          className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-900"
+          className="rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-4 py-3 text-xs text-[var(--ls-state-danger-fg)]"
         >
           {error}
         </div>
@@ -280,14 +280,14 @@ export const MemoryAndFeedbackPanel: React.FC<MemoryAndFeedbackPanelProps> = ({
       {notice ? (
         <div
           role="status"
-          className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-900"
+          className="rounded-lg border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] px-4 py-3 text-xs text-[var(--ls-state-success-fg)]"
         >
           {notice}
         </div>
       ) : null}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <div className="space-y-3 rounded-xl border border-[var(--ls-border)] bg-white p-4 text-xs lg:col-span-8">
+        <div className="space-y-3 rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 text-xs lg:col-span-8">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Memory status filter">
               {STATUS_FILTERS.map((sf) => {
@@ -303,8 +303,8 @@ export const MemoryAndFeedbackPanel: React.FC<MemoryAndFeedbackPanelProps> = ({
                     }}
                     className={`rounded-md border px-2.5 py-1 text-[11px] font-medium ${
                       active
-                        ? 'border-[#24586D] bg-[#24586D] text-white'
-                        : 'border-[var(--ls-border)] bg-white text-[var(--ls-ink-secondary)] hover:bg-slate-50'
+                        ? 'border-[var(--ls-brand)] bg-[var(--ls-brand)] text-[var(--ls-on-brand)]'
+                        : 'border-[var(--ls-border)] bg-[var(--ls-surface)] text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-surface-subtle)]'
                     }`}
                   >
                     {sf.label}
@@ -336,7 +336,7 @@ export const MemoryAndFeedbackPanel: React.FC<MemoryAndFeedbackPanelProps> = ({
           </div>
 
           {reviewingId ? (
-            <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <div className="space-y-2 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-3">
               <div className="font-medium text-[var(--ls-ink)]">
                 Confirm {reviewDecision} reason (required for audit log)
               </div>
@@ -346,14 +346,14 @@ export const MemoryAndFeedbackPanel: React.FC<MemoryAndFeedbackPanelProps> = ({
                 onChange={(e) => setReviewReason(e.target.value)}
                 placeholder="Reason for this decision (min 5 characters)..."
                 aria-label="Memory review reason"
-                className="w-full rounded-md border border-[var(--ls-border-strong)] bg-white px-2.5 py-1.5 text-xs"
+                className="w-full rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs"
               />
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => void handleConfirmReview()}
-                  className="rounded-md bg-[#24586D] px-3 py-1 text-[11px] font-medium text-white disabled:opacity-50"
+                  className="rounded-md bg-[var(--ls-brand)] px-3 py-1 text-[11px] font-medium text-[var(--ls-on-brand)] disabled:opacity-50"
                 >
                   Confirm {reviewDecision}
                 </button>
@@ -364,7 +364,7 @@ export const MemoryAndFeedbackPanel: React.FC<MemoryAndFeedbackPanelProps> = ({
                     setReviewingId(null)
                     setReviewReason('')
                   }}
-                  className="rounded-md border border-[var(--ls-border-strong)] bg-white px-3 py-1 text-[11px] text-[var(--ls-ink)]"
+                  className="rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-1 text-[11px] text-[var(--ls-ink)]"
                 >
                   Cancel
                 </button>
@@ -408,7 +408,7 @@ export const MemoryAndFeedbackPanel: React.FC<MemoryAndFeedbackPanelProps> = ({
                                 setReviewDecision('approve')
                                 setReviewReason('')
                               }}
-                              className="rounded border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-900 disabled:opacity-50"
+                              className="rounded border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-state-success-fg)] disabled:opacity-50"
                             >
                               Approve
                             </button>
@@ -420,7 +420,7 @@ export const MemoryAndFeedbackPanel: React.FC<MemoryAndFeedbackPanelProps> = ({
                                 setReviewDecision('reject')
                                 setReviewReason('')
                               }}
-                              className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 disabled:opacity-50"
+                              className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-ink-secondary)] disabled:opacity-50"
                             >
                               Reject
                             </button>
@@ -435,7 +435,7 @@ export const MemoryAndFeedbackPanel: React.FC<MemoryAndFeedbackPanelProps> = ({
                               setReviewDecision('revoke')
                               setReviewReason('')
                             }}
-                            className="rounded border border-rose-300 bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-900 disabled:opacity-50"
+                            className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-state-danger-fg)] disabled:opacity-50"
                           >
                             Revoke
                           </button>
@@ -449,7 +449,7 @@ export const MemoryAndFeedbackPanel: React.FC<MemoryAndFeedbackPanelProps> = ({
                         <span>Recalled: {m.retrieval_count}x</span>
                       ) : null}
                       {m.conflict_group_id ? (
-                        <span className="text-amber-800">Conflict flagged</span>
+                        <span className="text-[var(--ls-state-warning-fg)]">Conflict flagged</span>
                       ) : null}
                       {m.review_reason ? <span>Note: {m.review_reason}</span> : null}
                     </div>
@@ -488,7 +488,7 @@ export const MemoryAndFeedbackPanel: React.FC<MemoryAndFeedbackPanelProps> = ({
 
         <form
           onSubmit={(e) => void handleSubmitFeedback(e)}
-          className="space-y-3 rounded-xl border border-[var(--ls-border)] bg-white p-4 text-xs lg:col-span-4"
+          className="space-y-3 rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 text-xs lg:col-span-4"
         >
           <h4 className="font-semibold text-[var(--ls-ink)]">Submit Officer Feedback</h4>
           <input
@@ -530,7 +530,7 @@ export const MemoryAndFeedbackPanel: React.FC<MemoryAndFeedbackPanelProps> = ({
           <button
             type="submit"
             disabled={busy}
-            className="rounded-md bg-[#24586D] px-3 py-1.5 font-medium text-white disabled:opacity-50"
+            className="rounded-md bg-[var(--ls-brand)] px-3 py-1.5 font-medium text-[var(--ls-on-brand)] disabled:opacity-50"
           >
             Submit feedback
           </button>

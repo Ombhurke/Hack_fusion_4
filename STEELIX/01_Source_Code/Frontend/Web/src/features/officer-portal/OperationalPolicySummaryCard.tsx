@@ -54,7 +54,7 @@ export const OperationalPolicySummaryCard: React.FC<{
   return (
     <section
       aria-label="Operational Policy and Oversight Summary"
-      className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-paper)] p-4 shadow-xs space-y-3 lg:col-span-2"
+      className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-4 shadow-xs space-y-3 lg:col-span-2"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
@@ -81,7 +81,7 @@ export const OperationalPolicySummaryCard: React.FC<{
         <p className="text-xs text-[var(--ls-muted)]">Loading operational policy evaluation...</p>
       ) : (
         <dl className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded border border-[var(--ls-border)] bg-white p-2.5">
+          <div className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] p-2.5">
             <dt className="font-medium text-[var(--ls-muted)]">Policy Rule / Queue</dt>
             <dd className="mt-1 font-mono font-semibold text-[var(--ls-ink)]">
               {data.policyRuleCode || 'Not yet evaluated'}
@@ -92,7 +92,7 @@ export const OperationalPolicySummaryCard: React.FC<{
             </dd>
           </div>
 
-          <div className="rounded border border-[var(--ls-border)] bg-white p-2.5">
+          <div className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] p-2.5">
             <dt className="font-medium text-[var(--ls-muted)]">
               Predicted SLA Risk (Historical Forecast)
             </dt>
@@ -119,12 +119,12 @@ export const OperationalPolicySummaryCard: React.FC<{
             )}
           </div>
 
-          <div className="rounded border border-[var(--ls-border)] bg-white p-2.5">
+          <div className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] p-2.5">
             <dt className="font-medium text-[var(--ls-muted)]">AI Confidence (D1)</dt>
             <dd className="mt-1 font-medium text-[var(--ls-ink)]">{confidenceText}</dd>
           </div>
 
-          <div className="rounded border border-[var(--ls-border)] bg-white p-2.5">
+          <div className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] p-2.5">
             <dt className="font-medium text-[var(--ls-muted)]">AI Sentiment (D1)</dt>
             <dd className="mt-1 font-medium text-[var(--ls-ink)]">{sentimentText}</dd>
           </div>
@@ -132,7 +132,7 @@ export const OperationalPolicySummaryCard: React.FC<{
       )}
 
       {data.policyReviewReason ? (
-        <p className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+        <p className="rounded border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-3 py-2 text-xs text-[var(--ls-state-warning-fg)]">
           <span className="font-semibold">Decision / Review Reason:</span>{' '}
           {data.policyReviewReason}
         </p>

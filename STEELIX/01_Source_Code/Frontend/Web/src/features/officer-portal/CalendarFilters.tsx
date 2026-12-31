@@ -30,7 +30,7 @@ export const CalendarFilters: React.FC<CalendarFiltersProps> = ({
   return (
     <section
       aria-label={t('officerCalendar.filtersHeading')}
-      className="rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs"
+      className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-5 shadow-xs"
     >
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_auto]">
         <div>
@@ -44,7 +44,7 @@ export const CalendarFilters: React.FC<CalendarFiltersProps> = ({
             id={`${baseId}-priority`}
             value={filters.priority ?? ''}
             onChange={(e) => onChangeFilter('priority', e.target.value as PriorityLevel | '')}
-            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
           >
             <option value="">{t('officerQueue.allPriorities')}</option>
             {(filterOptions?.priorities ?? ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']).map((p) => (
@@ -66,7 +66,7 @@ export const CalendarFilters: React.FC<CalendarFiltersProps> = ({
             id={`${baseId}-status`}
             value={filters.status ?? ''}
             onChange={(e) => onChangeFilter('status', e.target.value)}
-            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
           >
             <option value="">{t('officerQueue.allStatuses')}</option>
             {(filterOptions?.statuses ?? []).map((st) => (
@@ -90,7 +90,7 @@ export const CalendarFilters: React.FC<CalendarFiltersProps> = ({
             onChange={(e) =>
               onChangeFilter('assigned_scope', e.target.value as AssignmentFilterScope)
             }
-            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-sm text-[var(--ls-ink)]"
           >
             <option value="all">{t('officerQueue.assignmentAll')}</option>
             <option value="assigned_to_me">{t('officerQueue.assignmentMine')}</option>
@@ -102,7 +102,7 @@ export const CalendarFilters: React.FC<CalendarFiltersProps> = ({
           <button
             type="button"
             onClick={onReset}
-            className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)] focus:outline-none focus:ring-2 focus:ring-slate-500"
+            className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-sm font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-focus-ring)]"
           >
             {t('officerQueue.resetFilters')}
           </button>

@@ -938,7 +938,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
 
             {showAssignmentPanel ? (
               <div className="space-y-4 border-t border-[var(--ls-divider)] pt-5">
-                <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3.5 py-2 text-xs text-amber-900">
+                <div className="rounded-lg border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)]/70 px-3.5 py-2 text-xs text-[var(--ls-state-warning-fg)]">
                   Manual override — all changes are audited.
                 </div>
                 <div className="grid items-start gap-4 xl:grid-cols-2">
@@ -1072,7 +1072,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
             <div
               role="tablist"
               aria-label="Conversation channel"
-              className="inline-flex flex-wrap gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1"
+              className="inline-flex flex-wrap gap-1 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-1"
             >
               {(
                 [
@@ -1090,8 +1090,8 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                   onClick={() => setCommChannel(ch)}
                   className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                     commChannel === ch
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'bg-[var(--ls-surface)] text-[var(--ls-heading)] shadow-xs'
+                      : 'text-[var(--ls-ink-secondary)] hover:text-[var(--ls-heading)]'
                   }`}
                 >
                   {label}
@@ -1110,7 +1110,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                 section="conversation"
               />
             ) : commChannel === 'email' ? (
-              <p className="rounded border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
+              <p className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-3 text-xs text-[var(--ls-ink-secondary)]">
                 Sign in with an active officer session to access Gmail coordination.
               </p>
             ) : null}
@@ -1120,9 +1120,9 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
             ) : null}
 
             {commChannel === 'internal' ? (
-              <section className="space-y-2 rounded-lg border border-slate-200 bg-white p-4">
+              <section className="space-y-2 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4">
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-xs font-medium text-slate-900">Internal notes</h3>
+                  <h3 className="text-xs font-medium text-[var(--ls-heading)]">Internal notes</h3>
                   <StatusBadge label="Staff only" tone="neutral" />
                 </div>
                 <InternalOfficerNotesPanel grievanceRefOrId={item.tracking_ref} />
@@ -1130,27 +1130,27 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
             ) : null}
 
             {commChannel === 'citizen' ? (
-              <section className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">
+              <section className="space-y-3 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4">
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-xs font-medium text-slate-900">Citizen thread</h3>
+                  <h3 className="text-xs font-medium text-[var(--ls-heading)]">Citizen thread</h3>
                   <StatusBadge label="Citizen-visible" tone="info" />
                 </div>
                 {replyError ? (
-                  <div role="alert" className="rounded border border-red-200 bg-red-50 p-2 text-xs text-red-900">
+                  <div role="alert" className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-2 text-xs text-[var(--ls-state-danger-fg)]">
                     {replyError}
                   </div>
                 ) : null}
-                <div className="max-h-72 space-y-2 overflow-y-auto rounded border border-slate-200 bg-slate-50 p-3 text-xs">
+                <div className="max-h-72 space-y-2 overflow-y-auto rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-3 text-xs">
                   {!messagesPage || !Array.isArray(messagesPage.items) || messagesPage.items.length === 0 ? (
-                    <p className="text-slate-500">No messages recorded on this thread yet.</p>
+                    <p className="text-[var(--ls-muted)]">No messages recorded on this thread yet.</p>
                   ) : (
                     messagesPage.items.map((msg) => (
-                      <div key={msg.id} className="rounded border border-slate-200 bg-white p-2.5">
-                        <div className="flex justify-between gap-2 text-[11px] text-slate-600">
+                      <div key={msg.id} className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] p-2.5">
+                        <div className="flex justify-between gap-2 text-[11px] text-[var(--ls-ink-secondary)]">
                           <span className="font-medium">{msg.sender_label || msg.sender_type}</span>
                           <span className="font-mono tabular-nums">{formatDateTime(msg.created_at)}</span>
                         </div>
-                        <p className="mt-1 whitespace-pre-wrap text-slate-800">{msg.message_body}</p>
+                        <p className="mt-1 whitespace-pre-wrap text-[var(--ls-ink)]">{msg.message_body}</p>
                       </div>
                     ))
                   )}
@@ -1161,12 +1161,12 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                     value={replyText}
                     onChange={(e) => setReplyText(e.target.value)}
                     placeholder="Write a citizen-visible update or clarification request"
-                    className="w-full rounded border border-slate-300 p-2 text-xs focus:border-[#24586D] focus:outline-none focus:ring-1 focus:ring-[#24586D]"
+                    className="w-full rounded border border-[var(--ls-border-strong)] p-2 text-xs focus:border-[var(--ls-focus-ring)] focus:outline-none focus:ring-1 focus:ring-[var(--ls-focus-ring)]"
                   />
                   <button
                     type="submit"
                     disabled={replyBusy || !replyText.trim()}
-                    className="rounded bg-[#24586D] px-3.5 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+                    className="rounded bg-[var(--ls-brand)] px-3.5 py-1.5 text-xs font-medium text-[var(--ls-on-brand)] disabled:opacity-50"
                   >
                     {replyBusy ? 'Sending...' : 'Send reply'}
                   </button>
@@ -1179,7 +1179,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
         {activeTab === 'evidence' && (
           <div className="space-y-5">
             {evidenceError ? (
-              <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900">
+              <div role="alert" className="rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-3 py-2 text-xs text-[var(--ls-state-danger-fg)]">
                 {evidenceError}
               </div>
             ) : null}
@@ -1224,7 +1224,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                             {preview.mimeType.startsWith('image/') ? (
                               <img src={preview.url} alt={preview.filename} className="max-h-72 w-auto rounded object-contain" />
                             ) : preview.mimeType.startsWith('video/') ? (
-                              <video controls preload="metadata" src={preview.url} className="max-h-72 w-full rounded bg-slate-950" />
+                              <video controls preload="metadata" src={preview.url} className="max-h-72 w-full rounded bg-[var(--ls-neutral-950)]" />
                             ) : (
                               <a href={preview.url} target="_blank" rel="noopener noreferrer" className="font-medium text-[var(--ls-brand)] underline">
                                 Open {preview.filename}
@@ -1312,7 +1312,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                                       note: '',
                                     })
                                   }
-                                  className="rounded-md bg-[#24586D] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#1E4B5D] disabled:opacity-50"
+                                  className="rounded-md bg-[var(--ls-brand)] px-2.5 py-1 text-xs font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] disabled:opacity-50"
                                 >
                                   Verify
                                 </button>
@@ -1326,7 +1326,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                                       note: '',
                                     })
                                   }
-                                  className="rounded-md border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-800 hover:bg-red-50 disabled:opacity-50"
+                                  className="rounded-md border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ls-state-danger-fg)] hover:bg-[var(--ls-state-danger-bg)] disabled:opacity-50"
                                 >
                                   Reject
                                 </button>
@@ -1349,16 +1349,16 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                                   ? 'Verification note (min 5 chars)...'
                                   : 'Rejection reason (min 5 chars)...'
                               }
-                              className="min-w-48 flex-1 rounded-md border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs text-[var(--ls-ink)] focus:border-[#24586D] focus:outline-none"
+                              className="min-w-48 flex-1 rounded-md border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs text-[var(--ls-ink)] focus:border-[var(--ls-focus-ring)] focus:outline-none"
                             />
                             <button
                               type="button"
                               disabled={reviewBusy}
                               onClick={() => void handleCommitEvidenceReview(ei)}
-                              className={`rounded-md px-2.5 py-1 text-xs font-medium text-white disabled:opacity-50 ${
+                              className={`rounded-md px-2.5 py-1 text-xs font-medium disabled:opacity-50 ${
                                 reviewingEvidence.decision === 'verified'
-                                  ? 'bg-[#24586D] hover:bg-[#1E4B5D]'
-                                  : 'bg-red-700 hover:bg-red-800'
+                                  ? 'bg-[var(--ls-brand)] text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]'
+                                  : 'bg-[var(--ls-red-700)] text-white hover:opacity-90'
                               }`}
                             >
                               {reviewBusy ? 'Saving…' : reviewingEvidence.decision === 'verified' ? 'Confirm' : 'Confirm reject'}
@@ -1378,7 +1378,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                             {preview.mimeType.startsWith('image/') ? (
                               <img src={preview.url} alt={preview.filename} className="max-h-72 w-auto rounded object-contain" />
                             ) : preview.mimeType.startsWith('video/') ? (
-                              <video controls preload="metadata" src={preview.url} className="max-h-72 w-full rounded bg-slate-950" />
+                              <video controls preload="metadata" src={preview.url} className="max-h-72 w-full rounded bg-[var(--ls-neutral-950)]" />
                             ) : (
                               <a href={preview.url} target="_blank" rel="noopener noreferrer" className="font-medium text-[var(--ls-brand)] underline">
                                 Open {preview.filename}
@@ -1453,13 +1453,13 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                 section="final_review"
               />
             ) : (
-              <p className="rounded border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
+              <p className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-3 text-xs text-[var(--ls-ink-secondary)]">
                 Sign in with an active officer session to evaluate the final resolution gate.
               </p>
             )}
 
-            <details className="rounded-lg border border-slate-200 bg-white px-4 py-3">
-              <summary className="cursor-pointer text-sm font-semibold text-slate-900">
+            <details className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-4 py-3">
+              <summary className="cursor-pointer text-sm font-semibold text-[var(--ls-heading)]">
                 Audit history
               </summary>
               <div className="mt-3">

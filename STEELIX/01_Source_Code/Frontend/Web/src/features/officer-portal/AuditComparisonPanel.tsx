@@ -129,17 +129,17 @@ export const AuditComparisonSection: React.FC<AuditComparisonPanelProps> = ({
       {effectiveAccessDenied ? (
         <section
           role="alert"
-          className="rounded-lg border border-red-200 bg-red-50 p-6 shadow-xs"
+          className="rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-6 shadow-xs"
         >
-          <h1 className="text-base font-semibold text-red-900">
+          <h1 className="text-base font-semibold text-[var(--ls-state-danger-fg)]">
             {t('officerQueue.accessDeniedHeading')}
           </h1>
-          <p className="mt-1.5 text-sm text-red-800">{t('officerQueue.accessDeniedBody')}</p>
+          <p className="mt-1.5 text-sm text-[var(--ls-state-danger-fg)]">{t('officerQueue.accessDeniedBody')}</p>
         </section>
       ) : (
         <>
           {!embedded && (
-            <section className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs">
+            <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 shadow-xs">
               <h1 className="text-lg font-semibold text-[var(--ls-ink)]">{t('officerAudit.heading')}</h1>
               <p className="mt-1 text-xs text-[var(--ls-muted)]">{t('officerAudit.subheading')}</p>
 
@@ -157,12 +157,12 @@ export const AuditComparisonSection: React.FC<AuditComparisonPanelProps> = ({
                     value={refDraft}
                     onChange={(e) => setRefDraft(e.target.value)}
                     placeholder={t('officerAudit.grievanceRefPlaceholder')}
-                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-sm text-[var(--ls-ink)]"
+                    className="mt-1 block w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-sm text-[var(--ls-ink)]"
                   />
                 </div>
                 <button
                   type="submit"
-                  className="rounded-md bg-[var(--ls-brand-800)] px-4 py-1.5 text-sm font-medium text-white hover:bg-[var(--ls-brand-700)] focus:outline-none focus:ring-2 focus:ring-slate-500"
+                  className="rounded-md bg-[var(--ls-brand)] px-4 py-1.5 text-sm font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-focus-ring)]"
                 >
                   {t('officerAudit.inspectButton')}
                 </button>
@@ -171,7 +171,7 @@ export const AuditComparisonSection: React.FC<AuditComparisonPanelProps> = ({
           )}
 
           {!effectiveRef.trim() ? (
-            <section className="rounded-lg border border-[var(--ls-border)] bg-white p-8 text-center shadow-xs">
+            <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-8 text-center shadow-xs">
               <p className="text-sm text-[var(--ls-muted)]">{t('officerAudit.enterRefPrompt')}</p>
             </section>
           ) : (
@@ -189,13 +189,13 @@ export const AuditComparisonSection: React.FC<AuditComparisonPanelProps> = ({
               {effectiveLoadError ? (
                 <section
                   role="alert"
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-4 text-sm text-[var(--ls-state-danger-fg)]"
                 >
                   <span>{effectiveLoadError}</span>
                   <button
                     type="button"
                     onClick={() => void loadAudit()}
-                    className="rounded-md border border-red-300 bg-white px-3 py-1 text-xs font-medium text-red-800 hover:bg-red-100"
+                    className="rounded-md border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] px-3 py-1 text-xs font-medium text-[var(--ls-state-danger-fg)] hover:bg-[var(--ls-state-danger-bg)]"
                   >
                     {t('officerPerformance.retry')}
                   </button>
@@ -208,22 +208,22 @@ export const AuditComparisonSection: React.FC<AuditComparisonPanelProps> = ({
                 effectiveData.provider_status === 'unavailable' ? (
                   <section
                     role="status"
-                    className="rounded-lg border border-amber-200 bg-amber-50 p-6 shadow-xs"
+                    className="rounded-lg border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] p-6 shadow-xs"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h2 className="text-sm font-semibold text-amber-950">
+                      <h2 className="text-sm font-semibold text-[var(--ls-state-warning-fg)]">
                         {t('officerAudit.providerUnavailableHeading')}
                       </h2>
-                      <span className="rounded-full border border-amber-300 bg-white px-2.5 py-0.5 text-xs font-medium text-amber-900">
+                      <span className="rounded-full border border-[var(--ls-state-warning-border)] bg-[var(--ls-surface)] px-2.5 py-0.5 text-xs font-medium text-[var(--ls-state-warning-fg)]">
                         {t('officerPerformance.unavailableBadge')}
                       </span>
                     </div>
-                    <p className="mt-2 text-xs text-amber-900">
+                    <p className="mt-2 text-xs text-[var(--ls-state-warning-fg)]">
                       {effectiveData.unavailable_reason ?? t('officerAudit.providerUnavailableFallback')}
                     </p>
                   </section>
                 ) : effectiveData.is_empty ? (
-                  <section className="rounded-lg border border-[var(--ls-border)] bg-white p-8 text-center shadow-xs">
+                  <section className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-8 text-center shadow-xs">
                     <h2 className="text-base font-semibold text-[var(--ls-ink)]">
                       {t('officerAudit.emptyHeading')}
                     </h2>
@@ -233,7 +233,7 @@ export const AuditComparisonSection: React.FC<AuditComparisonPanelProps> = ({
                   <>
                     <AuditEventList events={effectiveData.events} />
 
-                    <div className="flex items-center justify-between rounded-lg border border-[var(--ls-border)] bg-white px-4 py-3 text-xs text-[var(--ls-muted)]">
+                    <div className="flex items-center justify-between rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] px-4 py-3 text-xs text-[var(--ls-muted)]">
                       <span>
                         {offset + 1}–{offset + effectiveData.events.length} / {effectiveData.pagination.total}
                       </span>
@@ -247,7 +247,7 @@ export const AuditComparisonSection: React.FC<AuditComparisonPanelProps> = ({
                               offset: Math.max(0, (prev.offset ?? 0) - PAGE_SIZE),
                             }))
                           }
-                          className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1 font-medium text-[var(--ls-ink)] disabled:opacity-40"
+                          className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1 font-medium text-[var(--ls-ink)] disabled:opacity-40"
                         >
                           {t('officerQueue.prevPage')}
                         </button>
@@ -260,7 +260,7 @@ export const AuditComparisonSection: React.FC<AuditComparisonPanelProps> = ({
                               offset: (prev.offset ?? 0) + PAGE_SIZE,
                             }))
                           }
-                          className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1 font-medium text-[var(--ls-ink)] disabled:opacity-40"
+                          className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1 font-medium text-[var(--ls-ink)] disabled:opacity-40"
                         >
                           {t('officerQueue.nextPage')}
                         </button>
@@ -315,7 +315,7 @@ export const AuditComparisonPanelContent: React.FC<AuditComparisonPanelProps> = 
 
   if (!authSession?.isAuthenticated) {
     return (
-      <div className="min-h-screen bg-[var(--ls-surface-paper)]">
+      <div className="min-h-screen bg-[var(--ls-surface-subtle)]">
         <div className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-[var(--ls-muted)]">
           {t('officerQueue.authNotice')}
         </div>

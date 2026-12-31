@@ -10,7 +10,7 @@ export const DistrictIntelligencePanel: React.FC<DistrictIntelligencePanelProps>
 }) => {
   if (!intelligence || !intelligence.data_available) {
     return (
-      <div className="rounded-lg border border-[var(--ls-border)] bg-white p-6 text-xs text-[var(--ls-muted)]">
+      <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 text-xs text-[var(--ls-muted)]">
         Historical district intelligence is currently unavailable or insufficient.
       </div>
     )
@@ -19,21 +19,21 @@ export const DistrictIntelligencePanel: React.FC<DistrictIntelligencePanelProps>
   return (
     <section className="space-y-4">
       <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums">
-        <span className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1 text-[var(--ls-ink)]">
+        <span className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-[var(--ls-ink)]">
           Sample size: {intelligence.sample_size}
         </span>
         {intelligence.time_window ? (
-          <span className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1 text-[var(--ls-ink)]">
+          <span className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-[var(--ls-ink)]">
             Window: {intelligence.time_window.from} to {intelligence.time_window.to}
           </span>
         ) : null}
-        <span className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1 text-[var(--ls-muted)]">
+        <span className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-[var(--ls-muted)]">
           Min cell threshold: {intelligence.min_cell_threshold ?? 3}
         </span>
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <div className="rounded-lg border border-[var(--ls-border)] bg-white p-4 space-y-2">
+        <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 space-y-2">
           <h3 className="text-xs font-semibold text-[var(--ls-ink)]">Recurring categories</h3>
           {intelligence.recurring_categories.length === 0 ? (
             <p className="text-xs text-[var(--ls-muted)]">No category meets the minimum threshold.</p>
@@ -49,7 +49,7 @@ export const DistrictIntelligencePanel: React.FC<DistrictIntelligencePanelProps>
           )}
         </div>
 
-        <div className="rounded-lg border border-[var(--ls-border)] bg-white p-4 space-y-2">
+        <div className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 space-y-2">
           <h3 className="text-xs font-semibold text-[var(--ls-ink)]">
             Safe locality concentrations
           </h3>

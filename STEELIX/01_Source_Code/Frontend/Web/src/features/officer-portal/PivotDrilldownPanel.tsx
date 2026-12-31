@@ -27,7 +27,7 @@ export const PivotDrilldownPanel: React.FC<PivotDrilldownPanelProps> = ({
   return (
     <section
       aria-label={t('officerPivot.drilldownHeading')}
-      className="space-y-4 rounded-lg border border-[var(--ls-border)] bg-white p-5 shadow-xs"
+      className="space-y-4 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-5 shadow-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ls-border)] pb-3">
         <div>
@@ -39,7 +39,7 @@ export const PivotDrilldownPanel: React.FC<PivotDrilldownPanelProps> = ({
         <button
           type="button"
           onClick={onClose}
-          className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+          className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
         >
           {t('officerQueue.closePreview')}
         </button>
@@ -50,7 +50,7 @@ export const PivotDrilldownPanel: React.FC<PivotDrilldownPanelProps> = ({
           {t('officerPivot.loadingDrilldown')}
         </p>
       ) : errorMessage ? (
-        <p role="alert" className="rounded-md border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+        <p role="alert" className="rounded-md border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-3 text-xs text-[var(--ls-state-danger-fg)]">
           {errorMessage}
         </p>
       ) : data ? (
@@ -60,7 +60,7 @@ export const PivotDrilldownPanel: React.FC<PivotDrilldownPanelProps> = ({
           <>
             <div className="overflow-x-auto">
               <table className="min-w-full divide-y divide-[var(--ls-border)] text-left text-xs">
-                <thead className="bg-[var(--ls-surface-paper)] text-[var(--ls-muted)]">
+                <thead className="bg-[var(--ls-surface-subtle)] text-[var(--ls-muted)]">
                   <tr>
                     <th scope="col" className="px-3 py-2 font-medium">
                       {t('officerPivot.columns.ref')}
@@ -85,7 +85,7 @@ export const PivotDrilldownPanel: React.FC<PivotDrilldownPanelProps> = ({
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[var(--ls-border)] bg-white">
+                <tbody className="divide-y divide-[var(--ls-border)] bg-[var(--ls-surface)]">
                   {data.items.map((item) => (
                     <tr key={item.id}>
                       <td className="px-3 py-2 font-mono font-semibold text-[var(--ls-ink)]">
@@ -118,7 +118,7 @@ export const PivotDrilldownPanel: React.FC<PivotDrilldownPanelProps> = ({
                   type="button"
                   disabled={data.offset === 0}
                   onClick={() => onPageChange(Math.max(0, data.offset - data.limit))}
-                  className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1 font-medium text-[var(--ls-ink)] disabled:opacity-40"
+                  className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1 font-medium text-[var(--ls-ink)] disabled:opacity-40"
                 >
                   {t('officerQueue.prevPage')}
                 </button>
@@ -126,7 +126,7 @@ export const PivotDrilldownPanel: React.FC<PivotDrilldownPanelProps> = ({
                   type="button"
                   disabled={!data.has_more}
                   onClick={() => onPageChange(data.offset + data.limit)}
-                  className="rounded border border-[var(--ls-border)] bg-white px-2.5 py-1 font-medium text-[var(--ls-ink)] disabled:opacity-40"
+                  className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1 font-medium text-[var(--ls-ink)] disabled:opacity-40"
                 >
                   {t('officerQueue.nextPage')}
                 </button>

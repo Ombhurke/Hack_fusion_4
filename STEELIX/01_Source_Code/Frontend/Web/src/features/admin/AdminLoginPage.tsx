@@ -1,5 +1,7 @@
 import React, { useState } from 'react'
+import { ArrowLeft, Eye, EyeOff, LockKeyhole, LogIn, Mail, ShieldCheck } from 'lucide-react'
 import { AuthSplitShell } from '../../components/AuthSplitShell'
+import { Button, InlineNotice, Input } from '../../components/ui'
 import { verifyAdminMe } from '../../services/adminApi'
 import { signInWithEmailPassword, signOutCitizenSession } from '../../services/authService'
 import { LokSunoApiError } from '../../services/loksunoApi'
@@ -63,8 +65,12 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onSuccessNavigat
       asideTitle="Platform administration"
       asideDescription="Manage LokSuno securely. Access is restricted to authorised platform administrators."
     >
-      <div className="space-y-1">
-        <h1 className="text-2xl font-semibold tracking-tight text-[var(--ls-ink)]">Admin Login</h1>
+      <div className="space-y-1.5">
+        <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ls-muted)]">
+          <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[var(--ls-ink)]" strokeWidth={1.75} aria-hidden="true" />
+          Restricted access
+        </div>
+        <h1 className="ls-page-title">Admin Login</h1>
         <p className="text-sm text-[var(--ls-muted)]">
           For authorised platform administrators. Public accounts cannot register here.
         </p>
@@ -72,19 +78,14 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onSuccessNavigat
 
       <form className="space-y-4" onSubmit={handleSubmit} noValidate>
         {errorMessage && (
-          <div
-            role="alert"
-            className="rounded-[var(--ls-radius-control)] border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-3.5 py-2.5 text-xs font-medium text-[var(--ls-state-danger-fg)]"
-          >
-            {errorMessage}
-          </div>
+          <InlineNotice tone="danger" description={errorMessage} />
         )}
 
         <div className="space-y-1.5">
           <label htmlFor="admin-email" className="block text-sm font-medium text-[var(--ls-ink)]">
             Email address
           </label>
-          <input
+          <Input
             id="admin-email"
             name="email"
             type="email"
@@ -93,7 +94,8 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onSuccessNavigat
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             placeholder="Administrator email"
-            className="min-h-11 w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3.5 py-2.5 text-sm text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:border-[var(--ls-brand)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-focus)]/20"
+            leadingIcon={<Mail className="h-4 w-4" strokeWidth={1.75} />}
+            className="min-h-11"
           />
         </div>
 
@@ -107,13 +109,13 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onSuccessNavigat
             </label>
             <a
               href="/forgot-password"
-              className="text-xs font-medium text-[var(--ls-brand)] hover:underline"
+              className="text-xs font-medium text-[var(--ls-link)] hover:underline"
             >
               Forgot password?
             </a>
           </div>
           <div className="relative">
-            <input
+            <Input
               id="admin-password"
               name="password"
               type={showPassword ? 'text' : 'password'}
@@ -122,31 +124,45 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onSuccessNavigat
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Enter your password"
-              className="min-h-11 w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3.5 py-2.5 pr-16 text-sm text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:border-[var(--ls-brand)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-focus)]/20"
+              leadingIcon={<LockKeyhole className="h-4 w-4" strokeWidth={1.75} />}
+              className="min-h-11 pr-20"
             />
             <button
               type="button"
               onClick={() => setShowPassword((prev) => !prev)}
               aria-pressed={showPassword}
-              className="absolute right-2 top-1/2 -translate-y-1/2 rounded px-2 py-1 text-xs font-medium text-[var(--ls-muted)] hover:text-[var(--ls-ink)]"
+              className="absolute right-2 top-1/2 inline-flex -translate-y-1/2 items-center gap-1 rounded-[var(--ls-radius-sm)] px-2 py-1 text-xs font-medium text-[var(--ls-muted)] transition-colors hover:bg-[var(--ls-hover)] hover:text-[var(--ls-ink)]"
             >
+              {showPassword ? (
+                <EyeOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              ) : (
+                <Eye className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              )}
               {showPassword ? 'Hide' : 'Show'}
             </button>
           </div>
         </div>
 
-        <button
+        <Button
           type="submit"
-          disabled={submitting}
-          className="min-h-11 w-full rounded-[var(--ls-radius-control)] bg-[var(--ls-brand)] px-4 py-2.5 text-sm font-semibold text-[var(--ls-on-brand)] transition-colors hover:bg-[var(--ls-brand-hover)] disabled:opacity-60"
+          variant="primary"
+          size="lg"
+          fullWidth
+          loading={submitting}
+          loadingText="Signing in..."
+          leadingIcon={<LogIn className="h-4 w-4" strokeWidth={1.75} />}
         >
-          {submitting ? 'Signing in...' : 'Login'}
-        </button>
+          Login
+        </Button>
       </form>
 
       <div className="pt-1">
-        <a href="/" className="text-xs font-medium text-[var(--ls-brand)] hover:underline">
-          ← Return to public website
+        <a
+          href="/"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ls-ink-secondary)] transition-colors hover:text-[var(--ls-ink)] hover:underline"
+        >
+          <ArrowLeft className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+          Return to public website
         </a>
       </div>
     </AuthSplitShell>

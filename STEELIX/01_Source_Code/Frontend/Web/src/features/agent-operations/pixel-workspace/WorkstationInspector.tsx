@@ -149,8 +149,8 @@ export const WorkstationInspector: React.FC<WorkstationInspectorProps> = ({
                 title={cap.reason ?? `${cap.label} v${cap.contract_version}`}
                 className={`rounded border px-2 py-0.5 font-mono text-[10px] ${
                   cap.availability === 'ready'
-                    ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                    : 'border-slate-200 bg-slate-50 text-slate-600'
+                    ? 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]'
+                    : 'border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink-secondary)]'
                 }`}
               >
                 {cap.provider
@@ -182,7 +182,7 @@ export const WorkstationInspector: React.FC<WorkstationInspectorProps> = ({
                 onClick={() => onTabChange(tab.id)}
                 className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                   active
-                    ? 'bg-[#24586D] text-white'
+                    ? 'bg-[var(--ls-brand)] text-[var(--ls-on-brand)]'
                     : 'text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)]'
                 }`}
               >
@@ -200,7 +200,7 @@ export const WorkstationInspector: React.FC<WorkstationInspectorProps> = ({
             placeholder="Filter records, refs, or tools…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            className="w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-white px-2.5 py-1 text-[11px] text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:outline-none focus:ring-2 focus:ring-[#24586D]"
+            className="w-full rounded-[var(--ls-radius-control)] border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1 text-[11px] text-[var(--ls-ink)] placeholder:text-[var(--ls-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)]"
           />
         ) : null}
       </div>
@@ -209,17 +209,17 @@ export const WorkstationInspector: React.FC<WorkstationInspectorProps> = ({
         {loading && !detail ? (
           <div role="status" className="space-y-2 py-4 text-[var(--ls-muted)]">
             <p>Loading {selectedStationLabel ?? 'workstation'} records…</p>
-            <div className="h-3 w-2/3 rounded bg-slate-100" />
-            <div className="h-3 w-1/2 rounded bg-slate-100" />
+            <div className="h-3 w-2/3 rounded bg-[var(--ls-surface-subtle)]" />
+            <div className="h-3 w-1/2 rounded bg-[var(--ls-surface-subtle)]" />
           </div>
         ) : error ? (
-          <div className="space-y-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-rose-900">
+          <div className="space-y-2 rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-3 text-[var(--ls-state-danger-fg)]">
             <p>{error}</p>
             {onRetry ? (
               <button
                 type="button"
                 onClick={onRetry}
-                className="rounded border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-medium text-rose-900"
+                className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ls-state-danger-fg)]"
               >
                 Retry
               </button>
@@ -254,7 +254,7 @@ export const WorkstationInspector: React.FC<WorkstationInspectorProps> = ({
                             <button
                               type="button"
                               onClick={() => item.case_id && onSelectCase(item.case_id)}
-                              className="text-[#24586D] underline underline-offset-2"
+                              className="text-[var(--ls-brand)] underline underline-offset-2"
                             >
                               {item.tracking_ref}
                             </button>
@@ -269,21 +269,21 @@ export const WorkstationInspector: React.FC<WorkstationInspectorProps> = ({
                             {metaEntries.map((m) => (
                               <span
                                 key={m.k}
-                                className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-700"
+                                className="rounded bg-[var(--ls-surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--ls-ink-secondary)]"
                               >
-                                <span className="text-slate-500">{m.k}:</span> {m.v}
+                                <span className="text-[var(--ls-muted)]">{m.k}:</span> {m.v}
                               </span>
                             ))}
                           </div>
                         ) : null}
                         {item.blocker ? (
-                          <p className="text-[11px] text-rose-800">Blocker: {item.blocker}</p>
+                          <p className="text-[11px] text-[var(--ls-state-danger-fg)]">Blocker: {item.blocker}</p>
                         ) : null}
                         {item.link_path ? (
                           <button
                             type="button"
                             onClick={() => navigateSpa(item.link_path!)}
-                            className="text-[11px] font-medium text-[#24586D] hover:underline"
+                            className="text-[11px] font-medium text-[var(--ls-brand)] hover:underline"
                           >
                             Open authorized detail →
                           </button>
@@ -321,7 +321,7 @@ export const WorkstationInspector: React.FC<WorkstationInspectorProps> = ({
                           <button
                             type="button"
                             onClick={() => cm.case_id && onSelectCase(cm.case_id)}
-                            className="text-[#24586D] underline underline-offset-2"
+                            className="text-[var(--ls-brand)] underline underline-offset-2"
                           >
                             {cm.tracking_ref}
                           </button>
@@ -338,7 +338,7 @@ export const WorkstationInspector: React.FC<WorkstationInspectorProps> = ({
                         </p>
                       ) : null}
                       {cm.blocker ? (
-                        <p className="text-[11px] text-rose-800">Blocker: {cm.blocker}</p>
+                        <p className="text-[11px] text-[var(--ls-state-danger-fg)]">Blocker: {cm.blocker}</p>
                       ) : null}
                     </li>
                   ))}
@@ -368,7 +368,7 @@ export const WorkstationInspector: React.FC<WorkstationInspectorProps> = ({
                               <button
                                 type="button"
                                 onClick={() => d.case_id && onSelectCase(d.case_id)}
-                                className="text-[#24586D] underline underline-offset-2"
+                                className="text-[var(--ls-brand)] underline underline-offset-2"
                               >
                                 {d.tracking_ref}
                               </button>
@@ -396,13 +396,13 @@ export const WorkstationInspector: React.FC<WorkstationInspectorProps> = ({
                             onClick={() =>
                               setExpandedDecisionId(isExpanded ? null : d.decision_id)
                             }
-                            className="text-[11px] font-medium text-[#24586D] hover:underline"
+                            className="text-[11px] font-medium text-[var(--ls-brand)] hover:underline"
                           >
                             {isExpanded ? 'Collapse details' : 'Expand full briefing'}
                           </button>
                         ) : null}
                         {d.uncertainty ? (
-                          <p className="text-[11px] text-amber-800">Uncertainty: {d.uncertainty}</p>
+                          <p className="text-[11px] text-[var(--ls-state-warning-fg)]">Uncertainty: {d.uncertainty}</p>
                         ) : null}
                         {d.recommended_next_action ? (
                           <p className="text-[11px] text-[var(--ls-ink-secondary)]">
@@ -418,7 +418,7 @@ export const WorkstationInspector: React.FC<WorkstationInspectorProps> = ({
                           <button
                             type="button"
                             onClick={() => navigateSpa(d.link_path!)}
-                            className="text-[11px] font-medium text-[#24586D] hover:underline"
+                            className="text-[11px] font-medium text-[var(--ls-brand)] hover:underline"
                           >
                             Open in Execution Explorer →
                           </button>
@@ -459,7 +459,7 @@ export const WorkstationInspector: React.FC<WorkstationInspectorProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => q.case_id && onSelectCase(q.case_id)}
-                                  className="text-[#24586D] underline underline-offset-2"
+                                  className="text-[var(--ls-brand)] underline underline-offset-2"
                                 >
                                   {q.tracking_ref}
                                 </button>
@@ -478,7 +478,7 @@ export const WorkstationInspector: React.FC<WorkstationInspectorProps> = ({
                               </p>
                             ) : null}
                             {q.blocker ? (
-                              <p className="text-[11px] text-rose-800">Blocker: {q.blocker}</p>
+                              <p className="text-[11px] text-[var(--ls-state-danger-fg)]">Blocker: {q.blocker}</p>
                             ) : null}
                           </li>
                         ))}
@@ -488,7 +488,7 @@ export const WorkstationInspector: React.FC<WorkstationInspectorProps> = ({
 
                   {archivedQueueItems.length > 0 ? (
                     <div className="space-y-1 border-t border-[var(--ls-divider)] pt-3">
-                      <div className="text-[11px] font-semibold text-slate-600">
+                      <div className="text-[11px] font-semibold text-[var(--ls-ink-secondary)]">
                         Archived closed-case terminal failures ({archivedQueueItems.length})
                       </div>
                       <p className="text-[10.5px] text-[var(--ls-muted)]">
@@ -499,7 +499,7 @@ export const WorkstationInspector: React.FC<WorkstationInspectorProps> = ({
                         {archivedQueueItems.map((q) => (
                           <li key={q.item_id} className="space-y-1 py-2">
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="font-medium text-slate-700">{q.title}</span>
+                              <span className="font-medium text-[var(--ls-ink-secondary)]">{q.title}</span>
                               <StatusBadge
                                 label={`${q.status} (${q.canonical_status ?? 'CLOSED'})`}
                                 tone="neutral"
@@ -510,7 +510,7 @@ export const WorkstationInspector: React.FC<WorkstationInspectorProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => q.case_id && onSelectCase(q.case_id)}
-                                  className="text-[#24586D] underline underline-offset-2"
+                                  className="text-[var(--ls-brand)] underline underline-offset-2"
                                 >
                                   {q.tracking_ref}
                                 </button>
@@ -518,7 +518,7 @@ export const WorkstationInspector: React.FC<WorkstationInspectorProps> = ({
                               {q.attempt_count > 0 ? <span>attempt {q.attempt_count}</span> : null}
                             </div>
                             {q.blocker ? (
-                              <p className="text-[11px] text-slate-600">Reason: {q.blocker}</p>
+                              <p className="text-[11px] text-[var(--ls-ink-secondary)]">Reason: {q.blocker}</p>
                             ) : null}
                           </li>
                         ))}
@@ -546,7 +546,7 @@ export const WorkstationInspector: React.FC<WorkstationInspectorProps> = ({
                           >
                             <span className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] font-medium text-[var(--ls-ink)]">
                               {h.is_tool_receipt ? (
-                                <span className="rounded bg-[#E5F0F4] px-1.5 py-0.5 text-[9px] font-semibold text-[#24586D]">
+                                <span className="rounded bg-[var(--ls-surface-subtle)] px-1.5 py-0.5 text-[9px] font-semibold text-[var(--ls-brand)]">
                                   tool
                                 </span>
                               ) : null}
@@ -564,7 +564,7 @@ export const WorkstationInspector: React.FC<WorkstationInspectorProps> = ({
                               <button
                                 type="button"
                                 onClick={() => h.case_id && onSelectCase(h.case_id)}
-                                className="text-[#24586D] underline underline-offset-2"
+                                className="text-[var(--ls-brand)] underline underline-offset-2"
                               >
                                 {h.tracking_ref}
                               </button>
@@ -584,7 +584,7 @@ export const WorkstationInspector: React.FC<WorkstationInspectorProps> = ({
                             <button
                               type="button"
                               onClick={() => navigateSpa(h.link_path!)}
-                              className="text-[11px] font-medium text-[#24586D] hover:underline"
+                              className="text-[11px] font-medium text-[var(--ls-brand)] hover:underline"
                             >
                               {h.is_tool_receipt
                                 ? 'Open run in Execution Explorer →'
@@ -599,7 +599,7 @@ export const WorkstationInspector: React.FC<WorkstationInspectorProps> = ({
                     <button
                       type="button"
                       onClick={onLoadMoreHistory}
-                      className="w-full rounded-md border border-[var(--ls-border-strong)] bg-white py-1.5 text-[11px] font-medium text-[var(--ls-ink)]"
+                      className="w-full rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] py-1.5 text-[11px] font-medium text-[var(--ls-ink)]"
                     >
                       Load more ({detail.history.length} of {detail.history_total})
                     </button>
@@ -620,10 +620,10 @@ export const WorkstationInspector: React.FC<WorkstationInspectorProps> = ({
                     <div
                       key={`notice-${cap.capability_id}`}
                       role="status"
-                      className="rounded border border-slate-200 bg-slate-50/80 px-2.5 py-1.5 text-[11px] text-slate-600"
+                      className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)]/80 px-2.5 py-1.5 text-[11px] text-[var(--ls-ink-secondary)]"
                     >
-                      <span className="font-medium text-slate-800">{cap.label}</span>
-                      <span className="mx-1 text-slate-400">·</span>
+                      <span className="font-medium text-[var(--ls-ink)]">{cap.label}</span>
+                      <span className="mx-1 text-[var(--ls-muted)]">·</span>
                       <span>{cap.availability.replace('_', ' ')}</span>
                       <p className="mt-0.5 text-[10.5px]">{cap.reason}</p>
                     </div>
