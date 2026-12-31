@@ -87,27 +87,27 @@ export function EmployeePolicyStudioPanel({
   return (
     <section
       aria-label="Employee policy studio"
-      className="space-y-4 rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-900"
+      className="space-y-4 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 text-sm text-[var(--ls-heading)]"
     >
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ls-border)] pb-2">
         <div>
-          <h3 className="text-sm font-medium text-slate-900">Employee policy studio</h3>
-          <p className="text-xs text-slate-500">
+          <h3 className="text-sm font-medium text-[var(--ls-heading)]">Employee policy studio</h3>
+          <p className="text-xs text-[var(--ls-muted)]">
             Four authorized departments · Sensitive auto-close stays blocked by backend policy
           </p>
         </div>
         {activeRevisionId ? (
-          <span className="font-mono text-xs text-slate-600">Active: {activeRevisionId}</span>
+          <span className="font-mono text-xs text-[var(--ls-ink-secondary)]">Active: {activeRevisionId}</span>
         ) : null}
       </header>
 
       <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
         <label className="block space-y-1">
-          <span className="font-medium text-slate-700">Department preset</span>
+          <span className="font-medium text-[var(--ls-ink-secondary)]">Department preset</span>
           <select
             value={dept}
             onChange={(e) => selectDepartment(e.target.value as StudioDeptCode)}
-            className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 focus:border-[#24586D] focus:outline-none"
+            className="w-full rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 focus:border-[var(--ls-brand)] focus:outline-none"
           >
             {(Object.keys(PRESETS) as StudioDeptCode[]).map((code) => (
               <option key={code} value={code}>
@@ -118,14 +118,14 @@ export function EmployeePolicyStudioPanel({
         </label>
 
         <label className="block space-y-1">
-          <span className="font-medium text-slate-700">Compatible model</span>
+          <span className="font-medium text-[var(--ls-ink-secondary)]">Compatible model</span>
           <select
             value={modelName}
             onChange={(e) => {
               setModelName(e.target.value)
               setStatusMessage(null)
             }}
-            className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 focus:border-[#24586D] focus:outline-none"
+            className="w-full rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 focus:border-[var(--ls-brand)] focus:outline-none"
           >
             {COMPATIBLE_MODELS.map((m) => (
               <option key={m} value={m}>
@@ -136,7 +136,7 @@ export function EmployeePolicyStudioPanel({
         </label>
 
         <label className="block space-y-1">
-          <span className="font-medium text-slate-700">Consultation window (days)</span>
+          <span className="font-medium text-[var(--ls-ink-secondary)]">Consultation window (days)</span>
           <input
             type="number"
             min={1}
@@ -146,12 +146,12 @@ export function EmployeePolicyStudioPanel({
               setConsultationDays(Math.max(1, Math.min(30, Number(e.target.value) || 7)))
               setStatusMessage(null)
             }}
-            className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 font-mono focus:border-[#24586D] focus:outline-none"
+            className="w-full rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 font-mono focus:border-[var(--ls-brand)] focus:outline-none"
           />
         </label>
       </div>
 
-      <label className="flex items-center gap-2 text-xs text-slate-700">
+      <label className="flex items-center gap-2 text-xs text-[var(--ls-ink-secondary)]">
         <input
           type="checkbox"
           checked={photoRequired}
@@ -164,7 +164,7 @@ export function EmployeePolicyStudioPanel({
       </label>
 
       {statusMessage ? (
-        <p role="status" className="rounded border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+        <p role="status" className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-3 py-2 text-xs text-[var(--ls-ink-secondary)]">
           {statusMessage}
         </p>
       ) : null}
@@ -176,7 +176,7 @@ export function EmployeePolicyStudioPanel({
             onValidate?.(currentDraft)
             setStatusMessage('Draft validation requested against server policy rules.')
           }}
-          className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-[#24586D]"
+          className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)]"
         >
           Validate
         </button>
@@ -186,7 +186,7 @@ export function EmployeePolicyStudioPanel({
             onSimulate?.(currentDraft)
             setStatusMessage('Simulation requested (no production state changed).')
           }}
-          className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-[#24586D]"
+          className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)]"
         >
           Simulate
         </button>
@@ -197,7 +197,7 @@ export function EmployeePolicyStudioPanel({
             onPublish?.(currentDraft)
             setStatusMessage('Publish submitted for authorized versioned revision.')
           }}
-          className="rounded bg-[#24586D] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E4B5D] focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-45"
+          className="rounded bg-[var(--ls-brand)] px-3 py-1.5 text-xs font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)] disabled:opacity-45"
         >
           Publish revision
         </button>
@@ -205,7 +205,7 @@ export function EmployeePolicyStudioPanel({
           <button
             type="button"
             onClick={() => onRollback(priorRevisionId)}
-            className="rounded border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-950 hover:bg-amber-100 focus:outline-none focus:ring-2 focus:ring-[#24586D]"
+            className="rounded border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-3 py-1.5 text-xs font-medium text-[var(--ls-state-warning-fg)] hover:bg-[var(--ls-state-warning-bg)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)]"
           >
             Rollback to {priorRevisionId}
           </button>

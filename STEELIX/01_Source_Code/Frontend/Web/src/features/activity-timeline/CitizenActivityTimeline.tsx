@@ -140,7 +140,7 @@ export const CitizenActivityTimeline: React.FC<CitizenActivityTimelineProps> = (
                 onClick={() => setFilter(f.id)}
                 className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
                   active
-                    ? 'border-[var(--ls-brand-800)] bg-[var(--ls-brand-800)] text-white'
+                    ? 'border-[var(--ls-brand)] bg-[var(--ls-brand)] text-[var(--ls-on-brand)]'
                     : 'border-[var(--ls-border)] bg-white text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]'
                 }`}
               >

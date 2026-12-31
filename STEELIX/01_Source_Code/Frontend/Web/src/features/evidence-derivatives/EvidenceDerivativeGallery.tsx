@@ -78,7 +78,7 @@ export const EvidenceDerivativeGallery: React.FC<EvidenceDerivativeGalleryProps>
             onClick={() => setSelectedType(d.derivative_type)}
             className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
               selectedType === d.derivative_type
-                ? 'bg-[var(--ls-brand-800)] text-white'
+                ? 'bg-[var(--ls-brand)] text-[var(--ls-on-brand)]'
                 : 'bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200'
             }`}
           >

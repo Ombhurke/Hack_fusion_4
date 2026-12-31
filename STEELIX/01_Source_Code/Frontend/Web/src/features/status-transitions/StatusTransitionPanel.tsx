@@ -286,7 +286,7 @@ export const StatusTransitionPanel: React.FC<StatusTransitionPanelProps> = ({
   return (
     <section
       aria-labelledby="status-transition-heading"
-      className="rounded-lg border border-[var(--ls-border)] bg-white p-4 shadow-sm"
+      className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 shadow-sm"
     >
       <h2 id="status-transition-heading" className="text-lg font-semibold text-[var(--ls-ink)]">
         {t('statusTransitions.heading')}
@@ -295,7 +295,7 @@ export const StatusTransitionPanel: React.FC<StatusTransitionPanelProps> = ({
       {loading ? <p className="mt-2 text-sm text-[var(--ls-muted)]">{t('statusTransitions.loading')}</p> : null}
 
       {errorMsg ? (
-        <div role="alert" className="mt-3 rounded border border-red-300 bg-red-50 p-3 text-sm text-red-900">
+        <div role="alert" className="mt-3 rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-3 text-sm text-[var(--ls-state-danger-fg)]">
           {errorMsg}
         </div>
       ) : null}
@@ -303,7 +303,7 @@ export const StatusTransitionPanel: React.FC<StatusTransitionPanelProps> = ({
       {successMsg ? (
         <div
           role="status"
-          className="mt-3 rounded border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-950"
+          className="mt-3 rounded border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] p-3 text-sm text-[var(--ls-state-success-fg)]"
         >
           {successMsg}
         </div>
@@ -331,7 +331,7 @@ export const StatusTransitionPanel: React.FC<StatusTransitionPanelProps> = ({
                     setSelectedStatus(event.target.value)
                     setReviewOpen(false)
                   }}
-                  className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-white px-3 py-2 text-sm text-[var(--ls-ink)]"
+                  className="mt-1 w-full rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-2 text-sm text-[var(--ls-ink)]"
                 >
                   {allowedTransitions.map((opt) => (
                     <option key={opt.to_status} value={opt.to_status}>
@@ -386,7 +386,7 @@ export const StatusTransitionPanel: React.FC<StatusTransitionPanelProps> = ({
                     </div>
                     <label
                       htmlFor={fileInputId}
-                      className="cursor-pointer rounded border border-[var(--ls-border)] bg-white px-2.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-slate-50"
+                      className="cursor-pointer rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]"
                     >
                       Attach Resolution Photo
                     </label>
@@ -411,7 +411,7 @@ export const StatusTransitionPanel: React.FC<StatusTransitionPanelProps> = ({
                   ) : null}
 
                   {uploadError ? (
-                    <div role="alert" className="rounded border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs text-red-900">
+                    <div role="alert" className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-2.5 py-1.5 text-xs text-[var(--ls-state-danger-fg)]">
                       {uploadError}
                     </div>
                   ) : null}
@@ -450,7 +450,7 @@ export const StatusTransitionPanel: React.FC<StatusTransitionPanelProps> = ({
               ) : null}
 
               {isResolutionTarget && reviewOpen ? (
-                <div className="space-y-2 rounded-md border border-[var(--ls-brand-800)]/30 bg-[var(--ls-brand-100)]/40 p-3 text-xs">
+                <div className="space-y-2 rounded-md border border-[var(--ls-brand)]/30 bg-[var(--ls-brand-100)]/40 p-3 text-xs">
                   <p className="font-semibold text-[var(--ls-ink)]">
                     Review resolution submission ({activeOption?.label} · v{data.version})
                   </p>
@@ -465,7 +465,7 @@ export const StatusTransitionPanel: React.FC<StatusTransitionPanelProps> = ({
                       type="button"
                       disabled={submitting || hasUploading}
                       onClick={() => void executeTransitionSubmit()}
-                      className="rounded-md bg-[var(--ls-brand-800)] px-3.5 py-1.5 font-semibold text-white hover:bg-[var(--ls-brand-700)] disabled:opacity-60"
+                      className="rounded-md bg-[var(--ls-brand)] px-3.5 py-1.5 font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] disabled:opacity-60"
                     >
                       {submitting ? t('statusTransitions.submitting') : 'Confirm & Submit Resolution'}
                     </button>
@@ -473,7 +473,7 @@ export const StatusTransitionPanel: React.FC<StatusTransitionPanelProps> = ({
                       type="button"
                       disabled={submitting}
                       onClick={() => setReviewOpen(false)}
-                      className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 font-medium text-[var(--ls-ink)]"
+                      className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5 font-medium text-[var(--ls-ink)]"
                     >
                       Edit Details
                     </button>
@@ -483,7 +483,7 @@ export const StatusTransitionPanel: React.FC<StatusTransitionPanelProps> = ({
                 <button
                   type="submit"
                   disabled={submitting || hasUploading}
-                  className="rounded-md bg-[var(--ls-brand-800)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)] disabled:opacity-60"
+                  className="rounded-md bg-[var(--ls-brand)] px-4 py-2 text-sm font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] disabled:opacity-60"
                 >
                   {isResolutionTarget
                     ? 'Review Resolution Submission'
@@ -504,7 +504,7 @@ export const StatusTransitionPanel: React.FC<StatusTransitionPanelProps> = ({
                 {priorAttempts.map((att) => (
                   <div
                     key={att.id}
-                    className="space-y-1.5 rounded border border-[var(--ls-border)] bg-white p-2.5"
+                    className="space-y-1.5 rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] p-2.5"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-semibold text-[var(--ls-ink)]">

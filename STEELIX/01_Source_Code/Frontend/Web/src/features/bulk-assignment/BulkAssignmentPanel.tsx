@@ -187,14 +187,14 @@ export const BulkAssignmentPanel: React.FC<BulkAssignmentPanelProps> = ({
           type="button"
           disabled={busy || !preview || preview.eligible_count === 0}
           onClick={() => void handleExecute()}
-          className="rounded-md bg-[var(--ls-brand-800)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)] disabled:opacity-60"
+          className="rounded-md bg-[var(--ls-brand)] px-4 py-2 text-sm font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] disabled:opacity-60"
         >
           {t('bulkAssignment.executeAction')}
         </button>
       </div>
 
       {preview ? (
-        <div role="status" className="mt-4 rounded border border-[var(--ls-brand-800)]/30 bg-[var(--ls-brand-100)] p-3 text-sm text-[var(--ls-ink)]">
+        <div role="status" className="mt-4 rounded border border-[var(--ls-brand)]/30 bg-[var(--ls-brand-100)] p-3 text-sm text-[var(--ls-ink)]">
           {t('bulkAssignment.previewSummary', {
             eligible: String(preview.eligible_count),
             ineligible: String(preview.ineligible_count),

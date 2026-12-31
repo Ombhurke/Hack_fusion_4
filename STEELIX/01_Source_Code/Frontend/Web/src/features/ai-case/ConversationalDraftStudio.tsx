@@ -122,10 +122,10 @@ export const ConversationalDraftStudio: React.FC = () => {
   }
 
   const priorityBadgeClass = (priority: CaseGrievanceDraftDTO['suggested_priority']) => {
-    if (priority === 'CRITICAL') return 'bg-red-100 text-red-800'
-    if (priority === 'HIGH') return 'bg-amber-100 text-amber-900'
-    if (priority === 'LOW') return 'bg-slate-200 text-slate-700'
-    return 'bg-blue-100 text-blue-800'
+    if (priority === 'CRITICAL') return 'bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)]'
+    if (priority === 'HIGH') return 'bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]'
+    if (priority === 'LOW') return 'bg-[var(--ls-surface-muted)] text-[var(--ls-ink-secondary)]'
+    return 'bg-[var(--ls-state-info-bg)] text-[var(--ls-state-info-fg)]'
   }
 
   const handleExplicitSubmit = async () => {
@@ -155,10 +155,10 @@ export const ConversationalDraftStudio: React.FC = () => {
   }
 
   return (
-    <div className="space-y-5 rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
-      <div className="border-b border-slate-100 pb-3">
-        <h2 className="text-lg font-bold text-slate-900">{t('aiCase.draftStudioTitle')}</h2>
-        <p className="mt-1 text-xs text-slate-600">{t('aiCase.draftStudioSubtitle')}</p>
+    <div className="space-y-5 rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 shadow-xs">
+      <div className="border-b border-[var(--ls-divider)] pb-3">
+        <h2 className="text-lg font-bold text-[var(--ls-heading)]">{t('aiCase.draftStudioTitle')}</h2>
+        <p className="mt-1 text-xs text-[var(--ls-ink-secondary)]">{t('aiCase.draftStudioSubtitle')}</p>
       </div>
 
       {errorMsg && (
@@ -166,7 +166,7 @@ export const ConversationalDraftStudio: React.FC = () => {
           id={errorAlertId}
           role="alert"
           aria-live="assertive"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-3 text-xs text-[var(--ls-state-danger-fg)]"
         >
           <span>{errorMsg}</span>
           {lastFailedAction && (
@@ -176,7 +176,7 @@ export const ConversationalDraftStudio: React.FC = () => {
               onClick={() =>
                 void (lastFailedAction === 'submit' ? handleExplicitSubmit() : runPrepare())
               }
-              className="min-h-[44px] rounded border border-red-300 bg-white px-3 py-2 text-xs font-semibold text-red-800 hover:bg-red-100 disabled:opacity-50"
+              className="min-h-[44px] rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] px-3 py-2 text-xs font-semibold text-[var(--ls-state-danger-fg)] hover:bg-[var(--ls-state-danger-bg)] disabled:opacity-50"
             >
               Retry
             </button>
@@ -186,7 +186,7 @@ export const ConversationalDraftStudio: React.FC = () => {
 
       <form onSubmit={(e) => void handlePrepare(e)} className="space-y-3">
         <div>
-          <label htmlFor={messageInputId} className="block text-xs font-medium text-slate-700">
+          <label htmlFor={messageInputId} className="block text-xs font-medium text-[var(--ls-ink-secondary)]">
             {t('aiCase.describeIssueLabel')}
           </label>
           <textarea
@@ -200,7 +200,7 @@ export const ConversationalDraftStudio: React.FC = () => {
               if (errorMsg) setErrorMsg(null)
             }}
             required
-            className="mt-1 block w-full rounded-md border border-slate-300 p-2 text-sm"
+            className="mt-1 block w-full rounded-md border border-[var(--ls-border-strong)] p-2 text-sm"
           />
         </div>
         <button
@@ -213,17 +213,17 @@ export const ConversationalDraftStudio: React.FC = () => {
       </form>
 
       {draft && (
-        <div className="space-y-4 rounded-lg border border-slate-200 bg-slate-50 p-4">
+        <div className="space-y-4 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-semibold uppercase tracking-wide text-slate-600">
+            <span className="text-xs font-semibold uppercase tracking-wide text-[var(--ls-ink-secondary)]">
               {t('aiCase.draftPreviewLabel')}
             </span>
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="rounded bg-slate-200 px-2 py-0.5 text-[11px] font-medium uppercase text-slate-700">
+              <span className="rounded bg-[var(--ls-surface-muted)] px-2 py-0.5 text-[11px] font-medium uppercase text-[var(--ls-ink-secondary)]">
                 {draft.language_code}
               </span>
               {draft.incident_duration && (
-                <span className="rounded bg-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                <span className="rounded bg-[var(--ls-surface-muted)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-ink-secondary)]">
                   {draft.incident_duration}
                 </span>
               )}
@@ -236,7 +236,7 @@ export const ConversationalDraftStudio: React.FC = () => {
           </div>
 
           <div>
-            <label htmlFor={titleInputId} className="block text-xs font-medium text-slate-700">
+            <label htmlFor={titleInputId} className="block text-xs font-medium text-[var(--ls-ink-secondary)]">
               {t('aiCase.draftTitleLabel')}
             </label>
             <div className="mt-1 flex gap-2">
@@ -245,12 +245,12 @@ export const ConversationalDraftStudio: React.FC = () => {
                 type="text"
                 value={editedTitle}
                 onChange={(e) => setEditedTitle(e.target.value)}
-                className="flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                className="flex-1 rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-sm"
               />
               <button
                 type="button"
                 onClick={() => void handleSaveTitleEdit()}
-                className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                className="rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-surface-subtle)]"
               >
                 {t('aiCase.saveEditButton')}
               </button>
@@ -258,7 +258,7 @@ export const ConversationalDraftStudio: React.FC = () => {
           </div>
 
           <div>
-            <label htmlFor={descriptionInputId} className="block text-xs font-medium text-slate-700">
+            <label htmlFor={descriptionInputId} className="block text-xs font-medium text-[var(--ls-ink-secondary)]">
               Description
             </label>
             <div className="mt-1 flex flex-col gap-2 sm:flex-row sm:items-start">
@@ -267,12 +267,12 @@ export const ConversationalDraftStudio: React.FC = () => {
                 rows={2}
                 value={editedDescription}
                 onChange={(e) => setEditedDescription(e.target.value)}
-                className="flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                className="flex-1 rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs"
               />
               <button
                 type="button"
                 onClick={() => void handleSaveDescriptionEdit()}
-                className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                className="rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-surface-subtle)]"
               >
                 Save Description
               </button>
@@ -280,7 +280,7 @@ export const ConversationalDraftStudio: React.FC = () => {
           </div>
 
           {draft.missing_info_prompts.length > 0 && (
-            <ul className="list-disc pl-5 text-xs text-amber-800">
+            <ul className="list-disc pl-5 text-xs text-[var(--ls-state-warning-fg)]">
               {draft.missing_info_prompts.map((prompt) => (
                 <li key={prompt}>{prompt}</li>
               ))}
@@ -290,14 +290,14 @@ export const ConversationalDraftStudio: React.FC = () => {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             {categories.length > 0 && (
               <div>
-                <label htmlFor={categorySelectId} className="block text-xs font-medium text-slate-700">
+                <label htmlFor={categorySelectId} className="block text-xs font-medium text-[var(--ls-ink-secondary)]">
                   Category
                 </label>
                 <select
                   id={categorySelectId}
                   value={selectedCategoryId}
                   onChange={(e) => setSelectedCategoryId(e.target.value)}
-                  className="mt-1 block min-h-[44px] w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs"
+                  className="mt-1 block min-h-[44px] w-full rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-2 text-xs"
                 >
                   <option value="">{draft.suggested_category_id || 'Select category'}</option>
                   {categories.map((cat) => (
@@ -310,14 +310,14 @@ export const ConversationalDraftStudio: React.FC = () => {
             )}
             {jurisdictions.length > 0 && (
               <div>
-                <label htmlFor={jurisdictionSelectId} className="block text-xs font-medium text-slate-700">
+                <label htmlFor={jurisdictionSelectId} className="block text-xs font-medium text-[var(--ls-ink-secondary)]">
                   Taluka
                 </label>
                 <select
                   id={jurisdictionSelectId}
                   value={selectedJurisdictionId}
                   onChange={(e) => setSelectedJurisdictionId(e.target.value)}
-                  className="mt-1 block min-h-[44px] w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs"
+                  className="mt-1 block min-h-[44px] w-full rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-2 text-xs"
                 >
                   <option value="">Auto / department default</option>
                   {jurisdictions.map((j) => (
@@ -329,7 +329,7 @@ export const ConversationalDraftStudio: React.FC = () => {
               </div>
             )}
             <div>
-              <label htmlFor={localityInputId} className="block text-xs font-medium text-slate-700">
+              <label htmlFor={localityInputId} className="block text-xs font-medium text-[var(--ls-ink-secondary)]">
                 Locality
               </label>
               <input
@@ -341,7 +341,7 @@ export const ConversationalDraftStudio: React.FC = () => {
                   if (errorMsg) setErrorMsg(null)
                 }}
                 placeholder="Ward / landmark"
-                className="mt-1 block min-h-[44px] w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs"
+                className="mt-1 block min-h-[44px] w-full rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-2 text-xs"
               />
             </div>
           </div>
@@ -356,7 +356,7 @@ export const ConversationalDraftStudio: React.FC = () => {
               >
                 {t('aiCase.explicitConfirmSubmitButton')}
               </button>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-[var(--ls-muted)]">
                 Drafts never create tickets until you click Confirm &amp; Submit.
               </p>
             </div>
@@ -364,7 +364,7 @@ export const ConversationalDraftStudio: React.FC = () => {
             <div
               role="status"
               aria-live="polite"
-              className="rounded-md border border-emerald-200 bg-emerald-50 p-3 text-xs font-medium text-emerald-900"
+              className="rounded-md border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] p-3 text-xs font-medium text-[var(--ls-state-success-fg)]"
             >
               {t('aiCase.submittedSuccess')}: <span className="font-mono">{submittedRef}</span>
               {wasReplayed ? ' (Idempotent replay — no duplicate ticket created)' : ''}

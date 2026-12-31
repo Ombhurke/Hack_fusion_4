@@ -375,7 +375,7 @@ export function V4CaseWorkspaceHost({
     return (
       <section
         aria-label="Case v4 workflow"
-        className="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-600"
+        className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 text-sm text-[var(--ls-ink-secondary)]"
       >
         {t.loading}
       </section>
@@ -386,7 +386,7 @@ export function V4CaseWorkspaceHost({
     return (
       <section
         aria-label="Case v4 workflow"
-        className="rounded-lg border border-dashed border-slate-300 bg-white p-4 text-sm text-slate-600"
+        className="rounded-lg border border-dashed border-[var(--ls-border-strong)] bg-[var(--ls-surface)] p-4 text-sm text-[var(--ls-ink-secondary)]"
       >
         {ws.errorMessage ?? t.noCase}
       </section>
@@ -398,7 +398,7 @@ export function V4CaseWorkspaceHost({
       <section
         role="alert"
         aria-label="Case v4 workflow error"
-        className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-900"
+        className="rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-4 text-sm text-[var(--ls-state-danger-fg)]"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="font-medium">
@@ -411,7 +411,7 @@ export function V4CaseWorkspaceHost({
           <button
             type="button"
             onClick={ws.reload}
-            className="rounded border border-red-300 bg-white px-2.5 py-1 text-xs font-medium text-red-900 hover:bg-red-100 focus:outline-none focus:ring-2 focus:ring-[#24586D]"
+            className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ls-state-danger-fg)] hover:bg-[var(--ls-state-danger-bg)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)]"
           >
             {t.refresh}
           </button>
@@ -426,7 +426,7 @@ export function V4CaseWorkspaceHost({
       <section
         role="status"
         aria-label="Case v4 workflow unavailable"
-        className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950"
+        className="rounded-lg border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] p-4 text-sm text-[var(--ls-state-warning-fg)]"
       >
         <p className="font-medium">{t.unavailableTitle}</p>
         <p className="mt-1 text-xs">
@@ -602,24 +602,24 @@ export function V4CaseWorkspaceHost({
   return (
     <section
       aria-label="Case v4 workflow"
-      className="space-y-4 rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-900"
+      className="space-y-4 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 text-sm text-[var(--ls-heading)]"
     >
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ls-border)] pb-3">
         <div>
-          <h2 className="text-sm font-medium text-slate-900">{data.trackingRef}</h2>
-          <p className="font-mono text-[11px] tabular-nums text-slate-500">
+          <h2 className="text-sm font-medium text-[var(--ls-heading)]">{data.trackingRef}</h2>
+          <p className="font-mono text-[11px] tabular-nums text-[var(--ls-muted)]">
             e{data.epoch} · r{data.revision} · Role: {data.role}
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <span className="rounded border border-slate-300 bg-slate-50 px-2 py-0.5 text-xs font-medium text-slate-800">
+          <span className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface-subtle)] px-2 py-0.5 text-xs font-medium text-[var(--ls-ink)]">
             {data.officialStatus}
           </span>
           <button
             type="button"
             disabled={actionBusy}
             onClick={handleRefreshAll}
-            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
+            className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-surface-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)] disabled:opacity-50"
           >
             {t.refresh}
           </button>
@@ -628,25 +628,25 @@ export function V4CaseWorkspaceHost({
 
       <dl className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
         <div>
-          <dt className="text-slate-500">{t.owner}</dt>
+          <dt className="text-[var(--ls-muted)]">{t.owner}</dt>
           <dd>{data.ownerLabel ?? t.unassigned}</dd>
         </div>
         <div>
-          <dt className="text-slate-500">{t.sla}</dt>
+          <dt className="text-[var(--ls-muted)]">{t.sla}</dt>
           <dd className="font-mono tabular-nums">{data.slaDueIso ?? t.notSet}</dd>
         </div>
         <div className="sm:col-span-2">
-          <dt className="text-slate-500">{t.blocker}</dt>
-          <dd className="text-amber-900">{data.blockerSummary ?? t.noBlocker}</dd>
+          <dt className="text-[var(--ls-muted)]">{t.blocker}</dt>
+          <dd className="text-[var(--ls-state-warning-fg)]">{data.blockerSummary ?? t.noBlocker}</dd>
         </div>
         <div className="sm:col-span-2">
-          <dt className="text-slate-500">{t.nextAction}</dt>
+          <dt className="text-[var(--ls-muted)]">{t.nextAction}</dt>
           <dd>{data.nextPermittedAction ?? t.awaitingServer}</dd>
         </div>
       </dl>
 
       {data.capabilities?.disabledReason ? (
-        <p className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+        <p className="rounded border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-3 py-2 text-xs text-[var(--ls-state-warning-fg)]">
           {data.capabilities.disabledReason}
         </p>
       ) : null}
@@ -655,32 +655,32 @@ export function V4CaseWorkspaceHost({
         <div
           role="region"
           aria-label="Persisted work order"
-          className="space-y-3 rounded border border-slate-200 bg-slate-50 p-3 text-xs"
+          className="space-y-3 rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-3 text-xs"
         >
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <div className="font-mono text-[11px] font-medium text-slate-700">
+              <div className="font-mono text-[11px] font-medium text-[var(--ls-ink-secondary)]">
                 {data.workOrder.taskId} · r{data.workOrder.taskRevision}
               </div>
-              <div className="mt-0.5 text-xs font-medium text-slate-900">
+              <div className="mt-0.5 text-xs font-medium text-[var(--ls-heading)]">
                 {data.workOrder.title}
               </div>
             </div>
-            <span className="rounded border border-slate-300 bg-white px-2 py-0.5 font-mono text-[11px] text-slate-800">
+            <span className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2 py-0.5 font-mono text-[11px] text-[var(--ls-ink)]">
               {data.workOrder.status}
             </span>
           </div>
           <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <div>
-              <dt className="text-slate-500">Reviewed</dt>
+              <dt className="text-[var(--ls-muted)]">Reviewed</dt>
               <dd>{data.workOrder.officerReviewed ? 'Yes' : 'Pending officer review'}</dd>
             </div>
             <div>
-              <dt className="text-slate-500">Due</dt>
+              <dt className="text-[var(--ls-muted)]">Due</dt>
               <dd className="font-mono tabular-nums">{data.workOrder.dueIso ?? t.notSet}</dd>
             </div>
             <div>
-              <dt className="text-slate-500">Assigned officer</dt>
+              <dt className="text-[var(--ls-muted)]">Assigned officer</dt>
               <dd className="font-mono">
                 {data.workOrder.owningOfficerId
                   ? `${data.workOrder.owningOfficerId.slice(0, 8)}…`
@@ -688,29 +688,29 @@ export function V4CaseWorkspaceHost({
               </dd>
             </div>
             <div>
-              <dt className="text-slate-500">External contractor</dt>
+              <dt className="text-[var(--ls-muted)]">External contractor</dt>
               <dd>{data.workOrder.responsiblePartyId ?? 'None (internal inspection)'}</dd>
             </div>
           </dl>
           {data.workOrder.blockerReasons.length > 0 ? (
-            <p className="text-amber-900">
+            <p className="text-[var(--ls-state-warning-fg)]">
               Blockers: {data.workOrder.blockerReasons.join(', ')}
             </p>
           ) : null}
           {data.workOrder.deliveryOverrideNotice ? (
-            <p className="text-slate-600">{data.workOrder.deliveryOverrideNotice}</p>
+            <p className="text-[var(--ls-ink-secondary)]">{data.workOrder.deliveryOverrideNotice}</p>
           ) : null}
           {data.capabilities?.canManageWorkOrder ? (
-            <div className="space-y-2 border-t border-slate-200 pt-2">
+            <div className="space-y-2 border-t border-[var(--ls-border)] pt-2">
               <label className="block">
-                <span className="text-slate-600">Decision rationale</span>
+                <span className="text-[var(--ls-ink-secondary)]">Decision rationale</span>
                 <input
                   type="text"
                   value={woRationale}
                   onChange={(e) => setWoRationale(e.target.value)}
                   disabled={actionBusy}
                   placeholder="Enter approval, revision, or cancellation rationale"
-                  className="mt-1 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#24586D] focus:outline-none focus:ring-1 focus:ring-[#24586D]"
+                  className="mt-1 w-full rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-heading)] focus:border-[var(--ls-brand)] focus:outline-none focus:ring-1 focus:ring-[var(--ls-brand)]"
                 />
               </label>
               <div className="flex flex-wrap gap-2">
@@ -718,7 +718,7 @@ export function V4CaseWorkspaceHost({
                   type="button"
                   disabled={actionBusy || !data.workOrder.owningOfficerId}
                   onClick={() => void handleWorkOrderDecision('APPROVE')}
-                  className="rounded bg-[#24586D] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E4B5D] focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
+                  className="rounded bg-[var(--ls-brand)] px-3 py-1.5 text-xs font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)] disabled:opacity-50"
                 >
                   Approve work order
                 </button>
@@ -726,7 +726,7 @@ export function V4CaseWorkspaceHost({
                   type="button"
                   disabled={actionBusy}
                   onClick={() => void handleWorkOrderDecision('REQUEST_CHANGES')}
-                  className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
+                  className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)] disabled:opacity-50"
                 >
                   Request changes
                 </button>
@@ -734,13 +734,13 @@ export function V4CaseWorkspaceHost({
                   type="button"
                   disabled={actionBusy}
                   onClick={() => void handleWorkOrderDecision('CANCEL')}
-                  className="rounded border border-red-200 bg-white px-3 py-1.5 text-xs font-medium text-red-800 hover:bg-red-50 focus:outline-none focus:ring-2 focus:ring-red-400 disabled:opacity-50"
+                  className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-state-danger-fg)] hover:bg-[var(--ls-state-danger-bg)] focus:outline-none focus:ring-2 focus:ring-red-400 disabled:opacity-50"
                 >
                   Cancel task
                 </button>
               </div>
               {!data.workOrder.owningOfficerId ? (
-                <p className="text-[11px] text-amber-900">
+                <p className="text-[11px] text-[var(--ls-state-warning-fg)]">
                   Assign a responsible officer before approving this work order.
                 </p>
               ) : null}
@@ -765,8 +765,8 @@ export function V4CaseWorkspaceHost({
           role={visibleStatus.kind === 'error' ? 'alert' : 'status'}
           className={`rounded border px-3 py-2 text-xs ${
             visibleStatus.kind === 'error'
-              ? 'border-red-200 bg-red-50 text-red-900'
-              : 'border-slate-200 bg-slate-50 text-slate-800'
+              ? 'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)]'
+              : 'border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink)]'
           }`}
         >
           {visibleStatus.text}
@@ -774,15 +774,15 @@ export function V4CaseWorkspaceHost({
       ) : null}
 
       {visibleLink ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
-          <span className="font-mono text-slate-600">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-3 py-2 text-xs">
+          <span className="font-mono text-[var(--ls-ink-secondary)]">
             {visibleLink.evidenceId} · expires {visibleLink.expiresAt}
           </span>
           <a
             href={visibleLink.url}
             target="_blank"
             rel="noopener noreferrer"
-            className="font-medium text-[#24586D] underline hover:text-[#1E4B5D]"
+            className="font-medium text-[var(--ls-brand)] underline hover:text-[var(--ls-brand-hover)]"
           >
             {t.openDerivative}
           </a>
@@ -824,7 +824,7 @@ export function V4CaseWorkspaceHost({
             readOnly={actionBusy}
           />
           {activeSub.proofNote ? (
-            <p className="text-xs text-amber-900">{activeSub.proofNote}</p>
+            <p className="text-xs text-[var(--ls-state-warning-fg)]">{activeSub.proofNote}</p>
           ) : null}
           {canUploadProof ? (
             <div className="flex flex-wrap items-center gap-2">
@@ -840,7 +840,7 @@ export function V4CaseWorkspaceHost({
                 type="button"
                 disabled={actionBusy}
                 onClick={() => fileInputRef.current?.click()}
-                className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
+                className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)] disabled:opacity-50"
               >
                 {actionBusy ? t.uploading : t.uploadProof}
               </button>

@@ -99,34 +99,34 @@ export function CitizenConsultationCard({
   return (
     <section
       aria-label={t.heading}
-      className="space-y-4 rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-900"
+      className="space-y-4 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 text-sm text-[var(--ls-heading)]"
     >
-      <header className="space-y-1 border-b border-slate-200 pb-2">
+      <header className="space-y-1 border-b border-[var(--ls-border)] pb-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-medium text-slate-900">{t.heading}</h3>
-          <span className="font-mono text-[11px] text-slate-500">
+          <h3 className="text-sm font-medium text-[var(--ls-heading)]">{t.heading}</h3>
+          <span className="font-mono text-[11px] text-[var(--ls-muted)]">
             {trackingRef} · {cycleId} · ev v{evidenceVersion}
           </span>
         </div>
-        <p className="text-xs text-slate-600">{t.subtitle}</p>
+        <p className="text-xs text-[var(--ls-ink-secondary)]">{t.subtitle}</p>
       </header>
 
       <dl className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
-        <div className="rounded border border-slate-200 p-2">
-          <dt className="text-slate-500">{t.sla}</dt>
-          <dd className="font-mono text-slate-900">{officialSlaDueIso}</dd>
+        <div className="rounded border border-[var(--ls-border)] p-2">
+          <dt className="text-[var(--ls-muted)]">{t.sla}</dt>
+          <dd className="font-mono text-[var(--ls-heading)]">{officialSlaDueIso}</dd>
         </div>
-        <div className="rounded border border-slate-200 p-2">
-          <dt className="text-slate-500">{t.ack}</dt>
-          <dd className="font-mono text-slate-900">{acknowledgementDueIso}</dd>
+        <div className="rounded border border-[var(--ls-border)] p-2">
+          <dt className="text-[var(--ls-muted)]">{t.ack}</dt>
+          <dd className="font-mono text-[var(--ls-heading)]">{acknowledgementDueIso}</dd>
         </div>
-        <div className="rounded border border-slate-200 p-2">
-          <dt className="text-slate-500">{t.committed}</dt>
-          <dd className="font-mono text-slate-900">{committedCompletionIso}</dd>
+        <div className="rounded border border-[var(--ls-border)] p-2">
+          <dt className="text-[var(--ls-muted)]">{t.committed}</dt>
+          <dd className="font-mono text-[var(--ls-heading)]">{committedCompletionIso}</dd>
         </div>
-        <div className="rounded border border-[#24586D]/30 bg-[#F2F7F9] p-2">
-          <dt className="text-[#24586D]">{t.citizenDue}</dt>
-          <dd className="font-mono font-medium text-slate-900">{citizenDueIso}</dd>
+        <div className="rounded border border-[var(--ls-brand)]/30 bg-[var(--ls-surface-subtle)] p-2">
+          <dt className="text-[var(--ls-brand)]">{t.citizenDue}</dt>
+          <dd className="font-mono font-medium text-[var(--ls-heading)]">{citizenDueIso}</dd>
         </div>
       </dl>
 
@@ -140,10 +140,10 @@ export function CitizenConsultationCard({
               disabled={disabled || !onSubmitOutcome}
               aria-pressed={selected}
               onClick={() => onSubmitOutcome?.(opt)}
-              className={`rounded-lg border px-3 py-1.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50 ${
+              className={`rounded-lg border px-3 py-1.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)] disabled:opacity-50 ${
                 selected
-                  ? 'border-[#24586D] bg-[#24586D] text-white'
-                  : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
+                  ? 'border-[var(--ls-brand)] bg-[var(--ls-brand)] text-[var(--ls-on-brand)]'
+                  : 'border-[var(--ls-border-strong)] bg-[var(--ls-surface)] text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)]'
               }`}
             >
               {t[opt]}
@@ -155,14 +155,14 @@ export function CitizenConsultationCard({
             type="button"
             disabled={disabled}
             onClick={onRefreshProofLink}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
+            className="rounded-lg border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-surface-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)] disabled:opacity-50"
           >
             {t.refresh}
           </button>
         ) : null}
       </div>
 
-      <p className="text-[11px] text-slate-500">{t.note}</p>
+      <p className="text-[11px] text-[var(--ls-muted)]">{t.note}</p>
     </section>
   )
 }

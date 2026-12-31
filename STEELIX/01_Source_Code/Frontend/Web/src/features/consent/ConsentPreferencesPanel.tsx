@@ -106,7 +106,7 @@ export const ConsentPreferencesPanel: React.FC<ConsentPreferencesPanelProps> = (
   return (
     <section
       aria-labelledby={headingId}
-      className="rounded-lg border border-[var(--ls-border)] bg-white p-6 shadow-xs sm:p-8"
+      className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-6 shadow-xs sm:p-8"
     >
       <p role="status" aria-live="polite" className="sr-only">
         {announcement}
@@ -120,7 +120,7 @@ export const ConsentPreferencesPanel: React.FC<ConsentPreferencesPanelProps> = (
       </div>
 
       {data?.persistence_mode === 'migration_pending' ? (
-        <p className="mt-4 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+        <p className="mt-4 rounded-md border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-3 py-2 text-xs text-[var(--ls-state-warning-fg)]">
           {t('consent.migrationPendingNotice')}
         </p>
       ) : null}
@@ -128,13 +128,13 @@ export const ConsentPreferencesPanel: React.FC<ConsentPreferencesPanelProps> = (
       {errorMessage ? (
         <div
           role="alert"
-          className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900"
+          className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-3 py-2 text-xs text-[var(--ls-state-danger-fg)]"
         >
           <span>{errorMessage}</span>
           <button
             type="button"
             onClick={() => void refresh()}
-            className="rounded border border-red-300 bg-white px-2.5 py-1 text-xs font-medium text-red-900"
+            className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ls-state-danger-fg)]"
           >
             {t('common.retry')}
           </button>
@@ -144,10 +144,10 @@ export const ConsentPreferencesPanel: React.FC<ConsentPreferencesPanelProps> = (
       {isLoading ? (
         <div role="status" aria-live="polite" aria-label={t('consent.loading')} className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2 animate-pulse">
           {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="h-32 rounded-lg border border-[#e5e5e5] bg-[#f5f5f5] p-4 space-y-3">
-              <div className="h-4 w-48 rounded bg-[#e5e5e5]" />
-              <div className="h-3 w-full rounded bg-[#e5e5e5]" />
-              <div className="h-8 w-28 rounded bg-[#14213d]/15" />
+            <div key={i} className="h-32 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-4 space-y-3">
+              <div className="h-4 w-48 rounded bg-[var(--ls-border)]" />
+              <div className="h-3 w-full rounded bg-[var(--ls-border)]" />
+              <div className="h-8 w-28 rounded bg-[var(--ls-heading)]/15" />
             </div>
           ))}
           <span className="sr-only">{t('consent.loading')}</span>
@@ -174,17 +174,17 @@ export const ConsentPreferencesPanel: React.FC<ConsentPreferencesPanelProps> = (
                       </h3>
                       <span
                         translate="no"
-                        className="notranslate rounded border border-[var(--ls-border)] bg-white px-2 py-0.5 font-mono text-xs text-[var(--ls-ink)]"
+                        className="notranslate rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2 py-0.5 font-mono text-xs text-[var(--ls-ink)]"
                       >
                         {item.active_version}
                       </span>
                       <span
                         className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
                           isGranted
-                            ? 'bg-emerald-100 text-emerald-900'
+                            ? 'bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]'
                             : isRevoked
-                              ? 'bg-amber-100 text-amber-950'
-                              : 'bg-slate-200 text-[var(--ls-ink)]'
+                              ? 'bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]'
+                              : 'bg-[var(--ls-surface-muted)] text-[var(--ls-ink)]'
                         }`}
                       >
                         {isGranted
@@ -225,7 +225,7 @@ export const ConsentPreferencesPanel: React.FC<ConsentPreferencesPanelProps> = (
                         disabled={isBusy || disabledForMigration}
                         aria-busy={isBusy}
                         onClick={() => void handleGrant(item.purpose, item.active_version)}
-                        className="rounded-md bg-[var(--ls-brand-800)] px-3 py-1.5 text-xs font-medium text-white hover:bg-[var(--ls-brand-700)] disabled:cursor-not-allowed disabled:opacity-50"
+                        className="rounded-md bg-[var(--ls-brand)] px-3 py-1.5 text-xs font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         {t('consent.grantButton')}
                       </button>
@@ -235,7 +235,7 @@ export const ConsentPreferencesPanel: React.FC<ConsentPreferencesPanelProps> = (
                         disabled={isBusy || disabledForMigration}
                         aria-busy={isBusy}
                         onClick={() => void handleRevoke(item.purpose, latest.id)}
-                        className="rounded-md border border-[var(--ls-border)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+                        className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)] disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         {t('consent.revokeButton')}
                       </button>

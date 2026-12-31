@@ -397,7 +397,7 @@ export const RedactionEditor: React.FC<RedactionEditorProps> = ({
         <button
           type="submit"
           disabled={isSubmitting || previewLoading || Boolean(previewError)}
-          className="w-full py-2 px-4 bg-[var(--ls-brand-800)] hover:bg-[var(--ls-brand-900)] text-white text-xs font-semibold rounded-lg shadow-sm disabled:opacity-50"
+          className="w-full py-2 px-4 bg-[var(--ls-brand)] hover:bg-[var(--ls-brand-hover)] text-[var(--ls-on-brand)] text-xs font-semibold rounded-lg shadow-sm disabled:opacity-50"
         >
           {isSubmitting ? t('redaction.applying') : t('redaction.applyButton')}
         </button>

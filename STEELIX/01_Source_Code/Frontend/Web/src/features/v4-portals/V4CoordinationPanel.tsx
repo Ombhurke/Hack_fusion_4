@@ -5,7 +5,7 @@
  * explicit officer Approve & Send, real Gmail reply sync + header correlation,
  * independent deadline clocks, internal proof, citizen verification, and final decision.
  *
- * Craft notes: 4px neutral grid, single #24586D accent, tabular-nums timestamps, zero
+ * Craft notes: 4px neutral grid, single var(--ls-brand) accent, tabular-nums timestamps, zero
  * gradients/glows/emojis, zero fake data or auto-sends.
  */
 
@@ -503,7 +503,7 @@ export function V4CoordinationPanel({
 
   if (loading && !snap) {
     return (
-      <div className="rounded border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
+      <div className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-3 text-xs text-[var(--ls-ink-secondary)]">
         Loading coordination directory and communication history…
       </div>
     )
@@ -558,27 +558,27 @@ export function V4CoordinationPanel({
     <div
       role="region"
       aria-label="External coordination and verification"
-      className={`space-y-4 text-xs text-slate-900 ${section === 'all' ? 'border-t border-slate-200 pt-4' : ''}`}
+      className={`space-y-4 text-xs text-[var(--ls-heading)] ${section === 'all' ? 'border-t border-[var(--ls-border)] pt-4' : ''}`}
     >
       {/* Next action & mailbox health strip */}
       {showConversation ? (
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-3.5 py-2.5">
         <div className="min-w-0 space-y-0.5">
-          <div className="text-xs font-semibold text-slate-900">Field dispatch</div>
-          <p className="truncate font-mono text-[11px] text-slate-500">
+          <div className="text-xs font-semibold text-[var(--ls-heading)]">Field dispatch</div>
+          <p className="truncate font-mono text-[11px] text-[var(--ls-muted)]">
             {snap.mailbox.connected
               ? `${snap.mailbox.emailAddress} (${snap.mailbox.status})`
               : snap.mailbox.status}
           </p>
           {snap.mailbox.lastSyncError ? (
-            <p className="text-[11px] text-amber-900">Sync issue: {snap.mailbox.lastSyncError}</p>
+            <p className="text-[11px] text-[var(--ls-state-warning-fg)]">Sync issue: {snap.mailbox.lastSyncError}</p>
           ) : null}
         </div>
         <button
           type="button"
           disabled={busy || !snap.mailbox.connected}
           onClick={() => void handleSyncReplies()}
-          className="shrink-0 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
+          className="shrink-0 rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)] disabled:opacity-50"
         >
           Sync replies
         </button>
@@ -586,30 +586,30 @@ export function V4CoordinationPanel({
       ) : null}
 
       {error ? (
-        <p role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900">
+        <p role="alert" className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-3 py-2 text-xs text-[var(--ls-state-danger-fg)]">
           {error}
         </p>
       ) : null}
       {statusMsg ? (
-        <p role="status" className="rounded border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800">
+        <p role="status" className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-3 py-2 text-xs text-[var(--ls-ink)]">
           {statusMsg}
         </p>
       ) : null}
 
       {/* Separate deadline clocks (never conflated) */}
       {showEvidence ? (
-      <dl className="grid grid-cols-1 gap-2 rounded-lg border border-slate-200 bg-white p-3 sm:grid-cols-4">
+      <dl className="grid grid-cols-1 gap-2 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-3 sm:grid-cols-4">
         <div>
-          <dt className="text-[11px] text-slate-500">Official SLA due</dt>
-          <dd className="mt-0.5 font-mono text-[11px] tabular-nums text-slate-900">
+          <dt className="text-[11px] text-[var(--ls-muted)]">Official SLA due</dt>
+          <dd className="mt-0.5 font-mono text-[11px] tabular-nums text-[var(--ls-heading)]">
             {formatClock(snap.timers.officialSlaDueIso)}
           </dd>
         </div>
         <div>
-          <dt className="text-[11px] text-slate-500">Ack due</dt>
+          <dt className="text-[11px] text-[var(--ls-muted)]">Ack due</dt>
           <dd
             className={`mt-0.5 font-mono text-[11px] tabular-nums ${
-              snap.timers.ackOverdue ? 'text-red-800' : 'text-slate-900'
+              snap.timers.ackOverdue ? 'text-[var(--ls-state-danger-fg)]' : 'text-[var(--ls-heading)]'
             }`}
           >
             {formatClock(snap.timers.acknowledgementDueIso)}
@@ -617,10 +617,10 @@ export function V4CoordinationPanel({
           </dd>
         </div>
         <div>
-          <dt className="text-[11px] text-slate-500">Committed ETA</dt>
+          <dt className="text-[11px] text-[var(--ls-muted)]">Committed ETA</dt>
           <dd
             className={`mt-0.5 font-mono text-[11px] tabular-nums ${
-              snap.timers.commitmentOverdue ? 'text-amber-900' : 'text-slate-900'
+              snap.timers.commitmentOverdue ? 'text-[var(--ls-state-warning-fg)]' : 'text-[var(--ls-heading)]'
             }`}
           >
             {formatClock(snap.timers.committedCompletionIso)}
@@ -628,8 +628,8 @@ export function V4CoordinationPanel({
           </dd>
         </div>
         <div>
-          <dt className="text-[11px] text-slate-500">Citizen window due</dt>
-          <dd className="mt-0.5 font-mono text-[11px] tabular-nums text-slate-900">
+          <dt className="text-[11px] text-[var(--ls-muted)]">Citizen window due</dt>
+          <dd className="mt-0.5 font-mono text-[11px] tabular-nums text-[var(--ls-heading)]">
             {formatClock(snap.timers.citizenVerificationDueIso)}
           </dd>
         </div>
@@ -638,19 +638,19 @@ export function V4CoordinationPanel({
 
       {/* Directory contact selection */}
       {showConversation ? (
-      <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-3">
+      <div className="space-y-2 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-3">
         <div className="flex items-center justify-between gap-2">
-          <h3 className="text-xs font-semibold text-slate-900">
+          <h3 className="text-xs font-semibold text-[var(--ls-heading)]">
             Contacts ({snap.departmentCode})
           </h3>
         </div>
 
         {snap.contacts.length === 0 ? (
-          <p className="text-xs text-amber-900">
+          <p className="text-xs text-[var(--ls-state-warning-fg)]">
             No active contacts for this department.
           </p>
         ) : (
-          <ul className="divide-y divide-slate-100 rounded border border-slate-200">
+          <ul className="divide-y divide-[var(--ls-divider)] rounded border border-[var(--ls-border)]">
             {snap.contacts.map((c) => {
               const checked = selectedContactDbId === c.dbId
               const hasEmail = Boolean(c.emailValid ?? c.email)
@@ -663,7 +663,7 @@ export function V4CoordinationPanel({
               return (
                 <li
                   key={c.dbId}
-                  className={`flex items-start gap-2.5 p-2.5 ${checked ? 'bg-slate-50' : 'bg-white'}`}
+                  className={`flex items-start gap-2.5 p-2.5 ${checked ? 'bg-[var(--ls-surface-subtle)]' : 'bg-[var(--ls-surface)]'}`}
                 >
                   <input
                     type="radio"
@@ -671,18 +671,18 @@ export function V4CoordinationPanel({
                     aria-label={`Select ${c.fullName}`}
                     checked={checked}
                     onChange={() => setSelectedContactDbId(c.dbId)}
-                    className="mt-0.5 accent-[#24586D]"
+                    className="mt-0.5 accent-[var(--ls-brand)]"
                   />
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-slate-900">
+                      <span className="text-xs font-medium text-[var(--ls-heading)]">
                         {c.fullName} — {c.designation}
                       </span>
-                      <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-700">
+                      <span className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ls-ink-secondary)]">
                         {prefLabel}
                       </span>
                     </div>
-                    <p className="text-[11px] text-slate-600">
+                    <p className="text-[11px] text-[var(--ls-ink-secondary)]">
                       {hasEmail ? c.email : 'No valid email'}
                       {showWa && c.whatsappPhoneMasked ? ` · ${c.whatsappPhoneMasked}` : ''}
                     </p>
@@ -691,8 +691,8 @@ export function V4CoordinationPanel({
                         <span
                           className={`rounded border px-1.5 py-0.5 font-medium ${
                             c.whatsappWindowActive
-                              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                              : 'border-amber-200 bg-amber-50 text-amber-800'
+                              ? 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]'
+                              : 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]'
                           }`}
                         >
                           {c.whatsappWindowActive ? '24h window open' : '24h window closed'}
@@ -700,8 +700,8 @@ export function V4CoordinationPanel({
                         <span
                           className={`rounded border px-1.5 py-0.5 font-medium ${
                             c.whatsappReady
-                              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                              : 'border-slate-200 bg-slate-100 text-slate-700'
+                              ? 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]'
+                              : 'border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink-secondary)]'
                           }`}
                         >
                           {c.whatsappReady ? 'WA ready' : c.whatsappBlockedReason ?? 'WA unavailable'}
@@ -720,13 +720,13 @@ export function V4CoordinationPanel({
 
       {/* Editable Formal Draft + Approve & Send (hidden when email is already SENT) */}
       {showConversation && activeDraft ? (
-        <div className="space-y-3 rounded border border-slate-200 bg-white p-3">
+        <div className="space-y-3 rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-xs font-medium text-slate-900">
+              <h3 className="text-xs font-medium text-[var(--ls-heading)]">
                 Editable coordination email draft
               </h3>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-[var(--ls-muted)]">
                 To: {activeDraft?.recipientName ?? 'Selected contact'}
                 {activeDraft?.recipientDesignation ? ` (${activeDraft.recipientDesignation})` : ''}
                 {activeDraft ? ` · ${activeDraft.recipientEmail}` : ''}
@@ -734,35 +734,35 @@ export function V4CoordinationPanel({
               </p>
             </div>
             {activeDraft ? (
-              <span className="rounded border border-slate-300 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-800">
+              <span className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface-subtle)] px-2 py-0.5 font-mono text-[11px] text-[var(--ls-ink)]">
                 {activeDraft.sendStatus}
               </span>
             ) : null}
           </div>
 
           <label className="block space-y-1">
-            <span className="text-[11px] text-slate-600">Subject</span>
+            <span className="text-[11px] text-[var(--ls-ink-secondary)]">Subject</span>
             <input
               type="text"
               value={draftSubject}
               onChange={(e) => setDraftSubject(e.target.value)}
               disabled={busy}
-              className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#24586D] focus:outline-none focus:ring-1 focus:ring-[#24586D]"
+              className="w-full rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-heading)] focus:border-[var(--ls-brand)] focus:outline-none focus:ring-1 focus:ring-[var(--ls-brand)]"
             />
           </label>
 
           <label className="block space-y-1">
-            <span className="text-[11px] text-slate-600">Message body</span>
+            <span className="text-[11px] text-[var(--ls-ink-secondary)]">Message body</span>
             <textarea
               rows={9}
               value={draftBody}
               onChange={(e) => setDraftBody(e.target.value)}
               disabled={busy}
-              className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-[11px] leading-relaxed text-slate-900 focus:border-[#24586D] focus:outline-none focus:ring-1 focus:ring-[#24586D]"
+              className="w-full rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 font-mono text-[11px] leading-relaxed text-[var(--ls-heading)] focus:border-[var(--ls-brand)] focus:outline-none focus:ring-1 focus:ring-[var(--ls-brand)]"
             />
           </label>
 
-          <div className="text-[11px] text-slate-500">
+          <div className="text-[11px] text-[var(--ls-muted)]">
             Authorized citizen attachments:{' '}
             {snap.citizenAttachments.length > 0
               ? snap.citizenAttachments.map((a) => `${a.filename} (${a.sizeBytes} B)`).join(', ')
@@ -770,19 +770,19 @@ export function V4CoordinationPanel({
           </div>
 
           <label className="block space-y-1">
-            <span className="text-[11px] text-slate-600">Approval note (optional)</span>
+            <span className="text-[11px] text-[var(--ls-ink-secondary)]">Approval note (optional)</span>
             <input
               type="text"
               value={confirmNote}
               onChange={(e) => setConfirmNote(e.target.value)}
               disabled={busy}
               placeholder="Confirm recipient and scope before sending"
-              className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#24586D] focus:outline-none focus:ring-1 focus:ring-[#24586D]"
+              className="w-full rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-heading)] focus:border-[var(--ls-brand)] focus:outline-none focus:ring-1 focus:ring-[var(--ls-brand)]"
             />
           </label>
 
           {activeDraft?.errorDetail ? (
-            <p className="text-[11px] text-red-800">Last delivery error: {activeDraft.errorDetail}</p>
+            <p className="text-[11px] text-[var(--ls-state-danger-fg)]">Last delivery error: {activeDraft.errorDetail}</p>
           ) : null}
 
           <div className="flex flex-wrap items-center gap-2">
@@ -790,7 +790,7 @@ export function V4CoordinationPanel({
               type="button"
               disabled={busy || !selectedContactDbId}
               onClick={() => void handleGenerateOrSaveDraft(true)}
-              className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
+              className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)] disabled:opacity-50"
             >
               Save draft edits
             </button>
@@ -803,14 +803,14 @@ export function V4CoordinationPanel({
                 (effectiveChannel === 'both' && !waChannelReady)
               }
               onClick={() => void handleApproveAndSend(effectiveChannel)}
-              className="rounded bg-[#24586D] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E4B5D] focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
+              className="rounded bg-[var(--ls-brand)] px-3 py-1.5 text-xs font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)] disabled:opacity-50"
             >
               {effectiveChannel === 'both'
                 ? 'Approve & send (Gmail + WhatsApp)'
                 : 'Approve & send via Gmail'}
             </button>
             {!snap.mailbox.canSendLive && snap.mailbox.disabledReason ? (
-              <span className="text-[11px] text-amber-900">{snap.mailbox.disabledReason}</span>
+              <span className="text-[11px] text-[var(--ls-state-warning-fg)]">{snap.mailbox.disabledReason}</span>
             ) : null}
           </div>
         </div>
@@ -818,13 +818,13 @@ export function V4CoordinationPanel({
 
       {/* Chronological Email Thread: Sent Receipts + Correlated Replies + AI Assessments */}
       {showConversation && (snap.dispatches.length > 0 || threadComms.length > 0 || quarantinedComms.length > 0) ? (
-        <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-xs font-medium text-slate-900">
+            <h3 className="text-xs font-medium text-[var(--ls-heading)]">
               Unified chronological thread ({threadComms.length})
             </h3>
             {snap.dispatches.length > 0 ? (
-              <span className="font-mono text-[10px] text-slate-500">
+              <span className="font-mono text-[10px] text-[var(--ls-muted)]">
                 {snap.dispatches.length} dispatch receipt{snap.dispatches.length === 1 ? '' : 's'}
               </span>
             ) : null}
@@ -841,8 +841,8 @@ export function V4CoordinationPanel({
                       key={c.commId}
                       className={`space-y-1.5 rounded-lg border p-3 text-[11px] ${
                         isOutbound
-                          ? 'border-slate-200 bg-slate-50/80'
-                          : 'border-[#24586D]/25 bg-white'
+                          ? 'border-[var(--ls-border)] bg-[var(--ls-surface-subtle)]/80'
+                          : 'border-[var(--ls-brand)]/25 bg-[var(--ls-surface)]'
                       }`}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -850,8 +850,8 @@ export function V4CoordinationPanel({
                           <span
                             className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${
                               c.channel === 'whatsapp'
-                                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                                : 'border-slate-200 bg-slate-100 text-slate-700'
+                                ? 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]'
+                                : 'border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink-secondary)]'
                             }`}
                           >
                             {c.channel === 'whatsapp' ? 'WhatsApp' : 'Email'}
@@ -859,41 +859,41 @@ export function V4CoordinationPanel({
                           <span
                             className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${
                               isOutbound
-                                ? 'border-slate-300 bg-white text-slate-700'
-                                : 'border-[#24586D]/30 bg-[#F2F7F9] text-[#24586D]'
+                                ? 'border-[var(--ls-border-strong)] bg-[var(--ls-surface)] text-[var(--ls-ink-secondary)]'
+                                : 'border-[var(--ls-brand)]/30 bg-[var(--ls-surface-subtle)] text-[var(--ls-brand)]'
                             }`}
                           >
                             {isOutbound ? c.deliveryStatus : 'Reply'}
                           </span>
-                          <span className="font-medium text-slate-900">{c.subject}</span>
+                          <span className="font-medium text-[var(--ls-heading)]">{c.subject}</span>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
                           {!isOutbound && (c.displayBadge || c.interpretation) ? (
                             <span
                               className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${
                                 c.displayTone === 'red'
-                                  ? 'border-red-300 bg-red-50 text-red-900'
+                                  ? 'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)]'
                                   : c.displayTone === 'amber'
-                                    ? 'border-amber-300 bg-amber-50 text-amber-900'
+                                    ? 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]'
                                     : c.displayTone === 'accent'
-                                      ? 'border-[#24586D]/30 bg-[#F2F7F9] text-[#24586D]'
+                                      ? 'border-[var(--ls-brand)]/30 bg-[var(--ls-surface-subtle)] text-[var(--ls-brand)]'
                                       : c.displayTone === 'slate'
-                                        ? 'border-slate-300 bg-slate-100 text-slate-700'
+                                        ? 'border-[var(--ls-border-strong)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink-secondary)]'
                                         : c.claimsCompletion && !c.hasCompletionProof
-                                          ? 'border-amber-300 bg-amber-50 text-amber-900'
-                                          : 'border-slate-300 bg-slate-50 text-slate-800'
+                                          ? 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]'
+                                          : 'border-[var(--ls-border-strong)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink)]'
                               }`}
                             >
                               {c.displayBadge ?? c.interpretation}
                             </span>
                           ) : null}
                           {!isOutbound && c.effectMode === 'hold_no_advance' ? (
-                            <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+                            <span className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--ls-ink-secondary)]">
                               no state change
                             </span>
                           ) : null}
                           {!isOutbound && c.assessmentSource ? (
-                            <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
+                            <span className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--ls-muted)]">
                               {c.assessmentSource === 'department_ai_model'
                                 ? `AI${c.assessmentModel ? ` · ${c.assessmentModel}` : ''}`
                                 : c.assessmentSource === 'guardrail_blocked_pending_review'
@@ -903,12 +903,12 @@ export function V4CoordinationPanel({
                                     : 'manual review pending'}
                             </span>
                           ) : null}
-                          <span className="font-mono text-[10px] tabular-nums text-slate-500">
+                          <span className="font-mono text-[10px] tabular-nums text-[var(--ls-muted)]">
                             {formatClock(stamp)}
                           </span>
                         </div>
                       </div>
-                      <p className="font-mono text-[10px] text-slate-500">
+                      <p className="font-mono text-[10px] text-[var(--ls-muted)]">
                         {c.channel === 'whatsapp'
                           ? `${isOutbound ? 'To' : 'From'} ${c.maskedCounterparty ?? 'unknown'}${c.providerLabel ? ` · ${c.providerLabel}` : ''} · ${c.deliveryStatus}`
                           : isOutbound
@@ -919,45 +919,45 @@ export function V4CoordinationPanel({
                       </p>
                       {isOutbound ? (
                         <details className="pt-0.5">
-                          <summary className="cursor-pointer text-[11px] font-medium text-slate-600 hover:text-slate-900">
+                          <summary className="cursor-pointer text-[11px] font-medium text-[var(--ls-ink-secondary)] hover:text-[var(--ls-heading)]">
                             View sent message
                           </summary>
-                          <pre className="mt-1.5 whitespace-pre-wrap rounded border border-slate-200 bg-white p-2 font-sans text-[11px] leading-relaxed text-slate-700">
+                          <pre className="mt-1.5 whitespace-pre-wrap rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] p-2 font-sans text-[11px] leading-relaxed text-[var(--ls-ink-secondary)]">
                             {c.bodyText}
                           </pre>
                         </details>
                       ) : (
                         <>
                           {c.interpretationSummary ? (
-                            <p className="text-slate-800">{c.interpretationSummary}</p>
+                            <p className="text-[var(--ls-ink)]">{c.interpretationSummary}</p>
                           ) : null}
                           <details className="pt-0.5">
-                            <summary className="cursor-pointer text-[10px] font-medium text-slate-500 hover:text-slate-800">
+                            <summary className="cursor-pointer text-[10px] font-medium text-[var(--ls-muted)] hover:text-[var(--ls-ink)]">
                               View raw reply text
                             </summary>
-                            <pre className="mt-1.5 whitespace-pre-wrap rounded border border-slate-200 bg-slate-50 p-2 font-sans text-[11px] leading-relaxed text-slate-700">
+                            <pre className="mt-1.5 whitespace-pre-wrap rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-2 font-sans text-[11px] leading-relaxed text-[var(--ls-ink-secondary)]">
                               {c.bodyText}
                             </pre>
                           </details>
                         </>
                       )}
                     {c.claimsCompletion && !c.hasCompletionProof ? (
-                      <p className="rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] text-amber-950">
+                      <p className="rounded border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-2 py-1 text-[10px] text-[var(--ls-state-warning-fg)]">
                         {c.photoRequired === false
                           ? 'Completion claimed without supporting inspection record or citizen confirmation. Do not resolve on claim alone.'
                           : 'Completion claimed without required validated evidence. Do not resolve without verification.'}
                       </p>
                     ) : null}
                     {c.recommendedNextAction ? (
-                      <p className="text-[10px] text-slate-600">
+                      <p className="text-[10px] text-[var(--ls-ink-secondary)]">
                         Next step: {c.recommendedNextAction}
                       </p>
                     ) : null}
                     {c.etaHint ? (
-                      <p className="font-mono text-[10px] text-slate-700">ETA hint: {c.etaHint}</p>
+                      <p className="font-mono text-[10px] text-[var(--ls-ink-secondary)]">ETA hint: {c.etaHint}</p>
                     ) : null}
                     {c.rubricVersion || c.evidenceAdequacy ? (
-                      <p className="font-mono text-[10px] text-slate-500">
+                      <p className="font-mono text-[10px] text-[var(--ls-muted)]">
                         {c.rubricVersion ? `Rubric: ${c.rubricVersion}` : ''}
                         {c.evidenceProfile ? ` · ${c.evidenceProfile}` : ''}
                         {c.photoRequired === false ? ' (photo optional)' : ''}
@@ -971,8 +971,8 @@ export function V4CoordinationPanel({
                             key={`${c.commId}-att-${idx}`}
                             className={`rounded border px-2 py-1 text-[10px] ${
                               ad.validationStatus === 'VALIDATED'
-                                ? 'border-slate-200 bg-slate-50 text-slate-800'
-                                : 'border-red-200 bg-red-50 text-red-900'
+                                ? 'border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink)]'
+                                : 'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)]'
                             }`}
                           >
                             <span className="font-medium">{ad.filename}</span>{' '}
@@ -983,7 +983,7 @@ export function V4CoordinationPanel({
                               {ad.exifStripped ? ' · EXIF stripped' : ''}
                             </span>
                             {ad.rejectionReason ? (
-                              <span className="block text-[10px] text-red-800">
+                              <span className="block text-[10px] text-[var(--ls-state-danger-fg)]">
                                 {ad.rejectionReason}
                               </span>
                             ) : null}
@@ -991,7 +991,7 @@ export function V4CoordinationPanel({
                         ))}
                       </ul>
                     ) : c.attachments.length > 0 ? (
-                      <p className="text-[10px] text-slate-500">
+                      <p className="text-[10px] text-[var(--ls-muted)]">
                         Validated attachments: {c.attachments.join(', ')}
                       </p>
                     ) : null}
@@ -1004,17 +1004,17 @@ export function V4CoordinationPanel({
 
           {quarantinedComms.length > 0 ? (
             <div className="space-y-1.5">
-              <div className="text-[11px] font-medium text-amber-900">
+              <div className="text-[11px] font-medium text-[var(--ls-state-warning-fg)]">
                 Quarantined / uncorrelated messages ({quarantinedComms.length})
               </div>
-              <ul className="divide-y divide-amber-100 rounded border border-amber-200 bg-amber-50/50">
+              <ul className="divide-y divide-amber-100 rounded border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)]">
                 {quarantinedComms.map((c) => (
-                  <li key={c.commId} className="space-y-0.5 p-2 text-[11px] text-amber-950">
+                  <li key={c.commId} className="space-y-0.5 p-2 text-[11px] text-[var(--ls-state-warning-fg)]">
                     <div className="font-medium">
                       {c.subject || '(no subject)'} —{' '}
                       {c.displayBadge ?? c.quarantineReason ?? c.interpretation}
                     </div>
-                    <p className="text-[10px] text-amber-900">
+                    <p className="text-[10px] text-[var(--ls-state-warning-fg)]">
                       {c.senderEmail}
                       {c.senderAuthFailed ? ' · sender auth failed' : ''}
                     </p>
@@ -1029,41 +1029,41 @@ export function V4CoordinationPanel({
       {/* Internal Proof, Citizen Verification & Final Officer Decision */}
       <div className={`grid grid-cols-1 gap-3 ${section === 'all' ? 'lg:grid-cols-2' : ''}`}>
         {showEvidence ? (
-        <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-3">
-          <h3 className="text-xs font-medium text-slate-900">Internal proof &amp; citizen check</h3>
+        <div className="space-y-2 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-3">
+          <h3 className="text-xs font-medium text-[var(--ls-heading)]">Internal proof &amp; citizen check</h3>
           {snap.evidencePolicy ? (
-            <div className="space-y-1 rounded border border-slate-200 bg-slate-50 px-2.5 py-2 text-[11px] text-slate-700">
+            <div className="space-y-1 rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-2.5 py-2 text-[11px] text-[var(--ls-ink-secondary)]">
               <div className="flex flex-wrap items-center justify-between gap-1">
-                <span className="font-medium text-slate-900">
+                <span className="font-medium text-[var(--ls-heading)]">
                   {snap.evidencePolicy.photoRequired
                     ? 'Photo or authorized inspection proof required'
                     : 'Non-photo verification allowed'}
                   {snap.evidencePolicy.isSensitive ? ' · sensitive policy' : ''}
                 </span>
-                <span className="font-mono text-[10px] text-slate-500">
+                <span className="font-mono text-[10px] text-[var(--ls-muted)]">
                   {snap.evidencePolicy.rubricVersion} · {snap.evidencePolicy.evidenceProfile}
                 </span>
               </div>
-              <p className="text-[11px] text-slate-600">{snap.evidencePolicy.missingProofGuidance}</p>
-              <p className="text-[10px] text-slate-500">
+              <p className="text-[11px] text-[var(--ls-ink-secondary)]">{snap.evidencePolicy.missingProofGuidance}</p>
+              <p className="text-[10px] text-[var(--ls-muted)]">
                 Validated file format alone does not confirm proof relevance; officer verification is required.
               </p>
             </div>
           ) : null}
           {snap.proofSummary ? (
-            <p className="font-mono text-[11px] text-slate-600">
+            <p className="font-mono text-[11px] text-[var(--ls-ink-secondary)]">
               Latest package: {snap.proofSummary.packageId} v{snap.proofSummary.version} ·{' '}
               {snap.proofSummary.requiresPhoto ? 'photo required' : 'non-photo allowed'} ·{' '}
               {snap.proofSummary.evidenceCount} stored file{snap.proofSummary.evidenceCount === 1 ? '' : 's'}
             </p>
           ) : (
-            <p className="text-[11px] text-slate-500">
+            <p className="text-[11px] text-[var(--ls-muted)]">
               No proof package yet. Upload a proof file to create one automatically.
             </p>
           )}
 
           {/* Real private proof upload */}
-          <div className="flex flex-wrap items-center gap-2 rounded border border-dashed border-slate-300 bg-slate-50 p-2.5">
+          <div className="flex flex-wrap items-center gap-2 rounded border border-dashed border-[var(--ls-border-strong)] bg-[var(--ls-surface-subtle)] p-2.5">
             <input
               ref={proofFileInputRef}
               type="file"
@@ -1080,25 +1080,25 @@ export function V4CoordinationPanel({
               type="button"
               disabled={busy}
               onClick={() => proofFileInputRef.current?.click()}
-              className="rounded bg-[#24586D] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E4B5D] focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
+              className="rounded bg-[var(--ls-brand)] px-3 py-1.5 text-xs font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)] disabled:opacity-50"
             >
               Upload proof file
             </button>
-            <span className="text-[11px] text-slate-600">
+            <span className="text-[11px] text-[var(--ls-ink-secondary)]">
               JPEG, PNG, WebP, or PDF (max 10 MB). Stored privately; requires officer review to qualify.
             </span>
           </div>
 
           {signedLinkView ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 bg-slate-50 px-2.5 py-2 text-[11px]">
-              <span className="font-mono text-slate-600">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-2.5 py-2 text-[11px]">
+              <span className="font-mono text-[var(--ls-ink-secondary)]">
                 Preview link ready · expires {formatClock(signedLinkView.expiresAt)}
               </span>
               <a
                 href={signedLinkView.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="font-medium text-[#24586D] underline"
+                className="font-medium text-[var(--ls-brand)] underline"
               >
                 Open sanitized derivative
               </a>
@@ -1119,12 +1119,12 @@ export function V4CoordinationPanel({
                 return (
                   <li
                     key={key}
-                    className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/50 p-3 text-[11px]"
+                    className="space-y-2 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)]/50 p-3 text-[11px]"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="min-w-0 space-y-0.5">
-                        <p className="truncate font-medium text-slate-900">{ei.filename}</p>
-                        <p className="font-mono text-[10px] text-slate-500">
+                        <p className="truncate font-medium text-[var(--ls-heading)]">{ei.filename}</p>
+                        <p className="font-mono text-[10px] text-[var(--ls-muted)]">
                           {ei.sourceRole} · {ei.sourceReceiptLabel} · sha256:{ei.contentSha256Prefix || 'none'} ·{' '}
                           {formatClock(ei.receivedAtIso)}
                         </p>
@@ -1134,7 +1134,7 @@ export function V4CoordinationPanel({
                           type="button"
                           disabled={busy}
                           onClick={() => void handleOpenPreviewLink(ei)}
-                          className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-50"
+                          className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2 py-1 text-[11px] font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)] disabled:opacity-50"
                         >
                           Preview link
                         </button>
@@ -1142,25 +1142,25 @@ export function V4CoordinationPanel({
                     </div>
 
                     <div className="flex flex-wrap gap-1.5 font-mono text-[10px]">
-                      <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-slate-700">
+                      <span className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-1.5 py-0.5 text-[var(--ls-ink-secondary)]">
                         uploaded: {ei.uploadState}
                       </span>
-                      <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-slate-700">
+                      <span className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-1.5 py-0.5 text-[var(--ls-ink-secondary)]">
                         format: {ei.formatStatus}
                       </span>
-                      <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-slate-700">
+                      <span className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-1.5 py-0.5 text-[var(--ls-ink-secondary)]">
                         relevance: {ei.relevanceStatus}
                       </span>
-                      <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-slate-700">
+                      <span className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-1.5 py-0.5 text-[var(--ls-ink-secondary)]">
                         adequacy: {ei.adequacyStatus}
                       </span>
                       <span
                         className={`rounded border px-1.5 py-0.5 font-medium ${
                           ei.verificationStatus === 'verified' && ei.countsTowardClosure
-                            ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                            ? 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]'
                             : ei.verificationStatus === 'rejected'
-                              ? 'border-red-300 bg-red-50 text-red-900'
-                              : 'border-amber-300 bg-amber-50 text-amber-900'
+                              ? 'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)]'
+                              : 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]'
                         }`}
                       >
                         review: {ei.verificationStatus}
@@ -1168,17 +1168,17 @@ export function V4CoordinationPanel({
                     </div>
 
                     {ei.quarantineReason ? (
-                      <p className="text-[11px] text-red-800">{ei.quarantineReason}</p>
+                      <p className="text-[11px] text-[var(--ls-state-danger-fg)]">{ei.quarantineReason}</p>
                     ) : null}
                     {ei.reviewRationale ? (
-                      <p className="text-[11px] text-slate-600">
+                      <p className="text-[11px] text-[var(--ls-ink-secondary)]">
                         Latest review ({ei.reviewerRole ?? 'staff'}, rev {ei.reviewRevision}):{' '}
                         {ei.reviewRationale}
                       </p>
                     ) : null}
 
                     {ei.canReview ? (
-                      <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 pt-2">
+                      <div className="flex flex-wrap items-center gap-2 border-t border-[var(--ls-border)] pt-2">
                         <select
                           aria-label={`Relevance for ${ei.filename}`}
                           value={draft.relevance}
@@ -1191,7 +1191,7 @@ export function V4CoordinationPanel({
                               },
                             }))
                           }
-                          className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-900"
+                          className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2 py-1 text-[11px] text-[var(--ls-heading)]"
                         >
                           <option value="relevant">Relevant to case</option>
                           <option value="irrelevant">Irrelevant</option>
@@ -1207,13 +1207,13 @@ export function V4CoordinationPanel({
                           }
                           disabled={busy}
                           placeholder="Review rationale (min 5 chars)"
-                          className="min-w-[180px] flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-900"
+                          className="min-w-[180px] flex-1 rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2 py-1 text-[11px] text-[var(--ls-heading)]"
                         />
                         <button
                           type="button"
                           disabled={busy || draft.relevance !== 'relevant'}
                           onClick={() => void handleReviewEvidence(ei, 'verified')}
-                          className="rounded bg-[#24586D] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#1E4B5D] disabled:opacity-50"
+                          className="rounded bg-[var(--ls-brand)] px-2.5 py-1 text-[11px] font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] disabled:opacity-50"
                         >
                           Confirm verified
                         </button>
@@ -1221,13 +1221,13 @@ export function V4CoordinationPanel({
                           type="button"
                           disabled={busy}
                           onClick={() => void handleReviewEvidence(ei, 'rejected')}
-                          className="rounded border border-red-200 bg-white px-2.5 py-1 text-[11px] font-medium text-red-800 hover:bg-red-50 disabled:opacity-50"
+                          className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ls-state-danger-fg)] hover:bg-[var(--ls-state-danger-bg)] disabled:opacity-50"
                         >
                           Reject
                         </button>
                       </div>
                     ) : ei.reviewDisabledReason ? (
-                      <p className="text-[10px] text-slate-500">{ei.reviewDisabledReason}</p>
+                      <p className="text-[10px] text-[var(--ls-muted)]">{ei.reviewDisabledReason}</p>
                     ) : null}
                   </li>
                 )
@@ -1241,9 +1241,9 @@ export function V4CoordinationPanel({
             onChange={(e) => setProofNote(e.target.value)}
             disabled={busy}
             placeholder="Optional inspection note (note alone does not verify closure)"
-            className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#24586D] focus:outline-none focus:ring-1 focus:ring-[#24586D]"
+            className="w-full rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-heading)] focus:border-[var(--ls-brand)] focus:outline-none focus:ring-1 focus:ring-[var(--ls-brand)]"
           />
-          <label className="flex items-center gap-2 text-[11px] text-slate-700">
+          <label className="flex items-center gap-2 text-[11px] text-[var(--ls-ink-secondary)]">
             <input
               type="checkbox"
               checked={proofRequiresPhoto}
@@ -1252,7 +1252,7 @@ export function V4CoordinationPanel({
                 setProofRequiresPhoto(e.target.checked)
               }}
               disabled={Boolean(snap.evidencePolicy?.photoRequired || snap.evidencePolicy?.isSensitive)}
-              className="accent-[#24586D]"
+              className="accent-[var(--ls-brand)]"
             />
             Require photo evidence before closure
             {snap.evidencePolicy && !snap.evidencePolicy.photoRequired ? ' (optional for this category)' : ''}
@@ -1264,7 +1264,7 @@ export function V4CoordinationPanel({
               onChange={(e) => setNoPhotoJust(e.target.value)}
               disabled={busy}
               placeholder="Document non-photo justification (min 10 chars)"
-              className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+              className="w-full rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-heading)]"
             />
           ) : null}
           <div className="flex flex-wrap gap-2">
@@ -1272,7 +1272,7 @@ export function V4CoordinationPanel({
               type="button"
               disabled={busy}
               onClick={() => void handleSubmitInternalProof()}
-              className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
+              className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)] disabled:opacity-50"
             >
               Submit internal proof
             </button>
@@ -1287,7 +1287,7 @@ export function V4CoordinationPanel({
                 snap.consultationSummary?.waitState === 'expired'
               }
               onClick={() => void handleStartVerification()}
-              className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
+              className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)] disabled:opacity-50"
             >
               {snap.consultationSummary?.waitState === 'response_received'
                 ? 'Response received'
@@ -1301,7 +1301,7 @@ export function V4CoordinationPanel({
             </button>
           </div>
           {snap.consultationSummary ? (
-            <p className="font-mono text-[11px] tabular-nums text-slate-600">
+            <p className="font-mono text-[11px] tabular-nums text-[var(--ls-ink-secondary)]">
               Cycle {snap.consultationSummary.cycleId} ({snap.consultationSummary.status}) ·{' '}
               due {formatClock(snap.consultationSummary.citizenDueIso)} ·{' '}
               {snap.consultationSummary.waitState === 'response_received'
@@ -1321,15 +1321,15 @@ export function V4CoordinationPanel({
         ) : null}
 
         {showFinalReview ? (
-        <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">
+        <div className="space-y-3 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold text-slate-900">Final decision</h3>
+            <h3 className="text-sm font-semibold text-[var(--ls-heading)]">Final decision</h3>
             {gate ? (
               <span
                 className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
                   gate.canResolve
-                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                    : 'border-amber-200 bg-amber-50 text-amber-900'
+                    ? 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]'
+                    : 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]'
                 }`}
               >
                 {gate.canResolve ? 'Ready' : 'Blocked'}
@@ -1337,11 +1337,11 @@ export function V4CoordinationPanel({
             ) : null}
           </div>
           {gate ? (
-            <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs">
+            <div className="space-y-2 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-3 py-2.5 text-xs">
               <dl className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                 <div>
-                  <dt className="text-[11px] text-slate-500">Verified proof</dt>
-                  <dd className="font-medium tabular-nums text-slate-900">
+                  <dt className="text-[11px] text-[var(--ls-muted)]">Verified proof</dt>
+                  <dd className="font-medium tabular-nums text-[var(--ls-heading)]">
                     {gate.finalizedEvidenceCount} file{gate.finalizedEvidenceCount === 1 ? '' : 's'}
                     {gate.adequateInboundEvidenceCount > 0
                       ? ` + ${gate.adequateInboundEvidenceCount} reply`
@@ -1349,8 +1349,8 @@ export function V4CoordinationPanel({
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-[11px] text-slate-500">Citizen reply</dt>
-                  <dd className="flex flex-wrap items-center gap-2 font-medium text-slate-900">
+                  <dt className="text-[11px] text-[var(--ls-muted)]">Citizen reply</dt>
+                  <dd className="flex flex-wrap items-center gap-2 font-medium text-[var(--ls-heading)]">
                     <span>
                       {gate.effectiveCitizenOutcome ?? 'none'}
                       {gate.hasLateOrConflictingReply ? ' (review)' : ''}
@@ -1362,7 +1362,7 @@ export function V4CoordinationPanel({
                         type="button"
                         disabled={busy}
                         onClick={() => void handleStartVerification()}
-                        className="text-[11px] font-medium text-[#24586D] hover:underline disabled:opacity-50"
+                        className="text-[11px] font-medium text-[var(--ls-brand)] hover:underline disabled:opacity-50"
                       >
                         Request confirmation
                       </button>
@@ -1370,14 +1370,14 @@ export function V4CoordinationPanel({
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-[11px] text-slate-500">Policy</dt>
-                  <dd className="font-medium text-slate-900">
+                  <dt className="text-[11px] text-[var(--ls-muted)]">Policy</dt>
+                  <dd className="font-medium text-[var(--ls-heading)]">
                     {gate.requiresVerifiedEvidence ? 'Verified proof required' : 'Proof or confirm'}
                   </dd>
                 </div>
               </dl>
               {gate.blockingReasons.length > 0 ? (
-                <ul className="space-y-0.5 border-t border-slate-200 pt-2 text-[11px] text-amber-950">
+                <ul className="space-y-0.5 border-t border-[var(--ls-border)] pt-2 text-[11px] text-[var(--ls-state-warning-fg)]">
                   {Array.from(new Set(gate.blockingReasons.map(conciseGateReason))).map(
                     (reason, idx) => (
                       <li key={idx}>{reason}</li>
@@ -1393,17 +1393,17 @@ export function V4CoordinationPanel({
             onChange={(e) => setFinalRationale(e.target.value)}
             disabled={busy}
             placeholder="Add rationale before deciding..."
-            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#24586D] focus:outline-none focus:ring-1 focus:ring-[#24586D]"
+            className="w-full rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-heading)] focus:border-[var(--ls-brand)] focus:outline-none focus:ring-1 focus:ring-[var(--ls-brand)]"
           />
           {role !== 'officer' &&
           gate?.effectiveCitizenOutcome &&
           ['partial', 'unresolved'].includes(gate.effectiveCitizenOutcome) ? (
-            <label className="flex items-center gap-2 text-[11px] text-amber-900">
+            <label className="flex items-center gap-2 text-[11px] text-[var(--ls-state-warning-fg)]">
               <input
                 type="checkbox"
                 checked={overrideDispute}
                 onChange={(e) => setOverrideDispute(e.target.checked)}
-                className="accent-[#24586D]"
+                className="accent-[var(--ls-brand)]"
               />
               Override citizen dispute
             </label>
@@ -1413,7 +1413,7 @@ export function V4CoordinationPanel({
               type="button"
               disabled={busy || resolveBlocked}
               onClick={() => void handleFinalDecision('RESOLVE')}
-              className="rounded-md bg-[#24586D] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E4B5D] focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
+              className="rounded-md bg-[var(--ls-brand)] px-3 py-1.5 text-xs font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)] disabled:opacity-50"
             >
               Mark resolved
             </button>
@@ -1421,7 +1421,7 @@ export function V4CoordinationPanel({
               type="button"
               disabled={busy}
               onClick={() => void handleFinalDecision('REQUEST_REWORK')}
-              className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-[#24586D] disabled:opacity-50"
+              className="rounded-md border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--ls-brand)] disabled:opacity-50"
             >
               Request rework
             </button>
@@ -1429,7 +1429,7 @@ export function V4CoordinationPanel({
               type="button"
               disabled={busy}
               onClick={() => void handleFinalDecision('ESCALATE')}
-              className="rounded-md border border-amber-300 bg-white px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-50 focus:outline-none focus:ring-2 focus:ring-amber-400 disabled:opacity-50"
+              className="rounded-md border border-[var(--ls-state-warning-border)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-state-warning-fg)] hover:bg-[var(--ls-state-warning-bg)] focus:outline-none focus:ring-2 focus:ring-amber-400 disabled:opacity-50"
             >
               Escalate
             </button>

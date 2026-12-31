@@ -144,7 +144,7 @@ export const InternalOfficerNotesPanel: React.FC<InternalOfficerNotesPanelProps>
         <button
           type="submit"
           disabled={submitting || noteBody.trim().length < 2}
-          className="rounded-md bg-[var(--ls-brand-800)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--ls-brand-700)] disabled:opacity-60"
+          className="rounded-md bg-[var(--ls-brand)] px-4 py-2 text-sm font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)] disabled:opacity-60"
         >
           {submitting ? t('internalNotes.submitting') : t('internalNotes.submitAction')}
         </button>

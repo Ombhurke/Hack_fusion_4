@@ -40,18 +40,18 @@ export const OfflineDraftBanner: React.FC<OfflineDraftBannerProps> = ({
           : t('offlineDraft.localDraftBadge')
 
   const badgeClass = isQueued
-    ? 'border-sky-300 bg-white text-sky-950'
+    ? 'border-[var(--ls-state-info-border)] bg-[var(--ls-surface)] text-[var(--ls-state-info-fg)]'
     : isFailed
-      ? 'border-red-300 bg-white text-red-900'
+      ? 'border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] text-[var(--ls-state-danger-fg)]'
       : isSyncing
-        ? 'border-[#24586D]/40 bg-white text-[#24586D]'
-        : 'border-amber-400 bg-white text-amber-950'
+        ? 'border-[var(--ls-brand)]/40 bg-[var(--ls-surface)] text-[var(--ls-brand)]'
+        : 'border-[var(--ls-state-warning-border)] bg-[var(--ls-surface)] text-[var(--ls-state-warning-fg)]'
 
   const surfaceClass = isQueued
-    ? 'border-sky-200 bg-sky-50/70'
+    ? 'border-[var(--ls-state-info-border)] bg-[var(--ls-state-info-bg)]'
     : isFailed
-      ? 'border-red-200 bg-red-50/70'
-      : 'border-amber-300 bg-amber-50/80'
+      ? 'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)]'
+      : 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)]'
 
   const sourceLabel =
     draft.draftSource === 'chat'
@@ -76,7 +76,7 @@ export const OfflineDraftBanner: React.FC<OfflineDraftBannerProps> = ({
             {sourceLabel ? (
               <span className="text-xs font-medium text-[var(--ls-muted)]">{sourceLabel}</span>
             ) : null}
-            <span className="ls-tabular text-xs text-amber-900">
+            <span className="ls-tabular text-xs text-[var(--ls-state-warning-fg)]">
               {t('offlineDraft.savedAt', { time: formatDateTime(draft.savedAt) })}
             </span>
           </div>
@@ -111,7 +111,7 @@ export const OfflineDraftBanner: React.FC<OfflineDraftBannerProps> = ({
           ) : null}
 
           {draft.lastError ? (
-            <p className="text-xs text-red-900">{draft.lastError}</p>
+            <p className="text-xs text-[var(--ls-state-danger-fg)]">{draft.lastError}</p>
           ) : null}
 
           <p className="text-xs text-[var(--ls-ink)]">
@@ -121,7 +121,7 @@ export const OfflineDraftBanner: React.FC<OfflineDraftBannerProps> = ({
           </p>
 
           {draft.storageBackend === 'localstorage_fallback' ? (
-            <p className="text-xs text-amber-900">
+            <p className="text-xs text-[var(--ls-state-warning-fg)]">
               Text saved with fallback browser storage. Reattach photos before submitting.
             </p>
           ) : null}
@@ -132,7 +132,7 @@ export const OfflineDraftBanner: React.FC<OfflineDraftBannerProps> = ({
             <button
               type="button"
               onClick={onRetrySync}
-              className="rounded-md bg-[#24586D] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#1E4B5D]"
+              className="rounded-md bg-[var(--ls-brand)] px-3.5 py-2 text-xs font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
             >
               {isFailed ? 'Retry send' : 'Send now'}
             </button>
@@ -140,14 +140,14 @@ export const OfflineDraftBanner: React.FC<OfflineDraftBannerProps> = ({
           <button
             type="button"
             onClick={onResume}
-            className="rounded-md bg-[var(--ls-brand-800)] px-3.5 py-2 text-xs font-medium text-white hover:bg-[var(--ls-brand-700)]"
+            className="rounded-md bg-[var(--ls-brand)] px-3.5 py-2 text-xs font-medium text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
           >
             {t('offlineDraft.resumeButton')}
           </button>
           <button
             type="button"
             onClick={onDiscard}
-            className="rounded-md border border-[var(--ls-border)] bg-white px-3.5 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
+            className="rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-3.5 py-2 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-surface-paper)]"
           >
             {t('offlineDraft.discardButton')}
           </button>

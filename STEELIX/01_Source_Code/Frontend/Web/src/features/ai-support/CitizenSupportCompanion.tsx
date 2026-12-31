@@ -3966,7 +3966,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
               <p className="text-sm text-[var(--ls-muted)] sm:text-base">{heroSubtitle}</p>
             </div>
 
-            <div className="rounded-2xl border border-[var(--ls-border)] bg-white p-4 shadow-xs transition-colors focus-within:border-[#24586D] focus-within:ring-1 focus-within:ring-[#24586D]/20">
+            <div className="rounded-2xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 shadow-xs transition-colors focus-within:border-[var(--ls-brand)] focus-within:ring-1 focus-within:ring-[var(--ls-brand)]/20">
               {(pendingAttachments.length > 0 || attachmentInputError) && (
                 <div className="mb-3 space-y-1.5">
                   {pendingAttachments.length > 0 && (
@@ -3974,14 +3974,14 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                       {pendingAttachments.map((file, idx) => (
                         <span
                           key={`${file.name}-${file.size}-${idx}`}
-                          className="inline-flex items-center gap-1 rounded border border-[#D4E2E7] bg-[#F2F7F9] px-2.5 py-1 text-xs text-[var(--ls-ink)]"
+                          className="inline-flex items-center gap-1 rounded border border-[#D4E2E7] bg-[var(--ls-surface-subtle)] px-2.5 py-1 text-xs text-[var(--ls-ink)]"
                         >
                           <span className="max-w-[160px] truncate">{file.name}</span>
                           <button
                             type="button"
                             onClick={() => handleRemovePendingAttachment(idx)}
                             aria-label={`Remove ${file.name}`}
-                            className="ml-0.5 text-[var(--ls-muted)] hover:text-red-700"
+                            className="ml-0.5 text-[var(--ls-muted)] hover:text-[var(--ls-state-danger-fg)]"
                           >
                             ×
                           </button>
@@ -3990,7 +3990,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                     </div>
                   )}
                   {attachmentInputError && (
-                    <p role="alert" className="text-xs text-amber-800">
+                    <p role="alert" className="text-xs text-[var(--ls-state-warning-fg)]">
                       {attachmentInputError}
                     </p>
                   )}
@@ -4040,7 +4040,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                       disabled={loading}
                       aria-label="Attach photos or PDF"
                       title="Attach photos or PDF receipt (up to 5 files, 10 MB each)"
-                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ls-divider)] bg-white text-[var(--ls-ink-secondary)] transition hover:border-[#24586D] hover:text-[#24586D] disabled:opacity-45"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink-secondary)] transition hover:border-[var(--ls-brand)] hover:text-[var(--ls-brand)] disabled:opacity-45"
                     >
                       <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
                         <path
@@ -4056,7 +4056,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                       disabled={loading}
                       aria-label="Use Live Location"
                       title="Share device location for Sahayak draft"
-                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ls-divider)] bg-white text-[var(--ls-ink-secondary)] transition hover:border-[#24586D] hover:text-[#24586D] disabled:opacity-45"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink-secondary)] transition hover:border-[var(--ls-brand)] hover:text-[var(--ls-brand)] disabled:opacity-45"
                     >
                       <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
                         <path d="M10 17s5-4.5 5-8.5a5 5 0 1 0-10 0C5 12.5 10 17 10 17Z" />
@@ -4070,7 +4070,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                       className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition ${
                         recording
                           ? 'border-red-600 bg-red-600 text-white'
-                          : 'border-[var(--ls-divider)] bg-white text-[var(--ls-ink-secondary)] hover:border-[#24586D] hover:text-[#24586D]'
+                          : 'border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink-secondary)] hover:border-[var(--ls-brand)] hover:text-[var(--ls-brand)]'
                       }`}
                     >
                       <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
@@ -4081,7 +4081,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                     <button
                       type="button"
                       onClick={() => setShowVoiceCallCard((prev) => !prev)}
-                      className="ml-1 text-xs font-medium text-[var(--ls-muted)] underline-offset-2 hover:text-[#24586D] hover:underline"
+                      className="ml-1 text-xs font-medium text-[var(--ls-muted)] underline-offset-2 hover:text-[var(--ls-brand)] hover:underline"
                     >
                       {showVoiceCallCard ? 'Hide voice call' : 'Voice call'}
                     </button>
@@ -4091,7 +4091,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                         snapshotVoicePlaybackBeforeHide()
                         setShowHandoff(true)
                       }}
-                      className="ml-1 text-xs font-medium text-[var(--ls-muted)] underline-offset-2 hover:text-[#24586D] hover:underline"
+                      className="ml-1 text-xs font-medium text-[var(--ls-muted)] underline-offset-2 hover:text-[var(--ls-brand)] hover:underline"
                     >
                       Talk to a person / Callback
                     </button>
@@ -4100,7 +4100,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                     type="submit"
                     aria-label="Send"
                     disabled={loading || (!input.trim() && pendingAttachments.length === 0)}
-                    className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#24586D] text-white transition hover:bg-[#1E4B5D] disabled:opacity-45"
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[var(--ls-brand)] text-[var(--ls-on-brand)] transition hover:bg-[var(--ls-brand-hover)] disabled:opacity-45"
                   >
                     <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                       <path d="M10 15V5M5.5 9.5 10 5l4.5 4.5" strokeLinecap="round" strokeLinejoin="round" />
@@ -4136,7 +4136,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                   type="button"
                   disabled={loading}
                   onClick={() => void handleSend(item.prompt)}
-                  className="rounded-full border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] shadow-2xs transition hover:border-[var(--ls-brand)] hover:bg-[#E3F1FC] hover:text-[var(--ls-brand)] disabled:opacity-50"
+                  className="rounded-full border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] shadow-2xs transition hover:border-[var(--ls-brand)] hover:bg-[var(--ls-state-info-bg)] hover:text-[var(--ls-brand)] disabled:opacity-50"
                 >
                   {item.label}
                 </button>
@@ -4153,7 +4153,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                   }
                   requestCitizenPortalNewGrievance(onNavigateRoute)
                 }}
-                className="inline-flex items-center gap-1.5 font-medium text-[#24586D] hover:text-[#1E4B5D] hover:underline"
+                className="inline-flex items-center gap-1.5 font-medium text-[var(--ls-brand)] hover:text-[var(--ls-brand-hover)] hover:underline"
               >
                 <span>Fill a grievance form instead</span>
               </button>
@@ -4195,12 +4195,12 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
             {showHistoryMenu ? (
               <aside
                 aria-label="Conversation history"
-                className="w-full shrink-0 rounded-2xl border border-[var(--ls-border)] bg-white p-2.5 shadow-xs md:w-64"
+                className="w-full shrink-0 rounded-2xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-2.5 shadow-xs md:w-64"
               >
                 <button
                   type="button"
                   onClick={handleNewConversation}
-                  className="mb-2.5 flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#24586D] px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#1E4B5D]"
+                  className="mb-2.5 flex w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--ls-brand)] px-3 py-2 text-xs font-semibold text-[var(--ls-on-brand)] transition hover:bg-[var(--ls-brand-hover)]"
                 >
                   <span aria-hidden="true">+</span>
                   <span>New chat</span>
@@ -4221,7 +4221,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                           key={conv.id}
                           className={`group flex items-center justify-between gap-1 rounded-lg px-2 py-1.5 transition ${
                             isActive
-                              ? 'bg-[#EDF3F5] text-[#1E4B5D]'
+                              ? 'bg-[var(--ls-surface-subtle)] text-[var(--ls-brand-hover)]'
                               : 'text-[var(--ls-ink)] hover:bg-stone-50'
                           }`}
                         >
@@ -4244,7 +4244,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                             onClick={() =>
                               setSavedChats(deleteSavedConversation(activeUserId, conv.id, conv.sessionId))
                             }
-                            className="rounded px-1.5 py-0.5 text-[11px] text-[var(--ls-muted)] opacity-70 hover:bg-red-50 hover:text-red-700 group-hover:opacity-100"
+                            className="rounded px-1.5 py-0.5 text-[11px] text-[var(--ls-muted)] opacity-70 hover:bg-[var(--ls-state-danger-bg)] hover:text-[var(--ls-state-danger-fg)] group-hover:opacity-100"
                           >
                             ×
                           </button>
@@ -4266,8 +4266,8 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                     title={showHistoryMenu ? 'Hide chat history' : 'Show chat history'}
                     className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
                       showHistoryMenu
-                        ? 'border-[#24586D] bg-[#EDF3F5] text-[#1E4B5D]'
-                        : 'border-[var(--ls-divider)] bg-white text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]'
+                        ? 'border-[var(--ls-brand)] bg-[var(--ls-surface-subtle)] text-[var(--ls-brand-hover)]'
+                        : 'border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]'
                     }`}
                   >
                     <PanelLeft size={14} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
@@ -4288,7 +4288,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                     aria-label="Assistant language"
                     value={locale}
                     onChange={(e) => setLocale(e.target.value as SupportedLocale)}
-                    className="rounded-lg border border-[var(--ls-divider)] bg-white px-2 py-1.5 text-xs font-medium text-[var(--ls-ink)] focus:border-[#24586D] focus:outline-none"
+                    className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2 py-1.5 text-xs font-medium text-[var(--ls-ink)] focus:border-[var(--ls-brand)] focus:outline-none"
                   >
                     <option value="en">EN</option>
                     <option value="hi">HI</option>
@@ -4300,7 +4300,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                       snapshotVoicePlaybackBeforeHide()
                       setShowHandoff((s) => !s)
                     }}
-                    className="rounded-lg border border-[var(--ls-divider)] bg-white px-2.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
+                    className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
                   >
                     {showHandoff ? 'Back to Sahayak' : 'Human Support'}
                   </button>
@@ -4308,7 +4308,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                     type="button"
                     onClick={handleNewConversation}
                     title="Start a new conversation"
-                    className="rounded-lg bg-[#24586D] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1E4B5D]"
+                    className="rounded-lg bg-[var(--ls-brand)] px-2.5 py-1.5 text-xs font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
                   >
                     + New
                   </button>
@@ -4316,7 +4316,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
               </header>
 
             {showHandoff ? (
-              <div className="rounded-xl border border-[var(--ls-border)] bg-white p-2">
+              <div className="rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-2">
                 <SupportHandoffPanel
                   activeTicket={activeTicket}
                   consentChecked={consentChecked}
@@ -4377,7 +4377,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                   onSendMessage={handleSend}
                 />
 
-                <div className="rounded-2xl border border-[var(--ls-border)] bg-white p-3.5 shadow-xs focus-within:border-[#24586D]">
+                <div className="rounded-2xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-3.5 shadow-xs focus-within:border-[var(--ls-brand)]">
                   {(pendingAttachments.length > 0 || attachmentInputError) && (
                     <div className="mb-2 space-y-1">
                       {pendingAttachments.length > 0 && (
@@ -4385,14 +4385,14 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                           {pendingAttachments.map((file, idx) => (
                             <span
                               key={`${file.name}-${file.size}-${idx}`}
-                              className="inline-flex items-center gap-1 rounded border border-[#D4E2E7] bg-[#F2F7F9] px-2 py-0.5 text-xs text-[var(--ls-ink)]"
+                              className="inline-flex items-center gap-1 rounded border border-[#D4E2E7] bg-[var(--ls-surface-subtle)] px-2 py-0.5 text-xs text-[var(--ls-ink)]"
                             >
                               <span className="max-w-[140px] truncate">{file.name}</span>
                               <button
                                 type="button"
                                 onClick={() => handleRemovePendingAttachment(idx)}
                                 aria-label={`Remove ${file.name}`}
-                                className="ml-0.5 text-[var(--ls-muted)] hover:text-red-700"
+                                className="ml-0.5 text-[var(--ls-muted)] hover:text-[var(--ls-state-danger-fg)]"
                               >
                                 ×
                               </button>
@@ -4401,7 +4401,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                         </div>
                       )}
                       {attachmentInputError && (
-                        <p role="alert" className="text-xs text-amber-800">
+                        <p role="alert" className="text-xs text-[var(--ls-state-warning-fg)]">
                           {attachmentInputError}
                         </p>
                       )}
@@ -4437,7 +4437,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                           onClick={() => chatAttachmentInputRef.current?.click()}
                           disabled={loading}
                           aria-label="Attach photos or PDF"
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ls-divider)] bg-white text-[var(--ls-ink-secondary)] hover:border-[#24586D]"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink-secondary)] hover:border-[var(--ls-brand)]"
                         >
                           <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
                             <path
@@ -4452,7 +4452,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                           onClick={() => void handleShareLiveLocation()}
                           disabled={loading}
                           aria-label="Use Live Location"
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ls-divider)] bg-white text-[var(--ls-ink-secondary)] hover:border-[#24586D]"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink-secondary)] hover:border-[var(--ls-brand)]"
                         >
                           <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
                             <path d="M10 17s5-4.5 5-8.5a5 5 0 1 0-10 0C5 12.5 10 17 10 17Z" />
@@ -4466,7 +4466,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                           className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition ${
                             recording
                               ? 'border-red-600 bg-red-600 text-white'
-                              : 'border-[var(--ls-divider)] bg-white text-[var(--ls-ink-secondary)] hover:border-[#24586D]'
+                              : 'border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink-secondary)] hover:border-[var(--ls-brand)]'
                           }`}
                         >
                           <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
@@ -4479,7 +4479,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                         type="submit"
                         aria-label="Send"
                         disabled={loading || (!input.trim() && pendingAttachments.length === 0)}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#24586D] text-white transition hover:bg-[#1E4B5D] disabled:opacity-45"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--ls-brand)] text-[var(--ls-on-brand)] transition hover:bg-[var(--ls-brand-hover)] disabled:opacity-45"
                       >
                         <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                           <path d="M10 15V5M5.5 9.5 10 5l4.5 4.5" strokeLinecap="round" strokeLinejoin="round" />
@@ -4512,12 +4512,12 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           role="dialog"
           aria-modal="false"
           aria-label="LokSuno Citizen Support Companion"
-          className="flex h-[78dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl lg:h-dvh lg:w-[400px] lg:rounded-none lg:border-y-0 lg:border-r-0 lg:border-l"
+          className="flex h-[78dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-[var(--ls-border)] bg-[var(--ls-surface)] shadow-[var(--ls-shadow-popover)] lg:h-dvh lg:w-[400px] lg:rounded-none lg:border-y-0 lg:border-r-0 lg:border-l"
         >
           {/* Header */}
-          <header className="flex items-center justify-between border-b border-slate-200 bg-slate-900 px-4 py-3 text-white">
+          <header className="flex items-center justify-between border-b border-[var(--ls-border)] bg-[var(--ls-brand)] px-4 py-3 text-[var(--ls-on-brand)]">
             <div className="flex items-center gap-2.5">
-              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#24586D] text-white">
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--ls-brand)] text-[var(--ls-on-brand)]">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4" aria-hidden="true">
                   <path d="M12 3a7 7 0 0 1 7 7v4a3 3 0 0 1-3 3h-1l-3 3-3-3H8a3 3 0 0 1-3-3v-4a7 7 0 0 1 7-7Z" />
                   <circle cx="9.5" cy="10.5" r="1" fill="currentColor" />
@@ -4537,7 +4537,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                 aria-label="Assistant language"
                 value={locale}
                 onChange={(e) => setLocale(e.target.value as SupportedLocale)}
-                className="rounded-md border border-white/20 bg-[#1f325c] px-1.5 py-1 text-xs font-medium text-white focus:border-[#fca311] focus:outline-none"
+                className="rounded-md border border-white/20 bg-[var(--ls-surface-subtle)] px-1.5 py-1 text-xs font-medium text-white focus:border-[#fca311] focus:outline-none"
               >
                 <option value="en">EN</option>
                 <option value="hi">HI</option>
@@ -4547,7 +4547,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                 type="button"
                 onClick={handleNewConversation}
                 title="New conversation"
-                className="rounded-md px-2 py-1 text-xs font-medium text-[#e5e5e5] hover:bg-white/10 hover:text-[#fca311] transition"
+                className="rounded-md px-2 py-1 text-xs font-medium text-[var(--ls-border)] hover:bg-[var(--ls-surface)]/10 hover:text-[#fca311] transition"
               >
                 New
               </button>
@@ -4555,7 +4555,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                 type="button"
                 onClick={handleToggleOpen}
                 aria-label="Minimise assistant"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#e5e5e5] hover:bg-white/10 hover:text-white transition"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--ls-border)] hover:bg-[var(--ls-surface)]/10 hover:text-white transition"
               >
                 <svg viewBox="0 0 20 20" className="h-4 w-4" fill="currentColor" aria-hidden="true">
                   <path fillRule="evenodd" d="M4 10a.75.75 0 0 1 .75-.75h10.5a.75.75 0 0 1 0 1.5H4.75A.75.75 0 0 1 4 10Z" clipRule="evenodd" />
@@ -4583,13 +4583,13 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
           ) : (
             <>
               {/* Contextual quick actions */}
-              <div className="flex flex-wrap gap-1.5 border-b border-[#e5e5e5] bg-[#f5f5f5] px-3 py-2.5">
+              <div className="flex flex-wrap gap-1.5 border-b border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-3 py-2.5">
                 {pageMeta.quickActions.map((qa) => (
                   <button
                     key={qa.id}
                     type="button"
                     onClick={() => void handleSend(qa.prompt, qa.tourId)}
-                    className="rounded-full border border-[#e5e5e5] bg-white px-2.5 py-1 text-[11px] font-medium text-[#14213d] transition hover:border-[#fca311] hover:bg-[#fffbeb]"
+                    className="rounded-full border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ls-heading)] transition hover:border-[#fca311] hover:bg-[var(--ls-state-warning-bg)]"
                   >
                     {qa.label}
                   </button>
@@ -4597,7 +4597,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                 <button
                   type="button"
                   onClick={() => triggerDraftWorkflowFromButton()}
-                  className="rounded-full border border-[#15803d]/40 bg-[#f0fdf4] px-2.5 py-1 text-[11px] font-semibold text-[#14532d] transition hover:bg-[#dcfce7]"
+                  className="rounded-full border border-[var(--ls-state-success-border)]/40 bg-[var(--ls-state-success-bg)] px-2.5 py-1 text-[11px] font-semibold text-[var(--ls-state-success-fg)] transition hover:bg-[var(--ls-state-success-bg)]"
                 >
                   Draft grievance for me
                 </button>
@@ -4607,7 +4607,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                 ['GUIDING', 'WAITING_FOR_USER', 'PAUSED', 'REPLANNING', 'VERIFYING'].includes(
                   guidanceState.status,
                 ) && (
-                  <div className="flex items-center justify-between border-b border-[var(--ls-border)] bg-emerald-50 px-3 py-1.5 text-[11px] text-[#14532d]">
+                  <div className="flex items-center justify-between border-b border-[var(--ls-border)] bg-[var(--ls-state-success-bg)] px-3 py-1.5 text-[11px] text-[var(--ls-state-success-fg)]">
                     <span className="font-semibold">
                       Guide Mode ({guidanceState.status.toLowerCase().replace(/_/g, ' ')})
                     </span>
@@ -4616,7 +4616,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                         <button
                           type="button"
                           onClick={() => void handleGuidanceControl('resume')}
-                          className="rounded border border-[#15803d] bg-white px-2 py-0.5 font-medium"
+                          className="rounded border border-[var(--ls-state-success-border)] bg-[var(--ls-surface)] px-2 py-0.5 font-medium"
                         >
                           Resume
                         </button>
@@ -4624,7 +4624,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                         <button
                           type="button"
                           onClick={() => void handleGuidanceControl('pause')}
-                          className="rounded border border-[var(--ls-border)] bg-white px-2 py-0.5 font-medium"
+                          className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2 py-0.5 font-medium"
                         >
                           Pause
                         </button>
@@ -4632,7 +4632,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                       <button
                         type="button"
                         onClick={() => void handleGuidanceControl('cancel')}
-                        className="rounded border border-red-300 bg-white px-2 py-0.5 font-semibold text-red-700 hover:bg-red-50"
+                        className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] px-2 py-0.5 font-semibold text-[var(--ls-state-danger-fg)] hover:bg-[var(--ls-state-danger-bg)]"
                       >
                         Exit Guide Mode
                       </button>
@@ -4680,7 +4680,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
               />
 
               {/* Footer input */}
-              <div className="border-t border-[var(--ls-border)] bg-white p-2.5 space-y-2">
+              <div className="border-t border-[var(--ls-border)] bg-[var(--ls-surface)] p-2.5 space-y-2">
                 {(pendingAttachments.length > 0 || attachmentInputError) && (
                   <div className="space-y-1.5">
                     {pendingAttachments.length > 0 && (
@@ -4688,14 +4688,14 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                         {pendingAttachments.map((file, idx) => (
                           <span
                             key={`${file.name}-${file.size}-${idx}`}
-                            className="inline-flex items-center gap-1 rounded border border-[#d6d3d1] bg-[#f5f5f5] px-2 py-0.5 text-[11px] text-[#14213d]"
+                            className="inline-flex items-center gap-1 rounded border border-[#d6d3d1] bg-[var(--ls-surface-subtle)] px-2 py-0.5 text-[11px] text-[var(--ls-heading)]"
                           >
                             <span className="max-w-[140px] truncate">{file.name}</span>
                             <button
                               type="button"
                               onClick={() => handleRemovePendingAttachment(idx)}
                               aria-label={`Remove ${file.name}`}
-                              className="ml-0.5 text-[#57534e] hover:text-red-700"
+                              className="ml-0.5 text-[#57534e] hover:text-[var(--ls-state-danger-fg)]"
                             >
                               ×
                             </button>
@@ -4704,7 +4704,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                       </div>
                     )}
                     {attachmentInputError && (
-                      <p role="alert" className="text-[11px] text-amber-800">
+                      <p role="alert" className="text-[11px] text-[var(--ls-state-warning-fg)]">
                         {attachmentInputError}
                       </p>
                     )}
@@ -4733,7 +4733,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                     disabled={loading}
                     aria-label="Attach photos or PDF"
                     title="Attach photos or PDF receipt (up to 5 files, 10 MB each)"
-                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition-colors hover:border-[#24586D] hover:text-[#24586D] disabled:opacity-45"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] text-[var(--ls-ink-secondary)] transition-colors hover:border-[var(--ls-brand)] hover:text-[var(--ls-brand)] disabled:opacity-45"
                   >
                     <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
                       <path
@@ -4749,7 +4749,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                     disabled={loading}
                     aria-label="Use Live Location"
                     title="Share live device GPS location (explicit consent required)"
-                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition-colors hover:border-[#24586D] hover:text-[#24586D] disabled:opacity-45"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] text-[var(--ls-ink-secondary)] transition-colors hover:border-[var(--ls-brand)] hover:text-[var(--ls-brand)] disabled:opacity-45"
                   >
                     <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
                       <path
@@ -4765,7 +4765,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
                     placeholder="Ask LokSuno Sahayak..."
-                    className="min-w-0 flex-1 rounded-lg border border-[#e5e5e5] bg-[#f5f5f5] px-2.5 py-2 text-xs text-[#000000] placeholder:text-[#4b5563] focus:border-[#14213d] focus:bg-white focus:outline-none"
+                    className="min-w-0 flex-1 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-2.5 py-2 text-xs text-[#000000] placeholder:text-[#4b5563] focus:border-[var(--ls-heading)] focus:bg-[var(--ls-surface)] focus:outline-none"
                   />
                   <button
                     type="button"
@@ -4774,7 +4774,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                     className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border text-xs font-medium transition ${
                       recording
                         ? 'border-red-600 bg-red-600 text-white'
-                        : 'border-[#e5e5e5] bg-white text-[#14213d] hover:border-[#fca311] hover:bg-[#fffbeb]'
+                        : 'border-[var(--ls-border)] bg-[var(--ls-surface)] text-[var(--ls-heading)] hover:border-[#fca311] hover:bg-[var(--ls-state-warning-bg)]'
                     }`}
                   >
                     {recording ? (
@@ -4791,7 +4791,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                   <button
                     type="submit"
                     disabled={loading || (!input.trim() && pendingAttachments.length === 0)}
-                    className="shrink-0 rounded-lg bg-[#14213d] px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#1f325c] disabled:opacity-45"
+                    className="shrink-0 rounded-lg bg-[var(--ls-brand)] px-3 py-2 text-xs font-semibold text-[var(--ls-on-brand)] transition hover:bg-[var(--ls-brand-hover)] disabled:opacity-45"
                   >
                     Send
                   </button>
@@ -4804,7 +4804,7 @@ export const CitizenSupportCompanion: React.FC<CitizenSupportCompanionProps> = (
                       snapshotVoicePlaybackBeforeHide()
                       setShowHandoff(true)
                     }}
-                    className="font-medium text-[#14213d] underline decoration-[#fca311] underline-offset-2 hover:text-[#000000]"
+                    className="font-medium text-[var(--ls-heading)] underline decoration-[#fca311] underline-offset-2 hover:text-[#000000]"
                   >
                     Talk to a person / Callback
                   </button>

@@ -86,16 +86,16 @@ export const OperationalReplayStudio: React.FC<OperationalReplayStudioProps> = (
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <span className="px-2.5 py-1 rounded-md text-xs font-bold bg-[var(--ls-brand-800)] text-white">
+          <span className="px-2.5 py-1 rounded-md text-xs font-bold bg-[var(--ls-brand)] text-[var(--ls-on-brand)]">
             {effectiveStatus}
           </span>
           {effectiveOfficer && (
-            <span className="px-2 py-0.5 rounded text-[11px] bg-white dark:bg-gray-800 border border-[var(--ls-brand-800)]/30 dark:border-blue-800 text-gray-700 dark:text-gray-300">
+            <span className="px-2 py-0.5 rounded text-[11px] bg-white dark:bg-gray-800 border border-[var(--ls-brand)]/30 dark:border-blue-800 text-gray-700 dark:text-gray-300">
               Officer: {effectiveOfficer.slice(0, 8)}…
             </span>
           )}
           {effectiveDept && (
-            <span className="px-2 py-0.5 rounded text-[11px] bg-white dark:bg-gray-800 border border-[var(--ls-brand-800)]/30 dark:border-blue-800 text-gray-700 dark:text-gray-300">
+            <span className="px-2 py-0.5 rounded text-[11px] bg-white dark:bg-gray-800 border border-[var(--ls-brand)]/30 dark:border-blue-800 text-gray-700 dark:text-gray-300">
               Dept: {effectiveDept.slice(0, 8)}…
             </span>
           )}
@@ -158,7 +158,7 @@ export const OperationalReplayStudio: React.FC<OperationalReplayStudioProps> = (
               onClick={() => setCurrentIndex(idx)}
               className={`p-2 rounded text-xs flex items-center justify-between cursor-pointer transition-colors border ${
                 idx === currentIndex
-                  ? 'bg-[var(--ls-brand-100)]/70 border-blue-400 dark:bg-blue-950/60 dark:border-[var(--ls-brand-800)] font-semibold text-[var(--ls-brand-900)] dark:text-blue-100'
+                  ? 'bg-[var(--ls-brand-100)]/70 border-blue-400 dark:bg-blue-950/60 dark:border-[var(--ls-brand)] font-semibold text-[var(--ls-brand-900)] dark:text-blue-100'
                   : idx < currentIndex
                     ? 'bg-gray-50 dark:bg-gray-950 border-gray-100 dark:border-gray-800 text-gray-700 dark:text-gray-300'
                     : 'bg-white dark:bg-gray-900 border-dashed border-gray-200 dark:border-gray-800 text-gray-400'
