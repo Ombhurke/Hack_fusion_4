@@ -628,7 +628,7 @@ export const AdminLiveOfficePage: React.FC<AdminLiveOfficePageProps> = ({
       navAriaLabel="Administration navigation"
       navItems={getAdminNavItems('/admin/live-office')}
       title="Live Office"
-      subtitle="Read-only department floor plan and grievance digital twin driven by persisted workflow, worker, memory, and communications records."
+      subtitle="Read-only department floor plan and grievance digital twin driven by persisted workflow, field dispatch, communications, and evidence records"
       fluid
       headerAction={
         <div className="flex flex-wrap items-center gap-2">
@@ -921,6 +921,61 @@ export const AdminLiveOfficePage: React.FC<AdminLiveOfficePageProps> = ({
           {/* Center floor plan (with docked Replay toolbar!) + Recent Activity feed */}
           <div className="flex min-w-0 flex-1 flex-col gap-3 lg:flex-row xl:contents">
             <div className="min-w-0 flex-1 space-y-3 xl:min-w-[440px]">
+              {/* Accessible quick-switch strip for every counter/stop (desktop + mobile) */}
+              {snapshot ? (
+                <nav
+                  aria-label="Workstation counters"
+                  className="flex flex-wrap items-center gap-1.5 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-2"
+                >
+                  {OFFICE_STATION_LAYOUT.map((st) => {
+                    const sum = snapshot.stations.find((s) => s.station_id === st.stationId)
+                    const active = selectedStationId === st.stationId
+                    const avail = sum?.availability ?? 'ready'
+                    const badgeCount =
+                      st.stationId === 'queue'
+                        ? (sum?.queue_count ?? 0) + (sum?.waiting_count ?? 0)
+                        : st.stationId === 'officer_review'
+                          ? (sum?.queue_count ?? 0) + (sum?.waiting_count ?? 0)
+                          : st.stationId === 'field_ops'
+                            ? (sum?.active_count ?? 0) +
+                              (sum?.queue_count ?? 0) +
+                              (sum?.waiting_count ?? 0)
+                            : sum?.history_count ?? 0
+                    const dotColor =
+                      avail === 'ready' ? '#2E7D5B' : '#94A3B8'
+                    return (
+                      <button
+                        key={st.stationId}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          setSelectedStationId(st.stationId)
+                          setHistoryLimit(20)
+                        }}
+                        className={`inline-flex items-center gap-1.5 rounded-[var(--ls-radius-control)] border px-2 py-1 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#24586D] ${
+                          active
+                            ? 'border-[#24586D] bg-[#24586D] text-white'
+                            : 'border-[var(--ls-divider)] bg-[var(--ls-canvas)] text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)]'
+                        }`}
+                      >
+                        <span
+                          className="h-1.5 w-1.5 shrink-0 rounded-full"
+                          style={{ backgroundColor: active ? '#FFFFFF' : dotColor }}
+                        />
+                        <span>{st.shortLabel}</span>
+                        <span
+                          className={`font-mono text-[10px] tabular-nums ${
+                            active ? 'text-white/85' : 'text-[var(--ls-muted)]'
+                          }`}
+                        >
+                          {badgeCount}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </nav>
+              ) : null}
+
               {snapshot ? (
                 <PixelOfficeCanvas
                   departmentCode={snapshot.department_code}

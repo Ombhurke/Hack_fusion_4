@@ -54,9 +54,8 @@ function availabilityDotColor(avail: string): string {
     case 'ready':
       return '#2E7D5B'
     case 'not_configured':
-      return '#B7791F'
     case 'degraded':
-      return '#C05621'
+      return '#94A3B8'
     default:
       return '#64748B'
   }
@@ -65,7 +64,7 @@ function availabilityDotColor(avail: string): string {
 function workPoseForStation(stationId: StationId, isWorking: boolean): 'typing' | 'reading' | 'presenting' | 'idle' {
   if (!isWorking) return 'idle'
   if (stationId === 'memory' || stationId === 'evidence' || stationId === 'contacts') return 'reading'
-  if (stationId === 'officer_review' || stationId === 'feedback') return 'presenting'
+  if (stationId === 'officer_review' || stationId === 'feedback' || stationId === 'field_ops') return 'presenting'
   return 'typing'
 }
 
@@ -81,6 +80,7 @@ function renderStationScene(
   h: number,
   isSelected: boolean,
   isTarget: boolean,
+  summary?: LiveOfficeStationSummary,
 ) {
   const cx = x + w / 2
   const ringStroke = isSelected ? '#24586D' : isTarget ? '#2E7D5B' : 'transparent'
@@ -106,79 +106,65 @@ function renderStationScene(
     case 'intake':
       furniture = (
         <g aria-hidden="true">
-          {/* Welcome mat */}
-          <rect x={x + 12} y={y + h - 22} width={34} height={14} rx={2} fill="#8C6D46" opacity={0.5} />
-          {/* Reception desk (warm wood top + slate front) */}
-          <rect x={x + 18} y={y + 42} width={w - 36} height={36} fill="#6B7280" stroke="#334155" strokeWidth={2} />
-          <rect x={x + 18} y={y + 38} width={w - 36} height={12} fill="#C8A98A" stroke="#785A3C" strokeWidth={1.5} />
-          {/* Swivel chair behind desk */}
+          <rect x={x + 10} y={y + h - 22} width={30} height={14} rx={2} fill="#8C6D46" opacity={0.5} />
+          <rect x={x + 12} y={y + 42} width={w - 24} height={36} fill="#6B7280" stroke="#334155" strokeWidth={2} />
+          <rect x={x + 12} y={y + 38} width={w - 24} height={12} fill="#C8A98A" stroke="#785A3C" strokeWidth={1.5} />
           <rect x={cx - 12} y={y + 24} width={24} height={14} rx={3} fill="#334155" />
-          {/* CRT Monitor */}
-          <rect x={cx - 22} y={y + 26} width={38} height={24} fill="#1E293B" stroke="#0F172A" strokeWidth={2} />
-          <rect x={cx - 18} y={y + 30} width={30} height={16} fill="#CFE8EF" />
-          <rect x={cx - 14} y={y + 34} width={16} height={2} fill="#24586D" />
-          <rect x={cx - 14} y={y + 39} width={22} height={2} fill="#64748B" />
-          {/* Inbox tray + stack */}
-          <rect x={x + 114} y={y + 42} width={32} height={20} fill="#F8FAFC" stroke="#475569" strokeWidth={1.5} />
-          <rect x={x + 119} y={y + 47} width={22} height={3} fill="#24586D" />
-          <rect x={x + 119} y={y + 53} width={18} height={3} fill="#64748B" />
+          <rect x={x + 22} y={y + 26} width={38} height={24} fill="#1E293B" stroke="#0F172A" strokeWidth={2} />
+          <rect x={x + 26} y={y + 30} width={30} height={16} fill="#CFE8EF" />
+          <rect x={x + 30} y={y + 34} width={16} height={2} fill="#24586D" />
+          <rect x={x + 30} y={y + 39} width={22} height={2} fill="#64748B" />
+          <rect x={x + w - 46} y={y + 42} width={28} height={20} fill="#F8FAFC" stroke="#475569" strokeWidth={1.5} />
+          <rect x={x + w - 42} y={y + 47} width={20} height={3} fill="#24586D" />
+          <rect x={x + w - 42} y={y + 53} width={16} height={3} fill="#64748B" />
         </g>
       )
       break
     case 'evidence':
       furniture = (
         <g aria-hidden="true">
-          {/* Cool tiled lab zone rug */}
           <rect x={x + 6} y={y + 24} width={w - 12} height={h - 32} rx={4} fill="#DCE7EC" stroke="#B6CAD3" strokeWidth={1} />
-          {/* Lab bench */}
-          <rect x={x + 16} y={y + 44} width={w - 32} height={30} fill="#E2E8F0" stroke="#334155" strokeWidth={2} />
-          <rect x={x + 16} y={y + 44} width={w - 32} height={6} fill="#FFFFFF" />
-          {/* Microscope */}
-          <rect x={x + 28} y={y + 26} width={8} height={22} fill="#334155" />
-          <rect x={x + 22} y={y + 46} width={22} height={6} fill="#0F172A" />
-          <rect x={x + 32} y={y + 23} width={16} height={7} fill="#24586D" />
-          {/* Specimen & photo cards */}
-          <rect x={x + 70} y={y + 34} width={34} height={32} fill="#FFFFFF" stroke="#475569" strokeWidth={1.5} />
-          <rect x={x + 75} y={y + 39} width={24} height={14} fill="#9FC3CF" />
-          <rect x={x + 75} y={y + 57} width={16} height={3} fill="#2E7D5B" />
-          {/* Case folder */}
-          <rect x={x + 114} y={y + 38} width={34} height={26} fill="#FEF3C7" stroke="#92400E" strokeWidth={1.5} />
-          <rect x={x + 114} y={y + 34} width={14} height={6} fill="#F59E0B" />
-          {/* Stool */}
-          <circle cx={x + 88} cy={y + 84} r={7} fill="#475569" stroke="#1E293B" strokeWidth={1.5} />
+          <rect x={x + 12} y={y + 44} width={w - 24} height={30} fill="#E2E8F0" stroke="#334155" strokeWidth={2} />
+          <rect x={x + 12} y={y + 44} width={w - 24} height={6} fill="#FFFFFF" />
+          <rect x={x + 22} y={y + 26} width={8} height={22} fill="#334155" />
+          <rect x={x + 16} y={y + 46} width={22} height={6} fill="#0F172A" />
+          <rect x={x + 26} y={y + 23} width={14} height={7} fill="#24586D" />
+          <rect x={x + 56} y={y + 34} width={32} height={32} fill="#FFFFFF" stroke="#475569" strokeWidth={1.5} />
+          <rect x={x + 60} y={y + 39} width={24} height={14} fill="#9FC3CF" />
+          <rect x={x + 60} y={y + 57} width={16} height={3} fill="#2E7D5B" />
+          <rect x={x + 98} y={y + 38} width={34} height={26} fill="#FEF3C7" stroke="#92400E" strokeWidth={1.5} />
+          <rect x={x + 98} y={y + 34} width={14} height={6} fill="#F59E0B" />
+          <circle cx={x + 72} cy={y + 84} r={7} fill="#475569" stroke="#1E293B" strokeWidth={1.5} />
         </g>
       )
       break
     case 'memory':
       furniture = (
         <g aria-hidden="true">
-          {/* Warm library carpet */}
           <rect x={x + 6} y={y + 24} width={w - 12} height={h - 30} rx={4} fill="#DDD6CB" opacity={0.65} />
-          {/* Tall dual wooden bookshelf */}
-          <rect x={x + 18} y={y + 24} width={w - 36} height={56} fill="#8C6D46" stroke="#4A3721" strokeWidth={2} />
-          <rect x={x + 24} y={y + 30} width={w - 48} height={20} fill="#2E2215" />
-          <rect x={x + 24} y={y + 54} width={w - 48} height={20} fill="#2E2215" />
-          {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
+          <rect x={x + 12} y={y + 24} width={w - 24} height={56} fill="#8C6D46" stroke="#4A3721" strokeWidth={2} />
+          <rect x={x + 18} y={y + 30} width={w - 36} height={20} fill="#2E2215" />
+          <rect x={x + 18} y={y + 54} width={w - 36} height={20} fill="#2E2215" />
+          {[0, 1, 2, 3, 4, 5, 6].map((i) => (
             <rect
               key={`t-${i}`}
-              x={x + 28 + i * 16}
+              x={x + 22 + i * 16}
               y={y + 32}
               width={11}
               height={18}
               fill={i % 4 === 0 ? '#24586D' : i % 4 === 1 ? '#4E7B6E' : i % 4 === 2 ? '#C28E5C' : '#64748B'}
             />
           ))}
-          {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
+          {[0, 1, 2, 3, 4, 5, 6].map((i) => (
             <rect
               key={`b-${i}`}
-              x={x + 28 + i * 16}
+              x={x + 22 + i * 16}
               y={y + 56}
               width={11}
               height={18}
               fill={i % 3 === 0 ? '#64748B' : i % 3 === 1 ? '#2E7D5B' : '#B45309'}
             />
           ))}
-          {/* Reading stool */}
           <rect x={cx - 10} y={y + 84} width={20} height={8} rx={2} fill="#785A3C" />
         </g>
       )
@@ -186,66 +172,135 @@ function renderStationScene(
     case 'contacts':
       furniture = (
         <g aria-hidden="true">
-          {/* Cork contact pinboard on wall */}
-          <rect x={x + 18} y={y + 24} width={54} height={28} fill="#D9B99B" stroke="#785A3C" strokeWidth={1.5} />
-          <rect x={x + 24} y={y + 29} width={16} height={10} fill="#FEF3C7" />
-          <rect x={x + 44} y={y + 31} width={20} height={12} fill="#E0F2FE" />
-          {/* Metal filing cabinet */}
-          <rect x={x + 80} y={y + 24} width={56} height={58} fill="#CBD5E1" stroke="#334155" strokeWidth={2} />
-          <rect x={x + 86} y={y + 30} width={44} height={18} fill="#F1F5F9" stroke="#64748B" strokeWidth={1.5} />
-          <rect x={x + 100} y={y + 37} width={16} height={4} fill="#24586D" />
-          <rect x={x + 86} y={y + 54} width={44} height={18} fill="#F1F5F9" stroke="#64748B" strokeWidth={1.5} />
-          <rect x={x + 100} y={y + 61} width={16} height={4} fill="#475569" />
-          {/* Desk phone */}
-          <rect x={x + 26} y={y + 60} width={34} height={18} rx={3} fill="#334155" />
-          <rect x={x + 30} y={y + 57} width={26} height={6} rx={2} fill="#475569" />
+          <rect x={x + 14} y={y + 24} width={48} height={28} fill="#D9B99B" stroke="#785A3C" strokeWidth={1.5} />
+          <rect x={x + 19} y={y + 29} width={14} height={10} fill="#FEF3C7" />
+          <rect x={x + 37} y={y + 31} width={18} height={12} fill="#E0F2FE" />
+          <rect x={x + 72} y={y + 24} width={64} height={58} fill="#CBD5E1" stroke="#334155" strokeWidth={2} />
+          <rect x={x + 78} y={y + 30} width={52} height={18} fill="#F1F5F9" stroke="#64748B" strokeWidth={1.5} />
+          <rect x={x + 96} y={y + 37} width={16} height={4} fill="#24586D" />
+          <rect x={x + 78} y={y + 54} width={52} height={18} fill="#F1F5F9" stroke="#64748B" strokeWidth={1.5} />
+          <rect x={x + 96} y={y + 61} width={16} height={4} fill="#475569" />
+          <rect x={x + 20} y={y + 60} width={36} height={18} rx={3} fill="#334155" />
+          <rect x={x + 25} y={y + 57} width={26} height={6} rx={2} fill="#475569" />
+        </g>
+      )
+      break
+    case 'field_ops':
+      furniture = (
+        <g aria-hidden="true">
+          {/* Dispatch rug */}
+          <rect x={x + 6} y={y + 24} width={w - 12} height={h - 32} rx={4} fill="#E6ECEA" stroke="#C1CFC9" strokeWidth={1} />
+          {/* Field visit schedule calendar board */}
+          <rect x={x + 14} y={y + 28} width={64} height={52} fill="#FFFFFF" stroke="#334155" strokeWidth={2} />
+          <rect x={x + 14} y={y + 28} width={64} height={11} fill="#24586D" />
+          {[0, 1, 2].map((col) =>
+            [0, 1].map((row) => (
+              <rect
+                key={`cal-${col}-${row}`}
+                x={x + 20 + col * 18}
+                y={y + 45 + row * 14}
+                width={13}
+                height={10}
+                rx={1}
+                fill={col === 1 && row === 0 ? '#2E7D5B' : col === 2 && row === 1 ? '#D97706' : '#E2E8F0'}
+              />
+            )),
+          )}
+          {/* Dispatch clipboard & hard-hat accent */}
+          <rect x={x + 88} y={y + 38} width={48} height={40} fill="#C8A98A" stroke="#785A3C" strokeWidth={1.5} />
+          <rect x={x + 94} y={y + 32} width={36} height={42} fill="#FFFFFF" stroke="#475569" strokeWidth={1.5} />
+          <rect x={x + 104} y={y + 28} width={16} height={6} rx={1} fill="#334155" />
+          <rect x={x + 100} y={y + 41} width={24} height={3} fill="#24586D" />
+          <rect x={x + 100} y={y + 49} width={18} height={3} fill="#2E7D5B" />
+          <rect x={x + 100} y={y + 57} width={22} height={3} fill="#94A3B8" />
+          <rect x={x + 100} y={y + 64} width={12} height={3} fill="#D97706" />
         </g>
       )
       break
     case 'queue':
       furniture = (
         <g aria-hidden="true">
-          {/* Kanban / queue bulletin board */}
           <rect x={x + 16} y={y + 30} width={w - 32} height={66} fill="#F8FAFC" stroke="#334155" strokeWidth={2.5} />
-          <rect x={x + 22} y={y + 36} width={42} height={10} fill="#E2E8F0" />
-          <rect x={x + 68} y={y + 36} width={42} height={10} fill="#FEF3C7" />
-          <rect x={x + 114} y={y + 36} width={42} height={10} fill="#D1FAE5" />
-          <rect x={x + 24} y={y + 51} width={38} height={12} rx={1} fill="#24586D" />
-          <rect x={x + 24} y={y + 67} width={38} height={12} rx={1} fill="#64748B" />
-          <rect x={x + 70} y={y + 51} width={38} height={12} rx={1} fill="#D97706" />
-          <rect x={x + 116} y={y + 51} width={38} height={12} rx={1} fill="#2E7D5B" />
-          {/* Tiny wall clock */}
+          <rect x={x + 22} y={y + 36} width={46} height={10} fill="#E2E8F0" />
+          <rect x={x + 71} y={y + 36} width={46} height={10} fill="#FEF3C7" />
+          <rect x={x + 120} y={y + 36} width={46} height={10} fill="#D1FAE5" />
+          <rect x={x + 24} y={y + 51} width={42} height={12} rx={1} fill="#24586D" />
+          <rect x={x + 24} y={y + 67} width={42} height={12} rx={1} fill="#64748B" />
+          <rect x={x + 73} y={y + 51} width={42} height={12} rx={1} fill="#D97706" />
+          <rect x={x + 122} y={y + 51} width={42} height={12} rx={1} fill="#2E7D5B" />
           <circle cx={x + w - 26} cy={y + 20} r={8} fill="#FFFFFF" stroke="#334155" strokeWidth={1.5} />
           <line x1={x + w - 26} y1={y + 20} x2={x + w - 26} y2={y + 15} stroke="#24586D" strokeWidth={1.5} />
           <line x1={x + w - 26} y1={y + 20} x2={x + w - 22} y2={y + 20} stroke="#334155" strokeWidth={1.5} />
         </g>
       )
       break
-    case 'comms':
+    case 'comms': {
+      const gmailCap = summary?.capabilities.find((c) => c.capability_id === 'comms.gmail.email')
+      const metaWaCap = summary?.capabilities.find(
+        (c) => c.capability_id === 'comms.whatsapp.meta_cloud',
+      )
+      const twilioWaCap = summary?.capabilities.find(
+        (c) => c.capability_id === 'comms.whatsapp.read',
+      )
+      const activeWaCap = metaWaCap ?? twilioWaCap
+      const voiceCap = summary?.capabilities.find(
+        (c) => c.capability_id === 'comms.voice.fallback',
+      )
+      const gmailAvail = gmailCap?.availability ?? 'not_configured'
+      const waAvail = activeWaCap?.availability ?? 'not_available'
+      const voiceAvail = voiceCap?.availability ?? 'not_configured'
+      const waLabel = activeWaCap?.provider === 'meta_cloud' ? 'WA Cloud' : 'WA slot'
+      const waStatusText =
+        waAvail === 'ready'
+          ? 'Live'
+          : waAvail === 'degraded'
+            ? 'Standby'
+            : waAvail === 'not_configured'
+              ? 'Off'
+              : 'Plug-in'
+      const waScreenFill =
+        waAvail === 'ready' ? '#DCFCE7' : waAvail === 'degraded' ? '#E2E8F0' : '#1E293B'
+      const waScreenInk =
+        waAvail === 'ready' ? '#166534' : waAvail === 'degraded' ? '#334155' : '#94A3B8'
+      const gmailScreenFill =
+        gmailAvail === 'ready' ? '#E0F2FE' : gmailAvail === 'degraded' ? '#E2E8F0' : '#334155'
+      const gmailLineStroke = gmailAvail === 'ready' ? '#24586D' : '#CBD5E1'
+
       furniture = (
         <g aria-hidden="true">
-          {/* Wide dual-monitor desk */}
           <rect x={x + 14} y={y + 60} width={w - 28} height={34} fill="#CBD5E1" stroke="#334155" strokeWidth={2} />
           <rect x={x + 14} y={y + 56} width={w - 28} height={8} fill="#C8A98A" stroke="#785A3C" strokeWidth={1.2} />
-          {/* Gmail monitor (live) */}
-          <rect x={x + 24} y={y + 28} width={60} height={36} fill="#1E293B" stroke="#0F172A" strokeWidth={2} />
-          <rect x={x + 28} y={y + 32} width={52} height={28} fill="#E0F2FE" />
-          <path d={`M ${x + 30} ${y + 36} L ${x + 54} ${y + 50} L ${x + 78} ${y + 36}`} fill="none" stroke="#24586D" strokeWidth={2} />
+          {/* Gmail monitor (state-driven) */}
+          <rect x={x + 22} y={y + 28} width={64} height={36} fill="#1E293B" stroke="#0F172A" strokeWidth={2} />
+          <rect x={x + 26} y={y + 32} width={56} height={28} fill={gmailScreenFill} />
+          <path d={`M ${x + 30} ${y + 36} L ${x + 54} ${y + 50} L ${x + 78} ${y + 36}`} fill="none" stroke={gmailLineStroke} strokeWidth={2} />
           <text x={x + 54} y={y + 82} textAnchor="middle" fontSize={8.5} fill="#0F172A" fontFamily="monospace">
             Gmail
           </text>
-          {/* WhatsApp plug-in slot (honest unplugged boundary) */}
-          <rect x={x + 98} y={y + 28} width={62} height={36} fill="#334155" stroke="#64748B" strokeWidth={2} strokeDasharray="4 2" />
-          <rect x={x + 102} y={y + 32} width={54} height={28} fill="#1E293B" />
-          <text x={x + 129} y={y + 49} textAnchor="middle" fontSize={8} fill="#94A3B8" fontFamily="monospace">
-            WA slot
+          {/* WhatsApp monitor (Meta Cloud / Twilio state-driven) */}
+          <rect
+            x={x + 98}
+            y={y + 28}
+            width={68}
+            height={36}
+            fill="#334155"
+            stroke={waAvail === 'ready' ? '#166534' : '#64748B'}
+            strokeWidth={2}
+            strokeDasharray={waAvail === 'not_available' ? '4 2' : undefined}
+          />
+          <rect x={x + 102} y={y + 32} width={60} height={28} fill={waScreenFill} />
+          <text x={x + 132} y={y + 49} textAnchor="middle" fontSize={8} fontWeight={600} fill={waScreenInk} fontFamily="monospace">
+            {waLabel}
           </text>
-          <text x={x + 129} y={y + 82} textAnchor="middle" fontSize={8.5} fill="#64748B" fontFamily="monospace">
-            Plug-in
+          <text x={x + 132} y={y + 82} textAnchor="middle" fontSize={8.5} fill={waAvail === 'ready' ? '#166534' : '#64748B'} fontFamily="monospace">
+            {waStatusText}
           </text>
+          {/* Voice fallback handset status chip */}
+          <circle cx={x + w - 18} cy={y + 16} r={5} fill={availabilityDotColor(voiceAvail)} stroke="#FFFFFF" strokeWidth={1.2} />
         </g>
       )
       break
+    }
     case 'feedback':
       furniture = (
         <g aria-hidden="true">
@@ -567,7 +622,18 @@ export const PixelOfficeCanvas: React.FC<PixelOfficeCanvasProps> = ({
               if (st.stationId === 'officer_review') {
                 return `${(sum?.queue_count ?? 0) + (sum?.waiting_count ?? 0)} review`
               }
-              if (st.stationId === 'feedback') return `${sum?.waiting_count ?? 0} active`
+              if (st.stationId === 'field_ops') {
+                const open = (sum?.active_count ?? 0) + (sum?.queue_count ?? 0)
+                return open > 0 ? `${open} active · ${sum?.history_count ?? 0}` : `${sum?.history_count ?? 0}`
+              }
+              if (st.stationId === 'comms') {
+                const q = sum?.queue_count ?? 0
+                return q > 0 ? `${sum?.history_count ?? 0} · ${q} queued` : `${sum?.history_count ?? 0}`
+              }
+              if (st.stationId === 'feedback') {
+                const act = sum?.waiting_count ?? 0
+                return act > 0 ? `${act} active` : `${sum?.history_count ?? 0}`
+              }
               if (st.stationId === 'memory') return `${sum?.history_count ?? 0} · ${sum?.queue_count ?? 0} pend`
               return `${sum?.history_count ?? 0}`
             })()
@@ -586,11 +652,11 @@ export const PixelOfficeCanvas: React.FC<PixelOfficeCanvasProps> = ({
                     onSelectStation(st.stationId)
                   }
                 }}
-                className="cursor-pointer outline-none"
+                className="cursor-pointer outline-none focus-visible:[&>rect.ls-hit]:stroke-[#24586D]"
               >
                 {/* Invisible full hit area */}
-                <rect x={st.x} y={st.y} width={st.width} height={st.height} fill="transparent" />
-                {renderStationScene(st.stationId, st.x, st.y, st.width, st.height, isSelected, isTarget)}
+                <rect className="ls-hit" x={st.x} y={st.y} width={st.width} height={st.height} fill="transparent" stroke="transparent" strokeWidth={2} rx={6} />
+                {renderStationScene(st.stationId, st.x, st.y, st.width, st.height, isSelected, isTarget, sum)}
 
                 {/* Crisp floating label chip on top edge */}
                 <rect
