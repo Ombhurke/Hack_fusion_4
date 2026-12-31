@@ -85,9 +85,47 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        import threading
+        from datetime import UTC, datetime, timedelta
+
+        stop_event = threading.Event()
+        sweep_thread: threading.Thread | None = None
+        if (
+            (app_settings.app_env or "").strip().lower() == "production"
+            and (app_settings.communication_orchestrator_mode or "python").strip().lower()
+            == "python"
+        ):
+            from app.features.communications.live_local_dispatch import (
+                _should_run_bridge,
+                sweep_missing_worker_dispatches,
+            )
+
+            if _should_run_bridge(app_settings):
+                since_utc = datetime.now(UTC) - timedelta(minutes=2)
+
+                def _embedded_sweep_loop() -> None:
+                    log = logging.getLogger("loksuno.embedded_worker")
+                    log.info("Started embedded worker-dispatch reconciliation loop")
+                    while not stop_event.wait(30.0):
+                        try:
+                            sweep_missing_worker_dispatches(
+                                app_settings, since_utc=since_utc, limit=10
+                            )
+                        except Exception:
+                            log.warning("Embedded worker-dispatch sweep error", exc_info=True)
+
+                sweep_thread = threading.Thread(
+                    target=_embedded_sweep_loop,
+                    daemon=True,
+                    name="loksuno-embedded-sweep",
+                )
+                sweep_thread.start()
         try:
             yield
         finally:
+            stop_event.set()
+            if sweep_thread is not None:
+                sweep_thread.join(timeout=2.0)
             shutdown_langfuse()
 
     application = FastAPI(
