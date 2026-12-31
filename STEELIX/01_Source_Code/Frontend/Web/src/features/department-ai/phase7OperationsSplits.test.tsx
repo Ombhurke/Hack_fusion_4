@@ -119,6 +119,17 @@ describe('Phase 7 Operations Controls, Rollback & Department Split UI', () => {
       pending_approvals_count: 1,
       recent_audit_events: [
         {
+          id: 'audit-triage',
+          actor_kind: 'agent',
+          action: 'grievance.classified_and_evaluated',
+          target_table: 'app.grievance_triage_runs',
+          target_id: 'triage-1',
+          outcome: 'SUCCEEDED',
+          metadata: {},
+          model_confidence: 0.736,
+          created_at: '2026-12-04T15:06:00Z',
+        },
+        {
           id: 'audit-1',
           actor_kind: 'admin',
           action: 'department_ai.revision_rolled_back',
@@ -169,6 +180,8 @@ describe('Phase 7 Operations Controls, Rollback & Department Split UI', () => {
       expect(screen.getByText('Status: DEGRADED')).toBeInTheDocument()
       expect(screen.getByText('unconfigured')).toBeInTheDocument()
       expect(screen.getByText('3 / 100')).toBeInTheDocument()
+      expect(screen.getByText('73.6%')).toBeVisible()
+      expect(screen.getByText('No model score available')).toBeInTheDocument()
     })
 
     fireEvent.click(screen.getByRole('button', { name: 'Force Retry DLQ' }))

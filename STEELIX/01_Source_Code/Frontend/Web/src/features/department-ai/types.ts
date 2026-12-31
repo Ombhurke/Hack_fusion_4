@@ -1285,6 +1285,7 @@ export interface RecentAuditItem {
   target_id: string
   outcome: string
   metadata: Record<string, unknown>
+  model_confidence?: number | null
   created_at: string
 }
 

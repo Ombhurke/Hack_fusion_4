@@ -8,10 +8,13 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, time, timedelta
 from unittest.mock import patch
 
+import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
 from app.core.auth import AuthenticatedCitizen, get_current_citizen
 from app.core.config import Settings
+from app.features.work_orders.schemas import WorkOrderWorkspaceResponse
 from app.main import create_app
 
 
@@ -174,6 +177,21 @@ def _work_order_row(
         now,
         now,
     )
+
+
+def test_workspace_schema_resolves_v4_task_priority() -> None:
+    schema = WorkOrderWorkspaceResponse.model_json_schema()
+    assert "v4_tasks" in schema["properties"]
+    task = {"id": "1", "task_id": "T1", "case_id": "C1", "title": "Repair", "status": "PLANNED"}
+    for priority in ("LOW", "MEDIUM", "HIGH", "CRITICAL", None):
+        workspace = WorkOrderWorkspaceResponse.model_validate(
+            {"kpis": {}, "v4_tasks": [{**task, "priority": priority}]}
+        )
+        assert workspace.v4_tasks[0].priority == priority
+    with pytest.raises(ValidationError, match="priority"):
+        WorkOrderWorkspaceResponse.model_validate(
+            {"kpis": {}, "v4_tasks": [{**task, "priority": "UNKNOWN"}]}
+        )
 
 
 def test_group4_contractor_directory_crud_and_cross_dept_blocked() -> None:

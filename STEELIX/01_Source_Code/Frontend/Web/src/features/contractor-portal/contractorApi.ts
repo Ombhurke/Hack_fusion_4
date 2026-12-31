@@ -79,6 +79,31 @@ export interface ContractorCompletionEvidenceItem {
   submitted_at: string
 }
 
+export interface BeforeAfterLocationComparison {
+  status:
+    | 'MATCHED'
+    | 'OUTSIDE_RANGE'
+    | 'MISSING_BEFORE_PHOTO'
+    | 'MISSING_AFTER_PHOTO'
+    | 'MISSING_BEFORE_GPS'
+    | 'MISSING_AFTER_GPS'
+    | 'MISSING_BOTH_GPS'
+  distance_meters: number | null
+  max_radius_meters: number
+  flag_for_review: boolean
+  before_evidence_id: string | null
+  before_filename: string | null
+  before_latitude: number | null
+  before_longitude: number | null
+  before_source: string | null
+  after_evidence_id: string | null
+  after_filename: string | null
+  after_latitude: number | null
+  after_longitude: number | null
+  after_source: string | null
+  summary: string
+}
+
 export interface ContractorAssignmentItem {
   id: string
   grievance_id: string
@@ -113,6 +138,7 @@ export interface ContractorAssignmentItem {
   confirmation_link_preview: string | null
   communications: ContractorCommunicationLogItem[]
   evidence: ContractorCompletionEvidenceItem[]
+  before_after_comparison?: BeforeAfterLocationComparison | null
   created_at: string
   updated_at: string
 }
@@ -158,6 +184,7 @@ export interface ContractorPortalAssignmentView {
   confirmation_decision_note: string | null
   confirmed_at: string | null
   evidence: ContractorCompletionEvidenceItem[]
+  before_after_comparison?: BeforeAfterLocationComparison | null
 }
 
 /** Advisory BEFORE / AFTER photo comparison. Officer endpoint only; never show it to a contractor. */
@@ -333,21 +360,37 @@ export async function triggerContractorTimeoutSweep(
   )
 }
 
+function portalBasePath(sandbox?: boolean): string {
+  return sandbox
+    ? `${API_V1_BASE}/contractor-portal/offline-sandbox/assignments`
+    : `${API_V1_BASE}/contractor-portal/assignments`
+}
+
+export function buildOfflineSandboxPreviewUrl(
+  assignmentId: string,
+  evidenceId: string,
+  token: string,
+): string {
+  return `${portalBasePath(true)}/${encodeURIComponent(assignmentId)}/evidence/${encodeURIComponent(evidenceId)}/preview?token=${encodeURIComponent(token)}`
+}
+
 export async function fetchContractorPortalAssignment(
   assignmentId: string,
   token: string,
+  options?: { sandbox?: boolean },
 ): Promise<ContractorPortalAssignmentView> {
   return publicJson<ContractorPortalAssignmentView>(
-    `${API_V1_BASE}/contractor-portal/assignments/${encodeURIComponent(assignmentId)}?token=${encodeURIComponent(token)}`,
+    `${portalBasePath(options?.sandbox)}/${encodeURIComponent(assignmentId)}?token=${encodeURIComponent(token)}`,
   )
 }
 
 export async function respondViaContractorPortal(
   assignmentId: string,
   payload: { decision: 'ACCEPT' | 'REJECT' | 'START_WORK'; note?: string; token: string },
+  options?: { sandbox?: boolean },
 ): Promise<ContractorAssignmentItem> {
   return publicJson<ContractorAssignmentItem>(
-    `${API_V1_BASE}/contractor-portal/assignments/${encodeURIComponent(assignmentId)}/respond`,
+    `${portalBasePath(options?.sandbox)}/${encodeURIComponent(assignmentId)}/respond`,
     {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -358,12 +401,40 @@ export async function respondViaContractorPortal(
 export async function uploadEvidenceViaContractorPortal(
   assignmentId: string,
   formData: FormData,
+  options?: { sandbox?: boolean },
 ): Promise<ContractorCompletionEvidenceItem> {
   return publicJson<ContractorCompletionEvidenceItem>(
-    `${API_V1_BASE}/contractor-portal/assignments/${encodeURIComponent(assignmentId)}/evidence`,
+    `${portalBasePath(options?.sandbox)}/${encodeURIComponent(assignmentId)}/evidence`,
     {
       method: 'POST',
       body: formData,
     },
+  )
+}
+
+export async function resetOfflineSandboxPortal(
+  assignmentId: string,
+  token: string,
+  params?: {
+    siteLatitude?: number
+    siteLongitude?: number
+    maxRadiusMeters?: number
+    clearEvidence?: boolean
+  },
+): Promise<ContractorPortalAssignmentView> {
+  const qs = new URLSearchParams({ token })
+  if (typeof params?.siteLatitude === 'number' && typeof params?.siteLongitude === 'number') {
+    qs.set('site_latitude', String(params.siteLatitude))
+    qs.set('site_longitude', String(params.siteLongitude))
+  }
+  if (typeof params?.maxRadiusMeters === 'number') {
+    qs.set('max_radius_meters', String(params.maxRadiusMeters))
+  }
+  if (typeof params?.clearEvidence === 'boolean') {
+    qs.set('clear_evidence', String(params.clearEvidence))
+  }
+  return publicJson<ContractorPortalAssignmentView>(
+    `${portalBasePath(true)}/${encodeURIComponent(assignmentId)}/reset?${qs.toString()}`,
+    { method: 'POST' },
   )
 }

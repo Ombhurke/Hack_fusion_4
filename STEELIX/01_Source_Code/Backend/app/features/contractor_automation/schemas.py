@@ -108,6 +108,36 @@ class ContractorCompletionEvidenceItem(BaseModel):
     submitted_at: datetime
 
 
+class BeforeAfterLocationComparison(BaseModel):
+    """Pairwise distance check between the latest active BEFORE and AFTER photographs."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal[
+        "MATCHED",
+        "OUTSIDE_RANGE",
+        "MISSING_BEFORE_PHOTO",
+        "MISSING_AFTER_PHOTO",
+        "MISSING_BEFORE_GPS",
+        "MISSING_AFTER_GPS",
+        "MISSING_BOTH_GPS",
+    ]
+    distance_meters: float | None = None
+    max_radius_meters: float = 150.0
+    flag_for_review: bool = True
+    before_evidence_id: str | None = None
+    before_filename: str | None = None
+    before_latitude: float | None = None
+    before_longitude: float | None = None
+    before_source: str | None = None
+    after_evidence_id: str | None = None
+    after_filename: str | None = None
+    after_latitude: float | None = None
+    after_longitude: float | None = None
+    after_source: str | None = None
+    summary: str
+
+
 class ContractorAssignmentItem(BaseModel):
     """Full Group 3 assignment record with contractor info, communications, and evidence."""
 
@@ -146,6 +176,7 @@ class ContractorAssignmentItem(BaseModel):
     confirmation_link_preview: str | None = None
     communications: list[ContractorCommunicationLogItem] = Field(default_factory=list)
     evidence: list[ContractorCompletionEvidenceItem] = Field(default_factory=list)
+    before_after_comparison: BeforeAfterLocationComparison | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -255,6 +286,7 @@ class ContractorPortalAssignmentView(BaseModel):
     confirmation_decision_note: str | None = None
     confirmed_at: datetime | None = None
     evidence: list[ContractorCompletionEvidenceItem] = Field(default_factory=list)
+    before_after_comparison: BeforeAfterLocationComparison | None = None
 
 
 class ContractorDashboardSummary(BaseModel):

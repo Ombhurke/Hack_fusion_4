@@ -5,6 +5,7 @@ import {
   fetchActiveFieldContacts,
   type FieldContactRecord,
 } from '../department-ai/fieldworkApi'
+import { BeforeAfterLocationCard } from './BeforeAfterLocationCard'
 import {
   createContractorAssignment,
   fetchContractorWorkspace,
@@ -539,6 +540,9 @@ export const ContractorAutomationPanel: React.FC<ContractorAutomationPanelProps>
                   <p className="font-semibold text-[var(--ls-ink)]">
                     Completion Evidence ({a.evidence.length})
                   </p>
+                  {a.before_after_comparison ? (
+                    <BeforeAfterLocationCard comparison={a.before_after_comparison} />
+                  ) : null}
                   {a.evidence.map((ev) => (
                     <div
                       key={ev.id}
@@ -555,13 +559,14 @@ export const ContractorAutomationPanel: React.FC<ContractorAutomationPanelProps>
                             tone={statusTone(ev.verification_status)}
                           />
                         </div>
-                        <p className="text-[11px] text-[var(--ls-muted)]">
+                        <p className="font-mono text-[11px] tabular-nums text-[var(--ls-muted)]">
                           Submitted {formatDateTime(ev.submitted_at)} ·{' '}
+                          {ev.gps_latitude !== null && ev.gps_longitude !== null
+                            ? `${ev.gps_latitude.toFixed(6)}, ${ev.gps_longitude.toFixed(6)} (${ev.gps_source})`
+                            : 'GPS metadata unavailable'}
                           {ev.gps_verification_status
-                            ? `${ev.gps_verification_status}${typeof ev.gps_distance_meters === 'number' ? ` (${Math.round(ev.gps_distance_meters)}m / 150m)` : ''}`
-                            : ev.gps_latitude !== null && ev.gps_longitude !== null
-                              ? `GPS: ${ev.gps_latitude}, ${ev.gps_longitude} (${ev.gps_source})`
-                              : 'GPS metadata unavailable'}
+                            ? ` · ${ev.gps_verification_status}${typeof ev.gps_distance_meters === 'number' ? ` (${ev.gps_distance_meters.toFixed(1)} m / 150 m)` : ''}`
+                            : ''}
                         </p>
                         {ev.review_reason ? (
                           <p className="text-[11px] text-[var(--ls-muted)]">Review note: {ev.review_reason}</p>

@@ -22,7 +22,7 @@ from fastapi import (
 from app.core.auth import AuthenticatedCitizen, get_current_citizen
 from app.core.config import Settings, get_settings
 from app.core.database import open_rls_transaction
-from app.features.contractor_automation import service
+from app.features.contractor_automation import offline_sandbox, service
 from app.features.contractor_automation.schemas import (
     ContractorAssignmentItem,
     ContractorCompletionEvidenceItem,
@@ -213,10 +213,7 @@ def contractor_token_respond(
     )
 
 
-@router.post(
-    "/contractor-portal/assignments/{assignment_id}/evidence",
-    response_model=ContractorCompletionEvidenceItem,
-)
+@router.post("/contractor-portal/assignments/{assignment_id}/evidence", response_model=ContractorCompletionEvidenceItem)
 async def contractor_token_upload_evidence(
     assignment_id: uuid.UUID,
     token: str = Form(..., min_length=8, max_length=256),
@@ -240,6 +237,106 @@ async def contractor_token_upload_evidence(
         device_longitude=device_longitude,
         settings=settings,
         token=token,
+    )
+
+
+# === Strictly Local Dev-Only Offline Sandbox (HTTP 404 in production) ===
+
+
+@router.get(
+    "/contractor-portal/offline-sandbox/assignments/{assignment_id}",
+    response_model=ContractorPortalAssignmentView,
+)
+def read_offline_sandbox_assignment_route(
+    assignment_id: uuid.UUID,
+    token: str = Query(..., min_length=8, max_length=512),
+    settings: Settings = Depends(get_settings),
+) -> ContractorPortalAssignmentView:
+    """Read local in-memory contractor test assignment (zero DB/cloud writes)."""
+    return offline_sandbox.get_offline_sandbox_assignment(assignment_id, token, settings)
+
+
+@router.post(
+    "/contractor-portal/offline-sandbox/assignments/{assignment_id}/respond",
+    response_model=ContractorAssignmentItem,
+)
+def respond_offline_sandbox_assignment_route(
+    assignment_id: uuid.UUID,
+    payload: ContractorRespondRequest,
+    settings: Settings = Depends(get_settings),
+) -> ContractorAssignmentItem:
+    """Apply ACCEPT / REJECT / START_WORK in memory for offline testing."""
+    return offline_sandbox.respond_offline_sandbox_assignment(assignment_id, payload, settings)
+
+
+@router.post(
+    "/contractor-portal/offline-sandbox/assignments/{assignment_id}/evidence",
+    response_model=ContractorCompletionEvidenceItem,
+)
+async def upload_offline_sandbox_evidence_route(
+    assignment_id: uuid.UUID,
+    token: str = Form(..., min_length=8, max_length=512),
+    file: UploadFile = File(...),
+    completion_notes: str = Form(default=""),
+    evidence_role: str = Form(default="AFTER"),
+    device_latitude: float | None = Form(default=None),
+    device_longitude: float | None = Form(default=None),
+    settings: Settings = Depends(get_settings),
+) -> ContractorCompletionEvidenceItem:
+    """Run real EXIF GPS extraction & BEFORE/AFTER distance check strictly in memory."""
+    raw = await file.read()
+    return offline_sandbox.upload_offline_sandbox_evidence(
+        assignment_id=assignment_id,
+        token=token,
+        filename=file.filename,
+        content_type=file.content_type,
+        raw_bytes=raw,
+        completion_notes=completion_notes,
+        evidence_role=evidence_role,
+        device_latitude=device_latitude,
+        device_longitude=device_longitude,
+        settings=settings,
+    )
+
+
+@router.get(
+    "/contractor-portal/offline-sandbox/assignments/{assignment_id}/evidence/{evidence_id}/preview",
+)
+def preview_offline_sandbox_evidence_route(
+    assignment_id: uuid.UUID,
+    evidence_id: uuid.UUID,
+    token: str = Query(..., min_length=8, max_length=512),
+    settings: Settings = Depends(get_settings),
+) -> Response:
+    """Serve sanitized in-memory photo preview for offline sandbox testing."""
+    data, mime = offline_sandbox.get_offline_sandbox_preview(
+        assignment_id, evidence_id, token, settings
+    )
+    return Response(content=data, media_type=mime)
+
+
+@router.post(
+    "/contractor-portal/offline-sandbox/assignments/{assignment_id}/reset",
+    response_model=ContractorPortalAssignmentView,
+)
+def reset_offline_sandbox_route(
+    assignment_id: uuid.UUID,
+    token: str = Query(..., min_length=8, max_length=512),
+    site_latitude: float | None = Query(default=None),
+    site_longitude: float | None = Query(default=None),
+    max_radius_meters: float | None = Query(default=None),
+    clear_evidence: bool = Query(default=True),
+    settings: Settings = Depends(get_settings),
+) -> ContractorPortalAssignmentView:
+    """Reset offline sandbox photos or update the reference site coordinates."""
+    return offline_sandbox.reset_offline_sandbox(
+        assignment_id,
+        token,
+        settings,
+        site_latitude=site_latitude,
+        site_longitude=site_longitude,
+        max_radius_meters=max_radius_meters,
+        clear_evidence=clear_evidence,
     )
 
 

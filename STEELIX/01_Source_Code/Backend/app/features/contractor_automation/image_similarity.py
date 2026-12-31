@@ -232,14 +232,17 @@ def assess_before_after(
         and visual.change_pct < DUPLICATE_MAX_CHANGE_PCT
         and visual.local_change_pct < DUPLICATE_MAX_LOCAL_CHANGE_PCT
     )
-    off_site = site_distance_metres is not None and site_distance_metres > proximity.radius_meters
+    off_site = (
+        site_distance_metres is not None and site_distance_metres > proximity.max_radius_meters
+    )
     if visual.change_pct < VISIBLE_CHANGE_MIN_PCT:
         flags.append("VERY_LOW_VISUAL_CHANGE")
     if visual.scene_pct < SAME_SCENE_MIN_PCT:
         flags.append("DIFFERENT_SCENE_ANGLE")
     if proximity.status == "OUTSIDE_RANGE":
         flags.append("GPS_OUTSIDE_RANGE")
-    if proximity.status == "GPS_MISSING":
+    gps_missing = proximity.status.startswith("MISSING_")
+    if gps_missing:
         flags.append("GPS_MISSING")
     if off_site:
         flags.append("SITE_OUTSIDE_RANGE")
@@ -261,7 +264,7 @@ def assess_before_after(
         text = (
             f"Photo taken {_metres(site_distance_metres or 0.0)} from the reported place ({looks})"
         )
-    elif proximity.status == "GPS_MISSING":
+    elif gps_missing:
         verdict, cap = "GPS_MISSING_REVIEW", GPS_MISSING_SCORE_CAP
         text = f"GPS missing, check by eye ({looks})"
     elif visual.scene_pct < SAME_SCENE_MIN_PCT:
@@ -276,7 +279,7 @@ def assess_before_after(
 
     near = 0.0
     if proximity.status == "MATCHED" and distance is not None and not off_site:
-        near = 1 - 0.3 * distance / max(proximity.radius_meters, 1.0)
+        near = 1 - 0.3 * distance / max(proximity.max_radius_meters, 1.0)
     points = (
         GPS_POINTS * near
         + SCENE_POINTS * visual.scene_pct / 100
