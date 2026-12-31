@@ -3,6 +3,7 @@ import { InlineNotice, StatusBadge } from '../../../components/ui'
 import { navigateSpa } from '../../ai-support/tourEngine'
 import { STATE_VISUALS, WORKFLOW_STATIONS, type StationId, type StationRuntimeState } from '../agenticEventMapper'
 import type { Pick } from './cityEngine'
+import { NONE_LOCATED, type LocatedCases } from './caseLocations'
 import { MAPS, type CityMap } from './cityMap'
 import { confirmedIncident, currentStage, INFRA_LABELS, infraFor, mapOf, OPERATIONAL_LABELS, operationalState, shortArea, stageLabel, type PlacedCase } from './cityModel'
 import { EvidenceCompare } from './EvidenceCompare'
@@ -47,6 +48,8 @@ const Decisions: React.FC<{ events: OperationsEvent[] }> = ({ events }) => {
 
 export const GrievanceInspector: React.FC<{
   record: CityCase
+  /** Where the case stands now. Without it, the last recorded event decides. */
+  stage?: StationId | null
   execution: Execution | null
   executionError: string | null
   incidents: Incident[]
@@ -56,7 +59,7 @@ export const GrievanceInspector: React.FC<{
   onShowLinked?: () => void
   onOpenIncident?: (id: string) => void
   onClose: () => void
-}> = ({ record: c, execution, executionError, incidents, replaying = false, linked = [], onShowLinked, onOpenIncident, onClose }) => {
+}> = ({ record: c, stage, execution, executionError, incidents, replaying = false, linked = [], onShowLinked, onOpenIncident, onClose }) => {
   const [comparing, setComparing] = useState(false)
   const history = execution?.events ?? c.recent_events
   const lastRun = history.filter((e) => e.category === 'ai_execution').at(-1)
@@ -76,7 +79,7 @@ export const GrievanceInspector: React.FC<{
           ['Status', humanize(c.status)],
           ['Policy version', c.policy_version],
           ['Confirmed incident', c.shared_incident_id ? `Shared with ${linked.length - 1} other ${linked.length === 2 ? 'case' : 'cases'} here` : 'None'],
-          ['Current stage', stageLabel(currentStage(history))],
+          ['Current stage', stageLabel(stage ?? currentStage(history))],
           ['Location', locationText(c)],
           ['Resolution due', <Age at={c.sla_due_at} missing="No deadline recorded" />],
           ['Last update', <Age at={c.updated_at} />],
@@ -226,18 +229,19 @@ export const GroupInspector: React.FC<{ cases: CityCase[]; onOpen: (id: string) 
 )
 
 /** Cases that have no pin on the map in view, with the reason. They are never given a made-up place. */
-export const ElsewherePanel: React.FC<{ cases: CityCase[]; map: CityMap; onSelect: (id: string) => void }> = ({ cases, map, onSelect }) => {
+export const ElsewherePanel: React.FC<{ cases: CityCase[]; map: CityMap; located?: LocatedCases; onSelect: (id: string) => void }> = ({ cases, map, located = NONE_LOCATED, onSelect }) => {
   const groups: [string, CityCase[]][] = [
-    ...MAPS.filter((m) => m !== map).map((m): [string, CityCase[]] => [`On another map: ${m.name}`, cases.filter((c) => mapOf(c) === m)]),
+    ...MAPS.filter((m) => m !== map).map((m): [string, CityCase[]] => [`On another map: ${m.name}`, cases.filter((c) => mapOf(c, located) === m)]),
     ['Exact place is outside every map', cases.filter((c) => c.position && !mapOf(c))],
-    ['Only an area name was given', cases.filter((c) => !c.position && c.area_label)],
+    ['Address is outside every map', cases.filter((c) => located.has(c.grievance_id) && !mapOf(c, located))],
+    ['Only an area name was given', cases.filter((c) => !c.position && c.area_label && !located.has(c.grievance_id))],
     ['Place not given or hidden', cases.filter((c) => !c.position && !c.area_label)],
   ]
   const shown = groups.filter(([, list]) => list.length)
   const total = shown.reduce((n, [, list]) => n + list.length, 0)
   if (!total) return null
   return (
-    <Panel title={`Not on this map (${total})`} note="Missing verified pin.">
+    <Panel title={`Not on this map (${total})`} note="Their place is elsewhere or not known.">
       <div className="space-y-2">
         {shown.map(([label, list]) => (
           <details key={label} className="rounded-[var(--ls-radius-control)] border border-[var(--ls-divider)] px-3 py-2">

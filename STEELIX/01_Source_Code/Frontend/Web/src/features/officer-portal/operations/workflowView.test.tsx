@@ -3,9 +3,9 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { AgenticCommandCenterPage } from '../AgenticCommandCenterPage'
 import { MAPS } from './cityMap'
 import { cityCase, event } from './testData'
-import type { OperationsEvent } from './operationsApi'
+import type { CityCase, OperationsEvent } from './operationsApi'
 
-const live = vi.hoisted(() => ({ events: [] as OperationsEvent[] }))
+const live = vi.hoisted(() => ({ events: [] as OperationsEvent[], cases: null as CityCase[] | null }))
 
 vi.mock('../../../services/authService', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../../services/authService')>(),
@@ -23,7 +23,7 @@ vi.mock('./useOperationsFeed', async (importOriginal) => ({
   ...await importOriginal<typeof import('./useOperationsFeed')>(),
   useOperationsFeed: () => ({
     city: {
-      grievances: [cityCase({ recent_events: [event({ event_type: 'agent.execution.completed', status: 'completed', source_group: 'group3_agent' })] })],
+      grievances: live.cases ?? [cityCase({ recent_events: [event({ event_type: 'agent.execution.completed', status: 'completed', source_group: 'group3_agent' })] })],
       returned: 1,
       total_in_scope: 1,
     },
@@ -35,6 +35,7 @@ vi.mock('./useOperationsFeed', async (importOriginal) => ({
 
 afterEach(() => {
   live.events = []
+  live.cases = null
   cleanup()
   vi.restoreAllMocks()
 })
@@ -82,4 +83,19 @@ it('keeps five map choices and opens the workflow with the selected case’s rec
   fireEvent.click(views.getByRole('button', { name: /Hotspot Map/ }))
   expect(screen.getByText('Taluka hotspot')).toBeInTheDocument()
   expect(screen.queryByText('2D Workflow Map (Fallback)')).toBeNull()
+})
+
+it('opens the map that has the pin when an issue in the list is clicked', async () => {
+  const at = (latitude: number, longitude: number) => ({ position: { latitude, longitude, accuracy_metres: 5 }, pending_approvals: 1 })
+  live.cases = [cityCase({ ...at(19.3, 77.3), tracking_ref: 'LS-FAR' }), cityCase({ ...at(19.1121, 77.2925), grievance_id: 'g2', tracking_ref: 'LS-CAMPUS' })]
+  render(<AgenticCommandCenterPage />)
+  fireEvent.click(within(await screen.findByRole('group', { name: 'Map' })).getByTitle(MAPS[0].name))
+  expect(screen.getByText('City hazur')).toBeInTheDocument()
+  const list = within(screen.getByRole('region', { name: 'Needs attention' }))
+  fireEvent.click(list.getByText('LS-FAR'))
+  expect(screen.getByText('Taluka pins')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'City view' }))
+  expect(screen.getByText('City hazur')).toBeInTheDocument()
+  fireEvent.click(within(screen.getByRole('region', { name: 'Needs attention' })).getByText('LS-CAMPUS'))
+  expect(screen.getByText('City sggs')).toBeInTheDocument()
 })

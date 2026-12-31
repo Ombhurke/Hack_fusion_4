@@ -5,6 +5,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { buildingTiles, facadeTexture, groundTexture } from './cityBuildings'
 import { alongRoad, insideRing, type CityMap, type Point, type Road } from './cityMap'
+import { surroundings } from './surroundings'
 import { INFRA_COLORS, INFRA_LABELS, type EventVisual, type InfraKind, type PlacedCase, type PlacedDepartment } from './cityModel'
 
 export type Pick =
@@ -23,6 +24,8 @@ export interface CityLayers {
 
 export interface CityState {
   placed: PlacedCase[]
+  /** Issues beside the model. The street map is drawn around it for them. */
+  outside: Point[]
   departments: PlacedDepartment[]
   /** Cases with recorded work in progress. Only these show a crew. */
   crews: Set<string>
@@ -233,6 +236,7 @@ export function createCityEngine(container: HTMLElement, options: {
   // --- Ground, streets and buried networks -------------------------------------------------
   const ground = new THREE.Group()
   scene.add(ground)
+  let table: THREE.Mesh
   const texture = own(groundTexture(map))
   {
     const cells = large ? 300 : 150
@@ -264,7 +268,7 @@ export function createCityEngine(container: HTMLElement, options: {
     const soil = new THREE.Mesh(own(new THREE.PlaneGeometry(half.x * 2, half.z * 2).rotateX(-Math.PI / 2)), standard(0xe2cfaa))
     soil.position.y = -8.8
     ground.add(soil)
-    const table = new THREE.Mesh(own(new THREE.CircleGeometry(1700 * reach, 48).rotateX(-Math.PI / 2)), standard(0xd3e3ee))
+    table = new THREE.Mesh(own(new THREE.CircleGeometry(1700 * reach, 48).rotateX(-Math.PI / 2)), standard(0xd3e3ee))
     table.position.y = -13.9
     ground.add(table)
     for (const mesh of ground.children) mesh.receiveShadow = true
@@ -617,6 +621,7 @@ export function createCityEngine(container: HTMLElement, options: {
 
   const groundMaterials = [...new Set(ground.children.slice(0, 1).map((m) => (m as THREE.Mesh).material as THREE.MeshStandardMaterial))]
   function update(next: CityState) {
+    surround(next.outside)
     state = next
     if (parts) {
       const items = sitePlacements(next)
@@ -679,6 +684,65 @@ export function createCityEngine(container: HTMLElement, options: {
     }
   }
 
+  // --- Street map around the model ----------------------------------------------------------
+  const TABLE = -13.9
+  let outside: Point[] = []
+  const drawn = new Set<string>()
+  const tiles = new THREE.Group()
+  scene.add(tiles)
+  const loader = new THREE.TextureLoader()
+  /** How far one can see and move: the model alone, or also the street map around it. */
+  function limits(wide: boolean) {
+    tiles.visible = wide
+    camera.far = wide ? 60_000 : 2400 * reach
+    if (!wide) camera.near = 1.5
+    camera.updateProjectionMatrix()
+    controls.maxDistance = wide ? 16_000 : 760 * reach
+    Object.assign(scene.fog as THREE.Fog, wide ? { near: 14_000, far: 45_000 } : { near: 620 * reach, far: 1500 * reach })
+    table.scale.setScalar(wide ? 30_000 / (1700 * reach) : 1)
+    // The table and the tiles lie in one plane, so they are painted in order and hide nothing.
+    table.renderOrder = wide ? -20 : 0
+    ;(table.material as THREE.Material).depthWrite = !wide
+    settled = ''
+    dirty = true
+  }
+  function surround(points: Point[]) {
+    const changed = Boolean(outside.length) !== Boolean(points.length)
+    outside = points
+    if (changed && points.length) limits(true)
+    for (const tile of surroundings(map, points)) {
+      if (drawn.has(tile.url)) continue
+      drawn.add(tile.url)
+      loader.load(tile.url, (texture) => {
+        if (disposed) { texture.dispose(); return }
+        texture.colorSpace = THREE.SRGBColorSpace
+        texture.anisotropy = 8
+        const mesh = new THREE.Mesh(
+          own(new THREE.PlaneGeometry(tile.width, tile.depth).rotateX(-Math.PI / 2)),
+          own(new THREE.MeshBasicMaterial({ map: own(texture), toneMapped: false, depthWrite: false })),
+        )
+        mesh.position.set(tile.x, TABLE, tile.z)
+        mesh.renderOrder = tile.width > 1000 ? -19 : -18
+        tiles.add(mesh)
+        dirty = true
+      }, undefined, () => { drawn.delete(tile.url) })
+    }
+    if (!changed) return
+    reset()
+    // The wide limits stay until the camera has flown back, or it would jump.
+    if (!points.length) gsap.delayedCall(motion ? 1.2 : 0, () => { if (!disposed && !outside.length) limits(false) })
+  }
+  /** The model and every issue beside it, seen from the south. */
+  function wideView() {
+    const box = new THREE.Box3().setFromPoints([...outside, { x: -half.x, z: -half.z }, { x: half.x, z: half.z }].map((p) => new THREE.Vector3(p.x, 0, p.z)))
+    const center = box.getCenter(new THREE.Vector3())
+    const size = box.getSize(new THREE.Vector3())
+    // A little further south, so that no pin lies under the caption.
+    center.z += size.z * 0.1
+    const distance = Math.max(size.z * 1.9, (size.x * 2.4) / camera.aspect)
+    return { center, position: center.clone().add(new THREE.Vector3(0, 0.84, 0.54).multiplyScalar(distance)) }
+  }
+
   // --- Camera ----------------------------------------------------------------------------
   function fly(target: THREE.Vector3, position: THREE.Vector3) {
     gsap.killTweensOf([camera.position, controls.target])
@@ -712,7 +776,11 @@ export function createCityEngine(container: HTMLElement, options: {
     fly(center, center.clone().add(clearView(center, reach)))
   }
   const overviewPosition = () => overview.position.clone().multiplyScalar(Math.max(1, 1.5 / camera.aspect))
-  const reset = () => fly(overview.target, overviewPosition())
+  function reset() {
+    if (!outside.length) return fly(overview.target, overviewPosition())
+    const { center, position } = wideView()
+    fly(center, position)
+  }
 
   function nudge(action: 'left' | 'right' | 'up' | 'down' | 'in' | 'out' | 'turn-left' | 'turn-right') {
     const offset = camera.position.clone().sub(controls.target)
@@ -767,14 +835,15 @@ export function createCityEngine(container: HTMLElement, options: {
     renderer.setSize(w, h, false)
     camera.aspect = w / h
     camera.updateProjectionMatrix()
-    if (!framed) { framed = true; camera.position.copy(overviewPosition()) }
+    if (!framed) { framed = true; if (!outside.length) camera.position.copy(overviewPosition()); else reset() }
     dirty = true
   })
   resizer.observe(container)
 
   const projected = new THREE.Vector3()
   const project = (x: number, y: number, z: number) => {
-    projected.set(x, y + groundAt(x, z), z).project(camera)
+    const beside = Math.abs(x) > half.x || Math.abs(z) > half.z
+    projected.set(x, y + (beside && outside.length ? TABLE : groundAt(x, z)), z).project(camera)
     return {
       x: (projected.x + 1) * 0.5 * container.clientWidth,
       y: (1 - projected.y) * 0.5 * container.clientHeight,
@@ -831,6 +900,7 @@ export function createCityEngine(container: HTMLElement, options: {
     if (large) settle()
     else {
       const near = camera.position.distanceTo(controls.target) < NEAR_DETAIL
+      if (outside.length) { camera.near = Math.max(1.5, camera.position.distanceTo(controls.target) * 0.015); camera.updateProjectionMatrix() }
       if (nearDetail.visible !== near) { nearDetail.visible = near; farDetail.visible = !near; renderer.shadowMap.needsUpdate = true }
     }
     renderer.render(scene, camera)

@@ -192,10 +192,23 @@ describe('several cases and layers', () => {
     expect(before).toBeTruthy()
     expect(where()).toBe(before)
   })
+  it('shows the city alone until someone asks for the issues around it', () => {
+    const beside = cityCase({ grievance_id: 'g9', tracking_ref: 'LS-SYNTH-9', position: { latitude: 19.16, longitude: 77.3187, accuracy_metres: 5 } })
+    const onCityOnly = vi.fn()
+    const cases = [cityCase(here), beside]
+    const { rerender } = render(<CivicCity {...base} cases={cases} onPick={noop} cityOnly onCityOnly={onCityOnly} />)
+    expect(screen.getAllByRole('button', { name: /^LS-SYNTH-/ })).toHaveLength(1)
+    expect(screen.queryByText(/hidden by layers/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Show issues around (1)' }))
+    expect(onCityOnly).toHaveBeenCalledWith(false)
+    rerender(<CivicCity {...base} cases={cases} onPick={noop} cityOnly={false} onCityOnly={onCityOnly} />)
+    expect(screen.getAllByRole('button', { name: /^LS-SYNTH-/ })).toHaveLength(2)
+    expect(screen.getByRole('button', { name: 'Focus 3D city' })).toBeInTheDocument()
+  })
   it('says one incident only for a confirmed link', () => {
     const pair = (id: string | null) => [cityCase({ ...here, shared_incident_id: id }), cityCase({ ...here, grievance_id: 'g2', tracking_ref: 'LS-SYNTH-2', shared_incident_id: id })]
     render(<CivicCity {...base} cases={pair(null)} onPick={noop} />)
-    expect(screen.getByRole('button', { name: /^2 grievances close together/ })).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: /^LS-SYNTH-/ })).toHaveLength(2)
     expect(screen.queryByRole('button', { name: /confirmed incident/ })).toBeNull()
     cleanup()
     render(<CivicCity {...base} cases={pair('inc')} onPick={noop} />)

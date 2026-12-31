@@ -57,6 +57,9 @@ function transition(ev: SharedDomainEvent) {
   return String(ev.payload?.to_status ?? ev.contractor_response ?? ev.status ?? '').toUpperCase()
 }
 
+/** A case gets one of these only after its category and department are confirmed. */
+const PAST_TRIAGE = ['ASSIGNED', 'IN_PROGRESS', 'RESOLUTION_PENDING_REVIEW', 'RESOLVED', 'CLOSED', 'REOPENED']
+
 export function classifyEventToStation(ev: SharedDomainEvent): StationId | null {
   const type = ev.event_type.toLowerCase()
   if (type === 'citizen_contractor_confirmed') return 'assignment_notice'
@@ -65,8 +68,15 @@ export function classifyEventToStation(ev: SharedDomainEvent): StationId | null 
     return !ev.payload?.action_type || ev.payload.action_type === 'VERIFY_RESOLUTION' ? 'officer_approval' : null
   }
   if (/evidence_(approved|rejected)/.test(type)) return 'officer_approval'
-  if (ev.source_group === 'group3_agent') return type.startsWith('agent.execution.') ? 'ai_understanding' : null
+  if (ev.source_group === 'group3_agent') {
+    return /^agent\.execution\.|^grievance\.(classification_|routing_reviewed$)/.test(type) ? 'ai_understanding' : null
+  }
   const status = transition(ev)
+  if (type === 'grievance.status_changed') {
+    const sentBack = ['REOPENED', 'RESOLUTION_PENDING_REVIEW'].includes(String(ev.payload?.from_status))
+    return ['ASSIGNED', 'IN_PROGRESS'].includes(status) && !sentBack ? 'ai_understanding' : null
+  }
+  if (type === 'whatsapp_dispatch') return ev.payload?.flow === 'contractor_coordination' ? 'contractor_comms' : null
   if (type === 'contractor.assignment.updated') {
     if (status === 'COMPLETION_SUBMITTED') return 'evidence_verification'
     if (['IN_PROGRESS', 'ON_HOLD', 'COMPLETED', 'OVERDUE'].includes(status)) return 'field_ops'
@@ -95,12 +105,14 @@ function eventState(ev: SharedDomainEvent, id: StationId): StationState {
   if (/FAIL|REJECT|DECLIN|TIMEOUT|EXPIRED|OVERDUE|CANCEL|DENIED/.test(status)
     || /failed|declined|rejected|timeout|expired/.test(type)) return 'failed'
   if (id === 'contractor_comms' || id === 'assignment_notice' || id === 'citizen_notification') {
-    if (status === 'DELIVERED') return 'completed'
+    if (status === 'DELIVERED' || status === 'READ') return 'completed'
     if (status === 'SENT') return 'processing'
     return 'waiting'
   }
   if (id === 'acceptance') return status === 'ACCEPTED' || type.endsWith('accepted') ? 'completed' : 'waiting'
   if (id === 'officer_approval') return ['APPROVED', 'EXECUTED'].includes(status) || type.endsWith('evidence_approved') ? 'completed' : 'review_required'
+  if (type === 'grievance.classification_needs_review') return 'review_required'
+  if (/^grievance\.(classification_validated|routing_reviewed|status_changed)$/.test(type)) return 'completed'
   if (id === 'evidence_verification') return 'completed'
   if (id === 'contractor_discovery' && (ev.contractor_id || ev.assignment_id)) return 'completed'
   if (status === 'COMPLETED' || type === 'agent.execution.completed') return 'completed'
@@ -188,6 +200,12 @@ export function deriveStationStates(
       typeof summaryRaw === 'string' && summaryRaw.trim()
         ? summaryRaw
         : `${ev.event_type} (${ev.status || 'recorded'})`
+  }
+
+  // Older cases can lack the event for this step, but their status shows that it was taken.
+  if (map.ai_understanding.state === 'idle' && canonicalStatus && PAST_TRIAGE.includes(canonicalStatus)) {
+    map.ai_understanding.state = 'completed'
+    map.ai_understanding.lastSummary = 'Category and department confirmed.'
   }
 
   // Retain the intake lookup for consumers of the original mapper.

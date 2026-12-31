@@ -1,9 +1,10 @@
 import L, { type Layer, type LeafletMouseEvent, type PathOptions } from 'leaflet'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { CircleMarker, MapContainer, Marker, Popup, TileLayer, ZoomControl, useMap } from 'react-leaflet'
+import { CircleMarker, MapContainer, Marker, Popup, TileLayer, Tooltip, ZoomControl, useMap } from 'react-leaflet'
 import { ACTIVE_TILE_PROVIDER } from '../../location/map-config'
-import { fetchCitizenMapLayers, forwardGeocodeAddress } from '../../../services/loksunoApi'
+import { fetchCitizenMapLayers } from '../../../services/loksunoApi'
 import type { MapBoundaryFeatureItem } from '../../../types/citizen'
+import { isWithinDistrict, type LocatedCases } from './caseLocations'
 import { PRIORITY_COLORS } from './format'
 import type { CityCase } from './operationsApi'
 import {
@@ -22,39 +23,7 @@ const SATELLITE_ATTRIBUTION =
 /** Geographic fallback center for Nanded taluka. */
 const NANDED_CITY_CENTER: [number, number] = [19.1383, 77.321]
 
-/** Nanded District bounding box for rejecting wrong-city geocode hits. */
-const DISTRICT_FILTER_BOUNDS = {
-  minLat: 18.2,
-  maxLat: 20.1,
-  minLon: 76.8,
-  maxLon: 78.6,
-}
-
 const MASK_PANE = 'nandedSpotlightMaskPane'
-
-/** Module-level cache so repeated polls never re-geocode the same manual address. */
-const GEOCODE_CACHE = new Map<string, { lat: number; lon: number } | null>()
-
-function isWithinDistrict(lat: number, lon: number): boolean {
-  return (
-    Number.isFinite(lat) &&
-    Number.isFinite(lon) &&
-    lat >= DISTRICT_FILTER_BOUNDS.minLat &&
-    lat <= DISTRICT_FILTER_BOUNDS.maxLat &&
-    lon >= DISTRICT_FILTER_BOUNDS.minLon &&
-    lon <= DISTRICT_FILTER_BOUNDS.maxLon
-  )
-}
-
-function buildSearchQuery(c: CityCase): string | null {
-  const area = (c.area_label ?? '').trim()
-  const taluka = (c.taluka ?? 'Nanded').trim()
-  if (!area) return null
-  const cleaned = area.replace(/\([^)]*\)/g, '').replace(/\s+/g, ' ').trim()
-  if (!cleaned) return null
-  if (/nanded/i.test(cleaned)) return cleaned.slice(0, 140)
-  return `${cleaned}, ${taluka}, Nanded, Maharashtra, India`.slice(0, 160)
-}
 
 function computePolygonCenter(boundary: MapBoundaryFeatureItem): [number, number] | null {
   try {
@@ -373,6 +342,8 @@ const MapViewportController: React.FC<ViewportControllerProps> = ({
 }) => {
   const map = useMap()
   const didInitialFitRef = useRef(false)
+  const selectedRef = useRef(selectedCasePos)
+  useEffect(() => { selectedRef.current = selectedCasePos })
 
   const nandedBounds = useMemo(() => {
     if (!nandedBoundary) return null
@@ -409,7 +380,8 @@ const MapViewportController: React.FC<ViewportControllerProps> = ({
           map.setMinZoom(Math.max(7, Math.floor(minFitZoom)))
         }
         if (!didInitialFitRef.current) {
-          map.fitBounds(districtBounds, { padding: [20, 20], animate: false })
+          if (selectedRef.current) map.setView(selectedRef.current, 15, { animate: false })
+          else map.fitBounds(districtBounds, { padding: [20, 20], animate: false })
           didInitialFitRef.current = true
         }
       }
@@ -445,16 +417,21 @@ const MapViewportController: React.FC<ViewportControllerProps> = ({
     }
   }, [focusPinsSignal, pinnedCases, map])
 
+  // The numbers are compared, so a poll does not move the map back to a pin that did not move.
+  const [selectedLat, selectedLon] = selectedCasePos ?? []
   useEffect(() => {
-    if (!selectedCasePos) return
-    map.setView(selectedCasePos, Math.max(map.getZoom(), 15), { animate: true })
-  }, [selectedCasePos, map])
+    if (selectedLat === undefined || selectedLon === undefined) return
+    map.setView([selectedLat, selectedLon], Math.max(map.getZoom(), 15), { animate: true })
+  }, [selectedLat, selectedLon, map])
 
   return null
 }
 
 export interface NandedTalukaMapProps {
   cases: CityCase[]
+  /** Approximate places of the cases that have only a written address. */
+  located: LocatedCases
+  locating: boolean
   selectedId: string | null
   fullscreen: boolean
   onToggleFullscreen: () => void
@@ -469,6 +446,8 @@ const HOTSPOT_LEGEND_ORDER: HotspotLevel[] = ['hotspot', 'high', 'moderate', 'lo
 
 export const NandedTalukaMap: React.FC<NandedTalukaMapProps> = ({
   cases,
+  located,
+  locating,
   selectedId,
   fullscreen,
   onToggleFullscreen,
@@ -484,8 +463,6 @@ export const NandedTalukaMap: React.FC<NandedTalukaMapProps> = ({
   const [resetNandedSignal, setResetNandedSignal] = useState(0)
   const [fitAllSignal, setFitAllSignal] = useState(0)
   const [focusPinsSignal, setFocusPinsSignal] = useState(0)
-  const [geocoded, setGeocoded] = useState<Record<string, { lat: number; lon: number }>>({})
-  const [geocodingBusy, setGeocodingBusy] = useState(false)
 
   // Load all 16 verified Nanded District taluka polygons from PostGIS via /api/v1/map/layers.
   useEffect(() => {
@@ -506,56 +483,6 @@ export const NandedTalukaMap: React.FC<NandedTalukaMapProps> = ({
     }
   }, [])
 
-  // Resolve manual-address cases (without GPS) via cached backend Nominatim geocoding.
-  useEffect(() => {
-    const uniqueQueries = Array.from(
-      new Set(
-        cases
-          .filter((c) => !c.position && !geocoded[c.grievance_id])
-          .map((c) => buildSearchQuery(c))
-          .filter((q): q is string => Boolean(q) && !GEOCODE_CACHE.has(q as string)),
-      ),
-    ).slice(0, 8)
-
-    if (uniqueQueries.length === 0) return
-
-    let cancelled = false
-    void (async () => {
-      setGeocodingBusy(true)
-      const updates: Record<string, { lat: number; lon: number }> = {}
-      for (const query of uniqueQueries) {
-        if (cancelled) break
-        try {
-          const res = await forwardGeocodeAddress({ query, language: 'en', limit: 1 })
-          const top = res.results?.[0]
-          const hit =
-            top && isWithinDistrict(top.latitude, top.longitude)
-              ? { lat: top.latitude, lon: top.longitude }
-              : null
-          GEOCODE_CACHE.set(query, hit)
-          if (hit) {
-            for (const c of cases) {
-              if (!c.position && buildSearchQuery(c) === query) {
-                updates[c.grievance_id] = hit
-              }
-            }
-          }
-        } catch {
-          GEOCODE_CACHE.set(query, null)
-        }
-      }
-      if (!cancelled && Object.keys(updates).length > 0) {
-        setGeocoded((prev) => ({ ...prev, ...updates }))
-      }
-      if (!cancelled) setGeocodingBusy(false)
-    })()
-
-    return () => {
-      cancelled = true
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cases])
-
   const nandedBoundary = useMemo(
     () => boundaries.find((b) => normalizeTalukaKey(b.name) === 'nanded') ?? null,
     [boundaries],
@@ -572,21 +499,14 @@ export const NandedTalukaMap: React.FC<NandedTalukaMapProps> = ({
             approximate: false,
           }
         }
-        const query = buildSearchQuery(c)
-        const approx =
-          geocoded[c.grievance_id] ?? (query ? GEOCODE_CACHE.get(query) ?? null : null)
-        if (approx && isWithinDistrict(approx.lat, approx.lon)) {
-          return {
-            record: c,
-            lat: approx.lat,
-            lon: approx.lon,
-            approximate: true,
-          }
+        const approx = located.get(c.grievance_id)
+        if (approx) {
+          return { record: c, lat: approx.latitude, lon: approx.longitude, approximate: true }
         }
         return null
       })
       .filter((x): x is PinnedCase => Boolean(x))
-  }, [cases, geocoded])
+  }, [cases, located])
 
   const resolvedCoords = useMemo(() => {
     const map = new Map<string, { lat: number; lon: number; approximate: boolean }>()
@@ -900,7 +820,7 @@ export const NandedTalukaMap: React.FC<NandedTalukaMapProps> = ({
             ) : (
               <span className="text-slate-600">All 16 clear · 0 active</span>
             )}
-            {geocodingBusy ? <span className="text-slate-500">· locating…</span> : null}
+            {locating ? <span className="text-slate-500">· locating…</span> : null}
           </div>
         ) : (
           <div className="pointer-events-auto flex items-center gap-2 rounded-lg border border-slate-200 bg-white/95 px-2.5 py-1.5 text-[11px] text-slate-900 shadow-sm backdrop-blur">
@@ -917,7 +837,7 @@ export const NandedTalukaMap: React.FC<NandedTalukaMapProps> = ({
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
               {pinnedCases.length} pinned
             </span>
-            {geocodingBusy ? <span className="text-slate-500">· locating…</span> : null}
+            {locating ? <span className="text-slate-500">· locating…</span> : null}
           </div>
         )}
       </div>
@@ -1055,8 +975,9 @@ export const NandedTalukaMap: React.FC<NandedTalukaMapProps> = ({
             })}
 
           {/* Real-Time Google-Maps-Style Teardrop Issue Pins */}
-          {(!isHotspot || showPins) &&
-            displayPins.map(({ record, displayLat, displayLon, approximate }) => {
+          {displayPins
+            .filter((p) => !isHotspot || showPins || p.record.grievance_id === selectedId)
+            .map(({ record, displayLat, displayLon, approximate }) => {
               const isSelected = record.grievance_id === selectedId
               const color = PRIORITY_COLORS[record.priority] ?? '#24586D'
               const matchedKey = hotspotSummary.caseTalukaKey.get(record.grievance_id)
@@ -1073,6 +994,11 @@ export const NandedTalukaMap: React.FC<NandedTalukaMapProps> = ({
                     click: () => onSelectCase(record.grievance_id),
                   }}
                 >
+                  {isSelected ? (
+                    <Tooltip key="name" permanent direction="bottom" className="w-max max-w-56 !whitespace-normal text-center font-semibold">
+                      {record.title}
+                    </Tooltip>
+                  ) : null}
                   <Popup>
                     <div className="min-w-[210px] space-y-1 text-xs text-slate-900">
                       <div className="flex items-center justify-between gap-2">

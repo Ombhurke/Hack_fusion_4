@@ -209,6 +209,11 @@ function createMap(layout: Layout) {
     /** The route of someone from outside the map: no start address is recorded, so it begins at the map's edge. */
     routeFromOutside: (side: Point, to: Point) => streetRoute(gates.length ? gates.reduce((a, b) => (gap(b, side) < gap(a, side) ? b : a)) : side, to),
     holds: (latitude: number, longitude: number) => latitude >= south && latitude <= north && longitude >= west && longitude <= east,
+    /** The opposite of `locate`. */
+    coordinates: ({ x, z }: Point) => ({
+      latitude: north - ((z + half.z) / (2 * half.z)) * (north - south),
+      longitude: west + ((x + half.x) / (2 * half.x)) * (east - west),
+    }),
     locate: (latitude: number, longitude: number): Point => ({
       x: ((longitude - west) / (east - west)) * 2 * half.x - half.x,
       z: ((north - latitude) / (north - south)) * 2 * half.z - half.z,

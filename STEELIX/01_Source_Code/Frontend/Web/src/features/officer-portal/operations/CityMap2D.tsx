@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from 'react'
 import {
-  clusterPoints, confirmedIncident, INFRA_COLORS, INFRA_LABELS,
+  confirmedIncident, INFRA_COLORS, INFRA_LABELS, standApart,
   type District, type InfraKind, type PlacedCase, type PlacedDepartment,
 } from './cityModel'
 import type { CityMap, Point } from './cityMap'
+import { surroundings } from './surroundings'
 import type { Pick } from './cityEngine'
 import { SmallButton } from './parts'
 import { PRIORITY_COLORS } from './format'
@@ -21,33 +22,38 @@ interface Props {
 const outline = (rings: Point[][]) => rings.map((r) => `M${r.map((p) => `${p.x} ${p.z}`).join('L')}Z`).join('')
 /** The same city and records without WebGL. */
 export const CityMap2D: React.FC<Props> = ({ map, placed, districts, departments, selectedId, group, onPick }) => {
-  const size = Math.max(map.half.x, map.half.z) * 2 + 12
+  const outside = useMemo(() => placed.filter((p) => p.away), [placed])
+  const tiles = useMemo(() => surroundings(map, outside), [map, outside])
+  const size = Math.max(map.half.x + 6, map.half.z + 6, ...outside.map((p) => Math.max(Math.abs(p.x), Math.abs(p.z)) * 1.35)) * 2
   const FULL = { x: -size / 2, z: -size / 2, size }
-  const [view, setView] = useState(FULL)
+  // Until someone zooms or moves, the whole map is shown, also when more issues arrive.
+  const [moved, setView] = useState<typeof FULL | null>(null)
+  const view = moved ?? FULL
   const drawing = useMemo(() => ({
     houses: map.buildings.map((b) => outline(b.rings)).join(''),
     streets: map.roads.map((r) => ({ id: r.id, w: r.w, line: r.points.map((p) => `${p.x},${p.z}`).join(' ') })),
     land: ([['dry', '#ddcba6'], ['farm', '#e3d58b'], ['shrub', '#c3d295'], ['forest', '#a5c98f']] as const).map(([kind, fill]) => ({ kind, fill, d: outline(map.land[kind]) })),
   }), [map])
   const unit = view.size / 100
-  const clusters = useMemo(
-    () => clusterPoints(placed.map((p) => ({ id: p.record.grievance_id, x: p.x, y: p.z })), unit * 4.4, selectedId),
+  const markers = useMemo(
+    () => standApart(placed.map((p) => ({ p, gap: unit * 3.1 })), selectedId),
     [placed, unit, selectedId],
   )
   const byId = useMemo(() => new Map(placed.map((p) => [p.record.grievance_id, p])), [placed])
   const selected = selectedId ? byId.get(selectedId) : undefined
 
-  const zoom = (factor: number, at?: { x: number; z: number }) => setView((v) => {
+  const zoom = (factor: number, at?: { x: number; z: number }) => setView((was) => {
+    const v = was ?? FULL
     const size = Math.min(FULL.size, Math.max(90, v.size * factor))
     const cx = at?.x ?? v.x + v.size / 2
     const cz = at?.z ?? v.z + v.size / 2
     return { x: cx - size / 2, z: cz - size / 2, size }
   })
-  const pan = (dx: number, dz: number) => setView((v) => ({ ...v, x: v.x + dx * v.size * 0.2, z: v.z + dz * v.size * 0.2 }))
+  const pan = (dx: number, dz: number) => setView({ ...view, x: view.x + dx * view.size * 0.2, z: view.z + dz * view.size * 0.2 })
   const onKey = (e: React.KeyboardEvent) => {
     const act: Record<string, () => void> = {
       ArrowLeft: () => pan(-1, 0), ArrowRight: () => pan(1, 0), ArrowUp: () => pan(0, -1), ArrowDown: () => pan(0, 1),
-      '+': () => zoom(0.7), '=': () => zoom(0.7), '-': () => zoom(1.4), '0': () => setView(FULL),
+      '+': () => zoom(0.7), '=': () => zoom(0.7), '-': () => zoom(1.4), '0': () => setView(null),
     }
     if (act[e.key]) { e.preventDefault(); act[e.key]() }
   }
@@ -56,6 +62,19 @@ export const CityMap2D: React.FC<Props> = ({ map, placed, districts, departments
     onKeyDown: (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); action(e.shiftKey || e.ctrlKey || e.metaKey) } },
     role: 'button' as const, tabIndex: 0, style: { cursor: 'pointer' },
   })
+
+  const issuePin = (p: PlacedCase, at: Point) => {
+    const id = p.record.grievance_id
+    const label = `${p.record.tracking_ref}, ${p.record.priority} priority, ${INFRA_LABELS[p.infra as InfraKind]}${p.approximate ? ', approximate place from the written address' : ''}`
+    const color = PRIORITY_COLORS[p.record.priority] ?? '#526f8c'
+    const inGroup = group.includes(id)
+    return (
+      <g key={id} {...press((add) => onPick({ kind: 'grievance', id: p.record.grievance_id }, add))} aria-label={label} aria-pressed={id === selectedId || group.includes(id)}>
+        <title>{label}</title>
+        <circle cx={at.x} cy={at.z} r={unit * (id === selectedId ? 2 : 1.4)} fill={p.approximate ? '#fff' : color} stroke={inGroup ? '#12263a' : p.approximate ? color : '#fff'} strokeWidth={unit * (inGroup ? 0.6 : 0.35)} strokeDasharray={p.approximate ? `${unit * 0.7} ${unit * 0.45}` : undefined} />
+      </g>
+    )
+  }
 
   return (
     <div className="absolute inset-0 bg-[var(--ls-surface-subtle)] pt-14">
@@ -67,6 +86,7 @@ export const CityMap2D: React.FC<Props> = ({ map, placed, districts, departments
         tabIndex={0}
         onKeyDown={onKey}
       >
+        {tiles.map((t) => <image key={t.url} href={t.url} x={t.x - t.width / 2} y={t.z - t.depth / 2} width={t.width} height={t.depth} preserveAspectRatio="none" />)}
         <rect x={-map.half.x} y={-map.half.z} width={map.half.x * 2} height={map.half.z * 2} fill="#efe8d8" />
         {drawing.land.map((l) => <path key={l.kind} d={l.d} fill={l.fill} fillRule="evenodd" />)}
         <path d={outline(map.water)} fill="#7db8d8" />
@@ -91,31 +111,25 @@ export const CityMap2D: React.FC<Props> = ({ map, placed, districts, departments
             <text x={d.x} y={d.z + unit * 3.3} textAnchor="middle" fontSize={unit * 1.7} fontWeight={600} fill="#12263a">{d.name}</text>
           </g>
         ))}
-        {clusters.map((c) => {
-          const p = byId.get(c.ids[0])
+        {markers.map((c) => {
+          const p = byId.get(c.key)
           if (!p) return null
           if (c.ids.length > 1) {
             const one = confirmedIncident(c.ids.flatMap((id) => byId.get(id)?.record ?? []))
             return (
-              <g key={c.key} {...press(() => zoom(0.5, { x: c.x, z: c.y }))} aria-label={one ? `One confirmed incident with ${c.ids.length} grievances. Zoom in.` : `${c.ids.length} grievances close together. Zoom in.`}>
-                <circle cx={c.x} cy={c.y} r={unit * 2.3} fill={one ? '#7a2e8e' : '#1d5b79'} stroke="#fff" strokeWidth={unit * 0.3} />
-                <text x={c.x} y={c.y + unit * 0.7} textAnchor="middle" fontSize={unit * 2} fontWeight={700} fill="#fff">{c.ids.length}</text>
+              <g key={c.key} {...press(() => zoom(0.5, c))} aria-label={one ? `One confirmed incident with ${c.ids.length} grievances. Zoom in.` : `${c.ids.length} grievances close together. Zoom in.`}>
+                <circle cx={c.x} cy={c.z} r={unit * 2.3} fill={one ? '#7a2e8e' : '#1d5b79'} stroke="#fff" strokeWidth={unit * 0.3} />
+                <text x={c.x} y={c.z + unit * 0.7} textAnchor="middle" fontSize={unit * 2} fontWeight={700} fill="#fff">{c.ids.length}</text>
               </g>
             )
           }
-          const label = `${p.record.tracking_ref}, ${p.record.priority} priority, ${INFRA_LABELS[p.infra as InfraKind]}`
-          return (
-            <g key={c.key} {...press((add) => onPick({ kind: 'grievance', id: p.record.grievance_id }, add))} aria-label={label} aria-pressed={c.key === selectedId || group.includes(c.key)}>
-              <title>{label}</title>
-              <circle cx={p.x} cy={p.z} r={unit * (c.key === selectedId ? 2 : 1.4)} fill={PRIORITY_COLORS[p.record.priority] ?? '#526f8c'} stroke={group.includes(c.key) ? '#12263a' : '#fff'} strokeWidth={unit * (group.includes(c.key) ? 0.6 : 0.35)} />
-            </g>
-          )
+          return issuePin(p, c)
         })}
       </svg>
       <div className="absolute bottom-3 right-3 flex gap-1">
         <SmallButton onClick={() => zoom(0.7)} aria-label="Zoom in">+</SmallButton>
         <SmallButton onClick={() => zoom(1.4)} aria-label="Zoom out">−</SmallButton>
-        <SmallButton onClick={() => setView(FULL)}>Reset</SmallButton>
+        <SmallButton onClick={() => setView(null)}>Reset</SmallButton>
       </div>
     </div>
   )

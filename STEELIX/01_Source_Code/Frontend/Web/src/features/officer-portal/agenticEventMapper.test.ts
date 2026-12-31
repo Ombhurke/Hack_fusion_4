@@ -142,6 +142,41 @@ describe('Nine workflow models', () => {
   })
 })
 
+describe('Steps that the backend records under other names', () => {
+  const analysis = (events: SharedDomainEvent[], status?: string) => deriveStationStates(events, status).ai_understanding.state
+  const ai = (event_type: string) => makeEvent({ event_type, status: 'recorded' })
+  const moved = (from_status: string, to_status: string) => makeEvent({
+    event_type: 'grievance.status_changed', source_group: 'core_grievance', status: to_status, payload: { from_status },
+  })
+
+  it('follows the AI classification and the officer who reviews its routing', () => {
+    expect(analysis([ai('grievance.classification_enqueued')])).toBe('processing')
+    expect(analysis([ai('grievance.classification_enqueued'), ai('grievance.classification_validated')])).toBe('completed')
+    expect(analysis([ai('grievance.classification_needs_review')])).toBe('review_required')
+    expect(analysis([ai('grievance.classification_needs_review'), ai('grievance.routing_reviewed')])).toBe('completed')
+    expect(analysis([ai('grievance.classification_failed')])).toBe('failed')
+  })
+  it('counts a case that left triage as analysed, but not one that was only submitted or sent back', () => {
+    expect(analysis([moved('TRIAGE_PENDING', 'ASSIGNED')])).toBe('completed')
+    expect(analysis([moved('ASSIGNED', 'IN_PROGRESS')])).toBe('completed')
+    expect(analysis([moved('REOPENED', 'IN_PROGRESS'), moved('SUBMITTED', 'TRIAGE_PENDING')])).toBe('idle')
+    expect(analysis([], 'IN_PROGRESS')).toBe('completed')
+    expect(['SUBMITTED', 'TRIAGE_PENDING', 'NEEDS_CLARIFICATION', 'REJECTED'].map((s) => analysis([], s))).toEqual(Array(4).fill('idle'))
+    expect(analysis([ai('grievance.classification_failed')], 'IN_PROGRESS')).toBe('failed')
+    const others = deriveStationStates([moved('ASSIGNED', 'IN_PROGRESS')], 'IN_PROGRESS')
+    expect(WORKFLOW_STATIONS.filter(({ id }) => others[id].state !== 'idle').map(({ id }) => id)).toEqual(['ai_understanding'])
+  })
+  it('shows a WhatsApp message to the contractor, and treats read as delivered', () => {
+    const whatsapp = (status: string, flow = 'contractor_coordination') => makeEvent({
+      event_type: 'WHATSAPP_DISPATCH', source_group: 'group4_work_order', status, delivery_status: status, payload: { flow },
+    })
+    const dispatch = (...events: SharedDomainEvent[]) => deriveStationStates(events).contractor_comms.state
+    expect(dispatch(whatsapp('SENT'))).toBe('processing')
+    expect(dispatch(whatsapp('READ'))).toBe('completed')
+    expect(dispatch(whatsapp('READ', 'milestone_notification'))).toBe('idle')
+  })
+})
+
 describe('Live workflow completion animations', () => {
   it('emits a cue for every confirmed stage once across overlapping polls', () => {
     const track = trackWorkflowCompletions()

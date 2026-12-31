@@ -11,13 +11,16 @@ import {
 } from '../../services/authService'
 import { CitizenLoginPage } from '../public/AuthPages'
 import { deriveStationStates, hasRejectionOrReassignment, workflowStage, type StationId } from './agenticEventMapper'
+import { caseStations, currentStation, nextStep } from './caseProgress'
+import { useCaseWorkflow } from './useCaseWorkflow'
 import { followLiveCase } from './workflowPlayback'
 import { getAgenticNavItems, getOfficerUserMenuItems } from './officerNav'
 import { OfficerShellSkeleton } from './OfficerSkeleton'
 import type { Pick } from './operations/cityEngine'
+import { useCaseLocations } from './operations/caseLocations'
 import { MAPS } from './operations/cityMap'
 import {
-  createAnimationGate, crewOnSite, currentStage, isWorking, mapOf, placeCases,
+  createAnimationGate, crewOnSite, currentStage, isWorking, mapOf, nearbyCases, placeCases,
 } from './operations/cityModel'
 import { CivicCity, type CityHandle } from './operations/CivicCity'
 import { NandedTalukaMap } from './operations/NandedTalukaMap'
@@ -54,6 +57,7 @@ export const AgenticCommandCenterContent: React.FC = () => {
   const [motion, setMotion] = useState(() => !prefersReducedMotion())
   const [selection, setSelection] = useState<Pick | null>(null)
   const [chosenMap, setChosenMap] = useState<string | null>(null)
+  const [cityOnly, setCityOnly] = useState(true)
   const [group, setGroup] = useState<string[] | null>(null)
   const [stage, setStage] = useState<StationId | null>(null)
   const [executions, setExecutions] = useState<Record<string, Execution | string>>({})
@@ -80,13 +84,18 @@ export const AgenticCommandCenterContent: React.FC = () => {
   const selected = chosen ?? cases.find((c) => c.grievance_id === followedId) ?? null
   const shownId = selected?.grievance_id ?? null
   const visible = cases
+  const { located, busy: locating } = useCaseLocations(cases, signedIn)
 
   // A selected case opens its own map. Otherwise the user's choice counts, then the busiest map.
-  const isTalukaMap = chosenMap === 'full-taluka'
   const isHotspotMap = chosenMap === 'hotspot'
+  // A chosen case outside the small city maps opens the Nanded Map, which has a pin for it.
+  const onlyOnTalukaMap = chosen !== null && !isWorkflowView && !isHotspotMap
+    && Boolean(chosen.position ?? located.get(chosen.grievance_id)) && !mapOf(chosen, located)
+  const isTalukaMap = chosenMap === 'full-taluka' || onlyOnTalukaMap
   const isDistrictMap = isTalukaMap || isHotspotMap
-  const onMap = useMemo(() => MAPS.map((m) => visible.filter((c) => mapOf(c) === m).length), [visible])
-  const map = (selected && !isDistrictMap && mapOf(selected)) || MAPS.find((m) => m.id === chosenMap) || MAPS[onMap.indexOf(Math.max(...onMap))]
+  const onMap = useMemo(() => MAPS.map((m) => visible.filter((c) => mapOf(c, located) === m).length), [visible, located])
+  const nearby = useMemo(() => MAPS.map((m) => nearbyCases(visible, m, located).map((p) => p.record)), [visible, located])
+  const map = (selected && !isDistrictMap && mapOf(selected, located)) || MAPS.find((m) => m.id === chosenMap) || MAPS[onMap.indexOf(Math.max(...onMap))]
 
   // Full history of the selected grievance.
   const reference = selected?.tracking_ref ?? null
@@ -139,9 +148,14 @@ export const AgenticCommandCenterContent: React.FC = () => {
       : played,
     [isWorkflowView, replaying, played, selectedLiveEvents],
   )
-  const states = useMemo(() => deriveStationStates(selected ? stageEvents : []), [selected, stageEvents])
+  const caseWorkflow = useCaseWorkflow(isWorkflowView && !replaying ? shownId : null, feed.lastSyncedAt)
+  // A replay shows only what was recorded up to its moment. Otherwise the case is shown as it stands now.
+  const states = useMemo(
+    () => (selected && !replaying ? caseStations(stageEvents, selected, caseWorkflow) : deriveStationStates(selected ? stageEvents : [])),
+    [selected, stageEvents, replaying, caseWorkflow],
+  )
   const showReassignment = useMemo(() => selected !== null && hasRejectionOrReassignment(stageEvents), [selected, stageEvents])
-  const liveStage = selected ? currentStage(stageEvents) : null
+  const liveStage = !selected ? null : replaying ? currentStage(stageEvents) : currentStation(states)
 
   const pick = useCallback((next: Pick, add = false) => {
     exitReplay()
@@ -261,7 +275,7 @@ export const AgenticCommandCenterContent: React.FC = () => {
                     onClick={() => { if (isDistrictMap || m !== map) clear(); setChosenMap(m.id) }}
                     className={mapTabClass(!isWorkflowView && !isDistrictMap && m === map)}
                   >
-                    {m.id === 'nanded' ? 'Nanded City' : m.name.split(',')[0]} <span className="ml-1 font-normal opacity-90">({onMap[i]})</span>
+                    {m.id === 'nanded' ? 'Nanded City' : m.name.split(',')[0]} <span className="ml-1 font-normal opacity-90">({onMap[i] + nearby[i].length})</span>
                   </button>
                 ))}
                 <button
@@ -326,6 +340,7 @@ export const AgenticCommandCenterContent: React.FC = () => {
                           selectedStationId={stage ?? liveStage}
                           onSelectStation={pickStage}
                           hasRejection={showReassignment}
+                          nextAction={selected && !replaying ? nextStep(selected, caseWorkflow) : null}
                           reducedMotion={!motion}
                           isFullscreen={fullscreen}
                           onToggleFullscreen={toggleFullscreen}
@@ -338,6 +353,8 @@ export const AgenticCommandCenterContent: React.FC = () => {
                     key={isHotspotMap ? 'hotspot' : 'pins'}
                     mode={isHotspotMap ? 'hotspot' : 'pins'}
                     cases={visible}
+                    located={located}
+                    locating={locating}
                     selectedId={selectedId}
                     fullscreen={fullscreen}
                     onToggleFullscreen={toggleFullscreen}
@@ -350,6 +367,9 @@ export const AgenticCommandCenterContent: React.FC = () => {
                     map={map}
                     cases={visible}
                     all={cases}
+                    located={located}
+                    cityOnly={cityOnly}
+                    onCityOnly={setCityOnly}
                     crews={crews}
                     selectedId={selectedId}
                     motion={motion}
@@ -441,15 +461,15 @@ export const AgenticCommandCenterContent: React.FC = () => {
               {group ? (
                 <GroupInspector cases={cases.filter((c) => group.includes(c.grievance_id))} onOpen={showCase} onRemove={(id) => setGroup(group.filter((x) => x !== id))} onClose={clear} />
               ) : chosen ? (
-                <GrievanceInspector key={chosen.grievance_id} record={chosen} execution={execution} executionError={executionError} incidents={caseIncidents} linked={linked} onShowLinked={() => select(linked.map((c) => c.grievance_id))} replaying={replaying} onClose={clear} />
+                <GrievanceInspector key={chosen.grievance_id} record={chosen} stage={liveStage} execution={execution} executionError={executionError} incidents={caseIncidents} linked={linked} onShowLinked={() => select(linked.map((c) => c.grievance_id))} replaying={replaying} onClose={clear} />
               ) : selection && selection.kind !== 'grievance' ? (
-                <ObjectInspector pick={selection} cases={cases} placed={placeCases(cases, map).placed} incidents={incidents} overview={feed.overview} onSelectCase={(id) => pick({ kind: 'grievance', id })} onClose={clear} />
+                <ObjectInspector pick={selection} cases={cases} placed={placeCases(cases, map, located).placed} incidents={incidents} overview={feed.overview} onSelectCase={(id) => pick({ kind: 'grievance', id })} onClose={clear} />
               ) : (
                 <div className="space-y-3">
                   <Panel title="Needs attention" note={`${attention.length} need review or approval.`}>
                     {attention.length ? <CaseList cases={attention.slice(0, 40)} onSelect={(id) => pick({ kind: 'grievance', id })} /> : <Empty>{feed.city ? 'All clear.' : 'Not loaded.'}</Empty>}
                   </Panel>
-                  <ElsewherePanel cases={visible} map={map} onSelect={(id) => pick({ kind: 'grievance', id })} />
+                  <ElsewherePanel cases={visible.filter((c) => !nearby[MAPS.indexOf(map)].includes(c))} map={map} located={located} onSelect={(id) => pick({ kind: 'grievance', id })} />
                 </div>
               )}
             </aside>

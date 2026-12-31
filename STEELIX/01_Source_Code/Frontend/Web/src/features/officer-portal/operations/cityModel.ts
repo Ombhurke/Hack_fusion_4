@@ -1,6 +1,7 @@
 import { deriveStationStates, workflowStage, WORKFLOW_STATIONS, type StationId } from '../agenticEventMapper'
+import { NONE_LOCATED, type LocatedCases } from './caseLocations'
 import { alongRoad, insideRing, MAPS, type CityMap, type Point } from './cityMap'
-import type { CityCase, CityPosition, OperationsEvent } from './operationsApi'
+import type { CityCase, OperationsEvent } from './operationsApi'
 
 export type InfraKind =
   | 'water' | 'road' | 'streetlight' | 'drainage' | 'sanitation' | 'environment' | 'animal' | 'facility'
@@ -31,6 +32,10 @@ export function infraFor(category: string): InfraKind {
 
 export interface PlacedCase extends Point {
   record: CityCase
+  /** True when the place comes from the written address, not from a point that the citizen confirmed. */
+  approximate: boolean
+  /** True when the place lies beside the city model, on the street map around it. */
+  away?: boolean
   infra: InfraKind
   /** Direction of the nearest street, and that street when the complaint concerns it. */
   anchor: { id: string; angle: number; road?: number }
@@ -39,9 +44,11 @@ export interface PlacedCase extends Point {
 }
 export interface District extends Point { label: string }
 
-/** The map that holds the confirmed point of a case, or null. */
-export const mapOf = (c: CityCase): CityMap | null =>
-  (c.position && MAPS.find((m) => m.holds((c.position as CityPosition).latitude, (c.position as CityPosition).longitude))) || null
+/** The map that holds a case, or null. The point that the citizen confirmed comes before the written address. */
+export const mapOf = (c: CityCase, located: LocatedCases = NONE_LOCATED): CityMap | null => {
+  const spot = c.position ?? located.get(c.grievance_id)
+  return (spot && MAPS.find((m) => m.holds(spot.latitude, spot.longitude))) || null
+}
 
 /** An address such as "Waghala, Pangri Tarf Asadwan, Nanded, Maharashtra, 431603" is too long for a map. */
 export const shortArea = (label: string) => label.split(',').slice(0, 2).map((p) => p.trim()).join(', ')
@@ -50,25 +57,42 @@ const ON_STREET: Partial<Record<InfraKind, string>> = { water: 'WATER', drainage
 /** A street further away than this is not taken for the one that the complaint is about. */
 const STREET_REACH = 40
 
-/** Only a point that the citizen confirmed is placed. Every other case is left out, never guessed. */
-export function placeCases(cases: CityCase[], map: CityMap): { placed: PlacedCase[]; districts: District[] } {
+/** Places the cases that this map holds. A case with neither a confirmed point nor a found address is left out. */
+export function placeCases(cases: CityCase[], map: CityMap, located: LocatedCases = NONE_LOCATED): { placed: PlacedCase[]; districts: District[] } {
   const areas = new Map<string, Point[]>()
   const placed = cases.flatMap((record): PlacedCase[] => {
-    if (!record.position || mapOf(record) !== map) return []
-    const at = map.locate(record.position.latitude, record.position.longitude)
+    const spot = record.position ?? located.get(record.grievance_id)
+    if (!spot || mapOf(record, located) !== map) return []
+    const approximate = !record.position
+    const at = map.locate(spot.latitude, spot.longitude)
     if (record.area_label) areas.set(shortArea(record.area_label), [...(areas.get(shortArea(record.area_label)) ?? []), at])
     const infra = infraFor(record.category_name)
     const near = map.nearestRoad(at)
     const { angle } = alongRoad(near.road, near.at)
-    const prefix = near.distance <= STREET_REACH ? ON_STREET[infra] : undefined
+    // An address is not exact enough to name the street.
+    const prefix = !approximate && near.distance <= STREET_REACH ? ON_STREET[infra] : undefined
     const indoors = map.buildings.some((b) => insideRing(at, b.rings[0]))
     return [{
-      record, infra, ...at, site: indoors ? { x: near.x, z: near.z } : at,
+      record, approximate, infra, ...at, site: indoors ? { x: near.x, z: near.z } : at,
       anchor: prefix ? { id: `${prefix}-${near.road.id + 1}`, angle, road: near.road.id } : { id: '', angle },
     }]
   })
   const districts = [...areas].map(([label, points]) => ({ label, x: points.reduce((s, p) => s + p.x, 0) / points.length, z: points.reduce((s, p) => s + p.z, 0) / points.length }))
   return { placed, districts }
+}
+
+/** How far around the middle of a map issues are still shown, on the street map around the model. */
+const NEARBY_REACH: Record<string, number> = { nanded: 15_000, hazur: 3_000 }
+
+/** Issues close to the map but not on it, at their real place in the metres of this map. */
+export function nearbyCases(cases: CityCase[], map: CityMap, located: LocatedCases = NONE_LOCATED): PlacedCase[] {
+  return cases.flatMap((record): PlacedCase[] => {
+    const spot = record.position ?? located.get(record.grievance_id)
+    if (!spot || map.holds(spot.latitude, spot.longitude)) return []
+    const at = map.locate(spot.latitude, spot.longitude)
+    if (Math.hypot(at.x, at.z) > (NEARBY_REACH[map.id] ?? 0)) return []
+    return [{ record, approximate: !record.position, away: true, infra: infraFor(record.category_name), ...at, site: at, anchor: { id: '', angle: 0 } }]
+  })
 }
 
 /** Departments stand beside the map, because no office address is recorded for them. */
@@ -151,26 +175,41 @@ export function filterCases(cases: CityCase[], f: CityFilters, now = Date.now())
   })
 }
 
-export interface ScreenPoint { id: string; x: number; y: number }
-export interface Cluster { key: string; ids: string[]; x: number; y: number }
-
-/** Greedy screen-space clustering. `pinned` (the selection) always stands alone. */
-export function clusterPoints(points: ScreenPoint[], radius: number, pinned?: string | null): Cluster[] {
-  const clusters: Cluster[] = []
-  for (const p of points) {
-    const near = p.id === pinned
-      ? undefined
-      : clusters.find((c) => c.ids[0] !== pinned && Math.hypot(c.x - p.x, c.y - p.y) < radius)
-    if (near) {
-      const n = near.ids.length
-      near.x = (near.x * n + p.x) / (n + 1)
-      near.y = (near.y * n + p.y) / (n + 1)
-      near.ids.push(p.id)
-    } else {
-      clusters.push({ key: p.id, ids: [p.id], x: p.x, y: p.y })
+/** More pins than this at one spot are shown as a number. */
+const MAX_TOGETHER = 37
+/** Places for `n` pins at one spot, at least `gap` apart: one on the spot, 6 around it, then 12, then 18. */
+export function spreadOffsets(n: number, gap: number): Point[] {
+  const places: Point[] = [{ x: 0, z: 0 }]
+  for (let ring = 1; places.length < n; ring += 1) {
+    const held = Math.min(ring * 6, n - places.length)
+    // Six per step leave slightly less than one gap along the ring, so it is a little wider.
+    const radius = gap * ring * 1.06
+    for (let i = 0; i < held; i += 1) {
+      const angle = (i / held) * 2 * Math.PI
+      places.push({ x: Math.cos(angle) * radius, z: Math.sin(angle) * radius })
     }
   }
-  return clusters
+  return places.slice(0, n)
+}
+
+export interface Marker extends Point { key: string; ids: string[] }
+/**
+ * One marker for each issue, on the ground. Issues closer than `gap` metres stand side by side.
+ * Only a confirmed incident, or a crowd at one spot, shares a marker. The selection keeps its exact place.
+ */
+export function standApart(cases: { p: PlacedCase; gap: number }[], selectedId?: string | null): Marker[] {
+  const spots: (Point & { gap: number; members: CityCase[] })[] = []
+  for (const { p, gap } of cases) {
+    const near = p.record.grievance_id === selectedId ? undefined
+      : spots.find((s) => s.members[0].grievance_id !== selectedId && Math.hypot(s.x - p.x, s.z - p.z) < s.gap)
+    if (near) near.members.push(p.record)
+    else spots.push({ x: p.x, z: p.z, gap, members: [p.record] })
+  }
+  return spots.flatMap(({ x, z, gap, members }): Marker[] => {
+    const ids = members.map((m) => m.grievance_id)
+    if (confirmedIncident(members) || ids.length > MAX_TOGETHER) return [{ key: ids[0], ids, x, z }]
+    return spreadOffsets(ids.length, gap).map((at, i) => ({ key: ids[i], ids: [ids[i]], x: x + at.x, z: z + at.z }))
+  })
 }
 
 /** The incident that every case shares, or null. Closeness on the map is never an incident. */

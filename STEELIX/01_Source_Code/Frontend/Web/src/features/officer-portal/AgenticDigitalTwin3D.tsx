@@ -25,6 +25,8 @@ interface AgenticDigitalTwin3DProps {
   selectedStationId: StationId | null
   onSelectStation: (id: StationId) => void
   hasRejection?: boolean
+  /** In words, what the case waits for. */
+  nextAction?: string | null
   reducedMotion?: boolean
   onToggleFullscreen?: () => void
   isFullscreen?: boolean
@@ -47,6 +49,7 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
   selectedStationId,
   onSelectStation,
   hasRejection = false,
+  nextAction = null,
   reducedMotion = false,
   onToggleFullscreen,
   isFullscreen = false,
@@ -392,8 +395,8 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
         built.group.scale.setScalar(1 + emphasis * 0.07)
 
         const { fill } = playback.stage(id)
-        const underWay = ['processing', 'waiting', 'review_required'].includes(st.state)
-        showProgress.get(id)?.(fill, emphasis, underWay ? spec.colorHex : null, st.state === 'processing' && !rm ? elapsed * 1.8 : 0, camera.position)
+        const underWay = ['processing', 'waiting', 'review_required', 'failed'].includes(st.state)
+        showProgress.get(id)?.(fill, emphasis, underWay ? spec.colorHex : null, st.state === 'processing' && !rm ? elapsed * 1.8 : 0, st.state === 'processing' || rm ? 1 : 0.6 + Math.sin(elapsed * 3) * 0.4, camera.position)
         built.beaconMat.color.setHex(spec.colorHex)
         built.beaconMat.emissive.setHex(spec.colorHex)
         const processing = st.state === 'processing' && !rm
@@ -485,6 +488,7 @@ export const AgenticDigitalTwin3D: React.FC<AgenticDigitalTwin3DProps> = ({
           <span className="rounded-full border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--ls-brand)]">
             {completedCount} of 9 complete
           </span>
+          {nextAction ? <span className="text-[var(--ls-ink-secondary)]"><span className="font-semibold text-[var(--ls-ink)]">Next:</span> {nextAction}</span> : null}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">

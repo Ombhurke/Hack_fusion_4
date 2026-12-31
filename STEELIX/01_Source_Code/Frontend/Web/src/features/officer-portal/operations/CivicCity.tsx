@@ -2,9 +2,10 @@ import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, us
 import { CityMap2D } from './CityMap2D'
 import type { CityMap } from './cityMap'
 import type { CityEngine, CityLayers, Pick } from './cityEngine'
+import { NONE_LOCATED, type LocatedCases } from './caseLocations'
 import {
-  clusterPoints, confirmedIncident, INFRA_COLORS, INFRA_LABELS, infraFor, OPERATIONAL_LABELS, operationalState, placeCases, placeDepartments, shortArea, visualFor,
-  type Cluster, type InfraKind, type OperationalState,
+  confirmedIncident, INFRA_COLORS, INFRA_LABELS, infraFor, nearbyCases, OPERATIONAL_LABELS, operationalState, placeCases, placeDepartments, shortArea, standApart, visualFor, type PlacedCase,
+  type Marker, type InfraKind, type OperationalState,
 } from './cityModel'
 import { PRIORITY_COLORS } from './format'
 import type { CityCase, OperationsEvent } from './operationsApi'
@@ -16,6 +17,11 @@ interface Props {
   map: CityMap
   /** The cases to show. */
   cases: CityCase[]
+  /** Approximate places of the cases that have only a written address. */
+  located?: LocatedCases
+  /** Show the 3D city alone, without the street map and the issues around it. */
+  cityOnly?: boolean
+  onCityOnly?: (on: boolean) => void
   /** Every loaded case. It decides the places, so a filter never moves an area or a department. */
   all?: CityCase[]
   crews: Set<string>
@@ -64,8 +70,12 @@ function hasWebGL() {
   }
 }
 
+/** Pins at one spot stand this far apart on the screen, but never further than MAX_GAP metres on the ground. */
+const PIN_GAP = 30
+const MAX_GAP = 260
+
 export const CivicCity: React.FC<Props> = ({
-  map: area, cases, all = cases, crews, selectedId, motion, fullscreen, onToggleFullscreen, group = null, onGroup, onPick, onClearSelection, banner, ref,
+  map: area, cases, all = cases, located = NONE_LOCATED, cityOnly = false, onCityOnly, crews, selectedId, motion, fullscreen, onToggleFullscreen, group = null, onGroup, onPick, onClearSelection, banner, ref,
 }) => {
   const [webgl, setWebgl] = useState(hasWebGL)
   const [mode, setMode] = useState<'3d' | '2d'>(() => (webgl ? '3d' : '2d'))
@@ -73,7 +83,7 @@ export const CivicCity: React.FC<Props> = ({
   const [layers, setLayers] = useState<CityLayers>({ routes: true, communications: false, underground: false, power: false, labels: true })
   const [hidden, setHidden] = useState<InfraKind[]>([])
   const [layersOpen, setLayersOpen] = useState(false)
-  const [clusters, setClusters] = useState<Cluster[]>([])
+  const [clusters, setClusters] = useState<Marker[]>([])
   const [openCluster, setOpenCluster] = useState<string[] | null>(null)
   const [engineReady, setEngineReady] = useState(0)
   const [recent, setRecent] = useState<{ text: string; replayed: boolean } | null>(null)
@@ -84,14 +94,16 @@ export const CivicCity: React.FC<Props> = ({
   const pins = useRef(new Map<string, HTMLElement>())
   const signature = useRef('')
 
-  const map = useMemo(() => ({ ...placeCases(all, area), departments: placeDepartments(all, area) }), [all, area])
-  const everyCase = useMemo(() => { const ids = new Set(cases.map((c) => c.grievance_id)); return map.placed.filter((p) => ids.has(p.record.grievance_id)) }, [map, cases])
+  const map = useMemo(() => ({ ...placeCases(all, area, located), nearby: nearbyCases(all, area, located), departments: placeDepartments(all, area) }), [all, area, located])
+  const everyCase = useMemo(() => { const ids = new Set(cases.map((c) => c.grievance_id)); return [...map.placed, ...map.nearby].filter((p) => ids.has(p.record.grievance_id)) }, [map, cases])
   const districts = useMemo(() => { const labels = new Set(everyCase.map((p) => p.record.area_label && shortArea(p.record.area_label))); return map.districts.filter((d) => labels.has(d.label)) }, [map, everyCase])
   // Places are fixed before a layer is hidden, so the rest does not move. The selection stays visible.
   const placed = useMemo(
-    () => everyCase.filter((p) => !hidden.includes(p.infra) || p.record.grievance_id === selectedId),
-    [everyCase, hidden, selectedId],
+    () => everyCase.filter((p) => !(cityOnly && p.away) && (!hidden.includes(p.infra) || p.record.grievance_id === selectedId)),
+    [everyCase, hidden, selectedId, cityOnly],
   )
+  const hiddenByLayers = everyCase.filter((p) => !(cityOnly && p.away)).length - placed.length
+  const around = everyCase.filter((p) => p.away).length
   const present = useMemo(() => [...new Set(cases.map((c) => infraFor(c.category_name)))], [cases])
   const departments = useMemo(() => { const ids = new Set(cases.map((c) => c.department_id)); return map.departments.filter((d) => ids.has(d.id)) }, [map, cases])
   const byId = useMemo(() => new Map(placed.map((p) => [p.record.grievance_id, p])), [placed])
@@ -118,12 +130,15 @@ export const CivicCity: React.FC<Props> = ({
         onLost: fail,
         onFrame: (project) => {
           const now = latest.current
-          const points = now.placed.flatMap((p) => {
-            const at = project(p.x, 3.4, p.z)
-            return at.visible ? [{ id: p.record.grievance_id, x: at.x, y: at.y }] : []
+          const inView = now.placed.flatMap((p) => {
+            const at = project(p.x, 0, p.z)
+            if (!at.visible) return []
+            const [east, south] = [project(p.x + 10, 0, p.z), project(p.x, 0, p.z + 10)]
+            const pixelsPerMetre = Math.max(Math.hypot(east.x - at.x, east.y - at.y), Math.hypot(south.x - at.x, south.y - at.y)) / 10
+            return [{ p, gap: Math.min(PIN_GAP / pixelsPerMetre, MAX_GAP) }]
           })
-          const next = clusterPoints(points, 38, now.selectedId)
-          const key = next.map((c) => `${c.key}:${c.ids.length}`).join()
+          const next = standApart(inView, now.selectedId)
+          const key = next.map((c) => c.ids.join('+')).join()
           if (key !== signature.current) { signature.current = key; setClusters(next) }
           const move = (id: string, at: { x: number; y: number; visible: boolean }) => {
             const el = pins.current.get(id)
@@ -131,7 +146,13 @@ export const CivicCity: React.FC<Props> = ({
             el.style.transform = `translate(${at.x.toFixed(1)}px, ${at.y.toFixed(1)}px)`
             el.style.visibility = at.visible ? 'visible' : 'hidden'
           }
-          for (const c of next) move(c.key, { ...c, visible: true })
+          for (const c of next) {
+            const at = project(c.x, 0, c.z)
+            move(c.key, at)
+            // A pin in front covers the one behind it.
+            const el = pins.current.get(c.key)
+            if (el) el.style.zIndex = c.key === now.selectedId ? '9999' : String(Math.max(1, Math.round(at.y)))
+          }
           for (const d of now.departments) move(`d:${d.id}`, project(d.x, 2, d.z))
           for (const d of now.districts) move(`a:${d.label}`, project(d.x, 1, d.z + 14))
           for (const l of area.labels) move(`l:${l.name}`, project(l.x, 16, l.z))
@@ -151,7 +172,8 @@ export const CivicCity: React.FC<Props> = ({
   }, [mode, area])
 
   useEffect(() => {
-    engine.current?.update({ placed, departments, crews, selectedId, layers })
+    // Only issues on the model itself get a street, a crew and a site.
+    engine.current?.update({ placed: placed.filter((p) => !p.away), outside: placed.filter((p) => p.away), departments, crews, selectedId, layers })
   }, [placed, departments, crews, selectedId, layers, engineReady])
   useEffect(() => { engine.current?.setMotion(motion) }, [motion])
   // Labels that React has just added need one more frame to be positioned.
@@ -194,10 +216,47 @@ export const CivicCity: React.FC<Props> = ({
     if (KEYS[e.key]) { e.preventDefault(); engine.current?.nudge(KEYS[e.key]) }
     if (e.key === '0') reset()
   }
-  const clickCluster = (c: Cluster) => {
+  const clickCluster = (c: Marker) => {
     // Zooming cannot separate cases that share one spot, so list them when already close.
     if ((engine.current?.distance() ?? 0) < 90) setOpenCluster(c.ids)
     else engine.current?.focus(c.ids.flatMap((id) => byId.get(id) ?? []))
+  }
+
+  const issuePin = (p: PlacedCase) => {
+    const id = p.record.grievance_id
+    const chosen = id === selectedId || Boolean(group?.includes(id))
+    const state = operationalState(p.record)
+    const color = PRIORITY_COLORS[p.record.priority] ?? '#526f8c'
+    return (
+      <button
+        type="button"
+        onClick={(e) => onPick({ kind: 'grievance', id: p.record.grievance_id }, e.shiftKey || e.ctrlKey || e.metaKey)}
+        aria-pressed={chosen}
+        aria-label={`${p.record.tracking_ref}, ${p.record.priority.toLowerCase()} priority, ${INFRA_LABELS[p.infra]}, ${OPERATIONAL_LABELS[state]}${p.approximate ? ', approximate place from the written address' : ''}`}
+        title={`${p.record.tracking_ref} · ${OPERATIONAL_LABELS[state]}${p.approximate ? ' · approximate, from the written address' : ''}`}
+        className="pointer-events-auto relative block -translate-x-1/2 -translate-y-full"
+      >
+        <span
+          style={p.approximate ? { borderColor: color } : { background: color }}
+          className={`flex items-center justify-center rounded-full border-2 shadow-md ${p.approximate ? 'border-dashed bg-white' : 'border-white'} ${chosen ? 'h-10 w-10 ring-2 ring-[#1d5b79]' : 'h-7 w-7'}`}
+        >
+          <svg viewBox="0 0 24 24" className={chosen ? 'h-5 w-5' : 'h-4 w-4'} fill="none" stroke={p.approximate ? color : '#fff'} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d={ICONS[p.infra]} />
+          </svg>
+        </span>
+        {id === selectedId ? (
+          <span className="absolute bottom-full left-1/2 mb-1.5 line-clamp-2 w-max max-w-56 -translate-x-1/2 rounded-md border border-[#7fa2c2] bg-white px-2 py-1 text-center text-xs font-semibold leading-tight text-[#12263a] shadow-md">
+            {p.record.title}
+          </span>
+        ) : null}
+        <span aria-hidden="true" className="mx-auto block h-2 w-0.5 bg-white shadow" />
+        {STATE_MARK[state] ? (
+          <span aria-hidden="true" className="absolute -right-1.5 -top-1.5 flex h-4 w-4 items-center justify-center rounded-full border border-[#7fa2c2] bg-white text-[9px] font-bold text-[#12263a]">
+            {STATE_MARK[state]}
+          </span>
+        ) : null}
+      </button>
+    )
   }
 
   // A label from the replay must not stay on screen as if it were live.
@@ -224,10 +283,10 @@ export const CivicCity: React.FC<Props> = ({
           aria-label="3D city. Arrow keys move, plus and minus zoom, Q and E turn, 0 resets. Use Tab to reach each grievance."
           className="absolute inset-0 outline-offset-[-3px] focus-visible:outline-2 focus-visible:outline-[var(--ls-focus-ring)]"
         >
-          <div className="pointer-events-none absolute inset-0 overflow-hidden">
+          <div className="pointer-events-none absolute inset-0 isolate overflow-hidden">
             {layers.labels ? districts.map((d) => (
               <span key={d.label} ref={pin(`a:${d.label}`)} className={pinBase}>
-                <span className="block -translate-x-1/2 whitespace-nowrap rounded bg-white/75 px-1.5 py-0.5 text-[10px] font-medium text-[#2e4a66]">{d.label}</span>
+                <span className="block max-w-40 -translate-x-1/2 truncate rounded bg-white/75 px-1.5 py-0.5 text-[10px] font-medium text-[#2e4a66]">{d.label}</span>
               </span>
             )) : null}
             {layers.labels ? area.labels.map((l) => (
@@ -253,7 +312,7 @@ export const CivicCity: React.FC<Props> = ({
                 const one = confirmedIncident(c.ids.flatMap((id) => byId.get(id)?.record ?? []))
                 const worst = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].find((level) => c.ids.some((id) => byId.get(id)?.record.priority === level)) ?? 'LOW'
                 return (
-                  <span key={c.key} ref={pin(c.key)} className={`${pinBase} z-10`}>
+                  <span key={c.key} ref={pin(c.key)} className={pinBase}>
                     <button
                       type="button"
                       onClick={() => clickCluster(c)}
@@ -267,33 +326,9 @@ export const CivicCity: React.FC<Props> = ({
                   </span>
                 )
               }
-              const chosen = c.key === selectedId || Boolean(group?.includes(c.key))
-              const state = operationalState(p.record)
               return (
-                <span key={c.key} ref={pin(c.key)} className={`${pinBase} ${chosen ? 'z-20' : 'z-10'}`}>
-                  <button
-                    type="button"
-                    onClick={(e) => onPick({ kind: 'grievance', id: p.record.grievance_id }, e.shiftKey || e.ctrlKey || e.metaKey)}
-                    aria-pressed={chosen}
-                    aria-label={`${p.record.tracking_ref}, ${p.record.priority.toLowerCase()} priority, ${INFRA_LABELS[p.infra]}, ${OPERATIONAL_LABELS[state]}`}
-                    title={`${p.record.tracking_ref} · ${OPERATIONAL_LABELS[state]}`}
-                    className="pointer-events-auto relative block -translate-x-1/2 -translate-y-full"
-                  >
-                    <span
-                      style={{ background: PRIORITY_COLORS[p.record.priority] ?? '#526f8c' }}
-                      className={`flex items-center justify-center rounded-full border-2 border-white shadow-md ${chosen ? 'h-10 w-10 ring-2 ring-[#1d5b79]' : 'h-7 w-7'}`}
-                    >
-                      <svg viewBox="0 0 24 24" className={chosen ? 'h-5 w-5' : 'h-4 w-4'} fill="none" stroke="#fff" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                        <path d={ICONS[p.infra]} />
-                      </svg>
-                    </span>
-                    <span aria-hidden="true" className="mx-auto block h-2 w-0.5 bg-white shadow" />
-                    {STATE_MARK[state] ? (
-                      <span aria-hidden="true" className="absolute -right-1.5 -top-1.5 flex h-4 w-4 items-center justify-center rounded-full border border-[#7fa2c2] bg-white text-[9px] font-bold text-[#12263a]">
-                        {STATE_MARK[state]}
-                      </span>
-                    ) : null}
-                  </button>
+                <span key={c.key} ref={pin(c.key)} className={pinBase}>
+                  {issuePin(p)}
                 </span>
               )
             })}
@@ -308,6 +343,7 @@ export const CivicCity: React.FC<Props> = ({
         <SmallButton pressed={layersOpen} aria-expanded={layersOpen} onClick={() => setLayersOpen((v) => !v)}>Layers</SmallButton>
         {onGroup ? <SmallButton pressed={Boolean(group)} title="Hold Shift or Ctrl while clicking pins" onClick={() => onGroup(group ? null : selectedId ? [selectedId] : [])}>Select several</SmallButton> : null}
         <SmallButton onClick={reset}>Reset view</SmallButton>
+        {around && onCityOnly ? <SmallButton onClick={() => onCityOnly(!cityOnly)}>{cityOnly ? `Show issues around (${around})` : 'Focus 3D city'}</SmallButton> : null}
         <SmallButton disabled={!webgl} title={webgl ? undefined : '3D is not available in this browser'} onClick={() => setMode((m) => (m === '3d' ? '2d' : '3d'))}>{mode === '3d' ? '2D view' : '3D view'}</SmallButton>
         <SmallButton onClick={onToggleFullscreen}>{fullscreen ? 'Exit' : 'Fullscreen'}</SmallButton>
       </div>
@@ -354,8 +390,8 @@ export const CivicCity: React.FC<Props> = ({
       ) : null}
       <div className="pointer-events-none absolute bottom-3 left-3 z-[25] max-w-[min(65%,36rem)] space-y-1.5">
         <p role="status" className={shown ? 'inline-block rounded-md bg-white/95 px-2.5 py-1 text-xs font-semibold text-[#12263a] shadow-sm' : 'sr-only'}>{shown ? `${replayed ? 'Replayed' : 'Live'}: ${shown}` : ''}</p>
-        <p className="pointer-events-auto truncate rounded-md border border-white/70 bg-white/85 px-2.5 py-1 text-[11px] text-[#2e4a66] backdrop-blur-sm">
-          {everyCase.length > placed.length ? `${everyCase.length - placed.length} hidden by layers · ` : ''}{area.name} · Pin = exact place that the citizen confirmed (scenery illustrative) ·{' '}
+        <p className="pointer-events-auto rounded-md border border-white/70 bg-white/85 px-2.5 py-1 text-[11px] text-[#2e4a66] backdrop-blur-sm">
+          {hiddenByLayers ? `${hiddenByLayers} hidden by layers · ` : ''}{area.name} · Solid pin = exact place that the citizen confirmed, dashed = from the written address (scenery illustrative) ·{' '}
           <a href={`${import.meta.env.BASE_URL}city/${area.id}-CREDITS.txt`} target="_blank" rel="noreferrer" className="underline">
             © OpenStreetMap, Overture Maps · Mini Skyline
           </a>

@@ -50,10 +50,13 @@ export function addStageProgress(group: THREE.Group) {
   badge.position.set(0.98, 0.5, 0.72)
   group.add(ring.mesh, floor, badge)
 
-  /** `activeColor` marks a stage that is under way; its short arc turns while `spin` changes. */
-  return (fill: number, pop: number, activeColor: number | null, spin: number, eye: THREE.Vector3) => {
+  ring.material.transparent = true
+
+  /** `activeColor` marks a stage that is under way. Its short arc turns with `spin`; one that waits has a full ring that breathes with `glow`. */
+  return (fill: number, pop: number, activeColor: number | null, spin: number, glow: number, eye: THREE.Vector3) => {
     const active = fill === 0 && activeColor !== null
-    ring.draw(active ? 0.3 : fill)
+    ring.draw(active ? (spin ? 0.3 : 1) : fill)
+    ring.material.opacity = active ? glow : 1
     ring.material.color.setHex(active ? activeColor : DONE)
     ring.mesh.rotation.y = active ? -spin : 0
     tint.opacity = fill * 0.2

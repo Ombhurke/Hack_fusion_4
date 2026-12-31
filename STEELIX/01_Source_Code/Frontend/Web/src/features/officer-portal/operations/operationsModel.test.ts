@@ -2,10 +2,11 @@ import { describe, expect, it } from 'vitest'
 import { buildingTiles } from './cityBuildings'
 import { alongRoad, insideRing, MAPS } from './cityMap'
 import {
-  clusterPoints, confirmedIncident, createAnimationGate, crewOnSite, currentStage, filterCases, infraFor, mapOf, NO_FILTERS, operationalState,
-  placeCases, placeDepartments, shortArea, visualFor,
+  confirmedIncident, createAnimationGate, crewOnSite, currentStage, filterCases, infraFor, mapOf, nearbyCases, NO_FILTERS, operationalState,
+  placeCases, placeDepartments, shortArea, standApart, visualFor,
 } from './cityModel'
 import { REPLAY_OFF, replayReducer } from './replayClock'
+import { surroundings } from './surroundings'
 import { cityCase, contractor, event } from './testData'
 import { backoffMs, feedStatus, mergeEvents } from './useOperationsFeed'
 
@@ -63,7 +64,7 @@ describe('city placement', () => {
     const campus = cityCase({ grievance_id: 'g2', ...at(19.11157, 77.29307) })
     const mumbai = cityCase({ grievance_id: 'g3', ...at(19.076, 72.8777) })
     const police = cityCase({ grievance_id: 'g4', ...at(19.154569, 77.3090285) })
-    expect([shrine, campus, mumbai, police].map(mapOf)).toEqual([hazur, sggs, null, nanded])
+    expect([shrine, campus, mumbai, police].map((c) => mapOf(c))).toEqual([hazur, sggs, null, nanded])
     expect(placeCases([shrine, campus, mumbai], hazur).placed.map((p) => p.record.grievance_id)).toEqual(['g1'])
     expect(placeCases([shrine, campus, mumbai], sggs).placed.map((p) => p.record.grievance_id)).toEqual(['g2'])
     expect(placeCases([shrine], hazur).districts.map((d) => d.label)).toEqual(['Hazur Sahib, Nanded'])
@@ -95,11 +96,33 @@ describe('city placement', () => {
     for (const d of placeDepartments([cityCase()], sggs)) expect(d.x).toBeGreaterThan(sggs.half.x)
   })
   it('shortens an address to an area name', () => expect(shortArea('Waghala, Pangri Tarf Asadwan, Nanded, Maharashtra, 431603, India')).toBe('Waghala, Pangri Tarf Asadwan'))
-  it('clusters near markers but keeps the selected one apart', () => {
-    const points = [{ id: 'a', x: 0, y: 0 }, { id: 'b', x: 5, y: 0 }, { id: 'c', x: 200, y: 0 }]
-    expect(clusterPoints(points, 40).map((c) => c.ids)).toEqual([['a', 'b'], ['c']])
-    expect(clusterPoints(points, 40, 'a').map((c) => c.ids)).toEqual([['a'], ['b'], ['c']])
-    expect(clusterPoints(points, 40, 'b').map((c) => c.ids)).toEqual([['a'], ['b'], ['c']])
+  it('keeps an issue beside the city at its real place, and leaves out one far away', () => {
+    const campus = cityCase({ ...at(19.11157, 77.29307) })
+    const others = [cityCase({ grievance_id: 'in', ...at(19.15, 77.3) }), cityCase({ grievance_id: 'far', ...at(19.076, 72.8777) }), cityCase({ grievance_id: 'none' })]
+    const [beside, ...rest] = nearbyCases([campus, ...others], nanded)
+    expect(rest).toEqual([])
+    expect(nanded.coordinates(beside)).toEqual({ latitude: expect.closeTo(19.11157, 6), longitude: expect.closeTo(77.29307, 6) })
+    expect(placeCases([campus], nanded).placed).toEqual([])
+    expect(nearbyCases([campus], hazur)).toEqual([])
+  })
+  it('lays the street map in the right place around the model', () => {
+    const spot = nanded.locate(19.11157, 77.29307)
+    const under = surroundings(nanded, [spot]).filter((t) => Math.abs(t.x - spot.x) <= t.width / 2 && Math.abs(t.z - spot.z) <= t.depth / 2)
+    // Tile numbers for this place, from the published formula for zoom 14 and 16.
+    expect(under.map((t) => t.url.match(/\d+\/\d+\/\d+/)?.[0])).toEqual(['14/11709/7305', '16/46838/29222'])
+    expect(surroundings(nanded, [])).toEqual([])
+  })
+  it('gives every issue at one spot its own pin, the first and the selected on the exact place', () => {
+    const here = at(19.15, 77.3)
+    const twelve = placeCases(Array.from({ length: 12 }, (_, i) => cityCase({ grievance_id: `s${i}`, ...here })), nanded).placed
+    const exact = { x: twelve[0].x, z: twelve[0].z }
+    const pins = standApart(twelve.map((p) => ({ p, gap: 20 })), 's5')
+    expect(pins.map((m) => m.ids.length)).toEqual(Array(12).fill(1))
+    expect(pins.filter((m) => m.x === exact.x && m.z === exact.z).map((m) => m.key).sort()).toEqual(['s0', 's5'])
+    const rest = pins.filter((m) => m.key !== 's5')
+    rest.forEach((a, i) => rest.slice(i + 1).forEach((b) => expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeGreaterThan(19.9)))
+    const linked = twelve.slice(0, 2).map((p) => ({ p: { ...p, record: { ...p.record, shared_incident_id: 'inc' } }, gap: 20 }))
+    expect(standApart(linked).map((m) => m.ids)).toEqual([['s0', 's1']])
   })
 })
 
