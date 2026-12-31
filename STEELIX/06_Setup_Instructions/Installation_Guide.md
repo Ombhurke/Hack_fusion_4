@@ -73,7 +73,7 @@ Look for `9 checks passed` and `total_fixture_cases_evaluated` equal to `24000`.
 
 ## Start the full application
 
-1. Copy `.env.example` to `.env` if you have no private configuration. Follow the [environment guide](Environment_Configuration.md). The main Vite app reads the parent directory's environment.
+1. Copy `01_Source_Code/Other_Files/hackfusion-grievance-platform/.env.example` to `.env` in the `STEELIX` root if you have no private configuration. The launcher loads this file for the backend and passes only `VITE_` values to the web app. Follow the [environment guide](Environment_Configuration.md).
 2. Use a dedicated Supabase project with Auth, Storage and a PostgreSQL database supporting PostGIS and vector. For a new instance, review the numbered SQL files under `supabase/migrations` against the migration ledger. Apply the numbered migrations once in timestamp order using the project owner connection. Exclude the `proposals` directory. Use the [migration inventory](../01_Source_Code/Other_Files/hackfusion-grievance-platform/docs/integration/loksuno-consolidated-migration-inventory.md) and [evidence storage guide](../01_Source_Code/Other_Files/hackfusion-grievance-platform/docs/setup/c1-supabase-storage-setup.md). Keep the runtime connection restricted.
 3. From the application folder, install the web packages and validate the source data.
 
@@ -87,15 +87,21 @@ Pop-Location
 ```
 
 4. On a new demonstration database only, the database owner can rerun the source import with `--apply` in place of `--dry-run`. The separate policy importer accepts `--apply` after validation. Use V1 first if demonstrating a change on an existing case. Import only policy definitions. Keep `policy_cases.csv` as test data. For the first administrator use `backend/scripts/bootstrap_admin.py` with the private bootstrap settings. Provision staff and scope their department access before testing officer actions.
-5. From the `STEELIX` project root, start the API, workflow worker and web UI together. Add `--tunnel` to expose only the restricted Meta and Voice webhook relays; install `ngrok` and `cloudflared` and make them available on `PATH` first. The tunnel option does not expose the API or frontend.
+5. From the `STEELIX` project root, prepare dependencies on first use and start the API, workflow worker and web UI together. Add `--tunnel` to expose only the restricted Meta and Voice webhook relays; install `ngrok` and `cloudflared`, make them available on `PATH`, and configure an ngrok auth token first. The tunnel option does not expose the API or frontend.
 
 ```powershell
-python run_project.py --free-ports --tunnel
+Set-Location $team
+py -3.14 -m venv .\01_Source_Code\Backend\.venv
+& .\01_Source_Code\Backend\.venv\Scripts\python.exe -m pip install -e .\01_Source_Code\Backend
+pnpm --dir .\01_Source_Code\Frontend\Web install --frozen-lockfile
+python run_project.py --tunnel
 ```
 
-The launcher uses `Backend/.venv` when present, otherwise the current Python interpreter. Install backend dependencies in that environment and run `pnpm install --frozen-lockfile` in `01_Source_Code/Frontend/Web` first. Open [the web app](http://127.0.0.1:5173), [API health](http://127.0.0.1:8000/health) and [API documentation](http://127.0.0.1:8000/docs). Use `/portal/report` for intake and `/portal/grievances` for tracking. Staff use `/officer/grievances` and `/admin` with authorized accounts. Stop the launcher with Ctrl+C.
+On later runs, skip the venv and package-install commands. The launcher checks `Backend/.venv`, the full repository's original backend venv and the current Python interpreter, in that order. The terminal prints the public callback URLs for Meta and Voice. Open [the web app](http://127.0.0.1:5173), [API health](http://127.0.0.1:8000/health) and [API documentation](http://127.0.0.1:8000/docs). Use `/portal/report` for intake and `/portal/grievances` for tracking. Staff use `/officer/grievances` and `/admin` with authorized accounts. Stop the launcher with Ctrl+C.
 
 ## Optional mobile development preview
+
+To add the browser preview to the same launcher session from the `STEELIX` root, run `pnpm --dir .\01_Source_Code\Frontend\Mobile install --frozen-lockfile` once, then run `python run_project.py --tunnel --mobile`. Open [the mobile preview](http://127.0.0.1:5174).
 
 The sibling `loksuno-mobile` directory contains its own dependency lock, Rust crates and Tauri configuration. In a second terminal, start in `hackfusion-grievance-platform`.
 

@@ -1,6 +1,6 @@
 # Environment configuration
 
-The [application template](../01_Source_Code/Other_Files/hackfusion-grievance-platform/.env.example) supplies the variable names and defaults. Put the working `.env` beside `run_project.py`. The [mobile template](../01_Source_Code/Frontend/Mobile/.env.example) belongs in `loksuno-mobile/.env.local`. Only `VITE_` values are suitable for the browser or mobile bundle. Keep all credentials and database URLs off GitHub.
+The [application template](../01_Source_Code/Other_Files/hackfusion-grievance-platform/.env.example) supplies the variable names and defaults. Put the working `.env` beside `run_project.py`. If there is no `STEELIX/.env`, the launcher looks in the submission's application and backend folders, then in the sibling `hackfusion-grievance-platform/.env`. Use `--env-file` to select a specific file. The workflow worker requires a configured `DATABASE_URL`. The [mobile template](../01_Source_Code/Frontend/Mobile/.env.example) belongs in `loksuno-mobile/.env.local`. Only `VITE_` values are suitable for the browser or mobile bundle. Keep all credentials and database URLs off GitHub.
 
 ## Select a demonstration mode
 

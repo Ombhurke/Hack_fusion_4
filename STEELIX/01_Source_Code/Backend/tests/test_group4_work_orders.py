@@ -1165,3 +1165,33 @@ def test_group4_acknowledgement_events_and_contractor_detail() -> None:
         res_det = client.get(f"/api/v1/officer/contractors/{con_id}")
     assert res_det.status_code == 200
     assert res_det.json()["recent_work_orders"][0]["work_order_number"] == "WO-2026-ACK"
+
+
+def test_group4_workspace_endpoint_returns_v4_tasks_with_priority() -> None:
+    """GET /officer/work-orders serializes v4 task rows, including their priority."""
+    dept_id = uuid.uuid4()
+    now = datetime.now(UTC)
+    v4_row = (
+        "row-1", "task-1", "case-1", "LS-2026-V4A", "Clear blocked chamber", dept_id,
+        "Sanitation Department", "HIGH", "PLANNED", "Ramesh Drain Ops", 1, now, now,
+    )  # fmt: skip
+
+    @contextmanager
+    def _rls(_uid: uuid.UUID, settings: Settings | None = None) -> Iterator[_FakeConnection]:
+        yield _FakeConnection(
+            [
+                [(uuid.uuid4(), "officer", dept_id, "D001", "Sanitation", None, None, True)],
+                [],  # overdue sweep
+                [],  # work orders
+                [],  # contractors
+                [],  # eligible grievances
+                (True,),  # v4 task table exists
+                [v4_row],
+            ]
+        )
+
+    with patch("app.features.work_orders.service.open_rls_transaction", _rls):
+        res = _client(uuid.uuid4()).get("/api/v1/officer/work-orders")
+
+    assert res.status_code == 200
+    assert [(t["task_id"], t["priority"]) for t in res.json()["v4_tasks"]] == [("task-1", "HIGH")]

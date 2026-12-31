@@ -1,14 +1,16 @@
 # Reproducing the checks
 
-Use the [setup guide](../06_Setup_Instructions/Installation_Guide.md) to prepare Python and the frontend packages. The test report distinguishes the expected steps for each extension from the checks actually run. The two backend commands below ran in an offline reconstruction of the submitted application, with no private `.env` file.
+Use the [test cases](Test_Cases.pdf) for the inputs, steps and expected results. Use the [setup guide](../06_Setup_Instructions/Installation_Guide.md) to prepare Python and the frontend packages. The historical backend batches below ran in an offline reconstruction of the submission based on master `1cfe9bc` with the submitted mobile sources and two runtime edits.
 
 ## Policy fixtures
 
-Run `check_examples.py` with the path to `hackfusion-grievance-platform`. It compares [nine inputs](Sample_Test_Data/policy_examples.json) with expected department, deadline length, review and follow-up flags. The V4 quality cases also verify identity protection. The [aggregate CSV](Sample_Test_Data/policy_run.csv) contains selected counts from `backend/scripts/run_policy_oracle.py`. Rows from each snapshot are independent. The script reads them locally and never imports them as history.
+From the `STEELIX` root, run `python 04_Test_Cases/check_examples.py 01_Source_Code`. It compares [nine inputs](Sample_Test_Data/policy_examples.json) with expected department, deadline length, review and follow-up flags. The V4 quality cases also verify identity protection. All nine passed in the current checkout. The historical offline oracle evaluated 24,000 V2–V4 rows without a parse error. The [aggregate CSV](Sample_Test_Data/policy_run.csv) records selected counts from that run.
 
-[Incident examples](Sample_Test_Data/incident_examples.csv) represent a timeline for a manual recurrence demonstration. The two WebP files reproduce the project's landing illustrations. They provide a visual comparison exercise, not evidence of a real repair. Use your own site photographs for camera, metadata and location checks.
+[Incident examples](Sample_Test_Data/incident_examples.csv) supply the timeline for the manual recurrence test. Use your own test photos for the field-evidence case.
 
 ## Backend
+
+The current submission passed 17 tests across `test_policy_updates_v2_v4.py`, `test_dev_a_a2_simulator.py` and `test_dev_a_a3_grouping.py` in an isolated copy with the original application layout. Run these suites from the assembled backend so their relative paths resolve to the policy fixtures.
 
 From `backend` with the virtual environment active, run these batches separately.
 
@@ -38,4 +40,4 @@ From the reconstructed backend, these eight suites recorded 93 passes. They cove
 python -m pytest -q tests/test_ai_b06_copilot.py tests/test_contractor_safety_and_receipt.py tests/test_contractor_whatsapp_replies.py tests/test_manager_agent_onboarding.py tests/test_unified_citizen_outreach.py tests/test_voice_followup_decision.py tests/test_batch01_sahayak_and_maharashtra.py tests/test_c9_feedback_dispute.py
 ```
 
-The Android SDK confirmed the APK signature, package identifier, API level and ARM64 library. These checks exercise local behavior and package metadata. Physical device installation and live carrier delivery require a connected demonstration.
+The Android SDK confirmed the APK signature, package identifier, API level and ARM64 library. Use test accounts to verify the live task transfer and escalation paths. Connected checks also require a dedicated demo database, configured providers and authorized sandbox recipients. The verification runs above covered local behavior and package metadata.

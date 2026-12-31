@@ -297,7 +297,7 @@ class V4ActiveWorkOrderSummary(BaseModel):
     title: str
     department_id: uuid.UUID | None = None
     department_name: str | None = None
-    priority: PriorityLevel | None = None
+    priority: WorkOrderPriority | None = None
     status: str
     responsible_label: str | None = None
     task_revision: int = 1
