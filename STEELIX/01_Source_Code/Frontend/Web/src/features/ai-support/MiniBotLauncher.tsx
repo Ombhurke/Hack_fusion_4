@@ -65,7 +65,7 @@ export const MiniBotLauncher: React.FC<MiniBotLauncherProps> = ({ isOpen, onClic
         <span
           aria-hidden="true"
           className={`absolute bottom-2 right-2.5 h-2.5 w-2.5 rounded-full ring-2 ring-[var(--ls-surface)] ${
-            isOpen ? 'bg-amber-500' : 'bg-emerald-500'
+            isOpen ? 'bg-[var(--ls-state-warning-icon)]' : 'bg-emerald-500'
           }`}
         />
       </span>

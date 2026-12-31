@@ -134,7 +134,7 @@ export const CivicRightsPanel: React.FC<CivicRightsPanelProps> = ({
           type="button"
           onClick={handleToggle}
           aria-expanded={expanded}
-          className="shrink-0 rounded-md border border-[var(--ls-border)] bg-white px-2.5 py-1 text-xs font-medium text-[#24586D] transition-colors hover:border-[#24586D] hover:bg-[#EDF3F5]"
+          className="shrink-0 rounded-md border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ls-brand)] transition-colors hover:border-[var(--ls-brand)] hover:bg-[var(--ls-hover)]"
         >
           {expanded ? t('civicRights.hideButton') : t('civicRights.showButton')}
         </button>
@@ -149,13 +149,13 @@ export const CivicRightsPanel: React.FC<CivicRightsPanelProps> = ({
           ) : error ? (
             <div
               role="alert"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-red-200 bg-[#FDECEC] px-3 py-2 text-red-900"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-3 py-2 text-[var(--ls-state-danger-fg)]"
             >
               <span>{error}</span>
               <button
                 type="button"
                 onClick={() => void loadRights()}
-                className="rounded border border-red-300 bg-white px-2.5 py-1 text-xs font-medium text-red-900 hover:bg-red-50"
+                className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ls-state-danger-fg)] hover:bg-[var(--ls-state-danger-bg)]"
               >
                 {t('common.retry')}
               </button>
@@ -166,7 +166,7 @@ export const CivicRightsPanel: React.FC<CivicRightsPanelProps> = ({
                 <h4 className="text-xs font-semibold text-[var(--ls-ink)]">
                   {t('civicRights.heading')}
                 </h4>
-                <span className="rounded border border-[var(--ls-border)] bg-white px-2 py-0.5 text-[11px] font-medium text-[var(--ls-muted)]">
+                <span className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-muted)]">
                   {sourceBadgeLabel}
                 </span>
               </div>
@@ -187,7 +187,7 @@ export const CivicRightsPanel: React.FC<CivicRightsPanelProps> = ({
                     {data.laws_cited.map((law, idx) => (
                       <li
                         key={`${idx}-${law.act_name}`}
-                        className="rounded-md border border-[var(--ls-divider)] bg-white px-2.5 py-1.5"
+                        className="rounded-md border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2.5 py-1.5"
                       >
                         <span className="block font-medium text-[var(--ls-ink)]">
                           {law.act_name}
@@ -242,7 +242,7 @@ export const CivicRightsPanel: React.FC<CivicRightsPanelProps> = ({
                             href={safeUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center rounded border border-[var(--ls-border)] bg-white px-2 py-0.5 text-[11px] font-medium text-[#24586D] hover:border-[#24586D] hover:underline"
+                            className="inline-flex items-center rounded border border-[var(--ls-border)] bg-[var(--ls-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-brand)] hover:border-[var(--ls-brand)] hover:underline"
                           >
                             {src.domain}
                           </a>

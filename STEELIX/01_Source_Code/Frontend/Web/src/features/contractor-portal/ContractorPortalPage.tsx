@@ -1,4 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react'
+import {
+  Check,
+  HardHat,
+  X,
+} from 'lucide-react'
 import { LanguageSelector } from '../../components/LanguageSelector'
 import { StatusBadge } from '../../components/ui'
 import {
@@ -336,7 +341,7 @@ export const ContractorPortalPage: React.FC = () => {
 
   return (
     <main className="min-h-screen bg-[var(--ls-canvas)] px-4 py-8 text-[var(--ls-ink)]">
-      <div className="mx-auto max-w-xl space-y-5 rounded-2xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-5 shadow-xs sm:p-6">
+      <div className="mx-auto max-w-xl space-y-5 rounded-[var(--ls-radius-card)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-5 sm:p-6">
         <header className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--ls-divider)] pb-4">
           <div>
             <p className="text-sm font-medium text-[var(--ls-brand)]">
@@ -388,7 +393,8 @@ export const ContractorPortalPage: React.FC = () => {
                   </p>
                 ) : null}
                 {lastUploadCheck?.duplicateWarning ? (
-                  <p className="font-medium text-amber-900">
+                  <p className="inline-flex items-center gap-1.5 font-medium text-[var(--ls-state-warning-fg)]">
+            <HardHat className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                     Flagged for officer review: {lastUploadCheck.duplicateWarning}
                   </p>
                 ) : null}
@@ -553,16 +559,18 @@ export const ContractorPortalPage: React.FC = () => {
                     type="button"
                     disabled={busy}
                     onClick={() => void handleDecision('ACCEPT')}
-                    className="min-h-[44px] rounded-lg bg-emerald-700 px-4 text-sm font-medium text-white transition-colors hover:bg-emerald-800 disabled:opacity-50"
+                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[var(--ls-radius-button)] bg-[var(--ls-green-700)] px-4 text-sm font-medium text-white transition-colors hover:opacity-90 disabled:opacity-50"
                   >
+                    <Check className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                     Accept assignment
                   </button>
                   <button
                     type="button"
                     disabled={busy}
                     onClick={() => void handleDecision('REJECT')}
-                    className="min-h-[44px] rounded-lg border border-red-200 bg-red-50 px-4 text-sm font-medium text-red-900 transition-colors hover:bg-red-100 disabled:opacity-50"
+                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[var(--ls-radius-button)] border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-4 text-sm font-medium text-[var(--ls-state-danger-fg)] transition-colors hover:opacity-90 disabled:opacity-50"
                   >
+                    <X className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                     Reject assignment
                   </button>
                 </div>
@@ -648,7 +656,7 @@ export const ContractorPortalPage: React.FC = () => {
                 ) : null}
 
                 {gpsError ? (
-                  <p role="alert" className="text-xs text-amber-800">{gpsError}</p>
+                  <p role="alert" className="text-xs text-[var(--ls-state-warning-fg)]">{gpsError}</p>
                 ) : null}
 
                 <div className="flex flex-wrap items-center gap-3">

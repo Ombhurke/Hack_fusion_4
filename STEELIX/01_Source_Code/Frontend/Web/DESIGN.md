@@ -208,3 +208,15 @@ All 9 previously undefined `--ls-*` references found in `src/` (`--ls-danger-fg`
 3. Migrate remaining inline SVGs in `CitizenSupportCompanion.tsx` and native action buttons to shared `Button`/`IconButton` + `lucide-react` during feature portal phases.
 4. Use `recharts` (`3.11.3`) styled with `--ls-chart-*` tokens; never fabricate live metrics or agent events.
 5. Preserve all component APIs, routes, auth guards, backend contracts, localization, and accessibility modes.
+
+---
+
+## 15. PERMANENT PROTECTED VISUAL EXPERIENCES
+
+These three visual experiences are **permanently protected** from redesign across all current and future phases:
+
+1. **Public homepage before sign-in** (`src/features/public/HaldenLandingPage.tsx`, `HaldenLandingPage.css`, and its landing artwork/animations): Never redesign its layout, navbar, hero, typography, buttons, palette, imagery, or GSAP/Anime.js/Three.js animations.
+2. **Live Office 3D map** (`src/features/officer-portal/operations/*`, `AgenticDigitalTwin3D.tsx`, and the 3D scene inside `AgenticCommandCenterPage.tsx`): Never alter 3D geometry, buildings, roads, textures, lighting, camera, coordinates, agent positions/animations, or place new overlays over the scene. Only independent surrounding UI panels may be styled.
+3. **Admin Live Office 2D agentic view** (`src/features/agent-operations/pixel-workspace/PixelOfficeCanvas.tsx` and its canvas assets/rendering/sprites): Never alter pixel artwork, floor plan, agent sprites, movement, replay visualization, or canvas dimensions. Only independent surrounding controls/inspectors may be styled.
+4. **Indirect regression rule:** Global CSS, shared primitives, theme tokens, and container layout rules must not indirectly change these three experiences.
+5. **Restoration rule:** Confirm unintended redesign edits against the trusted pre-redesign baseline (`e2525ef` on `best-frontend`) and restore only those regressions without discarding unrelated work.

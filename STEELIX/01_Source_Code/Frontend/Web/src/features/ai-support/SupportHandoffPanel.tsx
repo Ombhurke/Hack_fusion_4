@@ -32,7 +32,7 @@ export const SupportHandoffPanel: React.FC<SupportHandoffPanelProps> = ({
 }) => (
   <div className="flex-1 space-y-3 overflow-y-auto p-4 text-xs text-[var(--ls-ink)]">
     <div className="flex items-center justify-between">
-      <h3 className="text-sm font-semibold text-[#14532d]">Human Support & Callback</h3>
+      <h3 className="text-sm font-semibold text-[var(--ls-state-success-fg)]">Human Support & Callback</h3>
       <button
         type="button"
         onClick={onBackToAi}
@@ -43,15 +43,15 @@ export const SupportHandoffPanel: React.FC<SupportHandoffPanelProps> = ({
     </div>
 
     {activeTicket ? (
-      <div className="space-y-2 rounded-lg border border-[#166534]/25 bg-[#f0fdf4] p-3">
-        <p className="font-semibold text-[#14532d]">Status: {activeTicket.status}</p>
+      <div className="space-y-2 rounded-lg border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] p-3">
+        <p className="font-semibold text-[var(--ls-state-success-fg)]">Status: {activeTicket.status}</p>
         <p className="text-[var(--ls-muted)]">{activeTicket.honest_status_note}</p>
         <p className="text-[11px] text-[var(--ls-muted)]">Ticket: {activeTicket.ticket_id}</p>
         {activeTicket.status !== 'CANCELLED' && (
           <button
             type="button"
             onClick={() => void onCancelTicket()}
-            className="rounded border border-red-300 bg-white px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50"
+            className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ls-state-danger-fg)] hover:bg-[var(--ls-state-danger-bg)]"
           >
             Cancel Request
           </button>
@@ -75,7 +75,7 @@ export const SupportHandoffPanel: React.FC<SupportHandoffPanelProps> = ({
         <button
           type="button"
           onClick={() => void onJoinHumanQueue()}
-          className="w-full rounded-md bg-[#15803d] px-3 py-2 text-xs font-semibold text-white hover:bg-[#166534]"
+          className="w-full rounded-md bg-[var(--ls-green-700)] px-3 py-2 text-xs font-semibold text-white hover:opacity-90"
         >
           Join Human Support Queue
         </button>
@@ -111,13 +111,13 @@ export const SupportHandoffPanel: React.FC<SupportHandoffPanelProps> = ({
           <button
             type="button"
             onClick={() => void onScheduleCallback()}
-            className="w-full rounded-md border border-[#15803d] bg-white px-3 py-2 text-xs font-semibold text-[#15803d] hover:bg-[#f0fdf4]"
+            className="w-full rounded-md border border-[var(--ls-state-success-border)] bg-[var(--ls-surface)] px-3 py-2 text-xs font-semibold text-[var(--ls-state-success-fg)] hover:bg-[var(--ls-state-success-bg)]"
           >
             Request Callback
           </button>
         </div>
 
-        {handoffError && <p className="text-xs text-red-700">{handoffError}</p>}
+        {handoffError && <p className="text-xs text-[var(--ls-state-danger-fg)]">{handoffError}</p>}
       </div>
     )}
   </div>

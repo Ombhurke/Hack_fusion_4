@@ -34,7 +34,7 @@ Use relevant official documentation whenever available.
 
 Use Vercel's dashboard visual principles for internal application interfaces.
 
-Use Vercel's marketing website visual principles for the public landing page.
+Note: The existing public homepage before sign-in (`HaldenLandingPage.tsx`), the Live Office 3D map, and the Admin Live Office 2D agentic view (`PixelOfficeCanvas.tsx`) are **permanently protected** — see **PERMANENT PROTECTED VISUAL EXPERIENCES** below.
 
 Implement original components and styling.
 
@@ -361,21 +361,19 @@ Maintain language support.
 
 Preserve all existing complaint submission, tracking, evidence upload and feedback workflows.
 
-## Landing page
+## PERMANENT PROTECTED VISUAL EXPERIENCES
 
-Use Vercel-inspired editorial styling.
+These three visual experiences are **permanently frozen** and override any general redesign instructions in this skill:
 
-Include:
+1. **Public homepage before sign-in (`HaldenLandingPage.tsx` and its landing CSS/assets):** Never redesign layout, navigation, hero, typography, buttons, icons, illustrations, colors, gradients, animations (GSAP/Anime.js/Three.js), or responsive behavior.
+2. **Officer Live Office 3D map (`AgenticCommandCenterPage.tsx`, `operations/*`, `CivicCity`, `cityEngine`, `cityModel`, `cityBuildings`, `NandedTalukaMap`, `CityMap2D`, `AgenticDigitalTwin3D`):** Never alter geometry, textures, lighting, shadows, camera, coordinates, agent positions/animations, zoom, or overlays. Only independent surrounding UI panels may be styled.
+3. **Admin Live Office 2D agentic view (`PixelOfficeCanvas.tsx` and its canvas assets/rendering):** Never alter pixel artwork, layout, sprites, movement, replay rendering, or canvas dimensions. Only independent surrounding admin controls/inspectors may be styled.
+4. **Indirect protection:** Do not alter these three experiences indirectly via global CSS resets, shared component defaults, Tailwind overrides, theme tokens, or container sizing.
+5. **Restoration:** If any confirmed unintended redesign change touches a protected experience, restore only that regression from the trusted pre-redesign baseline without discarding unrelated work.
 
-- Strong Geist typography
-- Restrained monochrome palette
-- Generous whitespace
-- Fine grid details where appropriate
-- Strong primary actions
-- Bordered secondary actions
-- Original LokSuno branding
-- Appropriate existing Nanded illustrations
-- Mobile-first responsive presentation
+## Landing page (Protected)
+
+The pre-sign-in public homepage (`HaldenLandingPage.tsx`) is **permanently protected** from redesign and must retain its original visual identity, typography, palette, artwork, animations, and interactions. Do not apply Vercel Geist restyling to it.
 
 ## Animations
 

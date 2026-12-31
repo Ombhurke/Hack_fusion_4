@@ -259,10 +259,10 @@ export const DraftReviewSubmitCard: React.FC<DraftReviewSubmitCardProps> = ({
       </dl>
 
       {missingTaluka ? (
-        <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-2.5">
+        <div className="rounded-lg border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] p-2.5">
           <label
             htmlFor="ai-draft-taluka-select"
-            className="block text-[11px] font-semibold text-amber-950"
+            className="block text-[11px] font-semibold text-[var(--ls-state-warning-fg)]"
           >
             Select Taluka / Jurisdiction to complete submission *
           </label>
@@ -277,7 +277,7 @@ export const DraftReviewSubmitCard: React.FC<DraftReviewSubmitCardProps> = ({
                 talukaName: selected?.name ?? flow.talukaName,
               })
             }}
-            className="mt-1 w-full rounded-md border border-amber-300 bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)] focus:border-[var(--ls-brand)] focus:outline-none"
+            className="mt-1 w-full rounded-md border border-[var(--ls-state-warning-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)] focus:border-[var(--ls-brand)] focus:outline-none"
           >
             <option value="">Choose Taluka...</option>
             {flow.jurisdictions.map((j) => (
@@ -290,10 +290,10 @@ export const DraftReviewSubmitCard: React.FC<DraftReviewSubmitCardProps> = ({
       ) : null}
 
       {missingCategory ? (
-        <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-2.5">
+        <div className="rounded-lg border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] p-2.5">
           <label
             htmlFor="ai-draft-category-select"
-            className="block text-[11px] font-semibold text-amber-950"
+            className="block text-[11px] font-semibold text-[var(--ls-state-warning-fg)]"
           >
             Select Category to complete submission *
           </label>
@@ -310,7 +310,7 @@ export const DraftReviewSubmitCard: React.FC<DraftReviewSubmitCardProps> = ({
                 departmentHint: selected?.responsible_department_name ?? flow.departmentHint,
               })
             }}
-            className="mt-1 w-full rounded-md border border-amber-300 bg-white px-2.5 py-1.5 text-xs text-[var(--ls-ink)] focus:border-[var(--ls-brand)] focus:outline-none"
+            className="mt-1 w-full rounded-md border border-[var(--ls-state-warning-border)] bg-[var(--ls-surface)] px-2.5 py-1.5 text-xs text-[var(--ls-ink)] focus:border-[var(--ls-brand)] focus:outline-none"
           >
             <option value="">Choose Category...</option>
             {flow.categories.map((c) => (
@@ -325,7 +325,7 @@ export const DraftReviewSubmitCard: React.FC<DraftReviewSubmitCardProps> = ({
       {errorMsg ? (
         <p
           role="alert"
-          className="rounded-md border border-red-300 bg-[#FDECEC] px-3 py-2 text-xs text-red-900"
+          className="rounded-md border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] px-3 py-2 text-xs text-[var(--ls-state-danger-fg)]"
         >
           {errorMsg}
         </p>
@@ -336,7 +336,7 @@ export const DraftReviewSubmitCard: React.FC<DraftReviewSubmitCardProps> = ({
           type="button"
           disabled={submitting}
           onClick={() => onEditInForm(flow)}
-          className="rounded-lg border border-[var(--ls-divider)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:border-[var(--ls-brand)] hover:text-[var(--ls-brand)] disabled:opacity-50"
+          className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink)] hover:border-[var(--ls-brand)] hover:text-[var(--ls-brand)] disabled:opacity-50"
         >
           Edit grievance
         </button>

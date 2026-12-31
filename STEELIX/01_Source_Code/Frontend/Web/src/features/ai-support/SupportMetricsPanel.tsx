@@ -58,7 +58,7 @@ export const SupportMetricsPanel: React.FC<{ authToken: string }> = ({ authToken
 
   if (error) {
     return (
-      <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-xs text-red-800">
+      <div className="rounded-lg border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-4 text-xs text-[var(--ls-state-danger-fg)]">
         {error}
       </div>
     )
@@ -81,7 +81,7 @@ export const SupportMetricsPanel: React.FC<{ authToken: string }> = ({ authToken
   ]
 
   return (
-    <section aria-label="Citizen Support Metrics" className="space-y-3 rounded-lg border border-[var(--ls-border)] bg-white p-4">
+    <section aria-label="Citizen Support Metrics" className="space-y-3 rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4">
       <div className="flex items-center justify-between">
         <h2 className="text-sm font-semibold text-[#14532d]">
           Citizen Support AI Metrics ({metrics.domain})

@@ -222,10 +222,10 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
           className={`max-w-[88%] whitespace-pre-wrap leading-relaxed ${
             m.role === 'citizen'
               ? variant === 'inline'
-                ? 'rounded-2xl border border-[#C2DCF3] bg-[#E3F1FC] px-4 py-2.5 text-[#12263A]'
-                : 'rounded-lg bg-[#24586D] px-3 py-2 text-white'
+                ? 'rounded-2xl border border-[var(--ls-state-info-border)] bg-[var(--ls-state-info-bg)] px-4 py-2.5 text-[var(--ls-heading)]'
+                : 'rounded-lg bg-[var(--ls-brand)] px-3 py-2 text-[var(--ls-on-brand)]'
               : variant === 'inline'
-                ? 'rounded-xl bg-transparent px-1 py-1 text-[#1E293B]'
+                ? 'rounded-xl bg-transparent px-1 py-1 text-[var(--ls-ink)]'
                 : 'rounded-lg border border-[var(--ls-border)] bg-stone-50 px-3 py-2 text-[var(--ls-ink)]'
           }`}
         >
@@ -253,7 +253,7 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
             {m.attachments.map((att, idx) => (
               <span
                 key={`${att.filename}-${idx}`}
-                className="inline-flex items-center gap-1 rounded border border-[#d6d3d1] bg-white px-2 py-0.5 text-[10px] font-medium text-[#1c1917]"
+                className="inline-flex items-center gap-1 rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2 py-0.5 text-[10px] font-medium text-[var(--ls-ink)]"
               >
                 <span>{att.fileKind === 'pdf' ? 'PDF' : 'IMG'}</span>
                 <span className="max-w-[140px] truncate">{att.filename}</span>
@@ -263,7 +263,7 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
         )}
 
         {m.attachmentWarning && (
-          <div className="max-w-[88%] rounded border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-900">
+          <div className="max-w-[88%] rounded border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-2.5 py-1.5 text-[11px] text-[var(--ls-state-warning-fg)]">
             {m.attachmentWarning}
           </div>
         )}
@@ -273,7 +273,7 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
             {m.citations.map((c) => (
               <span
                 key={c.document_id}
-                className="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] text-[#166534]"
+                className="rounded border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] px-2 py-0.5 text-[10px] text-[var(--ls-state-success-fg)]"
               >
                 Source: {c.title}
               </span>
@@ -297,7 +297,7 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
                 key={act.topic_id}
                 type="button"
                 onClick={() => onNavigateSafe(act.route)}
-                className="rounded border border-[#166534]/30 bg-white px-2 py-0.5 text-[11px] font-medium text-[#14532d] hover:bg-[#f0fdf4]"
+                className="rounded border border-[var(--ls-state-success-border)] bg-[var(--ls-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-state-success-fg)] hover:bg-[var(--ls-state-success-bg)]"
               >
                 {act.label}
               </button>
@@ -314,7 +314,7 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
               <button
                 type="button"
                 onClick={() => void onShareLiveLocation()}
-                className="rounded border border-[#15803d] bg-[#f0fdf4] px-2.5 py-1 text-[11px] font-semibold text-[#14532d] hover:bg-[#dcfce7]"
+                className="rounded border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] px-2.5 py-1 text-[11px] font-semibold text-[var(--ls-state-success-fg)] hover:opacity-90"
               >
                 Use Live Location
               </button>
@@ -326,7 +326,7 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
                 }}
                 className={`rounded border px-2.5 py-1 text-[11px] font-medium transition ${
                   manualLocMsgId === m.id
-                    ? 'border-[var(--ls-brand)] bg-[#E3F1FC] text-[var(--ls-brand)]'
+                    ? 'border-[var(--ls-brand)] bg-[var(--ls-state-info-bg)] text-[var(--ls-brand)]'
                     : 'border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink)] hover:border-[var(--ls-brand)] hover:text-[var(--ls-brand)]'
                 }`}
               >
@@ -347,7 +347,7 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
                     void onSendMessage(`The issue is located at: ${trimmed}`)
                   }
                 }}
-                className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[var(--ls-divider)] bg-white p-2 shadow-2xs"
+                className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-2 shadow-2xs"
               >
                 <input
                   type="text"
@@ -384,7 +384,7 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
           !m.draftActiveQa &&
           m.grievanceDraft?.ready_to_prefill &&
           variant === 'inline' ? (
-          <div className="ml-8 w-full max-w-[440px] rounded-xl border border-[var(--ls-border)] bg-white p-4 shadow-xs">
+          <div className="ml-8 w-full max-w-[440px] rounded-xl border border-[var(--ls-border)] bg-[var(--ls-surface)] p-4 shadow-xs">
             <p className="text-xs font-medium text-[var(--ls-muted)]">Grievance draft</p>
             <p className="mt-1 text-base font-semibold text-[var(--ls-ink)]">
               {m.grievanceDraft.title}
@@ -417,7 +417,7 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
                   }
                   onTriggerDraftWorkflow(m.grievanceDraft)
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#24586D] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#1E4B5D]"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--ls-brand)] px-3.5 py-2 text-xs font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
               >
                 <span aria-hidden="true">→</span>
                 <span>Review grievance</span>
@@ -441,7 +441,7 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
                 }
                 onTriggerDraftWorkflow(m.grievanceDraft)
               }}
-              className="rounded border border-[#24586D] bg-[#EDF3F5] px-2.5 py-1 text-[11px] font-semibold text-[#1E4B5D] hover:bg-[#DFECEF]"
+              className="rounded border border-[var(--ls-brand)] bg-[var(--ls-surface-subtle)] px-2.5 py-1 text-[11px] font-semibold text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
             >
               Draft the grievance for me
             </button>
@@ -456,7 +456,7 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
                   key={j.id || j.name}
                   type="button"
                   onClick={() => onSelectTaluka(j.name)}
-                  className="rounded border border-[#14213d]/30 bg-white px-2 py-0.5 text-[11px] font-medium text-[#14213d] hover:bg-[#fffbeb]"
+                  className="rounded border border-[var(--ls-heading)]/30 bg-[var(--ls-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--ls-heading)] hover:bg-[var(--ls-state-warning-bg)]"
                 >
                   {j.name}
                 </button>
@@ -473,7 +473,7 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
           <button
             type="button"
             onClick={() => void onRetryLocationForAddress()}
-            className="rounded border border-[#15803d] bg-[#f0fdf4] px-2.5 py-1 text-[11px] font-semibold text-[#14532d] hover:bg-[#dcfce7]"
+            className="rounded border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] px-2.5 py-1 text-[11px] font-semibold text-[var(--ls-state-success-fg)] hover:opacity-90"
           >
             Use Current Location
           </button>
@@ -484,14 +484,14 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
             <button
               type="button"
               onClick={() => void onPhotoChoice(true)}
-              className="rounded border border-[#15803d] bg-[#15803d] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#166534]"
+              className="rounded border border-[var(--ls-state-success-border)] bg-[var(--ls-green-700)] px-2.5 py-1 text-[11px] font-semibold text-white hover:opacity-90"
             >
               Yes, upload photo
             </button>
             <button
               type="button"
               onClick={() => void onPhotoChoice(false)}
-              className="rounded border border-[#14213d]/30 bg-white px-2.5 py-1 text-[11px] font-medium text-[#14213d] hover:bg-stone-100"
+              className="rounded border border-[var(--ls-heading)]/30 bg-[var(--ls-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ls-heading)] hover:bg-stone-100"
             >
               No, continue without file
             </button>
@@ -499,7 +499,7 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
         )}
 
         {m.draftPromptKind === 'upload_photo' && draftFlow.step === 'uploading_photo' && (
-          <div className="w-full max-w-[92%] space-y-2 rounded-lg border border-[#15803d]/35 bg-[#f0fdf4]/70 p-2.5">
+          <div className="w-full max-w-[92%] space-y-2 rounded-lg border border-[var(--ls-state-success-border)]/35 bg-[var(--ls-state-success-bg)] p-2.5">
             <input
               ref={draftFileInputRef}
               type="file"
@@ -513,7 +513,7 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
               <button
                 type="button"
                 onClick={() => draftFileInputRef.current?.click()}
-                className="rounded border border-[#14213d] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#14213d] hover:bg-[#fffbeb]"
+                className="rounded border border-[var(--ls-heading)] bg-[var(--ls-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--ls-heading)] hover:bg-[var(--ls-state-warning-bg)]"
               >
                 Choose Photo(s)
               </button>
@@ -526,20 +526,20 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
                     void onFinalizeAndFillRaiseGrievance(draftFlow)
                   }
                 }}
-                className="rounded bg-[#15803d] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#166534]"
+                className="rounded bg-[var(--ls-green-700)] px-3 py-1 text-[11px] font-semibold text-white hover:opacity-90"
               >
                 {draftFlow.stagedFiles.length > 0
                   ? `Continue to Review (${draftFlow.stagedFiles.length})`
                   : 'Continue to Review'}
               </button>
             </div>
-            {draftFlow.photoError && <p className="text-[11px] text-red-700">{draftFlow.photoError}</p>}
+            {draftFlow.photoError && <p className="text-[11px] text-[var(--ls-state-danger-fg)]">{draftFlow.photoError}</p>}
             {draftFlow.stagedFiles.length > 0 && (
               <ul className="space-y-1">
                 {draftFlow.stagedFiles.map((f, idx) => (
                   <li
                     key={`${f.name}-${idx}`}
-                    className="flex items-center justify-between gap-2 rounded bg-white px-2 py-1 text-[11px]"
+                    className="flex items-center justify-between gap-2 rounded bg-[var(--ls-surface)] px-2 py-1 text-[11px]"
                   >
                     <span className="truncate">{f.name}</span>
                     <button
@@ -550,7 +550,7 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
                           stagedFiles: prev.stagedFiles.filter((_, i) => i !== idx),
                         }))
                       }
-                      className="text-red-700 hover:underline"
+                      className="text-[var(--ls-state-danger-fg)] hover:underline"
                     >
                       Remove
                     </button>
@@ -592,7 +592,7 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
                     }
                     void onSendMessage(opt)
                   }}
-                  className="rounded-full border border-[#24586D]/35 bg-white px-3 py-1 text-[11px] font-medium text-[#1E4B5D] transition hover:border-[#24586D] hover:bg-[#EDF3F5]"
+                  className="rounded-full border border-[var(--ls-brand)]/35 bg-[var(--ls-surface)] px-3 py-1 text-[11px] font-medium text-[var(--ls-ink)] transition hover:border-[var(--ls-brand)] hover:bg-[var(--ls-hover)]"
                 >
                   {opt}
                 </button>
@@ -605,7 +605,7 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
             <button
               type="button"
               onClick={() => requestCitizenPortalNewGrievance()}
-              className="rounded-md bg-[#24586D] px-3 py-1.5 text-[11px] font-medium text-white transition-colors hover:bg-[#1E4B5D]"
+              className="rounded-md bg-[var(--ls-brand)] px-3 py-1.5 text-[11px] font-medium text-[var(--ls-on-brand)] transition-colors hover:bg-[var(--ls-brand-hover)]"
             >
               Open manual form
             </button>
@@ -613,7 +613,7 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
               <button
                 type="button"
                 onClick={() => void onSendMessage(m.errorRetryText, undefined, { isRetry: true })}
-                className="rounded-md border border-[var(--ls-divider)] bg-white px-3 py-1.5 text-[11px] font-medium text-[var(--ls-ink)] transition-colors hover:bg-[var(--ls-hover)]"
+                className="rounded-md border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 py-1.5 text-[11px] font-medium text-[var(--ls-ink)] transition-colors hover:bg-[var(--ls-hover)]"
               >
                 Retry
               </button>
@@ -625,7 +625,7 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
           <button
             type="button"
             onClick={() => void onSendMessage(m.errorRetryText, undefined, { isRetry: true })}
-            className="text-[11px] font-medium text-[#15803d] underline"
+            className="text-[11px] font-medium text-[var(--ls-state-success-fg)] underline"
           >
             Retry
           </button>
@@ -663,7 +663,7 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
       if (!statusText && !autoplayBlocked && !assistantSpeaking && !showVoiceToggle) return null
       return (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-hover)] px-2.5 py-1.5">
-          <p className={`text-[11px] font-medium ${autoplayBlocked ? 'text-amber-800' : 'text-[var(--ls-ink-secondary)]'}`}>
+          <p className={`text-[11px] font-medium ${autoplayBlocked ? 'text-[var(--ls-state-warning-fg)]' : 'text-[var(--ls-ink-secondary)]'}`}>
             {statusText ??
               (autoSpeakEnabled
                 ? 'Agent voice on — replies speak automatically.'
@@ -677,8 +677,8 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
                 onClick={onToggleAutoSpeak}
                 className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
                   autoSpeakEnabled
-                    ? 'border border-[var(--ls-divider)] bg-white text-[var(--ls-ink)] hover:border-[#24586D]'
-                    : 'bg-[#24586D] text-white hover:bg-[#1E4B5D]'
+                    ? 'border border-[var(--ls-divider)] bg-[var(--ls-surface)] text-[var(--ls-ink)] hover:border-[var(--ls-brand)]'
+                    : 'bg-[var(--ls-brand)] text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]'
                 }`}
                 title={
                   autoSpeakEnabled
@@ -694,7 +694,7 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
               <button
                 type="button"
                 onClick={onEnableAudioPlayback}
-                className="rounded-md bg-[#24586D] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-[#1E4B5D]"
+                className="rounded-md bg-[var(--ls-brand)] px-2.5 py-1 text-[11px] font-semibold text-[var(--ls-on-brand)] transition hover:bg-[var(--ls-brand-hover)]"
               >
                 Enable voice playback
               </button>
@@ -703,7 +703,7 @@ export const SupportMessageBubbleList: React.FC<SupportMessageBubbleListProps> =
               <button
                 type="button"
                 onClick={onInterruptSpeech}
-                className="rounded-md border border-[var(--ls-divider)] bg-white px-2.5 py-1 text-[11px] font-medium text-[var(--ls-ink)] transition hover:border-[#24586D]"
+                className="rounded-md border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ls-ink)] transition hover:border-[var(--ls-brand)]"
               >
                 Stop speaking
               </button>
