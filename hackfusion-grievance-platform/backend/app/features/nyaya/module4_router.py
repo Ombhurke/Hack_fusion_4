@@ -44,6 +44,7 @@ def get_referral_service(
             dir_svc,
             assistant_svc,
             live_referrals_enabled=False,
+            use_postgres=True,
         )
     return _REF_SINGLETON
 

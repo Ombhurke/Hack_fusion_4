@@ -20,6 +20,8 @@ from app.features.nyaya.module2_schemas import (
 )
 from app.features.nyaya.module3_router import (
     get_assistant_service,
+)
+from app.features.nyaya.module3_router import (
     router as module3_router,
 )
 from app.features.nyaya.module3_schemas import NyayaRecommendationRequest

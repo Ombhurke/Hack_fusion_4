@@ -52,6 +52,7 @@ from app.features.nearby_support.router import router as nearby_support_router
 from app.features.nyaya.module2_router import router as nyaya_module2_router
 from app.features.nyaya.module3_router import router as nyaya_module3_router
 from app.features.nyaya.module4_router import router as nyaya_module4_router
+from app.features.nyaya.module5_router import router as nyaya_module5_router
 from app.features.nyaya.router import router as nyaya_router
 from app.features.notifications.router import router as notifications_router
 from app.features.officer_dashboard.router import router as officer_dashboard_router
@@ -216,6 +217,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(nyaya_module2_router, prefix="/api/v1")
     application.include_router(nyaya_module3_router, prefix="/api/v1")
     application.include_router(nyaya_module4_router, prefix="/api/v1")
+    application.include_router(nyaya_module5_router, prefix="/api/v1")
     register_v4_integrated_routes(application)
 
     return application

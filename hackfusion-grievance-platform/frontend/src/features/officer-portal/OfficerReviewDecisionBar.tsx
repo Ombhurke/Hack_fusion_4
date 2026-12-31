@@ -101,6 +101,16 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
     setReason('')
   }
 
+  const formatActionError = (err: unknown, fallback: string): string => {
+    const raw = err instanceof Error ? err.message : fallback
+    if (raw.toLowerCase().includes('version conflict') || raw.includes('409')) {
+      // Refresh case metadata so the next Confirm sends the current version.
+      onDecisionCommitted?.()
+      return `${raw} Case details were refreshed — please review and click Confirm again.`
+    }
+    return raw
+  }
+
   const handleAccept = async () => {
     setBusy(true)
     setMessage(null)
@@ -118,7 +128,7 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
     } catch (err) {
       setMessage({
         kind: 'error',
-        text: err instanceof Error ? err.message : 'Unable to accept grievance.',
+        text: formatActionError(err, 'Unable to accept grievance.'),
       })
     } finally {
       setBusy(false)
@@ -145,7 +155,7 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
     } catch (err) {
       setMessage({
         kind: 'error',
-        text: err instanceof Error ? err.message : 'Unable to request additional information.',
+        text: formatActionError(err, 'Unable to request additional information.'),
       })
     } finally {
       setBusy(false)
@@ -170,7 +180,7 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
     } catch (err) {
       setMessage({
         kind: 'error',
-        text: err instanceof Error ? err.message : 'Unable to reject grievance.',
+        text: formatActionError(err, 'Unable to reject grievance.'),
       })
     } finally {
       setBusy(false)
@@ -203,7 +213,7 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
     } catch (err) {
       setMessage({
         kind: 'error',
-        text: err instanceof Error ? err.message : 'Unable to forward grievance.',
+        text: formatActionError(err, 'Unable to forward grievance.'),
       })
     } finally {
       setBusy(false)

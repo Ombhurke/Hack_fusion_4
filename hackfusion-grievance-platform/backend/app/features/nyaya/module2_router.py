@@ -39,7 +39,7 @@ from app.features.nyaya.service import NyayaProtectedCaseService, get_nyaya_serv
 router = APIRouter(prefix="/nyaya/coordination", tags=["nyaya-module-2"])
 
 _COORD_SINGLETON: NyayaCoordinationUnitService | None = None
-_DIR_SINGLETON = NyayaReferralDirectoryService(seed_synthetic=True)
+_DIR_SINGLETON = NyayaReferralDirectoryService(seed_synthetic=True, use_postgres=False)
 
 
 def get_coordination_service(
@@ -47,11 +47,14 @@ def get_coordination_service(
 ) -> NyayaCoordinationUnitService:
     global _COORD_SINGLETON
     if _COORD_SINGLETON is None:
-        _COORD_SINGLETON = NyayaCoordinationUnitService(case_svc)
+        _COORD_SINGLETON = NyayaCoordinationUnitService(case_svc, use_postgres=True)
     return _COORD_SINGLETON
 
 
 def get_directory_service() -> NyayaReferralDirectoryService:
+    global _DIR_SINGLETON
+    if not getattr(_DIR_SINGLETON, "_use_postgres", False):
+        _DIR_SINGLETON = NyayaReferralDirectoryService(seed_synthetic=False, use_postgres=True)
     return _DIR_SINGLETON
 
 

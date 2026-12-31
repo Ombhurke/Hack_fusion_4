@@ -15,6 +15,15 @@ from app.features.nyaya.isolation import (
     can_access_protected_case,
     redact_nyaya_payload,
 )
+from app.features.nyaya.pg_store import (
+    pg_get_protected_case_by_id,
+    pg_get_protected_case_by_idempotency,
+    pg_get_protected_case_by_ref,
+    pg_list_citizen_cases as _pg_list_citizen_cases,
+    pg_list_queue_entries as _pg_list_queue_entries,
+    pg_load_protected_cases,
+    pg_save_protected_case,
+)
 from app.features.nyaya.routing import (
     build_minimal_follow_up_questions,
     build_safety_assessment,
@@ -97,9 +106,11 @@ class NyayaProtectedCaseService:
         *,
         classifier: HybridSensitiveClassifier | None = None,
         storage_mode: str = "memory",
+        use_postgres: bool = False,
     ) -> None:
         self._classifier = classifier or HybridSensitiveClassifier()
-        self._storage_mode = storage_mode
+        self._use_postgres = use_postgres
+        self._storage_mode = "postgres" if use_postgres else storage_mode
         self._lock = threading.Lock()
         self._cases_by_id: dict[uuid.UUID, StoredProtectedCase] = {}
         self._cases_by_ref: dict[str, uuid.UUID] = {}
@@ -150,6 +161,47 @@ class NyayaProtectedCaseService:
             deduplicated_existing=deduplicated,
         )
 
+    def _dict_to_stored_case(self, r: dict[str, Any]) -> StoredProtectedCase:
+        history = [
+            ProtectedCaseStatusEvent(
+                event_id=h["event_id"],
+                from_state=h["from_state"],
+                to_state=h["to_state"],
+                actor_kind=h["actor_kind"],
+                reason_code=h["reason_code"],
+                redacted_note=h["redacted_note"],
+                created_at=h["created_at"],
+            )
+            for h in r["status_history"]
+        ]
+        return StoredProtectedCase(
+            case_id=r["case_id"],
+            tracking_ref=r["tracking_ref"],
+            citizen_user_id=r["citizen_user_id"],
+            routing_track=r["routing_track"],
+            concern_labels=r["concern_labels"],
+            safety_level=r["safety_level"],
+            urgent_escalation_required=r["urgent_escalation_required"],
+            lifecycle_state=r["lifecycle_state"],
+            preferred_language=r["preferred_language"],
+            classifier_source=r["classifier_source"],
+            classifier_model_id=r["classifier_model_id"],
+            policy_reasons=r["policy_reasons"],
+            redacted_summary=r["redacted_summary"],
+            idempotency_key=r["idempotency_key"],
+            confidential_payload_enc_ref=r["confidential_payload_enc_ref"],
+            created_at=r["created_at"],
+            updated_at=r["updated_at"],
+            status_history=history,
+        )
+
+    def get_stored_case_by_id(self, case_id: uuid.UUID) -> StoredProtectedCase | None:
+        if self._use_postgres:
+            row = pg_get_protected_case_by_id(case_id)
+            return self._dict_to_stored_case(row) if row is not None else None
+        with self._lock:
+            return self._cases_by_id.get(case_id)
+
     def submit_protected_intake(
         self,
         *,
@@ -158,6 +210,14 @@ class NyayaProtectedCaseService:
     ) -> ProtectedCaseCitizenView:
         """Register a confidential sensitive/uncertain grievance idempotently."""
         idem_key = (payload.idempotency_key or "").strip() or None
+
+        if self._use_postgres and idem_key is not None:
+            existing_row = pg_get_protected_case_by_idempotency(citizen_user_id, idem_key)
+            if existing_row is not None:
+                return self._to_citizen_view(
+                    self._dict_to_stored_case(existing_row),
+                    deduplicated=True,
+                )
 
         with self._lock:
             if idem_key is not None:
@@ -291,6 +351,9 @@ class NyayaProtectedCaseService:
                         self._cases_by_id[existing_id],
                         deduplicated=True,
                     )
+            if self._use_postgres:
+                pg_save_protected_case(record, queue_entry)
+            if idem_key is not None:
                 self._cases_by_idempotency[(citizen_user_id, idem_key)] = case_id
             self._cases_by_id[case_id] = record
             self._cases_by_ref[tracking_ref] = case_id
@@ -303,6 +366,9 @@ class NyayaProtectedCaseService:
         return self._to_citizen_view(record, deduplicated=False)
 
     def list_citizen_cases(self, citizen_user_id: uuid.UUID) -> list[ProtectedCaseCitizenView]:
+        if self._use_postgres:
+            rows = _pg_list_citizen_cases(citizen_user_id)
+            return [self._to_citizen_view(self._dict_to_stored_case(r)) for r in rows]
         with self._lock:
             records = [
                 r for r in self._cases_by_id.values() if r.citizen_user_id == citizen_user_id
@@ -318,11 +384,17 @@ class NyayaProtectedCaseService:
         actor_role: str,
         is_nyaya_specialist: bool = False,
     ) -> ProtectedCaseCitizenView | None:
-        with self._lock:
-            case_id = self._cases_by_ref.get(tracking_ref.strip().upper())
-            if case_id is None:
+        if self._use_postgres:
+            row = pg_get_protected_case_by_ref(tracking_ref)
+            if row is None:
                 return None
-            record = self._cases_by_id[case_id]
+            record = self._dict_to_stored_case(row)
+        else:
+            with self._lock:
+                case_id = self._cases_by_ref.get(tracking_ref.strip().upper())
+                if case_id is None:
+                    return None
+                record = self._cases_by_id[case_id]
         if not can_access_protected_case(
             actor_user_id=actor_user_id,
             actor_role=actor_role,
@@ -337,6 +409,8 @@ class NyayaProtectedCaseService:
             return list(self._events)
 
     def list_queue_entries(self) -> list[dict[str, Any]]:
+        if self._use_postgres:
+            return _pg_list_queue_entries()
         with self._lock:
             entries = sorted(
                 self._queue.values(),
@@ -357,7 +431,58 @@ class NyayaProtectedCaseService:
         ]
 
 
-_DEFAULT_SERVICE = NyayaProtectedCaseService()
+    def reload_from_postgres(self) -> int:
+        """Hydrate in-process cache from durable PostgreSQL tables (restart recovery)."""
+        if not self._use_postgres:
+            return 0
+        rows = pg_load_protected_cases()
+        with self._lock:
+            self._cases_by_id.clear()
+            self._cases_by_ref.clear()
+            self._cases_by_idempotency.clear()
+            for r in rows:
+                history = [
+                    ProtectedCaseStatusEvent(
+                        event_id=h["event_id"],
+                        from_state=h["from_state"],
+                        to_state=h["to_state"],
+                        actor_kind=h["actor_kind"],
+                        reason_code=h["reason_code"],
+                        redacted_note=h["redacted_note"],
+                        created_at=h["created_at"],
+                    )
+                    for h in r["status_history"]
+                ]
+                rec = StoredProtectedCase(
+                    case_id=r["case_id"],
+                    tracking_ref=r["tracking_ref"],
+                    citizen_user_id=r["citizen_user_id"],
+                    routing_track=r["routing_track"],
+                    concern_labels=r["concern_labels"],
+                    safety_level=r["safety_level"],
+                    urgent_escalation_required=r["urgent_escalation_required"],
+                    lifecycle_state=r["lifecycle_state"],
+                    preferred_language=r["preferred_language"],
+                    classifier_source=r["classifier_source"],
+                    classifier_model_id=r["classifier_model_id"],
+                    policy_reasons=r["policy_reasons"],
+                    redacted_summary=r["redacted_summary"],
+                    idempotency_key=r["idempotency_key"],
+                    confidential_payload_enc_ref=r["confidential_payload_enc_ref"],
+                    created_at=r["created_at"],
+                    updated_at=r["updated_at"],
+                    status_history=history,
+                )
+                self._cases_by_id[rec.case_id] = rec
+                self._cases_by_ref[rec.tracking_ref] = rec.case_id
+                if rec.idempotency_key:
+                    self._cases_by_idempotency[(rec.citizen_user_id, rec.idempotency_key)] = (
+                        rec.case_id
+                    )
+        return len(rows)
+
+
+_DEFAULT_SERVICE = NyayaProtectedCaseService(use_postgres=True)
 
 
 def get_nyaya_service() -> NyayaProtectedCaseService:

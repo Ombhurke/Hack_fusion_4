@@ -26,14 +26,32 @@ from app.features.nyaya.module2_schemas import (
     NyayaOfficerProfileView,
     PrivateCaseNoteView,
 )
+from app.features.nyaya.pg_store import (
+    pg_get_active_assignment,
+    pg_get_officer_profile as _pg_get_officer_profile,
+    pg_has_active_conflict as _pg_has_active_conflict,
+    pg_list_assignment_history as _pg_list_assignment_history,
+    pg_list_officer_profiles as _pg_list_officer_profiles,
+    pg_list_private_notes as _pg_list_private_notes,
+    pg_save_assignment,
+    pg_save_conflict,
+    pg_save_private_note,
+    pg_upsert_officer_profile,
+)
 from app.features.nyaya.service import NyayaProtectedCaseService
 
 
 class NyayaCoordinationUnitService:
     """In-memory / DB-ready service for sensitive-case officers, conflicts, assignments & notes."""
 
-    def __init__(self, case_service: NyayaProtectedCaseService) -> None:
+    def __init__(
+        self,
+        case_service: NyayaProtectedCaseService,
+        *,
+        use_postgres: bool = False,
+    ) -> None:
         self._cases = case_service
+        self._use_postgres = use_postgres
         self._lock = threading.Lock()
         self._officers: dict[uuid.UUID, NyayaOfficerProfileView] = {}
         self._conflicts: list[ConflictRecordView] = []
@@ -60,13 +78,20 @@ class NyayaCoordinationUnitService:
                 updated_at=now,
             )
             self._officers[cfg.officer_user_id] = view
-            return view
+        if self._use_postgres:
+            pg_upsert_officer_profile(view)
+        return view
 
     def list_officer_profiles(self) -> list[NyayaOfficerProfileView]:
+        if self._use_postgres:
+            return [NyayaOfficerProfileView(**r) for r in _pg_list_officer_profiles()]
         with self._lock:
             return list(self._officers.values())
 
     def get_officer_profile(self, officer_user_id: uuid.UUID) -> NyayaOfficerProfileView | None:
+        if self._use_postgres:
+            r = _pg_get_officer_profile(officer_user_id)
+            return NyayaOfficerProfileView(**r) if r is not None else None
         with self._lock:
             return self._officers.get(officer_user_id)
 
@@ -91,6 +116,8 @@ class NyayaCoordinationUnitService:
         )
         with self._lock:
             self._conflicts.append(rec)
+        if self._use_postgres:
+            pg_save_conflict(rec)
         return rec
 
     def _has_active_conflict(
@@ -101,6 +128,8 @@ class NyayaCoordinationUnitService:
     ) -> str | None:
         if officer_user_id in excluded:
             return "EXCLUDED_OR_NAMED_IN_COMPLAINT"
+        if self._use_postgres:
+            return "CONFLICT:DB_ACTIVE_CONFLICT" if _pg_has_active_conflict(protected_case_id, officer_user_id) else None
         for c in self._conflicts:
             if (
                 c.is_active
@@ -272,6 +301,8 @@ class NyayaCoordinationUnitService:
             )
             if req.idempotency_key:
                 self._by_idempotency[req.idempotency_key] = result
+            if self._use_postgres:
+                pg_save_assignment(new_assignment, prev_active.assignment_id if prev_active else None)
             return result
 
     def is_assigned_authorized_officer(
@@ -280,6 +311,18 @@ class NyayaCoordinationUnitService:
         protected_case_id: uuid.UUID,
         officer_user_id: uuid.UUID,
     ) -> bool:
+        if self._use_postgres:
+            off_row = _pg_get_officer_profile(officer_user_id)
+            if (
+                off_row is None
+                or not off_row["is_active"]
+                or not off_row["can_handle_sensitive_cases"]
+            ):
+                return False
+            if _pg_has_active_conflict(protected_case_id, officer_user_id):
+                return False
+            active_row = pg_get_active_assignment(protected_case_id)
+            return active_row is not None and active_row["officer_user_id"] == officer_user_id
         with self._lock:
             off = self._officers.get(officer_user_id)
             if off is None or not off.is_active or not off.can_handle_sensitive_cases:
@@ -317,6 +360,8 @@ class NyayaCoordinationUnitService:
             return out
 
     def get_assignment_history(self, protected_case_id: uuid.UUID) -> list[AssignmentRecordView]:
+        if self._use_postgres:
+            return [AssignmentRecordView(**r) for r in _pg_list_assignment_history(protected_case_id)]
         with self._lock:
             return [a for a in self._assignments if a.protected_case_id == protected_case_id]
 
@@ -341,6 +386,8 @@ class NyayaCoordinationUnitService:
         )
         with self._lock:
             self._notes.append(note)
+        if self._use_postgres:
+            pg_save_private_note(note)
         return note
 
     def list_private_notes(
@@ -354,6 +401,8 @@ class NyayaCoordinationUnitService:
             officer_user_id=officer_user_id,
         ):
             raise PermissionError("Only the assigned authorized specialist may read private notes.")
+        if self._use_postgres:
+            return [PrivateCaseNoteView(**r) for r in _pg_list_private_notes(protected_case_id)]
         with self._lock:
             return [n for n in self._notes if n.protected_case_id == protected_case_id]
 

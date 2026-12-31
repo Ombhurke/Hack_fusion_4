@@ -37,6 +37,15 @@ from app.features.nyaya.module3_schemas import (
     OfficerRecommendationDecisionView,
     RankedPartnerRecommendation,
 )
+from app.features.nyaya.pg_store import (
+    pg_get_latest_decision,
+    pg_get_recommendation,
+    pg_list_agent_events,
+    pg_list_recommendations_for_case,
+    pg_save_agent_event,
+    pg_save_recommendation,
+    pg_save_recommendation_decision,
+)
 from app.features.nyaya.service import NyayaProtectedCaseService
 
 AiRankerFn = Callable[[dict[str, Any]], dict[str, Any]]
@@ -68,11 +77,13 @@ class NyayaLegalAssistantService:
         directory_svc: NyayaReferralDirectoryService,
         *,
         ai_ranker: AiRankerFn | None = None,
+        use_postgres: bool = False,
     ) -> None:
         self._cases = case_svc
         self._coord = coord_svc
         self._directory = directory_svc
         self._ai_ranker = ai_ranker
+        self._use_postgres = use_postgres
         self._lock = threading.Lock()
         self._recommendations: dict[uuid.UUID, NyayaRecommendationView] = {}
         self._recs_by_case: dict[uuid.UUID, list[uuid.UUID]] = {}
@@ -102,6 +113,10 @@ class NyayaLegalAssistantService:
         )
         with self._lock:
             self._events.setdefault(protected_case_id, []).append(evt)
+        if self._use_postgres and (
+            recommendation_id is None or recommendation_id in self._recommendations
+        ):
+            pg_save_agent_event(evt)
         return evt
 
     def generate_recommendation(
@@ -345,6 +360,11 @@ class NyayaLegalAssistantService:
             self._recs_by_case.setdefault(protected_case_id, []).append(rec_id)
             if req.idempotency_key:
                 self._by_idempotency[req.idempotency_key] = rec_id
+        if self._use_postgres:
+            pg_save_recommendation(rec)
+            for evt in self._events.get(protected_case_id, []):
+                if evt.recommendation_id == rec_id:
+                    pg_save_agent_event(evt)
         return rec
 
     def decide_recommendation(
@@ -405,6 +425,9 @@ class NyayaLegalAssistantService:
         with self._lock:
             self._recommendations[recommendation_id] = updated_rec
             self._decisions[recommendation_id] = dec
+        if self._use_postgres:
+            pg_save_recommendation(updated_rec)
+            pg_save_recommendation_decision(dec)
         return dec
 
     def build_module4_contract(
@@ -413,9 +436,22 @@ class NyayaLegalAssistantService:
         recommendation_id: uuid.UUID,
         officer_user_id: uuid.UUID,
     ) -> Module4ApprovedReferralContract:
-        with self._lock:
-            rec = self._recommendations.get(recommendation_id)
-            dec = self._decisions.get(recommendation_id)
+        if self._use_postgres:
+            rec_row = pg_get_recommendation(recommendation_id)
+            dec_row = pg_get_latest_decision(recommendation_id)
+            rec = NyayaRecommendationView(**rec_row) if rec_row is not None else None
+            dec = (
+                OfficerRecommendationDecisionView(
+                    approval_status=rec.approval_status,
+                    **dec_row,
+                )
+                if dec_row is not None and rec is not None
+                else None
+            )
+        else:
+            with self._lock:
+                rec = self._recommendations.get(recommendation_id)
+                dec = self._decisions.get(recommendation_id)
         if rec is None:
             raise KeyError("Recommendation not found.")
         if not self._coord.is_assigned_authorized_officer(
@@ -454,6 +490,8 @@ class NyayaLegalAssistantService:
             officer_user_id=officer_user_id,
         ):
             raise PermissionError("Unauthorized access to case recommendations.")
+        if self._use_postgres:
+            return [NyayaRecommendationView(**r) for r in pg_list_recommendations_for_case(protected_case_id)]
         with self._lock:
             ids = self._recs_by_case.get(protected_case_id, [])
             return [self._recommendations[i] for i in ids]
@@ -469,5 +507,7 @@ class NyayaLegalAssistantService:
             officer_user_id=officer_user_id,
         ):
             raise PermissionError("Unauthorized access to agent execution events.")
+        if self._use_postgres:
+            return [NyayaAgentEvent(**r) for r in pg_list_agent_events(protected_case_id)]
         with self._lock:
             return list(self._events.get(protected_case_id, []))

@@ -20,6 +20,8 @@ from app.features.nyaya.directory import (
 from app.features.nyaya.module2_router import (
     get_coordination_service,
     get_directory_service,
+)
+from app.features.nyaya.module2_router import (
     router as module2_router,
 )
 from app.features.nyaya.module2_schemas import (

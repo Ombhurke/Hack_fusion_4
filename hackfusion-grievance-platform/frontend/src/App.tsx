@@ -86,6 +86,17 @@ const AdminGovernancePage = lazy(() =>
 const AdminSettingsPage = lazy(() =>
   import('./features/admin/AdminSettingsPage').then((m) => ({ default: m.AdminSettingsPage })),
 )
+const NyayaCitizenPage = lazy(() =>
+  import('./features/nyaya/NyayaCitizenPage').then((m) => ({ default: m.NyayaCitizenPage })),
+)
+const NyayaOfficerWorkspacePage = lazy(() =>
+  import('./features/nyaya/NyayaOfficerWorkspacePage').then((m) => ({
+    default: m.NyayaOfficerWorkspacePage,
+  })),
+)
+const NyayaAdminPage = lazy(() =>
+  import('./features/nyaya/NyayaAdminPage').then((m) => ({ default: m.NyayaAdminPage })),
+)
 const AdminDepartmentsPage = lazy(() =>
   import('./features/department-ai/AdminDepartmentsPage').then((m) => ({
     default: m.AdminDepartmentsPage,
@@ -489,6 +500,9 @@ export function App() {
     if (pathname === '/admin/executions') {
       return <AdminExecutionExplorerPage key="admin-exec-list" />
     }
+    if (pathname === '/admin/nyaya' || pathname.startsWith('/admin/nyaya/')) {
+      return <NyayaAdminPage key="admin-nyaya" />
+    }
     if (pathname.startsWith('/admin/operations')) {
       return (
         <AdminOperationsPage
@@ -576,6 +590,15 @@ export function App() {
     }
     if (pathname.startsWith('/accessibility')) {
       return <AccessibilityStatementPage />
+    }
+
+    // Protected Sensitive Grievance Portal (LokSuno Nyaya)
+    if (pathname === '/nyaya' || pathname.startsWith('/nyaya/')) {
+      return (
+        <CitizenRouteGuard currentPath={locationUrl}>
+          <NyayaCitizenPage key="nyaya-citizen" />
+        </CitizenRouteGuard>
+      )
     }
 
     // Guarded Citizen Standalone & Canonical Subroutes (BL-02)
@@ -706,6 +729,8 @@ export function App() {
         officerNode = <OfficerPriorityQueuePage />
       } else if (pathname.startsWith('/officer/work-orders')) {
         officerNode = <WorkOrdersManagementPage />
+      } else if (pathname === '/officer/nyaya' || pathname.startsWith('/officer/nyaya/')) {
+        officerNode = <NyayaOfficerWorkspacePage key="officer-nyaya" />
       } else if (pathname === '/officer') {
         if (officerTrackingRef && !officerView && !officerTab) {
           officerNode = (

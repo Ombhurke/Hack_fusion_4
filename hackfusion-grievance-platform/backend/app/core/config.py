@@ -61,6 +61,7 @@ class Settings(BaseSettings):
     nyaya_module2_enabled: bool = False
     nyaya_module3_enabled: bool = False
     nyaya_module4_enabled: bool = False
+    nyaya_module5_enabled: bool = False
     nyaya_live_referrals_enabled: bool = False
 
     # When True, enforces strict HackFusion 4.0 compliance profile:

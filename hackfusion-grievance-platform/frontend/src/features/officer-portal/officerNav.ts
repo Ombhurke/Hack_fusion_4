@@ -110,6 +110,13 @@ export function getOfficerNavItems(
       active: isInsights,
       icon: React.createElement(NavIconPerformance),
     },
+    {
+      id: 'nyaya_unit',
+      label: defaultLabel(tr, 'officerNav.nyayaUnit', 'Protected Cases'),
+      href: '/officer/nyaya',
+      active: activePath.startsWith('/officer/nyaya'),
+      icon: React.createElement(NavIconPriority),
+    },
   ]
 
   if (options.isAdmin) {

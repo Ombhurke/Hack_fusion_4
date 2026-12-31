@@ -35,6 +35,13 @@ from app.features.nyaya.module4_schemas import (
     ReferralStatusEvent,
     SignedCallbackPayload,
 )
+from app.features.nyaya.pg_store import (
+    pg_apply_signed_callback_atomic,
+    pg_get_referral,
+    pg_list_referrals_for_case,
+    pg_save_deadline,
+    pg_save_referral,
+)
 from app.features.nyaya.service import NyayaProtectedCaseService
 
 
@@ -105,6 +112,7 @@ class NyayaReferralService:
         *,
         callback_secret: str = "nyaya-demo-callback-secret",
         live_referrals_enabled: bool = False,
+        use_postgres: bool = False,
     ) -> None:
         self._cases = case_svc
         self._coord = coord_svc
@@ -112,6 +120,7 @@ class NyayaReferralService:
         self._assistant = assistant_svc
         self._callback_secret = callback_secret
         self._live_referrals_enabled = live_referrals_enabled
+        self._use_postgres = use_postgres
         self._lock = threading.Lock()
         self._referrals: dict[uuid.UUID, ConfidentialReferralView] = {}
         self._by_idempotency: dict[str, uuid.UUID] = {}
@@ -243,6 +252,8 @@ class NyayaReferralService:
             updated_at=now,
         )
 
+        if self._use_postgres:
+            pg_save_referral(view, req.idempotency_key)
         with self._lock:
             existing_id = self._by_idempotency.get(req.idempotency_key)
             if existing_id is not None:
@@ -306,6 +317,8 @@ class NyayaReferralService:
         )
         with self._lock:
             self._referrals[referral_id] = updated
+        if self._use_postgres:
+            pg_save_referral(updated, updated.outbox.idempotency_key if updated.outbox else f"ref-{referral_id}")
         return updated
 
     def handle_signed_callback(self, payload: SignedCallbackPayload) -> ConfidentialReferralView:
@@ -321,15 +334,53 @@ class NyayaReferralService:
         if not hmac.compare_digest(expected_sig, payload.signature):
             raise PermissionError("Invalid callback signature (spoofed callback rejected).")
 
-        with self._lock:
-            if payload.event_id in self._seen_callbacks:
-                raise ValueError("REPLAY_DETECTED: Duplicate callback event_id rejected.")
+        if self._use_postgres:
+            row = pg_get_referral(payload.referral_id)
+            if row is None:
+                raise KeyError("Referral not found.")
+            if row["partner_code"] != payload.partner_code:
+                raise PermissionError("CROSS_PARTNER_DENIED: Partner code mismatch.")
             ref = self._referrals.get(payload.referral_id)
             if ref is None:
-                raise KeyError("Referral not found.")
-            if ref.partner_code != payload.partner_code:
-                raise PermissionError("CROSS_PARTNER_DENIED: Partner code mismatch.")
-            self._seen_callbacks.add(payload.event_id)
+                partners_map = {p.partner_code: p for p in self._dir.search_partners(only_active=False)}
+                p_info = partners_map.get(row["partner_code"])
+                ref_case = self._cases.get_stored_case_by_id(row["protected_case_id"])
+                t_ref = ref_case.tracking_ref if ref_case is not None else ""
+                ref = ConfidentialReferralView(
+                    referral_id=row["referral_id"],
+                    protected_case_id=row["protected_case_id"],
+                    tracking_ref=t_ref,
+                    recommendation_id=row["recommendation_id"],
+                    partner_code=row["partner_code"],
+                    partner_name=p_info.organization_name if p_info is not None else row["partner_code"],
+                    partner_class=row["partner_class"],
+                    can_determine_legal_outcome=(
+                        p_info.can_determine_legal_outcome
+                        if p_info is not None
+                        else row["partner_class"] == "STATUTORY_AUTHORITY"
+                    ),
+                    approved_channel=row["approved_channel"],
+                    approval_digest=row["approval_digest"],
+                    assignment_id=row["assignment_id"],
+                    case_version=row["case_version"],
+                    referral_state=row["referral_state"],
+                    external_reference=row["external_reference"],
+                    is_simulated=row["is_simulated"],
+                    permitted_disclosure_scope=row["permitted_disclosure_scope"],
+                    redacted_citizen_status=row["redacted_citizen_status"],
+                    created_at=row["created_at"],
+                    updated_at=row["updated_at"],
+                )
+        else:
+            with self._lock:
+                if payload.event_id in self._seen_callbacks:
+                    raise ValueError("REPLAY_DETECTED: Duplicate callback event_id rejected.")
+                ref = self._referrals.get(payload.referral_id)
+                if ref is None:
+                    raise KeyError("Referral not found.")
+                if ref.partner_code != payload.partner_code:
+                    raise PermissionError("CROSS_PARTNER_DENIED: Partner code mismatch.")
+                self._seen_callbacks.add(payload.event_id)
 
         now = datetime.now(UTC)
         # Mismatched external reference routes safely to UNCERTAIN human review
@@ -387,6 +438,15 @@ class NyayaReferralService:
                 "updated_at": now,
             }
         )
+        if self._use_postgres:
+            claimed = pg_apply_signed_callback_atomic(
+                payload.event_id,
+                updated,
+                ext_ref,
+                updated.outbox.idempotency_key if updated.outbox else f"ref-{payload.referral_id}",
+            )
+            if not claimed:
+                raise ValueError("REPLAY_DETECTED: Duplicate callback event_id rejected.")
         with self._lock:
             self._referrals[payload.referral_id] = updated
         return updated
@@ -420,7 +480,9 @@ class NyayaReferralService:
                 updated_at=datetime.now(UTC),
             )
             self._deadlines[dl.deadline_id] = dl
-            return dl
+        if self._use_postgres:
+            pg_save_deadline(dl)
+        return dl
 
     def evaluate_due_deadlines(self, *, now: datetime | None = None) -> list[dict[str, Any]]:
         """Fire overdue reminders & escalate missed deadlines (NEVER auto-closes)."""
@@ -465,6 +527,41 @@ class NyayaReferralService:
         officer_user_id: uuid.UUID,
     ) -> list[ConfidentialReferralView]:
         self._require_assigned(protected_case_id, officer_user_id)
+        if self._use_postgres:
+            partners_map = {p.partner_code: p for p in self._dir.search_partners(only_active=False)}
+            case_obj = self._cases.get_stored_case_by_id(protected_case_id)
+            t_ref = case_obj.tracking_ref if case_obj is not None else ""
+            out: list[ConfidentialReferralView] = []
+            for r in pg_list_referrals_for_case(protected_case_id):
+                p_info = partners_map.get(r["partner_code"])
+                out.append(
+                    ConfidentialReferralView(
+                        referral_id=r["referral_id"],
+                        protected_case_id=r["protected_case_id"],
+                        tracking_ref=t_ref,
+                        recommendation_id=r["recommendation_id"],
+                        partner_code=r["partner_code"],
+                        partner_name=p_info.organization_name if p_info is not None else r["partner_code"],
+                        partner_class=r["partner_class"],
+                        can_determine_legal_outcome=(
+                            p_info.can_determine_legal_outcome
+                            if p_info is not None
+                            else r["partner_class"] == "STATUTORY_AUTHORITY"
+                        ),
+                        approved_channel=r["approved_channel"],
+                        approval_digest=r["approval_digest"],
+                        assignment_id=r["assignment_id"],
+                        case_version=r["case_version"],
+                        referral_state=r["referral_state"],
+                        external_reference=r["external_reference"],
+                        is_simulated=r["is_simulated"],
+                        permitted_disclosure_scope=r["permitted_disclosure_scope"],
+                        redacted_citizen_status=r["redacted_citizen_status"],
+                        created_at=r["created_at"],
+                        updated_at=r["updated_at"],
+                    )
+                )
+            return out
         with self._lock:
             return [r for r in self._referrals.values() if r.protected_case_id == protected_case_id]
 
@@ -481,6 +578,20 @@ class NyayaReferralService:
         )
         if case is None:
             return []
+        if self._use_postgres:
+            rows = pg_list_referrals_for_case(case.case_id)
+            return [
+                CitizenReferralStatusView(
+                    tracking_ref=case.tracking_ref,
+                    referral_state=r["referral_state"],
+                    partner_class=r["partner_class"],
+                    has_external_reference=bool(r["external_reference"]),
+                    redacted_status_message=r["redacted_citizen_status"],
+                    is_simulated=r["is_simulated"],
+                    updated_at=r["updated_at"],
+                )
+                for r in rows
+            ]
         with self._lock:
             refs = [r for r in self._referrals.values() if r.protected_case_id == case.case_id]
         return [

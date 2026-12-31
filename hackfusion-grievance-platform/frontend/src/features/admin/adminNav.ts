@@ -92,6 +92,13 @@ export function getAdminNavItems(
       icon: React.createElement(NavIconShieldCheck),
     },
     {
+      id: 'nyaya_admin',
+      label: navLabel(t, 'adminNav.nyayaUnit', 'Nyaya Unit'),
+      href: '/admin/nyaya',
+      active: activePath.startsWith('/admin/nyaya'),
+      icon: React.createElement(NavIconShieldCheck),
+    },
+    {
       id: 'settings',
       label: navLabel(t, 'adminNav.settings', 'Settings'),
       href: '/admin/settings',

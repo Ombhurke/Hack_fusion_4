@@ -19,7 +19,8 @@ from app.features.nyaya.module3_schemas import (
     NyayaRecommendationRequest,
     OfficerRecommendationDecisionRequest,
 )
-from app.features.nyaya.module4_router import get_referral_service, router as module4_router
+from app.features.nyaya.module4_router import get_referral_service
+from app.features.nyaya.module4_router import router as module4_router
 from app.features.nyaya.module4_schemas import (
     CreateConfidentialReferralRequest,
     ReferralDeadlineCreate,

@@ -36,7 +36,12 @@ def get_assistant_service(
 ) -> NyayaLegalAssistantService:
     global _ASSISTANT_SINGLETON
     if _ASSISTANT_SINGLETON is None:
-        _ASSISTANT_SINGLETON = NyayaLegalAssistantService(case_svc, coord_svc, dir_svc)
+        _ASSISTANT_SINGLETON = NyayaLegalAssistantService(
+            case_svc,
+            coord_svc,
+            dir_svc,
+            use_postgres=True,
+        )
     return _ASSISTANT_SINGLETON
 
 

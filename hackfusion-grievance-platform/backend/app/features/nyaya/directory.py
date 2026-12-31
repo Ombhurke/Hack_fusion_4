@@ -24,6 +24,7 @@ from app.features.nyaya.module2_schemas import (
     ReferralPartnerCreate,
     ReferralPartnerView,
 )
+from app.features.nyaya.pg_store import pg_list_partners, pg_upsert_partner
 from app.features.nyaya.schemas import ALL_SENSITIVE_CONCERN_LABELS
 
 _VALID_CONCERNS = frozenset(ALL_SENSITIVE_CONCERN_LABELS)
@@ -55,7 +56,7 @@ _SEED_SYNTHETIC_PARTNERS: tuple[dict[str, Any], ...] = (
         "authority_type": "Police Specialized Unit",
         "can_determine_legal_outcome": True,
         "legal_jurisdiction": "Nanded District",
-        "geographic_coverage": ["Nanded", "Nanded Waghala"],
+        "geographic_coverage": ["Nanded", "Nanded Waghala", "Nanded District"],
         "complaint_types_handled": ["physical_abuse", "domestic_abuse", "sexual_harassment", "threats_intimidation"],
         "eligibility_requirements": "Incident within Nanded district jurisdiction.",
         "authorized_referral_channels": ["official_portal", "formal_written"],
@@ -72,7 +73,7 @@ _SEED_SYNTHETIC_PARTNERS: tuple[dict[str, Any], ...] = (
         "authority_type": "Internal Committee / Local Committee",
         "can_determine_legal_outcome": True,
         "legal_jurisdiction": "Nanded Municipal",
-        "geographic_coverage": ["Nanded", "Nanded Waghala"],
+        "geographic_coverage": ["Nanded", "Nanded Waghala", "Nanded District"],
         "complaint_types_handled": ["sexual_harassment", "workplace_harassment"],
         "eligibility_requirements": "Workplace-related complaint involving municipal staff or premises.",
         "authorized_referral_channels": ["formal_written"],
@@ -89,7 +90,7 @@ _SEED_SYNTHETIC_PARTNERS: tuple[dict[str, Any], ...] = (
         "authority_type": "Child Protection Authority",
         "can_determine_legal_outcome": True,
         "legal_jurisdiction": "Nanded District",
-        "geographic_coverage": ["Nanded", "Nanded Waghala"],
+        "geographic_coverage": ["Nanded", "Nanded Waghala", "Nanded District"],
         "complaint_types_handled": ["child_protection"],
         "eligibility_requirements": "Concerns involving any minor under 18 years.",
         "authorized_referral_channels": ["official_portal", "formal_written"],
@@ -106,7 +107,7 @@ _SEED_SYNTHETIC_PARTNERS: tuple[dict[str, Any], ...] = (
         "authority_type": "Cybercrime Authority",
         "can_determine_legal_outcome": True,
         "legal_jurisdiction": "Nanded District",
-        "geographic_coverage": ["Nanded", "Nanded Waghala"],
+        "geographic_coverage": ["Nanded", "Nanded Waghala", "Nanded District"],
         "complaint_types_handled": ["cyber_harassment", "threats_intimidation"],
         "eligibility_requirements": "Online harassment, impersonation, morphing, or digital threats.",
         "authorized_referral_channels": ["official_portal"],
@@ -123,7 +124,7 @@ _SEED_SYNTHETIC_PARTNERS: tuple[dict[str, Any], ...] = (
         "authority_type": "Municipal Disciplinary Authority",
         "can_determine_legal_outcome": True,
         "legal_jurisdiction": "Nanded Municipal",
-        "geographic_coverage": ["Nanded", "Nanded Waghala"],
+        "geographic_coverage": ["Nanded", "Nanded Waghala", "Nanded District"],
         "complaint_types_handled": ["corruption_abuse_of_authority", "workplace_harassment", "discrimination"],
         "eligibility_requirements": "Alleged misconduct or abuse of authority by municipal personnel.",
         "authorized_referral_channels": ["formal_written"],
@@ -139,7 +140,7 @@ _SEED_SYNTHETIC_PARTNERS: tuple[dict[str, Any], ...] = (
         "authority_type": "Legal Aid Service",
         "can_determine_legal_outcome": False,
         "legal_jurisdiction": "Nanded District",
-        "geographic_coverage": ["Nanded", "Nanded Waghala"],
+        "geographic_coverage": ["Nanded", "Nanded Waghala", "Nanded District"],
         "complaint_types_handled": [
             "sexual_harassment",
             "domestic_abuse",
@@ -161,7 +162,7 @@ _SEED_SYNTHETIC_PARTNERS: tuple[dict[str, Any], ...] = (
         "authority_type": "Authorized Counselling Service",
         "can_determine_legal_outcome": False,
         "legal_jurisdiction": "Nanded District",
-        "geographic_coverage": ["Nanded", "Nanded Waghala"],
+        "geographic_coverage": ["Nanded", "Nanded Waghala", "Nanded District"],
         "complaint_types_handled": ["domestic_abuse", "sexual_harassment", "workplace_harassment", "child_protection"],
         "eligibility_requirements": "Voluntary trauma-informed support.",
         "authorized_referral_channels": ["warm_handoff"],
@@ -176,8 +177,9 @@ _SEED_SYNTHETIC_PARTNERS: tuple[dict[str, Any], ...] = (
 class NyayaReferralDirectoryService:
     """Thread-safe referral partner directory with validation, dedupe, CSV import & audit logs."""
 
-    def __init__(self, *, seed_synthetic: bool = True) -> None:
+    def __init__(self, *, seed_synthetic: bool = True, use_postgres: bool = False) -> None:
         self._lock = threading.Lock()
+        self._use_postgres = use_postgres
         self._partners: dict[uuid.UUID, ReferralPartnerView] = {}
         self._by_code: dict[str, uuid.UUID] = {}
         self._audit_logs: list[dict[str, Any]] = []
@@ -234,7 +236,9 @@ class NyayaReferralDirectoryService:
                     "occurred_at": now.isoformat(),
                 }
             )
-            return view
+        if self._use_postgres:
+            pg_upsert_partner(view)
+        return view
 
     def search_partners(
         self,
@@ -248,8 +252,14 @@ class NyayaReferralDirectoryService:
         only_live_eligible: bool = False,
     ) -> list[ReferralPartnerView]:
         now = datetime.now(UTC)
-        with self._lock:
-            items = list(self._partners.values())
+        if self._use_postgres:
+            items = [
+                ReferralPartnerView(eligible_for_live_referral=False, **r)
+                for r in pg_list_partners()
+            ]
+        else:
+            with self._lock:
+                items = list(self._partners.values())
 
         results: list[ReferralPartnerView] = []
         for p in items:
@@ -266,10 +276,10 @@ class NyayaReferralDirectoryService:
             if data_origin and p_view.data_origin != data_origin:
                 continue
             if jurisdiction:
-                j_low = jurisdiction.strip().lower()
-                in_jur = j_low in p_view.legal_jurisdiction.lower()
-                in_cov = any(j_low in g.lower() for g in p_view.geographic_coverage)
-                if not (in_jur or in_cov):
+                j_norm = jurisdiction.strip().casefold()
+                exact_jur = p_view.legal_jurisdiction.strip().casefold() == j_norm
+                exact_cov = any(g.strip().casefold() == j_norm for g in p_view.geographic_coverage)
+                if not (exact_jur or exact_cov):
                     continue
             if concern_type and concern_type not in p_view.complaint_types_handled:
                 continue
