@@ -1,13 +1,20 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { fetchCategoryCatalog } from '../../services/loksunoApi'
 import type { CategoryMasterItem } from '../../types/citizen'
-import { commitStatusTransition } from '../status-transitions/api'
+import { commitStatusTransition, fetchAllowedTransitions } from '../status-transitions/api'
 import {
   escalateGrievanceManually,
   forwardGrievanceDepartment,
   rejectInvalidGrievance,
 } from './group2Api'
 import { IconDots, IconMessageSquare } from './officerQueueVisuals'
+
+function extractHttpStatus(err: unknown): number {
+  if (err && typeof err === 'object' && 'status' in err) {
+    return Number((err as { status: unknown }).status) || 0
+  }
+  return 0
+}
 
 export interface OfficerReviewDecisionBarProps {
   grievanceRefOrId: string
@@ -16,6 +23,7 @@ export interface OfficerReviewDecisionBarProps {
   caseVersion?: number
   variant?: 'card' | 'footer'
   onDecisionCommitted?: () => void
+  onConflictRefreshed?: () => void
 }
 
 type ActiveDecisionDrawer =
@@ -33,6 +41,7 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
   caseVersion,
   variant = 'card',
   onDecisionCommitted,
+  onConflictRefreshed,
 }) => {
   const [drawer, setDrawer] = useState<ActiveDecisionDrawer>(null)
   const [moreOpen, setMoreOpen] = useState(false)
@@ -45,7 +54,22 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
   )
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<{ kind: 'error' | 'success'; text: string } | null>(null)
+  const [syncedVersion, setSyncedVersion] = useState<number | null>(null)
   const moreMenuRef = useRef<HTMLDivElement | null>(null)
+  const activeRefRef = useRef(grievanceRefOrId)
+
+  useEffect(() => {
+    activeRefRef.current = grievanceRefOrId
+    setSyncedVersion(null)
+    setDrawer(null)
+    setReason('')
+    setMessage(null)
+  }, [grievanceRefOrId])
+
+  const effectiveVersion =
+    syncedVersion !== null && caseVersion !== undefined
+      ? Math.max(caseVersion, syncedVersion)
+      : (syncedVersion ?? caseVersion)
 
   useEffect(() => {
     if (!moreOpen) return
@@ -101,21 +125,111 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
     setReason('')
   }
 
+  const toggleDrawer = (next: Exclude<ActiveDecisionDrawer, null>) => {
+    const willOpen = drawer !== next
+    setDrawer(willOpen ? next : null)
+    setMessage(null)
+    if (willOpen && next !== 'escalate') {
+      const refAtClick = grievanceRefOrId
+      void fetchAllowedTransitions(refAtClick)
+        .then((latest) => {
+          if (activeRefRef.current !== refAtClick) return
+          if (Number.isFinite(latest.version) && latest.version >= 1) {
+            setSyncedVersion((prev) =>
+              prev === null ? latest.version : Math.max(prev, latest.version),
+            )
+          }
+        })
+        .catch(() => undefined)
+    }
+  }
+
+  const refreshAfterConflict = async (err: unknown, fallbackText: string) => {
+    if (extractHttpStatus(err) === 409) {
+      const refAtClick = grievanceRefOrId
+      try {
+        const latest = await fetchAllowedTransitions(refAtClick)
+        if (activeRefRef.current === refAtClick && Number.isFinite(latest.version)) {
+          setSyncedVersion((prev) =>
+            prev === null ? latest.version : Math.max(prev, latest.version),
+          )
+        }
+        onConflictRefreshed?.()
+        setMessage({
+          kind: 'error',
+          text: `Case updated concurrently (now ${latest.current_label}, v${latest.version}). Latest version loaded — review and confirm again.`,
+        })
+        return
+      } catch {
+        onConflictRefreshed?.()
+      }
+    }
+    setMessage({
+      kind: 'error',
+      text: err instanceof Error ? err.message : fallbackText,
+    })
+  }
+
   const handleAccept = async () => {
     setBusy(true)
     setMessage(null)
+    const refAtClick = grievanceRefOrId
+    const safeNote = reason.trim() || 'Accepted for processing by officer review.'
+    const targetStatus = canonicalStatus === 'ASSIGNED' ? 'IN_PROGRESS' : 'ASSIGNED'
     try {
-      const targetStatus = canonicalStatus === 'ASSIGNED' ? 'IN_PROGRESS' : 'ASSIGNED'
-      await commitStatusTransition(grievanceRefOrId, {
+      await commitStatusTransition(refAtClick, {
         to_status: targetStatus,
         reason_code: 'OFFICER_ACCEPTED_FOR_PROCESSING',
-        safe_note: reason.trim() || 'Accepted for processing by officer review.',
-        expected_version: caseVersion,
+        safe_note: safeNote,
+        expected_version: effectiveVersion,
       })
       resetDrawer()
       setMessage({ kind: 'success', text: `Grievance accepted and moved to ${targetStatus}.` })
       onDecisionCommitted?.()
     } catch (err) {
+      if (extractHttpStatus(err) === 409) {
+        try {
+          const latest = await fetchAllowedTransitions(refAtClick)
+          if (activeRefRef.current !== refAtClick) return
+          if (Number.isFinite(latest.version)) {
+            setSyncedVersion((prev) =>
+              prev === null ? latest.version : Math.max(prev, latest.version),
+            )
+          }
+          // Safe single retry when only the automatic background v4 triage step moved
+          // SUBMITTED -> TRIAGE_PENDING ("Under review" -> "Under review") while waiting
+          // for officer approval. Any other concurrent change stops and asks for review.
+          const isBenignV4TriageBump =
+            targetStatus === 'ASSIGNED' &&
+            (canonicalStatus === 'SUBMITTED' || canonicalStatus === 'TRIAGE_PENDING') &&
+            (latest.current_status === 'SUBMITTED' || latest.current_status === 'TRIAGE_PENDING') &&
+            latest.allowed_transitions.some((o) => o.to_status === 'ASSIGNED')
+          if (isBenignV4TriageBump) {
+            await commitStatusTransition(refAtClick, {
+              to_status: 'ASSIGNED',
+              reason_code: 'OFFICER_ACCEPTED_FOR_PROCESSING',
+              safe_note: safeNote,
+              expected_version: latest.version,
+            })
+            resetDrawer()
+            setMessage({
+              kind: 'success',
+              text: 'Grievance accepted and moved to ASSIGNED.',
+            })
+            onDecisionCommitted?.()
+            return
+          }
+          onConflictRefreshed?.()
+          setMessage({
+            kind: 'error',
+            text: `Case updated concurrently (now ${latest.current_label}, v${latest.version}). Latest version loaded — review and confirm again.`,
+          })
+          return
+        } catch (retryErr) {
+          await refreshAfterConflict(retryErr, 'Unable to accept grievance.')
+          return
+        }
+      }
       setMessage({
         kind: 'error',
         text: err instanceof Error ? err.message : 'Unable to accept grievance.',
@@ -137,16 +251,13 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
         to_status: 'NEEDS_CLARIFICATION',
         reason_code: 'ADDITIONAL_INFO_REQUIRED',
         safe_note: reason.trim(),
-        expected_version: caseVersion,
+        expected_version: effectiveVersion,
       })
       resetDrawer()
       setMessage({ kind: 'success', text: 'Marked as requiring additional information.' })
       onDecisionCommitted?.()
     } catch (err) {
-      setMessage({
-        kind: 'error',
-        text: err instanceof Error ? err.message : 'Unable to request additional information.',
-      })
+      await refreshAfterConflict(err, 'Unable to request additional information.')
     } finally {
       setBusy(false)
     }
@@ -162,16 +273,13 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
     try {
       await rejectInvalidGrievance(grievanceRefOrId, {
         reason: reason.trim(),
-        expected_version: caseVersion,
+        expected_version: effectiveVersion,
       })
       resetDrawer()
       setMessage({ kind: 'success', text: 'Invalid grievance rejected and archived with audit trail.' })
       onDecisionCommitted?.()
     } catch (err) {
-      setMessage({
-        kind: 'error',
-        text: err instanceof Error ? err.message : 'Unable to reject grievance.',
-      })
+      await refreshAfterConflict(err, 'Unable to reject grievance.')
     } finally {
       setBusy(false)
     }
@@ -192,7 +300,7 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
         target_department_id: targetDeptId,
         target_category_id: targetCategoryId || undefined,
         reason: reason.trim(),
-        expected_version: caseVersion,
+        expected_version: effectiveVersion,
       })
       resetDrawer()
       setMessage({
@@ -201,10 +309,7 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
       })
       onDecisionCommitted?.()
     } catch (err) {
-      setMessage({
-        kind: 'error',
-        text: err instanceof Error ? err.message : 'Unable to forward grievance.',
-      })
+      await refreshAfterConflict(err, 'Unable to forward grievance.')
     } finally {
       setBusy(false)
     }
@@ -424,8 +529,7 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
                       role="menuitem"
                       onClick={() => {
                         setMoreOpen(false)
-                        setDrawer(drawer === 'forward' ? null : 'forward')
-                        setMessage(null)
+                        toggleDrawer('forward')
                       }}
                       className="flex w-full items-center px-3.5 py-2 text-left text-sm text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]"
                     >
@@ -436,8 +540,7 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
                       role="menuitem"
                       onClick={() => {
                         setMoreOpen(false)
-                        setDrawer(drawer === 'escalate' ? null : 'escalate')
-                        setMessage(null)
+                        toggleDrawer('escalate')
                       }}
                       className="flex w-full items-center px-3.5 py-2 text-left text-sm text-amber-800 hover:bg-[var(--ls-state-warning-bg)]"
                     >
@@ -449,8 +552,7 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
                       role="menuitem"
                       onClick={() => {
                         setMoreOpen(false)
-                        setDrawer(drawer === 'reject' ? null : 'reject')
-                        setMessage(null)
+                        toggleDrawer('reject')
                       }}
                       className="flex w-full items-center px-3.5 py-2 text-left text-sm font-medium text-[var(--ls-state-danger-fg)] hover:bg-[var(--ls-state-danger-bg)]"
                     >
@@ -462,10 +564,7 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
 
               <button
                 type="button"
-                onClick={() => {
-                  setDrawer(drawer === 'request_info' ? null : 'request_info')
-                  setMessage(null)
-                }}
+                onClick={() => toggleDrawer('request_info')}
                 className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3.5 py-2 text-sm font-medium text-[var(--ls-ink)] transition-colors hover:bg-[var(--ls-hover)]"
               >
                 <IconMessageSquare className="h-4 w-4 text-[var(--ls-muted)]" />
@@ -475,10 +574,7 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
               {canAccept ? (
                 <button
                   type="button"
-                  onClick={() => {
-                    setDrawer(drawer === 'accept' ? null : 'accept')
-                    setMessage(null)
-                  }}
+                  onClick={() => toggleDrawer('accept')}
                   className="inline-flex min-h-10 items-center rounded-lg bg-[var(--ls-brand)] px-4 py-2 text-sm font-semibold text-[var(--ls-on-brand)] transition-colors hover:bg-[var(--ls-brand-hover)]"
                 >
                   {canonicalStatus === 'ASSIGNED' ? 'Start Processing' : 'Accept for Processing'}
@@ -513,10 +609,7 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
             {canAccept ? (
               <button
                 type="button"
-                onClick={() => {
-                  setDrawer(drawer === 'accept' ? null : 'accept')
-                  setMessage(null)
-                }}
+                onClick={() => toggleDrawer('accept')}
                 className="min-h-11 rounded-md bg-[var(--ls-brand)] px-4 text-base font-semibold text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]"
               >
                 Accept and start
@@ -528,40 +621,28 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
             ) : null}
             <button
               type="button"
-              onClick={() => {
-                setDrawer(drawer === 'request_info' ? null : 'request_info')
-                setMessage(null)
-              }}
+              onClick={() => toggleDrawer('request_info')}
               className="min-h-11 rounded-md border border-slate-300 bg-white px-4 text-base font-medium text-slate-800 hover:bg-slate-50"
             >
               Ask for details
             </button>
             <button
               type="button"
-              onClick={() => {
-                setDrawer(drawer === 'forward' ? null : 'forward')
-                setMessage(null)
-              }}
+              onClick={() => toggleDrawer('forward')}
               className="min-h-11 rounded-md border border-slate-300 bg-white px-4 text-base font-medium text-slate-800 hover:bg-slate-50"
             >
               Send to another department
             </button>
             <button
               type="button"
-              onClick={() => {
-                setDrawer(drawer === 'escalate' ? null : 'escalate')
-                setMessage(null)
-              }}
+              onClick={() => toggleDrawer('escalate')}
               className="min-h-11 rounded-md border border-amber-300 bg-amber-50 px-4 text-base font-medium text-amber-950 hover:bg-amber-100"
             >
               Escalate
             </button>
             <button
               type="button"
-              onClick={() => {
-                setDrawer(drawer === 'reject' ? null : 'reject')
-                setMessage(null)
-              }}
+              onClick={() => toggleDrawer('reject')}
               className="min-h-11 rounded-md border border-red-200 bg-red-50 px-4 text-base font-medium text-red-900 hover:bg-red-100"
             >
               Reject

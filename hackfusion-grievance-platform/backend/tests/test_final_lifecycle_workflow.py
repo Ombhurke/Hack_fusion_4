@@ -589,12 +589,17 @@ def test_arbitrary_department_worker_dispatch_and_suppression() -> None:
             return self._row
 
     wa_disp_inserts: list[tuple] = []
+    comm_claims: dict[str, str] = {}
 
     class _Conn:
         def execute(self, sql: str, params: tuple = ()) -> _Cur:
             s = " ".join(sql.split())
             if s.startswith(("SAVEPOINT", "RELEASE SAVEPOINT", "ROLLBACK TO SAVEPOINT")):
                 return _Cur(None)
+            if "pg_try_advisory_xact_lock" in s:
+                return _Cur((True,))
+            if "FROM app.whatsapp_service_windows" in s:
+                return _Cur((True, "active"))
             if "FROM app.grievances g" in s:
                 return _Cur(
                     (
@@ -612,6 +617,18 @@ def test_arbitrary_department_worker_dispatch_and_suppression() -> None:
                 )
             if "FROM app.notification_suppressions" in s:
                 return _Cur((1,) if params[0] == "blocked.worker@maharashtra.gov.in" else None)
+            if "FROM app.contractor_communication_logs" in s:
+                return _Cur(None)
+            if "INSERT INTO app.contractor_communication_logs" in s:
+                ck = str(params[-1])
+                if ck in comm_claims:
+                    return _Cur(None)
+                comm_claims[ck] = "QUEUED"
+                return _Cur((uuid.uuid4(),))
+            if "UPDATE app.contractor_communication_logs" in s:
+                ck = str(params[-1])
+                comm_claims[ck] = str(params[0])
+                return _Cur(None)
             if "INSERT INTO app.whatsapp_dispatches" in s:
                 wa_disp_inserts.append(params)
                 return _Cur(None)
@@ -648,9 +665,6 @@ def test_arbitrary_department_worker_dispatch_and_suppression() -> None:
             return_value=(real_aid, w_ok["id"], True),
         ),
         patch(
-            "app.features.contractor_automation.service._record_comm_log",
-        ) as comm_log_mock,
-        patch(
             "app.features.contractor_automation.service._lookup_grievance_coords",
             return_value=(19.1383, 77.3210, False),
         ),
@@ -678,6 +692,8 @@ def test_arbitrary_department_worker_dispatch_and_suppression() -> None:
         ),
     ):
         out = lld._dispatch_worker_sync(st, grievance_id=gid, officer_user_id=oid)
+        # Re-running dispatch for same assignment MUST skip both already-claimed channels!
+        out_dup = lld._dispatch_worker_sync(st, grievance_id=gid, officer_user_id=oid)
 
     # One active assignment per grievance (`uq_contractor_assignment_active_grievance`).
     assert len(out["dispatched"]) == 1
@@ -687,14 +703,19 @@ def test_arbitrary_department_worker_dispatch_and_suppression() -> None:
     assert first["email_execution_id"] == "eid-w-1"
     assert first["whatsapp_execution_id"] == "eid-w-2"
     assert first["department"] == "Parks and Gardens Department"
-    assert comm_log_mock.call_count == 2
+    assert len(comm_claims) == 2
     assert len(wa_disp_inserts) == 1
     assert wa_disp_inserts[0][4] == str(real_aid)
     assert wa_disp_inserts[0][3] == w_ok["id"]
+    # Duplicate call performed zero extra n8n calls.
+    assert out_dup["dispatched"][0]["email_skipped"] == "already_dispatched"
+    assert out_dup["dispatched"][0]["whatsapp_skipped"] == "already_dispatched"
+    assert len(calls) == 2
 
     # When the active assignment already points to the suppressed worker, skips stay intact.
     calls.clear()
     wa_disp_inserts.clear()
+    comm_claims.clear()
     with (
         patch.object(lld, "_load_n8n_mcp_credentials", return_value=("https://mcp.example", "B")),
         patch.object(lld, "open_backend_service_transaction", _fake_db_ctx(fake_conn)),
@@ -707,7 +728,6 @@ def test_arbitrary_department_worker_dispatch_and_suppression() -> None:
             "app.features.contractor_automation.service.ensure_department_worker_assignment_in_tx",
             return_value=(real_aid, w_suppressed["id"], False),
         ),
-        patch("app.features.contractor_automation.service._record_comm_log"),
         patch(
             "app.features.contractor_automation.service._lookup_grievance_coords",
             return_value=(19.1383, 77.3210, False),
@@ -1315,9 +1335,623 @@ def test_worker_accepted_confirmation_dispatches_email_and_wa_with_verify_link()
     assert "VERIFY WORK &amp; UPLOAD PROOF" in em_in["html"]
     assert f"assignment={aid}" in em_in["html"]
     assert "step=verify#verify-work" in em_in["html"]
-    assert "*LOKSUNO | WORK ASSIGNMENT CONFIRMED*" in wa_in["text"]
-    assert "Status: ACCEPTED" in wa_in["text"]
-    assert "https://www.google.com/maps?q=19.138300,77.321000" in wa_in["text"]
-    assert "*VERIFY WORK & UPLOAD PROOF*" in wa_in["text"]
-    assert "step=verify#verify-work" in wa_in["text"]
-    assert "150-metre EXIF GPS" in wa_in["text"]
+    assert wa_in["allowed"] is True
+    assert wa_in["channel"] == "whatsapp"
+    assert wa_in["whatsapp_opt_in"] is True
+    assert wa_in["recipient_phone_e164"] == "+919022434807"
+    assert "*LOKSUNO | WORK ASSIGNMENT CONFIRMED*" in wa_in["text_body"]
+    assert "Status: ACCEPTED" in wa_in["text_body"]
+    assert "https://www.google.com/maps?q=19.138300,77.321000" in wa_in["text_body"]
+    assert "*VERIFY WORK & UPLOAD PROOF*" in wa_in["text_body"]
+    assert "step=verify#verify-work" in wa_in["text_body"]
+    assert "150-metre EXIF GPS" in wa_in["text_body"]
+
+
+def test_reconciliation_sweep_catches_missed_approval_without_historical_spam() -> None:
+    from app.features.communications import live_local_dispatch as lld
+
+    gid = uuid.uuid4()
+    oid = uuid.uuid4()
+    since = datetime(2026, 12, 30, 23, 45, 0, tzinfo=UTC)
+    seen_sql: list[tuple[str, tuple]] = []
+
+    class _Cur:
+        def fetchall(self) -> list:
+            return [(gid, oid, "Missed on older laptop")]
+
+    class _Conn:
+        def execute(self, sql: str, params: tuple = ()) -> _Cur:
+            seen_sql.append((" ".join(sql.split()), params))
+            return _Cur()
+
+    with (
+        patch.object(lld, "_should_run_bridge", return_value=True),
+        patch.object(lld, "open_backend_service_transaction", _fake_db_ctx(_Conn())),
+        patch.object(
+            lld,
+            "_dispatch_worker_sync",
+            return_value={"dispatched": [{"assignment_id": "a1"}]},
+        ) as disp_mock,
+    ):
+        count = lld.sweep_missing_worker_dispatches(_settings(), since_utc=since, limit=10)
+
+    assert count == 1
+    assert len(seen_sql) == 1
+    sql_txt, params = seen_sql[0]
+    assert "COALESCE(g.assigned_officer_id, h.changed_by_user_id)" in sql_txt
+    assert "h.created_at >= %s" in sql_txt
+    assert "NOT EXISTS" in sql_txt
+    assert params[0] == since
+    disp_mock.assert_called_once()
+    assert disp_mock.call_args.kwargs["grievance_id"] == gid
+    assert disp_mock.call_args.kwargs["officer_user_id"] == oid
+
+
+def test_wa_24h_window_and_opt_out_gates_for_all_workers() -> None:
+    from app.features.communications import live_local_dispatch as lld
+
+    gid = uuid.uuid4()
+    oid = uuid.uuid4()
+    aid = uuid.uuid4()
+    worker = {
+        "id": uuid.uuid4(),
+        "full_name": "Dept Worker",
+        "email": "worker.test@stvincentngp.edu.in",
+        "email_valid": True,
+        "whatsapp_phone": "+919665486040",
+        "whatsapp_phone_valid": True,
+        "whatsapp_opt_in_status": "opted_in",
+    }
+
+    def _make_conn(wa_row: object):
+        logs: list[tuple] = []
+
+        class _Cur:
+            def __init__(self, row: object = None) -> None:
+                self._row = row
+
+            def fetchone(self) -> object:
+                return self._row
+
+        class _C:
+            def execute(self, sql: str, params: tuple = ()) -> _Cur:
+                s = " ".join(sql.split())
+                if s.startswith(("SAVEPOINT", "RELEASE SAVEPOINT", "ROLLBACK TO SAVEPOINT")):
+                    return _Cur(None)
+                if "pg_try_advisory_xact_lock" in s:
+                    return _Cur((True,))
+                if "FROM app.whatsapp_service_windows" in s:
+                    return _Cur(wa_row)
+                if "FROM app.grievances g" in s:
+                    return _Cur(
+                        (
+                            "LS-2026-WIN-1",
+                            "Blocked line",
+                            "Sewer blocked.",
+                            uuid.uuid4(),
+                            uuid.uuid4(),
+                            False,
+                            False,
+                            "Sewer Maintenance Cell",
+                            "Nanded",
+                            datetime.now(UTC),
+                        )
+                    )
+                if "FROM app.notification_suppressions" in s:
+                    return _Cur(None)
+                if "FROM app.contractor_communication_logs" in s:
+                    return _Cur(None)
+                if "INSERT INTO app.contractor_communication_logs" in s:
+                    logs.append(params)
+                    return _Cur((uuid.uuid4(),))
+                if "UPDATE app.contractor_communication_logs" in s:
+                    return _Cur(None)
+                if "INSERT INTO app.whatsapp_dispatches" in s:
+                    return _Cur(None)
+                raise AssertionError(f"Unexpected SQL: {s}")
+
+        return _C(), logs
+
+    class _Runner:
+        def __init__(self, _u: str, _a: str) -> None:
+            pass
+
+        def execute_subworkflow(self, _wf: str, _inp: dict) -> str:
+            return "eid-wa"
+
+    base_kw = dict(
+        email_delivery_mode="disabled",
+        whatsapp_enabled=True,
+        whatsapp_send_enabled=True,
+        whatsapp_recipient_allowlist="+919665486040",
+    )
+    # 1. Explicit DB opt-out ALWAYS blocks WhatsApp even in local dev.
+    c_opt, _ = _make_conn((True, "opted_out"))
+    with (
+        patch.object(lld, "_load_n8n_mcp_credentials", return_value=("https://mcp.example", "B")),
+        patch.object(lld, "open_backend_service_transaction", _fake_db_ctx(c_opt)),
+        patch.object(lld, "_N8nMcpRunner", _Runner),
+        patch(
+            "app.features.contractor_automation.service.resolve_department_workers",
+            return_value=[worker],
+        ),
+        patch(
+            "app.features.contractor_automation.service.ensure_department_worker_assignment_in_tx",
+            return_value=(aid, worker["id"], False),
+        ),
+        patch(
+            "app.features.contractor_automation.service._lookup_grievance_coords",
+            return_value=(19.1, 77.3, False),
+        ),
+        patch(
+            "app.features.contractor_automation.service.issue_contractor_portal_link",
+            return_value="http://127.0.0.1:5173/contractor/respond?assignment=a&token=t",
+        ),
+    ):
+        res_opt = lld._dispatch_worker_sync(
+            _settings(app_env="development", **base_kw), grievance_id=gid, officer_user_id=oid
+        )
+    assert res_opt["dispatched"][0]["whatsapp_skipped"] == "opted_out"
+
+    # 2. Missing 24h window + pending template in dev attempts send WITH honest warning code.
+    c_dev, dev_logs = _make_conn(None)
+    with (
+        patch.object(lld, "_load_n8n_mcp_credentials", return_value=("https://mcp.example", "B")),
+        patch.object(lld, "open_backend_service_transaction", _fake_db_ctx(c_dev)),
+        patch.object(lld, "_N8nMcpRunner", _Runner),
+        patch.object(lld, "_get_meta_template_approved_cached", return_value=False),
+        patch(
+            "app.features.contractor_automation.service.resolve_department_workers",
+            return_value=[worker],
+        ),
+        patch(
+            "app.features.contractor_automation.service.ensure_department_worker_assignment_in_tx",
+            return_value=(aid, worker["id"], False),
+        ),
+        patch(
+            "app.features.contractor_automation.service._lookup_grievance_coords",
+            return_value=(19.1, 77.3, False),
+        ),
+        patch(
+            "app.features.contractor_automation.service.issue_contractor_portal_link",
+            return_value="http://127.0.0.1:5173/contractor/respond?assignment=a&token=t",
+        ),
+        patch.object(lld, "_render_n8n_js_node", return_value={"text_body": "hi"}),
+    ):
+        res_dev = lld._dispatch_worker_sync(
+            _settings(app_env="development", **base_kw), grievance_id=gid, officer_user_id=oid
+        )
+    assert res_dev["dispatched"][0]["whatsapp_warning"] == "WA_24H_WINDOW_UNCONFIRMED"
+    assert dev_logs and dev_logs[0][7] == "WA_24H_WINDOW_UNCONFIRMED"
+
+    # 3. In production, missing 24h window + pending template strictly suppresses free-form send.
+    c_prod, _ = _make_conn(None)
+    with (
+        patch.object(lld, "_load_n8n_mcp_credentials", return_value=("https://mcp.example", "B")),
+        patch.object(lld, "open_backend_service_transaction", _fake_db_ctx(c_prod)),
+        patch.object(lld, "_N8nMcpRunner", _Runner),
+        patch.object(lld, "_get_meta_template_approved_cached", return_value=False),
+        patch(
+            "app.features.contractor_automation.service.resolve_department_workers",
+            return_value=[worker],
+        ),
+        patch(
+            "app.features.contractor_automation.service.ensure_department_worker_assignment_in_tx",
+            return_value=(aid, worker["id"], False),
+        ),
+        patch(
+            "app.features.contractor_automation.service._lookup_grievance_coords",
+            return_value=(19.1, 77.3, False),
+        ),
+        patch(
+            "app.features.contractor_automation.service.issue_contractor_portal_link",
+            return_value="https://app.example.in/contractor/respond?assignment=a&token=t",
+        ),
+    ):
+        res_prod = lld._dispatch_worker_sync(
+            _settings(app_env="production", **base_kw), grievance_id=gid, officer_user_id=oid
+        )
+    assert res_prod["dispatched"][0]["whatsapp_skipped"] == "outside_24h_window_template_pending"
+
+
+def test_short_officer_note_satisfies_work_instructions_check_constraint() -> None:
+    from app.features.communications.live_local_dispatch import _build_work_instructions
+    from app.features.contractor_automation.service import (
+        ensure_department_worker_assignment_in_tx,
+    )
+
+    built = _build_work_instructions(
+        "hmmm",
+        "Blocked sewer line causing overflow in Waghala.",
+        "Sewer issue",
+        "LS-2026-95E739F8",
+    )
+    assert "Blocked sewer line causing overflow in Waghala." in built
+    assert "hmmm" in built
+    assert len(built.strip()) >= 5
+
+    long_note = "Clear blocked chamber near main junction and inspect downstream pipe."
+    assert _build_work_instructions(long_note, "Summary", "Title", "LS-2026-X") == long_note
+
+    sens = _build_work_instructions(
+        "ok",
+        "Confidential complaint summary",
+        "Confidential title",
+        "LS-2026-SENS-1",
+        is_sensitive=True,
+    )
+    assert "Confidential" not in sens
+    assert "LS-2026-SENS-1" in sens
+    assert "ok" in sens
+    assert len(sens.strip()) >= 5
+
+    class _Cur:
+        def __init__(self, row: object) -> None:
+            self._row = row
+
+        def fetchone(self) -> object:
+            return self._row
+
+    class _Conn:
+        def __init__(self, out: list[str]) -> None:
+            self._out = out
+
+        def execute(self, sql: str, params: tuple = ()) -> _Cur:
+            s = " ".join(sql.split())
+            if "SELECT id, contractor_contact_id" in s:
+                return _Cur(None)
+            if "INSERT INTO app.field_visit_schedules" in s:
+                self._out.append(str(params[7]))
+                return _Cur((uuid.uuid4(),))
+            if "INSERT INTO app.contractor_assignments" in s:
+                self._out.append(str(params[5]))
+                return _Cur((uuid.uuid4(),))
+            return _Cur(None)
+
+    for raw_note in ("hmmm", "ok", "a", "", "   "):
+        captured_inst: list[str] = []
+        gid = uuid.uuid4()
+        ensure_department_worker_assignment_in_tx(
+            _Conn(captured_inst),  # type: ignore[arg-type]
+            settings=_settings(),
+            grievance_id=gid,
+            department_id=uuid.uuid4(),
+            worker_id=uuid.uuid4(),
+            officer_user_id=uuid.uuid4(),
+            work_instructions=raw_note,
+        )
+        assert len(captured_inst) == 2
+        for val in captured_inst:
+            assert len(val.strip()) >= 5, f"Constraint violation for {raw_note!r}: {val!r}"
+            assert len(val) <= 600
+
+
+def test_citizen_receipt_only_serves_approved_after_photo_and_uses_expires_in_seconds() -> None:
+    from fastapi import HTTPException
+
+    from app.features.contractor_automation.service import (
+        get_citizen_completion_receipt,
+        issue_citizen_receipt_link,
+    )
+
+    gid = uuid.uuid4()
+    cit_id = uuid.uuid4()
+    ev_id = uuid.uuid4()
+    now = datetime.now(UTC)
+    seen_sql: list[str] = []
+    seen_sign_kwargs: list[dict] = []
+
+    def _make_receipt_conn(is_sensitive: bool, ev_row: object | None):
+        class _Cur:
+            def __init__(self, row: object) -> None:
+                self._row = row
+
+            def fetchone(self) -> object:
+                return self._row
+
+        class _C:
+            def execute(self, sql: str, _params: tuple = ()) -> _Cur:
+                s = " ".join(sql.split())
+                seen_sql.append(s)
+                if "FROM app.grievances g" in s:
+                    return _Cur(
+                        (
+                            gid,
+                            "LS-2026-RCPT-1",
+                            cit_id,
+                            "Streetlight repaired",
+                            "RESOLVED",
+                            "Nanded",
+                            "Waghala",
+                            now,
+                            now,
+                            now,
+                            "Electricity Distribution Department",
+                            "Street Lighting",
+                            is_sensitive,
+                            False,
+                            False,
+                        )
+                    )
+                if "FROM app.contractor_completion_evidence" in s:
+                    return _Cur(ev_row)
+                raise AssertionError(f"Unexpected SQL: {s}")
+
+        return _C()
+
+    ev_tuple = (
+        str(ev_id),
+        "Greviance_uploads",
+        "contractor-completion/a1/after.jpg",
+        "after_fixed.jpg",
+        19.1383,
+        77.3210,
+        "exif",
+        "APPROVED",
+        "Verified",
+        now,
+        now,
+    )
+
+    st = _settings(evidence_signed_url_ttl_seconds=60)
+    rlink = issue_citizen_receipt_link(st, tracking_ref="LS-2026-RCPT-1")
+    assert rlink is not None
+    rcpt_token = rlink.split("token=", 1)[1]
+
+    # Missing/bad token rejected cleanly.
+    try:
+        get_citizen_completion_receipt(tracking_ref="LS-2026-RCPT-1", token=None, settings=st)
+        raise AssertionError("Expected 401 for missing token")
+    except HTTPException as exc:
+        assert exc.status_code == 401
+
+    try:
+        get_citizen_completion_receipt(tracking_ref="LS-2026-RCPT-1", token="bad.tok", settings=st)
+        raise AssertionError("Expected 403 for invalid token")
+    except HTTPException as exc:
+        assert exc.status_code == 403
+
+    with (
+        patch(
+            "app.features.contractor_automation.service.open_backend_service_transaction",
+            _fake_db_ctx(_make_receipt_conn(False, ev_tuple)),
+        ),
+        patch(
+            "app.features.contractor_automation.service.create_signed_url_server_side",
+            side_effect=lambda **kw: (
+                seen_sign_kwargs.append(kw) or "https://signed.example/after.jpg"
+            ),
+        ),
+    ):
+        out = get_citizen_completion_receipt(
+            tracking_ref="LS-2026-RCPT-1", token=rcpt_token, actor=None, settings=st
+        )
+
+    ev_sql = next(s for s in seen_sql if "FROM app.contractor_completion_evidence" in s)
+    assert "verification_status = 'APPROVED'" in ev_sql
+    assert "NOT LIKE '[BEFORE]%%'" in ev_sql
+    assert len(seen_sign_kwargs) == 1
+    assert seen_sign_kwargs[0]["expires_in_seconds"] == 60
+    assert out["evidence"]["after_image_url"] == "https://signed.example/after.jpg"
+    assert "gps_latitude" not in out["evidence"]
+    assert "gps_longitude" not in out["evidence"]
+
+    with patch(
+        "app.features.contractor_automation.service.open_backend_service_transaction",
+        _fake_db_ctx(_make_receipt_conn(True, ev_tuple)),
+    ):
+        sens = get_citizen_completion_receipt(
+            tracking_ref="LS-2026-RCPT-1", token=rcpt_token, actor=None, settings=st
+        )
+    assert sens["evidence"]["after_image_url"] is None
+    assert sens["evidence"]["image_redacted_for_privacy"] is True
+    assert sens["evidence"]["filename"] == "Protected evidence"
+
+    with patch(
+        "app.features.contractor_automation.service.open_backend_service_transaction",
+        _fake_db_ctx(_make_receipt_conn(False, None)),
+    ):
+        none_out = get_citizen_completion_receipt(
+            tracking_ref="LS-2026-RCPT-1", token=rcpt_token, actor=None, settings=st
+        )
+    assert none_out["evidence"] is None
+
+
+def test_verify_before_photo_does_not_resolve_and_rejects_already_decided_and_bad_gps() -> None:
+    from fastapi import HTTPException
+
+    from app.core.auth import AuthenticatedCitizen
+    from app.features.contractor_automation.schemas import OfficerVerifyEvidenceRequest
+    from app.features.contractor_automation.service import (
+        upload_completion_evidence,
+        verify_completion_evidence,
+    )
+
+    ev_id = uuid.uuid4()
+    aid = uuid.uuid4()
+    gid = uuid.uuid4()
+    dept_id = uuid.uuid4()
+    off_id = uuid.uuid4()
+    cit_id = uuid.uuid4()
+    now = datetime.now(UTC)
+    actor = AuthenticatedCitizen(user_id=off_id, email="officer@nanded.gov.in")
+
+    class _Cur:
+        def __init__(self, row: object = None, rows: list | None = None, owner: object = None) -> None:
+            self._row = row
+            self._rows = rows or []
+            self._owner = owner
+
+        def __enter__(self) -> object:
+            return self
+
+        def __exit__(self, *_a: object) -> None:
+            return None
+
+        def execute(self, sql: str, params: tuple = ()) -> object:
+            assert self._owner is not None
+            res = self._owner.execute(sql, params)  # type: ignore[attr-defined]
+            self._row = res._row
+            self._rows = res._rows
+            return self
+
+        def fetchone(self) -> object:
+            return self._row
+
+        def fetchall(self) -> list:
+            return self._rows
+
+    executed_sql: list[str] = []
+
+    class _BeforeApproveConn:
+        def cursor(self) -> _Cur:
+            return _Cur(owner=self)
+
+        def transaction(self) -> _Cur:
+            return _Cur(owner=self)
+
+        def execute(self, sql: str, _params: tuple = ()) -> _Cur:
+            s = " ".join(sql.split())
+            executed_sql.append(s)
+            if "FROM app.contractor_completion_evidence e" in s:
+                return _Cur(
+                    (
+                        ev_id,
+                        aid,
+                        gid,
+                        "LS-2026-BEF-1",
+                        dept_id,
+                        None,
+                        "IN_PROGRESS",
+                        cit_id,
+                        "Electricity Distribution Department",
+                        "before.jpg",
+                        19.1383,
+                        77.3210,
+                        "exif",
+                        None,
+                        "con@nanded.in",
+                        "+919022434807",
+                        "[BEFORE] Damaged lamp",
+                        "PENDING_REVIEW",
+                    )
+                )
+            if "FROM app.staff_assignments" in s:
+                return _Cur(
+                    rows=[(uuid.uuid4(), "officer", dept_id, "D005", "Electricity", None, None, True)]
+                )
+            if "UPDATE app.contractor_completion_evidence" in s:
+                return _Cur(
+                    (
+                        ev_id,
+                        aid,
+                        gid,
+                        "before.jpg",
+                        "image/jpeg",
+                        1024,
+                        "abc",
+                        19.1383,
+                        77.3210,
+                        "exif",
+                        "[BEFORE] Damaged lamp",
+                        "APPROVED",
+                        "BEFORE photo verified",
+                        now,
+                        now,
+                    )
+                )
+            if "INSERT INTO app.audit_events" in s or "append_audit_event" in s:
+                return _Cur((uuid.uuid4(),))
+            return _Cur(None)
+
+    with (
+        patch(
+            "app.features.contractor_automation.service.open_rls_transaction",
+            _fake_db_ctx(_BeforeApproveConn()),
+        ),
+        patch(
+            "app.features.contractor_automation.service._dispatch_citizen_stage_notifications"
+        ) as cit_stage,
+        patch(
+            "app.features.communications.live_local_dispatch.schedule_citizen_lifecycle_notification"
+        ) as cit_live,
+    ):
+        res = verify_completion_evidence(
+            actor,
+            ev_id,
+            OfficerVerifyEvidenceRequest(decision="APPROVE", reason="Clear before shot"),
+            _settings(),
+        )
+    assert res.evidence_role == "BEFORE"
+    assert res.verification_status == "APPROVED"
+    assert not any("UPDATE app.grievances" in s for s in executed_sql)
+    cit_stage.assert_not_called()
+    cit_live.assert_not_called()
+
+    class _AlreadyApprovedConn:
+        def cursor(self) -> _Cur:
+            return _Cur(owner=self)
+
+        def execute(self, sql: str, _params: tuple = ()) -> _Cur:
+            s = " ".join(sql.split())
+            if "FROM app.contractor_completion_evidence e" in s:
+                return _Cur(
+                    (
+                        ev_id,
+                        aid,
+                        gid,
+                        "LS-2026-DUP-1",
+                        dept_id,
+                        None,
+                        "RESOLVED",
+                        cit_id,
+                        "Electricity Distribution Department",
+                        "after.jpg",
+                        19.1383,
+                        77.3210,
+                        "exif",
+                        None,
+                        "con@nanded.in",
+                        "+919022434807",
+                        "[AFTER] Fixed lamp",
+                        "APPROVED",
+                    )
+                )
+            if "FROM app.staff_assignments" in s:
+                return _Cur(
+                    rows=[(uuid.uuid4(), "officer", dept_id, "D005", "Electricity", None, None, True)]
+                )
+            return _Cur(None)
+
+    with patch(
+        "app.features.contractor_automation.service.open_rls_transaction",
+        _fake_db_ctx(_AlreadyApprovedConn()),
+    ):
+        try:
+            verify_completion_evidence(
+                actor,
+                ev_id,
+                OfficerVerifyEvidenceRequest(decision="REJECT", reason="Too late reject"),
+                _settings(),
+            )
+            raise AssertionError("Expected 409 Conflict for already-decided evidence")
+        except HTTPException as exc:
+            assert exc.status_code == 409
+
+    for lat, lon in ((19.1, None), (None, 77.3), (95.0, 77.3), (19.1, 185.0), (float("nan"), 77.3)):
+        try:
+            upload_completion_evidence(
+                assignment_id=aid,
+                filename="photo.jpg",
+                content_type="image/jpeg",
+                raw_bytes=b"abc",
+                completion_notes="test",
+                device_latitude=lat,
+                device_longitude=lon,
+                settings=_settings(),
+                evidence_role="BEFORE",
+                token="valid_token_1234",
+            )
+            raise AssertionError(f"Expected 422 for GPS ({lat}, {lon})")
+        except HTTPException as exc:
+            assert exc.status_code == 422

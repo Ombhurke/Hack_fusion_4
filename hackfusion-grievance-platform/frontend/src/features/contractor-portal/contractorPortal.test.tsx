@@ -5,6 +5,7 @@ import { LocaleProvider } from '../../i18n/LocaleContext'
 import { AccessibilityProvider } from '../../accessibility/AccessibilityContext'
 import { ContractorAutomationPanel } from './ContractorAutomationPanel'
 import { ContractorPortalPage } from './ContractorPortalPage'
+import { ContractorEvidenceReviewSection } from '../officer-portal/ContractorEvidenceReviewSection'
 import * as contractorApi from './contractorApi'
 import * as fieldworkApi from '../department-ai/fieldworkApi'
 
@@ -237,6 +238,254 @@ describe('Group 3 Contractor Assignment & Multi-Channel UI', () => {
         note: '',
         token: 'tok123456',
       })
+    })
+  })
+
+  it('locks upload form on rejected/expired assignment and on already-approved AFTER proof', async () => {
+    window.history.pushState({}, '', '/contractor/respond?assignment=a-exp&token=tok123456')
+    vi.spyOn(contractorApi, 'fetchContractorPortalAssignment').mockResolvedValueOnce({
+      assignment_id: 'a-exp',
+      tracking_ref: 'LS-2026-EXP',
+      grievance_title: 'Pothole repair',
+      grievance_summary: 'Main road',
+      location_label: 'Nanded',
+      department_name: 'PWD',
+      contractor_name: 'Worker A',
+      assignment_status: 'EXPIRED',
+      work_instructions: 'Patch pothole',
+      visit_date: '2026-12-29',
+      visit_window_start: '10:00:00',
+      visit_window_end: '12:00:00',
+      resolution_deadline: new Date().toISOString(),
+      confirmation_deadline: new Date().toISOString(),
+      confirmation_decision_note: null,
+      confirmed_at: null,
+      evidence: [],
+    })
+    const { unmount } = render(<ContractorPortalPage />)
+    await waitFor(() => {
+      expect(screen.getByText(/can no longer accept status changes or photo uploads/i)).toBeInTheDocument()
+    })
+    expect(screen.queryByRole('button', { name: /Submit .* photo/i })).not.toBeInTheDocument()
+    unmount()
+
+    window.history.pushState({}, '', '/contractor/respond?assignment=a-done&token=tok123456')
+    vi.spyOn(contractorApi, 'fetchContractorPortalAssignment').mockResolvedValueOnce({
+      assignment_id: 'a-done',
+      tracking_ref: 'LS-2026-DONE',
+      grievance_title: 'Streetlight fixed',
+      grievance_summary: 'Pole 4',
+      location_label: 'Nanded',
+      department_name: 'Electricity',
+      contractor_name: 'Om Bhurke',
+      assignment_status: 'COMPLETED',
+      work_instructions: 'Replace LED bulb',
+      visit_date: '2026-12-29',
+      visit_window_start: '10:00:00',
+      visit_window_end: '12:00:00',
+      resolution_deadline: new Date().toISOString(),
+      confirmation_deadline: new Date().toISOString(),
+      confirmation_decision_note: null,
+      confirmed_at: null,
+      evidence: [
+        {
+          id: 'ev-ok',
+          assignment_id: 'a-done',
+          grievance_id: 'g-done',
+          original_filename: 'after.jpg',
+          verified_mime_type: 'image/jpeg',
+          file_size_bytes: 5000,
+          sha256: 'sha1',
+          gps_latitude: 19.1,
+          gps_longitude: 77.3,
+          gps_source: 'exif',
+          gps_distance_meters: 42,
+          gps_verification_status: 'WITHIN_RADIUS',
+          evidence_role: 'AFTER',
+          completion_notes: 'Replaced',
+          verification_status: 'APPROVED',
+          review_reason: 'Verified',
+          reviewed_at: new Date().toISOString(),
+          submitted_at: new Date().toISOString(),
+        },
+      ],
+    })
+    render(<ContractorPortalPage />)
+    await waitFor(() => {
+      expect(screen.getByText(/Work verified and approved by officer/i)).toBeInTheDocument()
+    })
+    expect(screen.queryByRole('button', { name: /Submit .* photo/i })).not.toBeInTheDocument()
+  })
+
+  it('rejects non-image file selection and warns when uploading AFTER before BEFORE', async () => {
+    window.history.pushState({}, '', '/contractor/respond?assignment=a-ip&token=tok123456')
+    vi.spyOn(contractorApi, 'fetchContractorPortalAssignment').mockResolvedValue({
+      assignment_id: 'a-ip',
+      tracking_ref: 'LS-2026-IP',
+      grievance_title: 'Cable fault',
+      grievance_summary: 'No street lighting',
+      location_label: 'Waghala',
+      department_name: 'Electricity',
+      contractor_name: 'Om Bhurke',
+      assignment_status: 'IN_PROGRESS',
+      work_instructions: 'Inspect and fix cable',
+      visit_date: '2026-12-31',
+      visit_window_start: '10:00:00',
+      visit_window_end: '12:00:00',
+      resolution_deadline: new Date().toISOString(),
+      confirmation_deadline: new Date().toISOString(),
+      confirmation_decision_note: null,
+      confirmed_at: null,
+      evidence: [],
+    })
+    render(<ContractorPortalPage />)
+    await waitFor(() => {
+      expect(screen.getByText('LS-2026-IP')).toBeInTheDocument()
+    })
+
+    // Invalid PDF file blocked client-side.
+    const inputs = document.querySelectorAll('input[type="file"]')
+    const pdfFile = new File(['%PDF-1.4'], 'doc.pdf', { type: 'application/pdf' })
+    fireEvent.change(inputs[1], { target: { files: [pdfFile] } })
+    await waitFor(() => {
+      expect(screen.getByText(/Only JPEG, PNG, or WebP photograph files are accepted/i)).toBeInTheDocument()
+    })
+
+    // Switching to AFTER with no BEFORE photo shows clear recommendation banner.
+    fireEvent.click(screen.getByRole('button', { name: /4\. AFTER work photo/i }))
+    expect(screen.getByText(/Recommended: upload a/i)).toBeInTheDocument()
+  })
+
+  it('shows BEFORE and AFTER review buttons, GPS warning flags, and mandatory reject reason inside Officer Evidence tab', async () => {
+    vi.spyOn(contractorApi, 'fetchContractorWorkspace').mockResolvedValue({
+      readiness: {
+        email: { channel: 'EMAIL', configured: true, mode: 'live', sender_identity: null, reason: '' },
+        whatsapp: { channel: 'WHATSAPP', configured: true, mode: 'meta', sender_identity: null, reason: '' },
+        voice_call: { channel: 'PHONE_CALL', configured: false, mode: 'disabled', sender_identity: null, reason: '' },
+      },
+      summary: {
+        total_active: 1,
+        pending_confirmation: 0,
+        accepted: 0,
+        in_progress: 0,
+        awaiting_evidence_verification: 2,
+        rejected_or_expired: 0,
+        overdue_confirmations: 0,
+        overdue_resolutions: 0,
+        failed_notifications: 0,
+      },
+      assignments: [
+        {
+          id: 'a-rev',
+          grievance_id: 'g-rev',
+          tracking_ref: 'LS-2026-REV',
+          grievance_title: 'Lamp repair',
+          grievance_summary: 'Pole 12',
+          location_label: 'Waghala',
+          department_id: 'dept-1',
+          department_name: 'Electricity',
+          contractor_contact_id: 'con-1',
+          contractor_name: 'Om Bhurke',
+          contractor_field_team: 'Field',
+          contractor_email_masked: 'om***@stvincentngp.edu.in',
+          contractor_phone_masked: '+919*****4807',
+          field_visit_schedule_id: null,
+          assignment_status: 'COMPLETED',
+          work_instructions: 'Repair lamp',
+          visit_date: '2026-12-31',
+          visit_window_start: '10:00:00',
+          visit_window_end: '12:00:00',
+          resolution_deadline: new Date().toISOString(),
+          confirmation_deadline: new Date().toISOString(),
+          confirmation_decision_note: null,
+          confirmed_at: null,
+          started_at: null,
+          completed_at: null,
+          reassigned_from_id: null,
+          phone_fallback_attempts: 0,
+          phone_fallback_max_attempts: 2,
+          phone_fallback_next_at: null,
+          phone_fallback_last_status: null,
+          confirmation_link_preview: null,
+          communications: [],
+          evidence: [
+            {
+              id: 'ev-before',
+              assignment_id: 'a-rev',
+              grievance_id: 'g-rev',
+              original_filename: 'before-site.jpg',
+              verified_mime_type: 'image/jpeg',
+              file_size_bytes: 9000,
+              sha256: 'b1',
+              gps_latitude: 19.1,
+              gps_longitude: 77.3,
+              gps_source: 'exif',
+              gps_distance_meters: 45,
+              gps_verification_status: 'WITHIN_RADIUS',
+              evidence_role: 'BEFORE',
+              completion_notes: 'Damaged pole',
+              verification_status: 'PENDING_REVIEW',
+              review_reason: null,
+              reviewed_at: null,
+              submitted_at: new Date().toISOString(),
+            },
+            {
+              id: 'ev-after',
+              assignment_id: 'a-rev',
+              grievance_id: 'g-rev',
+              original_filename: 'after-site.jpg',
+              verified_mime_type: 'image/jpeg',
+              file_size_bytes: 9500,
+              sha256: 'a1',
+              gps_latitude: 19.2,
+              gps_longitude: 77.4,
+              gps_source: 'exif',
+              gps_distance_meters: 410,
+              gps_verification_status: 'OUTSIDE_RADIUS',
+              evidence_role: 'AFTER',
+              completion_notes: 'Replaced fixture',
+              verification_status: 'PENDING_REVIEW',
+              review_reason: null,
+              reviewed_at: null,
+              submitted_at: new Date().toISOString(),
+            },
+          ],
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        },
+      ],
+      recent_communications: [],
+    })
+    const verifySpy = vi.spyOn(contractorApi, 'verifyCompletionEvidence').mockResolvedValue({
+      id: 'ev-before',
+    } as never)
+
+    render(
+      <Wrap>
+        <ContractorEvidenceReviewSection trackingRef="LS-2026-REV" grievanceId="g-rev" />
+      </Wrap>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText('before-site.jpg')).toBeInTheDocument()
+      expect(screen.getByText('after-site.jpg')).toBeInTheDocument()
+    })
+    expect(screen.getByText(/GPS OK \(45m \/ 150m\)/i)).toBeInTheDocument()
+    expect(screen.getByText(/Outside 150m \(410m \/ 150m\)/i)).toBeInTheDocument()
+    expect(screen.getByText(/Location check flagged/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Approve BEFORE' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Approve & Resolve' })).toBeInTheDocument()
+
+    // Reject BEFORE enforces min 5 char reason.
+    fireEvent.click(screen.getByRole('button', { name: 'Reject BEFORE' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm reject' }))
+    expect(screen.getByText(/at least 5 characters/i)).toBeInTheDocument()
+    expect(verifySpy).not.toHaveBeenCalled()
+
+    // Approve BEFORE succeeds and clearly notes grievance stays open.
+    fireEvent.click(screen.getByRole('button', { name: 'Approve BEFORE' }))
+    await waitFor(() => {
+      expect(screen.getByText(/Grievance stays open until the AFTER photo is approved/i)).toBeInTheDocument()
     })
   })
 })
