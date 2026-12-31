@@ -2,20 +2,73 @@
 
 # LokSuno
 
-**Grievance redressal for Nanded district**
-Team STEELIX · HackFusion 4.0
+**Grievance redressal for Nanded district** · Team STEELIX · HackFusion 4.0
 
 [Project overview](Project_Overview.pdf) · [Architecture](Architecture_Diagram.png) · [Test cases](../04_Test_Cases/Test_Cases.pdf) · [Presentation](../05_Presentation/Project_Presentation.pptx) · [Installation](../06_Setup_Instructions/Installation_Guide.md)
+
+[Android installation](../06_Setup_Instructions/Installation_Guide.md#install-on-android) · [Agent roles](#three-portals-one-grievance) · [Calls and automation](#email-whatsapp-and-phone-calls) · [Citizen feedback](#how-feedback-changes-the-outcome) · [Seven extensions](#seven-hackfusion-extensions)
 
 <img src="../01_Source_Code/Frontend/Web/public/images/landing/night.webp" width="790" alt="Illustration of Nanded at night from the LokSuno landing page">
 
 </div>
 
+> **Android demo** · Get `app-universal-debug.apk` from Team STEELIX · [Phone setup](../06_Setup_Instructions/Installation_Guide.md#install-on-android)
+>
+> **ARM64 · Android 7.0+ · 306 MB** · Install the citizen app directly on your phone. Open the APK from Downloads and tap **Install**. Sign in, join the team’s demo network and enter the team API address in **Profile → Backend server (wireless)**. Tap **Save URL → Test connection**. Live cases use the team server. No laptop is needed for the evaluator.
+
+## Three portals, one grievance
+
 > **“The road near the market is flooding again. The pipe was repaired last month.”**
 
-A resident can describe that problem in Marathi, Hindi or English. LokSuno asks for missing details, checks the local rules and keeps one reference for the resident. The department can compare the report with earlier repairs, coordinate work across teams and review evidence before a decision.
+A resident describes the leak to **Sahayak**. The officer sees the earlier repair and the new evidence together. A department employee can coordinate a site visit while the **Manager Agent** watches for stalled work. If the resident later says the leak remains, the original case history still follows the complaint.
 
-### Try a policy change in two minutes
+| Portal | AI role | What the person can do |
+|:--|:--|:--|
+| **Citizen** · web and Android | [Sahayak](../01_Source_Code/Backend/app/features/ai_support/) helps in Marathi, Hindi and English. It guides the resident through a draft, asks for missing facts and explains services. | Check a location, add photos or documents, confirm the report, track its reference, exchange messages, download a receipt and dispute an outcome. |
+| **Officer** · investigation | The [Investigation Copilot](../01_Source_Code/Backend/app/features/ai_case/copilot_service.py) turns the case timeline, unanswered questions and standard procedures into an investigation checklist and draft reply. | Check the brief against the evidence and decide what to investigate. The draft stays with the officer until reviewed. |
+| **Officer** · execution | The [Department AI Employee](../01_Source_Code/Backend/app/features/department_ai/) applies its published instructions and permitted tools to the case. It can retrieve similar incidents, prepare tasks and propose outreach. | Inspect the plan, make required decisions, review field evidence and replay the sequence of events. |
+| **Administrator** · operations | The [Manager Agent](../01_Source_Code/Backend/app/features/operations_intelligence/manager_agent.py) proposes employee configurations, researches policy changes and diagnoses incidents such as stalled jobs or provider failures. | Publish department settings, inspect the incident record, manage staff access and temporarily pause a channel or reduce concurrency. |
+
+**How the agents work together.** The officer's two tools share case context. The Copilot prepares the investigation and the Department AI Employee coordinates permitted work. The Manager Agent monitors operations across departments and leaves case decisions to authorized reviewers. Sahayak has its own citizen-facing tools and permissions.
+
+[Open the full architecture diagram](Architecture_Diagram.png)
+
+![Three portals and the grievance workflow from policy checks through worker outreach to citizen feedback and escalation](Architecture_Diagram.png)
+
+## Follow the leaking pipe through the system
+
+1. **Confirm the report.** The resident pins the location, describes when the water returned and attaches a photo. Web drafts can survive an interruption. The mobile client provides camera, location and offline queue tools. Each resident keeps a reference even when reports describe one incident.
+2. **Route by policy.** The active policy checks the category, taluka, required details, privacy rules and deadline. Historical matches can suggest that this pipe failed before. [Incident grouping](../01_Source_Code/Backend/app/features/v4_incidents/) and [recurrence monitoring](../01_Source_Code/Backend/app/features/v4_recurrence/) help staff distinguish a second report of the same leak from a later failure.
+3. **Coordinate the investigation.** The [coordinator](../01_Source_Code/Backend/app/features/department_ai/supervisor_coordination_service.py) can delegate work across departments. Independent tasks can run in parallel. Dependent tasks wait for prerequisites. The [LangGraph runtime](../01_Source_Code/Backend/app/features/department_ai/agent_runtime.py) pins the employee configuration, limits tool use and saves checkpoints. A [new answer or piece of evidence](../01_Source_Code/Backend/app/features/department_ai/continuation_service.py) can restart the investigation.
+4. **Find a worker.** For eligible field dispatch, the [assignment service](../01_Source_Code/Backend/app/features/communications/live_local_dispatch.py) looks for an active, available worker in the responsible department, preferring a matching jurisdiction. It reuses an active assignment. If nobody is available, the officer receives an alert.
+5. **Check the repair.** The field team accepts or declines the assignment and submits completion evidence. Staff can inspect before-and-after material, location and timing, then compare the repair claim with the resident's reply. The [3D command center](../01_Source_Code/Frontend/Web/src/features/officer-portal/agenticEventMapper.ts) follows nine stages from analysis to resolution notification.
+
+## Email, WhatsApp and phone calls
+
+The [communication service](../01_Source_Code/Backend/app/features/department_ai/employee_comm_orchestrator.py) checks the recipient, case version, permissions, consent and channel settings. Employee outreach requires the applicable approval. Workers can then handle delivery, record replies and schedule follow-ups. The [environment guide](../06_Setup_Instructions/Environment_Configuration.md) lists provider settings.
+
+| Channel | What the workflow does |
+|:--|:--|
+| **Email** | Department mail can turn incoming messages and attachments into case material. Outbound mail carries instructions, assignment links and updates. |
+| **Meta WhatsApp** | Eligible workers receive the assignment and can accept or decline. Where disclosure is permitted and coordinates exist, the worker gets a Google Maps link. Citizen links lead to tracking or a completion receipt. |
+| **Voice · Twilio and ElevenLabs** | A [follow-up check](../01_Source_Code/Backend/app/features/voice_bridge/follow_up_decision.py) examines prior answers, consent and earlier calls before proposing a question. Voice can clarify missing details, follow up on contractor acceptance or ask whether service was restored. Sahayak also supports browser voice conversations. |
+
+For a [shared WhatsApp and voice request](../01_Source_Code/Backend/app/features/voice_bridge/unified_outreach.py), the first valid, confirmed answer cancels outstanding reminders on the other channel. A contradictory answer goes to review. Delivery receipts, unanswered calls and duplicate replies cannot establish that the repair succeeded.
+
+## How feedback changes the outcome
+
+The [completion receipt](../01_Source_Code/Backend/app/features/contractor_automation/safety_helpers.py) asks **“Is the problem resolved?”** separately from the one-to-five-star rating.
+
+| Citizen response | Next step |
+|:--|:--|
+| **Yes** | Record confirmation and check closure eligibility. Protected cases and cases requiring a final decision still go to an officer. |
+| **No** | Flag the dispute for escalation and calculate the next review deadline while preserving the original service deadline. |
+| **Unsure** | Ask an officer to review the evidence and clarify the result. |
+| **Rating only or no reply** | Save any rating separately. Keep confirmation pending and use permitted reminders or review. |
+
+A resident can also [dispute a resolved or closed case](../01_Source_Code/Backend/app/services/feedback_dispute_service.py). An authorized review can reopen it under the same reference. Staff can trace the evidence, replies and decisions in the event history.
+
+## Try a policy change in two minutes
 
 Run the [nine offline checks](../04_Test_Cases/check_examples.py) with the [quick start](../06_Setup_Instructions/Installation_Guide.md#offline-quick-start). No account or network service is needed after installing the dependencies. The same Nanded pothole, reported on **29 December 2026**, produces these decisions in the supplied policy snapshots.
 
@@ -42,21 +95,11 @@ Follow the [test walkthrough](../04_Test_Cases/Test_Cases.pdf) for the inputs, e
 | 06 | Recurring hotspots and possible root causes | [Incident analysis](../01_Source_Code/Backend/app/features/v4_incidents/) groups reports of the same event. [Recurrence monitoring](../01_Source_Code/Backend/app/features/v4_recurrence/) considers later reports on the same asset. |
 | 07 | Reopening and escalating missed deadlines | [Dispute handling](../01_Source_Code/Backend/app/services/v4_dispute_reopen.py) preserves the case reference. [Escalation logic](../01_Source_Code/Backend/app/features/operations_intelligence/escalation.py) selects independent reviewers and calculates review deadlines. |
 
-## Follow a grievance
+## Operations and integrations
 
-**Resident.** Use the [web portal](../01_Source_Code/Frontend/Web/src/features/citizen-portal/) or [mobile client](../01_Source_Code/Frontend/Mobile/). Sahayak supports conversational drafting and civic guidance. Residents can confirm a location, attach evidence, track a reference, send messages, request corrections, download a receipt and dispute a result.
+Officers can [inspect task delegation and tool receipts](../01_Source_Code/Frontend/Web/src/features/agent-operations/components/MultiAgentGraphView.tsx). [Operations intelligence](../01_Source_Code/Backend/app/features/operations_intelligence/) flags provider failures, inactive queues and overdue approvals. Administrators can review incidents alongside employee configuration revisions, manage consent and retention, and audit actions. The [policy studio](../01_Source_Code/Backend/app/features/v4_studio/) manages department settings.
 
-**Department.** The [department assistant](../01_Source_Code/Backend/app/features/department_ai/) uses case history and department knowledge to help classify reports. Officers can review related incidents, prioritize by impact and urgency, assign work, examine deadline risk and inspect the event timeline in the workflow view.
-
-**Field team.** [Contractor coordination](../01_Source_Code/Backend/app/features/contractor_automation/) covers scheduling, acknowledgement, reassignment and proof collection. Channel settings control email, WhatsApp and calls. A delivery receipt only records communication.
-
-**Administration.** [Operations](../01_Source_Code/Backend/app/features/operations_intelligence/) surfaces waiting work, provider errors and pending decisions. Administrators manage staff access, department rules, consent, retention and audits. The [policy studio](../01_Source_Code/Backend/app/features/v4_studio/) controls department employee settings.
-
-**Integration.** The platform also provides [Open311](../01_Source_Code/Backend/app/features/open311/), a [browser extension](../01_Source_Code/Other_Files/hackfusion-grievance-platform/extension/), [voice services](../01_Source_Code/Other_Files/hackfusion-grievance-platform/loksuno-voice/) and [n8n workflows](../01_Source_Code/Other_Files/hackfusion-grievance-platform/n8n/workflows/). Optional providers and their credentials are listed in the [environment guide](../06_Setup_Instructions/Environment_Configuration.md).
-
-## How the system works
-
-![LokSuno application architecture](Architecture_Diagram.png)
+LokSuno also provides [Open311](../01_Source_Code/Backend/app/features/open311/), a [browser extension](../01_Source_Code/Other_Files/hackfusion-grievance-platform/extension/), [voice services](../01_Source_Code/Other_Files/hackfusion-grievance-platform/loksuno-voice/) and [n8n workflows](../01_Source_Code/Other_Files/hackfusion-grievance-platform/n8n/workflows/). Optional providers and their credentials are listed in the [environment guide](../06_Setup_Instructions/Environment_Configuration.md).
 
 | Layer | Implementation |
 |:--|:--|

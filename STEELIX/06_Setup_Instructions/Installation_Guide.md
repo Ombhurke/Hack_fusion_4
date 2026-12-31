@@ -1,5 +1,41 @@
 # Run LokSuno
 
+## Install on Android
+
+**For evaluators • Citizen portal • No laptop or build tools required**
+
+Use a 64-bit ARM Android phone (ARM64, Android 7.0 or newer) with internet access. This HackFusion debug build contains the citizen app. The officer and administrator portals run in the web browser. Use a test account and fictional reports.
+
+1. **Get the APK on your phone.** Ask the STEELIX presenter for the demo file and open the supplied download on your Android phone. Save `app-universal-debug.apk` (306 MB, about 292 MiB). The filename says “universal”, but this build contains only the ARM64 native library.
+2. **Install it.** Open **Files → Downloads**, tap the APK and choose **Install**. If Android prompts you, review the source and allow that browser or file manager to install this app. Turn that permission off again afterwards. Keep Play Protect on. [Android installation help](https://support.google.com/android/answer/9457058?hl=en)
+3. **Sign in to LokSuno.** Use your demo email and password. For a new account, complete email verification if prompted. The team provides the network and API address for the live demonstration.
+4. **Connect to the team server.** Join the demo Wi-Fi with internet access. Go to **Profile → Backend server (wireless)**. Paste the exact API base URL supplied by STEELIX, including the scheme and port if supplied. Leave off `/api/v1`, `/health` and any page path. Tap **Save URL** and **Test connection**. Look for **Connected to** followed by the server address.
+5. **Try a case.** In **Report**, describe a leaking pipe near the market, add a sample photo and confirm the location. In **Cases**, follow the reference and check messages. Use **Sahayak** for guidance. When the completion receipt arrives, answer whether the problem was fixed separately from your rating.
+
+**If the connection test fails**, confirm the current address with the team. On a phone, `localhost` and `127.0.0.1` point to the phone itself. The demo requires the team server to be reachable. If the team supplies a hosted HTTPS address, save it in the same field. You can switch servers without reinstalling the app.
+
+<details>
+<summary>Build identity and checksum</summary>
+
+- Application ID `com.loksuno.citizen` · version `0.1.0` · build `1000`
+- Android API 24 or later · `arm64-v8a` · debug signature verified with Android SDK `apksigner`
+- SHA-256 of the APK
+
+```text
+f9b673a417986d6a31a2d213eae7a137c5bb20355737b658299f5ccb0607fa46
+```
+
+</details>
+
+### Team hosts
+
+For a live Wi-Fi session, run the API and workflow worker on the team host with the team's demo database. Use a trusted test network and a reachable API address. The laptop-only setting below restricts access to that host. For a LAN demo, bind to the host's demo interface using `LOKSUNO_BACKEND_BIND_HOST` and provide the corresponding base URL to the evaluator. Confirm the phone can reach `/api/v1/health`. Use HTTPS for public access.
+
+## Developer setup
+
+The following instructions are for running the platform from source.
+
+
 Use **Python 3.14**, **Node.js 22.12+ or 24** and **pnpm 10.33.0**. The commands below use PowerShell. On macOS or Linux, use `python3.14` and `backend/.venv/bin/python` instead of the Windows paths.
 
 ## Choose a workspace
@@ -60,7 +96,7 @@ $env:LOKSUNO_BACKEND_BIND_HOST = "127.0.0.1"
 
 Open [the web app](http://127.0.0.1:5173), [API health](http://127.0.0.1:8000/health) and [API documentation](http://127.0.0.1:8000/docs). Use `/portal/report` for intake and `/portal/grievances` for tracking. Staff use `/officer/grievances` and `/admin` with authorized accounts. Stop the launcher with Ctrl+C.
 
-## Mobile client
+## Optional mobile development preview
 
 The sibling `loksuno-mobile` directory contains its own dependency lock, Rust crates and Tauri configuration. In a second terminal, start in `hackfusion-grievance-platform`.
 
