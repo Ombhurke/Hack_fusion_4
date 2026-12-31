@@ -28,3 +28,14 @@ Branch: `best-frontend` (built on Phases 1–3 Geist Design System and Phase 4A 
   - [x] `pnpm typecheck` (`EXIT=0`), `vite build` (`EXIT=0`), ESLint (`0` new errors across 53 Phase 4B files), Admin Vitest (`17/18` files, `63/64` tests passing)
   - [x] Headless Playwright visual & dark-mode verification on `/admin/login` and `/admin` auth gate
   - [x] Backend-preservation check (`0` non-frontend files modified)
+
+## Continuation Polish Pass (Post-`172751d`)
+
+- [x] Switched workspace back to `best-frontend` (worktree had been on `master` without Phases 1–4B).
+- [x] `WhatsAppPreferenceCard.tsx` — migrated 40+ remaining legacy color classes and fixed primary button (`bg-[var(--ls-focus-ring)] text-white hover:bg-[#1b4455]` → `bg-[var(--ls-brand)] text-[var(--ls-on-brand)] hover:bg-[var(--ls-brand-hover)]`).
+- [x] `AccessHierarchyMatrix.tsx` — replaced legacy `brand-800`/`brand-50` active tier styling with Geist `--ls-selected`/`--ls-border-strong`/`--ls-heading`; added `KeyRound` and `ShieldCheck` icons.
+- [x] `NotificationOutboxMonitor.tsx` — added `Mail`, `RefreshCw`, `Send`, `X` Lucide icons.
+- [x] `RetentionPolicyDashboard.tsx` — added `Database` Lucide icon.
+- [x] `MultiAgentGraphView.tsx` — replaced last 2 `ring-amber-500 border-amber-500` classes with `--ls-state-warning-*` tokens.
+- [x] `AdminAiEmployeesPage.tsx`, `CaseDigitalTwinTimeline.tsx`, `WorkstationInspector.tsx` — replaced inline `→` text arrows with static Lucide `ArrowRight` icons.
+- [x] Verified `6/6` targeted Vitest files (`20/20` tests PASS), `0` remaining unintended legacy color classes across `admin`, `department-ai`, `agent-operations`, `retention-policies`, `open311`, `notifications`, and `access-hierarchy` (only 1 intentional `text-white` on `bg-[var(--ls-red-700)]` in `ToolSelectionCard.tsx:126`).

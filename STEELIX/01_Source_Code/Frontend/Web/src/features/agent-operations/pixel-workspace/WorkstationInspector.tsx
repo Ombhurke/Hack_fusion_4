@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react'
+import { ArrowRight } from 'lucide-react'
 import { StatusBadge } from '../../../components/ui'
 import { navigateSpa } from '../../ai-support/tourEngine'
 import { SafeMarkdownText } from './SafeMarkdownText'
@@ -283,9 +284,10 @@ export const WorkstationInspector: React.FC<WorkstationInspectorProps> = ({
                           <button
                             type="button"
                             onClick={() => navigateSpa(item.link_path!)}
-                            className="text-[11px] font-medium text-[var(--ls-brand)] hover:underline"
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ls-link)] hover:underline"
                           >
-                            Open authorized detail →
+                            Open authorized detail
+                            <ArrowRight className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                           </button>
                         ) : null}
                       </li>
@@ -418,9 +420,10 @@ export const WorkstationInspector: React.FC<WorkstationInspectorProps> = ({
                           <button
                             type="button"
                             onClick={() => navigateSpa(d.link_path!)}
-                            className="text-[11px] font-medium text-[var(--ls-brand)] hover:underline"
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ls-link)] hover:underline"
                           >
-                            Open in Execution Explorer →
+                            Open in Execution Explorer
+                            <ArrowRight className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                           </button>
                         ) : null}
                       </li>
@@ -584,11 +587,12 @@ export const WorkstationInspector: React.FC<WorkstationInspectorProps> = ({
                             <button
                               type="button"
                               onClick={() => navigateSpa(h.link_path!)}
-                              className="text-[11px] font-medium text-[var(--ls-brand)] hover:underline"
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ls-link)] hover:underline"
                             >
                               {h.is_tool_receipt
-                                ? 'Open run in Execution Explorer →'
-                                : 'Open record →'}
+                                ? 'Open run in Execution Explorer'
+                                : 'Open record'}
+                              <ArrowRight className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                             </button>
                           ) : null}
                         </li>

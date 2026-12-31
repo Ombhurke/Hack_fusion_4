@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import { KeyRound, ShieldCheck } from 'lucide-react'
 import { Button, InlineNotice, Input, StatusBadge } from '../../components/ui'
 import { useLocale } from '../../i18n/localeContextState'
 import type { AccessCheckResponse, RolePermissionMatrixResponse, UserTier } from './types'
@@ -64,7 +65,8 @@ export const AccessHierarchyMatrix: React.FC<AccessHierarchyMatrixProps> = ({
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ls-divider)] pb-3">
         <div>
-          <h2 className="text-base font-semibold text-[var(--ls-ink)]">
+          <h2 className="inline-flex items-center gap-1.5 text-base font-semibold text-[var(--ls-heading)]">
+            <KeyRound className="h-4 w-4 shrink-0 text-[var(--ls-muted)]" strokeWidth={1.75} aria-hidden="true" />
             {t('access.matrixTitle')}
           </h2>
           <p className="text-xs text-[var(--ls-muted)]">
@@ -93,7 +95,7 @@ export const AccessHierarchyMatrix: React.FC<AccessHierarchyMatrixProps> = ({
             onClick={() => setActiveTier((prev) => (prev === tier.role ? null : tier.role))}
             className={`rounded-[var(--ls-radius-panel)] border p-3 text-left text-xs transition-colors ${
               activeTier === tier.role
-                ? 'border-[var(--ls-brand-800)] bg-[var(--ls-brand-50)] text-[var(--ls-brand-800)] font-semibold'
+                ? 'border-[var(--ls-border-strong)] bg-[var(--ls-selected)] text-[var(--ls-heading)] font-semibold'
                 : 'border-[var(--ls-divider)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-hover)]'
             }`}
           >
@@ -111,7 +113,8 @@ export const AccessHierarchyMatrix: React.FC<AccessHierarchyMatrixProps> = ({
       {/* Selected Reference Tier Permissions */}
       {selectedTier ? (
         <div className="space-y-2">
-          <h3 className="text-xs font-semibold text-[var(--ls-ink)]">
+          <h3 className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ls-heading)]">
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[var(--ls-muted)]" strokeWidth={1.75} aria-hidden="true" />
             {t('access.grantedPermissionsTitle')} ({selectedTier.display_title} · reference only)
           </h3>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">

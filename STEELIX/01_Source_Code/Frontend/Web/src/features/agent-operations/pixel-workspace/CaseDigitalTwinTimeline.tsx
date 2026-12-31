@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react'
+import { ArrowRight } from 'lucide-react'
 import { Button, StatusBadge } from '../../../components/ui'
 import { navigateSpa } from '../../ai-support/tourEngine'
 import type { CaseTimelineResponse, DigitalTwinEvent } from './liveOfficeApi'
@@ -395,9 +396,10 @@ export const CaseDigitalTwinTimeline: React.FC<CaseDigitalTwinTimelineProps> = (
                         e.stopPropagation()
                         navigateSpa(ev.link_path!)
                       }}
-                      className="font-sans text-[11px] font-medium text-[var(--ls-brand)] hover:underline"
+                      className="inline-flex items-center gap-1 font-sans text-[11px] font-medium text-[var(--ls-link)] hover:underline"
                     >
-                      Open in Execution Explorer →
+                      Open in Execution Explorer
+                      <ArrowRight className="h-3 w-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                     </button>
                   ) : null}
                 </div>

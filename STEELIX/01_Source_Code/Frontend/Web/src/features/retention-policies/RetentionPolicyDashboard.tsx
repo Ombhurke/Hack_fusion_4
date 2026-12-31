@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import { Database } from 'lucide-react'
 import { Button, ConfirmDialog, InlineNotice, Select, StatusBadge } from '../../components/ui'
 import { useLocale } from '../../i18n/localeContextState'
 import type {
@@ -113,7 +114,8 @@ export const RetentionPolicyDashboard: React.FC<RetentionPolicyDashboardProps> =
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ls-divider)] pb-3">
         <div>
-          <h2 className="text-base font-semibold text-[var(--ls-ink)]">
+          <h2 className="inline-flex items-center gap-1.5 text-base font-semibold text-[var(--ls-heading)]">
+            <Database className="h-4 w-4 shrink-0 text-[var(--ls-muted)]" strokeWidth={1.75} aria-hidden="true" />
             {t('retention.dashboardTitle')}
           </h2>
           <p className="text-xs text-[var(--ls-muted)]">{t('retention.dashboardSubtitle')}</p>

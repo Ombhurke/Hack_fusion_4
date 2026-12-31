@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import { Mail, RefreshCw, Send, X } from 'lucide-react'
 import { Button, InlineNotice, StatusBadge } from '../../components/ui'
 import { useLocale } from '../../i18n/localeContextState'
 import type { OutboxDispatchResponse, OutboxListResponse } from './types'
@@ -52,7 +53,8 @@ export const NotificationOutboxMonitor: React.FC<NotificationOutboxMonitorProps>
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ls-divider)] pb-3">
         <div>
-          <h2 className="text-base font-semibold text-[var(--ls-ink)]">
+          <h2 className="inline-flex items-center gap-1.5 text-base font-semibold text-[var(--ls-heading)]">
+            <Mail className="h-4 w-4 shrink-0 text-[var(--ls-muted)]" strokeWidth={1.75} aria-hidden="true" />
             {t('notifications.outboxTitle')}
           </h2>
           <p className="text-xs text-[var(--ls-muted)]">
@@ -61,7 +63,12 @@ export const NotificationOutboxMonitor: React.FC<NotificationOutboxMonitorProps>
         </div>
         <div className="flex items-center gap-2">
           {onRefresh && (
-            <Button variant="secondary" size="sm" onClick={() => void onRefresh()}>
+            <Button
+              variant="secondary"
+              size="sm"
+              leadingIcon={<RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />}
+              onClick={() => void onRefresh()}
+            >
               Refresh Outbox
             </Button>
           )}
@@ -69,12 +76,18 @@ export const NotificationOutboxMonitor: React.FC<NotificationOutboxMonitorProps>
             variant="primary"
             size="sm"
             disabled={isDispatching}
+            leadingIcon={<Send className="h-3.5 w-3.5" strokeWidth={1.75} />}
             onClick={() => void handleRunDispatch()}
           >
             {isDispatching ? 'Dispatching…' : t('notifications.dispatchButton')}
           </Button>
           {onClose && (
-            <Button variant="ghost" size="sm" onClick={onClose}>
+            <Button
+              variant="ghost"
+              size="sm"
+              leadingIcon={<X className="h-3.5 w-3.5" strokeWidth={1.75} />}
+              onClick={onClose}
+            >
               {t('common.close')}
             </Button>
           )}

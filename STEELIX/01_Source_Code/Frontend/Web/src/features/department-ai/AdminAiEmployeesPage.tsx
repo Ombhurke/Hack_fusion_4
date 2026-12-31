@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
+  ArrowRight,
   BookOpen,
   Bot,
   CirclePause,
@@ -1250,12 +1251,13 @@ export function AdminAiEmployeesPage({
                           <Button
                             variant="primary"
                             size="sm"
+                            trailingIcon={<ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} />}
                             onClick={() => {
                               setActiveSection('versions')
                               void handleValidatePreview()
                             }}
                           >
-                            Go to Publish →
+                            Go to Publish
                           </Button>
                         ) : null}
                       </div>

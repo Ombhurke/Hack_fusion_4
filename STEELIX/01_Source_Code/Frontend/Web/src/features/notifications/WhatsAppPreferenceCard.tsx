@@ -273,12 +273,12 @@ export const WhatsAppPreferenceCard: React.FC = () => {
 
   const badgeStyle =
     effectiveBadge === 'verified'
-      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+      ? 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]'
       : effectiveBadge === 'pending'
-        ? 'border-sky-200 bg-sky-50 text-sky-800'
+        ? 'border-[var(--ls-state-info-border)] bg-[var(--ls-state-info-bg)] text-[var(--ls-state-info-fg)]'
         : effectiveBadge === 'expired'
-          ? 'border-amber-200 bg-amber-50 text-amber-800'
-          : 'border-slate-200 bg-slate-50 text-slate-600'
+          ? 'border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] text-[var(--ls-state-warning-fg)]'
+          : 'border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] text-[var(--ls-ink-secondary)]'
 
   const badgeLabel =
     effectiveBadge === 'verified'
@@ -294,12 +294,12 @@ export const WhatsAppPreferenceCard: React.FC = () => {
   return (
     <form
       onSubmit={handleSave}
-      className="rounded-lg border border-slate-200 bg-white p-5 text-slate-900"
+      className="rounded-lg border border-[var(--ls-border)] bg-[var(--ls-surface)] p-5 text-[var(--ls-heading)]"
     >
       <div className="mb-4 flex items-center justify-between gap-3">
         <div>
-          <h3 className="text-sm font-semibold text-slate-900">WhatsApp Updates & Verification</h3>
-          <p className="mt-0.5 text-xs text-slate-600">
+          <h3 className="text-sm font-semibold text-[var(--ls-heading)]">WhatsApp Updates & Verification</h3>
+          <p className="mt-0.5 text-xs text-[var(--ls-ink-secondary)]">
             Optional E.164 number for case milestone updates and YES/NO resolution checks.
           </p>
         </div>
@@ -309,17 +309,17 @@ export const WhatsAppPreferenceCard: React.FC = () => {
       </div>
 
       {loading ? (
-        <p className="py-4 text-xs text-slate-500">Loading WhatsApp preferences...</p>
+        <p className="py-4 text-xs text-[var(--ls-muted)]">Loading WhatsApp preferences…</p>
       ) : loadError ? (
         <div
           role="alert"
-          className="rounded border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800"
+          className="rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-3 text-xs text-[var(--ls-state-danger-fg)]"
         >
           <p>{loadError}</p>
           <button
             type="button"
             onClick={() => void loadPreferences()}
-            className="mt-2 rounded border border-rose-300 bg-white px-3 py-1 text-xs font-medium text-rose-800 hover:bg-rose-100"
+            className="mt-2 rounded border border-[var(--ls-state-danger-border)] bg-[var(--ls-surface)] px-3 py-1 text-xs font-medium text-[var(--ls-state-danger-fg)] hover:bg-[var(--ls-state-danger-bg)]"
           >
             Retry
           </button>
@@ -328,7 +328,7 @@ export const WhatsAppPreferenceCard: React.FC = () => {
         <>
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="block">
-              <span className="mb-1 block text-xs font-medium text-slate-700">
+              <span className="mb-1 block text-xs font-medium text-[var(--ls-ink-secondary)]">
                 WhatsApp number (E.164)
               </span>
               <input
@@ -340,25 +340,25 @@ export const WhatsAppPreferenceCard: React.FC = () => {
                 }}
                 placeholder="+919876543210"
                 aria-invalid={phoneInvalid}
-                className={`w-full rounded border bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none ${
+                className={`w-full rounded border bg-[var(--ls-surface)] px-3 py-2 text-sm text-[var(--ls-heading)] focus:outline-none ${
                   phoneInvalid
-                    ? 'border-rose-400 focus:border-rose-500'
-                    : 'border-slate-300 focus:border-[#24586D]'
+                    ? 'border-[var(--ls-state-danger-border)] focus:border-[var(--ls-state-danger-fg)]'
+                    : 'border-[var(--ls-border-strong)] focus:border-[var(--ls-focus-ring)]'
                 }`}
               />
               {phoneInvalid ? (
-                <span className="mt-1 block text-[11px] text-rose-700">
+                <span className="mt-1 block text-[11px] text-[var(--ls-state-danger-fg)]">
                   Use international E.164 format (e.g. +919876543210).
                 </span>
               ) : (
-                <span className="mt-1 block text-[11px] text-slate-500">
+                <span className="mt-1 block text-[11px] text-[var(--ls-muted)]">
                   Changing or clearing your number resets verification and notification consent.
                 </span>
               )}
             </label>
 
             <label className="block">
-              <span className="mb-1 block text-xs font-medium text-slate-700">Message language</span>
+              <span className="mb-1 block text-xs font-medium text-[var(--ls-ink-secondary)]">Message language</span>
               <select
                 value={prefs.preferred_language}
                 onChange={(e) =>
@@ -367,7 +367,7 @@ export const WhatsAppPreferenceCard: React.FC = () => {
                     preferred_language: e.target.value as 'en' | 'hi' | 'mr',
                   }))
                 }
-                className="w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#24586D] focus:outline-none"
+                className="w-full rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-2 text-sm text-[var(--ls-heading)] focus:border-[var(--ls-focus-ring)] focus:outline-none"
               >
                 <option value="en">English</option>
                 <option value="mr">Marathi</option>
@@ -376,11 +376,11 @@ export const WhatsAppPreferenceCard: React.FC = () => {
             </label>
           </div>
 
-          <div className="mt-4 rounded border border-slate-200 bg-slate-50 p-3">
+          <div className="mt-4 rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <p className="text-xs font-medium text-slate-800">Phone ownership verification</p>
-                <p className="mt-0.5 text-[11px] text-slate-600">
+                <p className="text-xs font-medium text-[var(--ls-ink)]">Phone ownership verification</p>
+                <p className="mt-0.5 text-[11px] text-[var(--ls-ink-secondary)]">
                   Verify by sending a one-time code from your WhatsApp number (separate from notification opt-in).
                 </p>
               </div>
@@ -389,7 +389,7 @@ export const WhatsAppPreferenceCard: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => void loadPreferences()}
-                    className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                    className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-surface-subtle)]"
                   >
                     Refresh status
                   </button>
@@ -399,7 +399,7 @@ export const WhatsAppPreferenceCard: React.FC = () => {
                     type="button"
                     onClick={() => void handleStartVerification()}
                     disabled={startingVerify || phoneInvalid || !normalizedPhone}
-                    className="rounded border border-[#24586D] bg-white px-3 py-1.5 text-xs font-medium text-[#24586D] hover:bg-slate-100 disabled:opacity-50"
+                    className="rounded border border-[var(--ls-focus-ring)] bg-[var(--ls-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ls-focus-ring)] hover:bg-[var(--ls-surface-subtle)] disabled:opacity-50"
                   >
                     {startingVerify ? 'Generating...' : 'Verify via WhatsApp'}
                   </button>
@@ -408,8 +408,8 @@ export const WhatsAppPreferenceCard: React.FC = () => {
             </div>
 
             {challengeCode ? (
-              <div className="mt-3 rounded border border-sky-200 bg-white p-3 text-xs text-slate-800">
-                <p className="text-[11px] text-slate-600">
+              <div className="mt-3 rounded border border-[var(--ls-state-info-border)] bg-[var(--ls-surface)] p-3 text-xs text-[var(--ls-ink)]">
+                <p className="text-[11px] text-[var(--ls-ink-secondary)]">
                   Send this exact code from <strong>{verifyStatus.whatsapp_e164 ?? normalizedPhone}</strong>
                   {verifyStatus.business_number ? (
                     <>
@@ -422,47 +422,47 @@ export const WhatsAppPreferenceCard: React.FC = () => {
                   :
                 </p>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <code className="rounded border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-sm font-semibold tracking-wide text-slate-900">
+                  <code className="rounded border border-[var(--ls-border)] bg-[var(--ls-surface-subtle)] px-2.5 py-1 font-mono text-sm font-semibold tracking-wide text-[var(--ls-heading)]">
                     {challengeCode}
                   </code>
                   <button
                     type="button"
                     onClick={() => void handleCopyCode()}
-                    className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                    className="rounded border border-[var(--ls-border-strong)] bg-[var(--ls-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ls-ink-secondary)] hover:bg-[var(--ls-surface-subtle)]"
                   >
                     {copied ? 'Copied' : 'Copy code'}
                   </button>
                 </div>
                 {verifyStatus.expires_at ? (
-                  <p className="mt-1.5 text-[11px] text-slate-500">
+                  <p className="mt-1.5 text-[11px] text-[var(--ls-muted)]">
                     Expires at {new Date(verifyStatus.expires_at).toLocaleTimeString()}. Single use only.
                   </p>
                 ) : null}
               </div>
             ) : effectiveBadge === 'pending' && verifyStatus.expires_at ? (
-              <p className="mt-2 text-[11px] text-sky-800">
+              <p className="mt-2 text-[11px] text-[var(--ls-state-info-fg)]">
                 Verification pending until {new Date(verifyStatus.expires_at).toLocaleTimeString()}. Send your code from WhatsApp, then refresh status.
               </p>
             ) : effectiveBadge === 'expired' ? (
-              <p className="mt-2 text-[11px] text-amber-800">
+              <p className="mt-2 text-[11px] text-[var(--ls-state-warning-fg)]">
                 Previous verification code expired. Click Verify via WhatsApp to generate a new code.
               </p>
             ) : effectiveBadge === 'unavailable' ? (
-              <p className="mt-2 text-[11px] text-slate-600">
+              <p className="mt-2 text-[11px] text-[var(--ls-ink-secondary)]">
                 {verifyStatus.unavailable_reason ||
                   'WhatsApp ownership verification is not enabled yet. You can still save preferences or use SMS OTP where available.'}
               </p>
             ) : effectiveBadge === 'verified' ? (
-              <p className="mt-2 text-[11px] text-emerald-800">
+              <p className="mt-2 text-[11px] text-[var(--ls-state-success-fg)]">
                 Ownership verified for {prefs.whatsapp_e164}. Opt-in below controls whether messages are sent.
               </p>
             ) : null}
 
-            {verifyError ? <p className="mt-2 text-xs text-rose-700">{verifyError}</p> : null}
+            {verifyError ? <p className="mt-2 text-xs text-[var(--ls-state-danger-fg)]">{verifyError}</p> : null}
           </div>
 
-          <div className="mt-4 space-y-2 border-t border-slate-100 pt-3">
-            <label className="flex items-center gap-2 text-xs text-slate-700">
+          <div className="mt-4 space-y-2 border-t border-[var(--ls-divider)] pt-3">
+            <label className="flex items-center gap-2 text-xs text-[var(--ls-ink-secondary)]">
               <input
                 type="checkbox"
                 checked={prefs.whatsapp_opt_in}
@@ -470,7 +470,7 @@ export const WhatsAppPreferenceCard: React.FC = () => {
               />
               Opt in to WhatsApp notifications (you can withdraw consent anytime)
             </label>
-            <label className="flex items-center gap-2 text-xs text-slate-700">
+            <label className="flex items-center gap-2 text-xs text-[var(--ls-ink-secondary)]">
               <input
                 type="checkbox"
                 checked={prefs.milestone_events_enabled}
@@ -480,7 +480,7 @@ export const WhatsAppPreferenceCard: React.FC = () => {
               />
               Receive milestone updates (assigned, work started, escalated, resolved, reopened)
             </label>
-            <label className="flex items-center gap-2 text-xs text-slate-700">
+            <label className="flex items-center gap-2 text-xs text-[var(--ls-ink-secondary)]">
               <input
                 type="checkbox"
                 checked={prefs.verification_requests_enabled}
@@ -492,14 +492,14 @@ export const WhatsAppPreferenceCard: React.FC = () => {
             </label>
           </div>
 
-          {notice ? <p className="mt-3 text-xs text-emerald-700">{notice}</p> : null}
-          {error ? <p className="mt-3 text-xs text-rose-700">{error}</p> : null}
+          {notice ? <p className="mt-3 text-xs text-[var(--ls-state-success-fg)]">{notice}</p> : null}
+          {error ? <p className="mt-3 text-xs text-[var(--ls-state-danger-fg)]">{error}</p> : null}
 
           <div className="mt-4 flex justify-end">
             <button
               type="submit"
               disabled={saving || phoneInvalid}
-              className="rounded bg-[#24586D] px-4 py-2 text-xs font-medium text-white hover:bg-[#1b4455] disabled:opacity-50"
+              className="rounded-[var(--ls-radius-button)] bg-[var(--ls-brand)] px-4 py-2 text-xs font-medium text-[var(--ls-on-brand)] transition-colors hover:bg-[var(--ls-brand-hover)] disabled:opacity-50"
             >
               {saving ? 'Saving...' : 'Save Preferences'}
             </button>

@@ -228,7 +228,7 @@ export const MultiAgentGraphView: React.FC<MultiAgentGraphViewProps> = ({
                       className={`flex-1 rounded-lg border px-4 py-3 text-left transition-colors ${
                         selected?.id === root.id ? 'ring-2 ring-[var(--ls-brand)]/25' : ''
                       } ${
-                        isHighlighted(root) ? 'ring-2 ring-amber-500 border-amber-500' : ''
+                        isHighlighted(root) ? 'ring-2 ring-[var(--ls-state-warning-icon)] border-[var(--ls-state-warning-border)]' : ''
                       } ${NODE_SURFACE[rootState]}`}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -320,7 +320,7 @@ export const MultiAgentGraphView: React.FC<MultiAgentGraphViewProps> = ({
                                     : ''
                                 } ${
                                   isHighlighted(child)
-                                    ? 'ring-2 ring-amber-500 border-amber-500'
+                                    ? 'ring-2 ring-[var(--ls-state-warning-icon)] border-[var(--ls-state-warning-border)]'
                                     : ''
                                 } ${NODE_SURFACE[childState]}`}
                               >
