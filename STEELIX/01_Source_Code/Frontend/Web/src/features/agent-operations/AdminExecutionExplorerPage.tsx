@@ -18,6 +18,7 @@ import { getAdminNavItems } from '../admin/adminNav'
 import { useAdminSessionGate } from '../admin/useAdminSessionGate'
 import { navigateSpa } from '../ai-support/tourEngine'
 import { fetchAdminAiCatalog } from '../department-ai/api'
+import { ModelConfidence } from '../department-ai/components/ModelConfidence'
 import type { DepartmentReferenceOption } from '../department-ai/types'
 import {
   createExecutionShare,
@@ -296,6 +297,11 @@ export const AdminExecutionExplorerPage: React.FC<AdminExecutionExplorerPageProp
       ),
     },
     {
+      id: 'confidence',
+      header: 'Triage confidence',
+      renderCell: (row) => <ModelConfidence value={row.classification_confidence} />,
+    },
+    {
       id: 'telemetry',
       header: 'Activity',
       renderCell: (row) => (
@@ -339,7 +345,7 @@ export const AdminExecutionExplorerPage: React.FC<AdminExecutionExplorerPageProp
         ) : detail ? (
           <>
             {/* Summary strip */}
-            <div className="grid grid-cols-2 divide-x divide-y divide-[var(--ls-divider)] rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] sm:grid-cols-5 sm:divide-y-0">
+            <div className="grid grid-cols-2 divide-x divide-y divide-[var(--ls-divider)] rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] sm:grid-cols-3 xl:grid-cols-6 xl:divide-y-0">
               <div className="px-4 py-3">
                 <div className="text-[11px] text-[var(--ls-muted)]">Status</div>
                 <div className="mt-1">
@@ -352,6 +358,12 @@ export const AdminExecutionExplorerPage: React.FC<AdminExecutionExplorerPageProp
                   {detail.run.department_code ? `${detail.run.department_code} · ` : ''}
                   {detail.run.employee_name || detail.run.department_name || 'Platform'}
                   {detail.run.revision_number ? ` (v${detail.run.revision_number})` : ''}
+                </div>
+              </div>
+              <div className="px-4 py-3">
+                <div className="text-[11px] text-[var(--ls-muted)]">Triage confidence</div>
+                <div className="mt-1">
+                  <ModelConfidence value={detail.run.classification_confidence} />
                 </div>
               </div>
               <div className="px-4 py-3">
@@ -528,6 +540,12 @@ export const AdminExecutionExplorerPage: React.FC<AdminExecutionExplorerPageProp
                                 {ev.event_type}
                               </span>
                               <StatusBadge label={ev.actor_kind} tone="neutral" />
+                              {ev.classification_confidence != null && (
+                                <ModelConfidence
+                                  label="Triage confidence"
+                                  value={ev.classification_confidence}
+                                />
+                              )}
                               {ev.is_retry ? <StatusBadge label="Retry" tone="warning" /> : null}
                               {ev.status ? (
                                 <StatusBadge label={ev.status} tone={statusTone(ev.status)} />
@@ -899,6 +917,10 @@ export const AdminExecutionExplorerPage: React.FC<AdminExecutionExplorerPageProp
         </div>
 
         <div className="overflow-hidden rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)]">
+          <p className="px-4 pt-3 text-xs text-[var(--ls-muted)]">
+            Triage confidence is the model’s estimate for the latest classification attempt.
+            A dash means no score is available.
+          </p>
           <Toolbar
             leading={
               <SearchInput

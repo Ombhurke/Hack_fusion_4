@@ -25,6 +25,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.auth import AuthenticatedCitizen, get_current_citizen
 from app.core.config import get_settings
+from app.core.database import open_backend_service_transaction
+from app.features.department_ai.admin_confidence import classification_confidence
 from app.features.department_ai.classification_service import sanitize_safe_summary
 from app.features.department_ai.dependencies import (
     get_department_operations_service,
@@ -140,6 +142,45 @@ def _require_platform_admin(
         )
 
 
+def _classification_scores(
+    actor_id: UUID, workflow_ids: list[str]
+) -> tuple[dict[str, float | None], dict[str, float | None]]:
+    """Batch read only classifications for the admin's already-authorized workflow page."""
+    latest: dict[str, float | None] = {}
+    by_event: dict[str, float | None] = {}
+    if not workflow_ids:
+        return latest, by_event
+    # Like the operations dashboard, use the restricted worker for triage rows:
+    # platform administrators don't have per-department staff assignments.
+    try:
+        with open_backend_service_transaction(actor_user_id=actor_id) as conn:
+            rows = conn.execute(
+                """
+                SELECT e.workflow_run_id, e.event_id, tr.provider_name, tr.model_name,
+                       tr.classification_status, tr.confidence
+                FROM app.execution_events e
+                LEFT JOIN app.grievance_triage_runs tr
+                  ON tr.workflow_run_id = e.workflow_run_id AND tr.grievance_id = e.grievance_id
+                 AND tr.id::text = e.safe_payload->>'triage_run_id'
+                WHERE e.workflow_run_id = ANY(%s::uuid[]) AND e.actor_kind = 'agent'
+                  AND e.event_type IN ('grievance.classification_validated',
+                                       'grievance.classification_needs_review',
+                                       'grievance.classification_failed')
+                ORDER BY e.seq_id
+                """,
+                (workflow_ids,),
+            ).fetchall()
+    except (psycopg.Error, RuntimeError) as exc:
+        logger.warning("Classification scores unavailable (%s)", type(exc).__name__)
+        return latest, by_event
+    for workflow_id, event_id, provider, model, status, value in rows:
+        score = classification_confidence(provider, model, status, value)
+        # A later unscored attempt also supersedes the previous summary.
+        latest[str(workflow_id)] = score
+        by_event[str(event_id)] = score
+    return latest, by_event
+
+
 class ExecutionListItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -163,6 +204,7 @@ class ExecutionListItem(BaseModel):
     is_synthetic: bool = False
     model_provider: str | None = None
     model_name: str | None = None
+    classification_confidence: float | None = Field(default=None, ge=0, le=1)
     steps_used: int | None = None
     tool_calls_used: int | None = None
     duration_ms: int | None = None
@@ -201,6 +243,7 @@ class ExecutionTimelineEvent(BaseModel):
     duration_ms: int | None = None
     status: str | None = None
     is_retry: bool = False
+    classification_confidence: float | None = Field(default=None, ge=0, le=1)
     safe_payload: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -559,6 +602,9 @@ def list_executions(
             detail="Unable to query execution history from the database.",
         ) from exc
 
+    latest_scores, _ = _classification_scores(
+        actor.user_id, [str(r[0]) for r in rows if r[1] == "workflow_run" and r[4] is not None]
+    )
     items: list[ExecutionListItem] = []
     for r in rows:
         eff_status = str(r[3] or "QUEUED")
@@ -587,6 +633,7 @@ def list_executions(
                 is_synthetic=_is_synthetic_marker(tracking_ref=r[8], workflow_name=r[2]),
                 model_provider=str(r[18]) if r[18] else None,
                 model_name=str(r[19]) if r[19] else None,
+                classification_confidence=latest_scores.get(str(r[0])),
                 steps_used=int(r[20]) if r[20] is not None else None,
                 tool_calls_used=int(r[21]) if r[21] is not None else None,
                 duration_ms=int(r[22]) if r[22] is not None else None,
@@ -820,6 +867,9 @@ def get_execution_detail(
     latest_child = child_rows[-1] if child_rows else None
     eff_status = str(latest_child[6] if latest_child else wr[2] or "QUEUED")
     is_synth = _is_synthetic_marker(tracking_ref=wr[7], workflow_name=wr[1])
+    latest_scores, event_scores = _classification_scores(
+        actor.user_id, [resolved_wr_id] if wr[3] is not None else []
+    )
 
     run_item = ExecutionListItem(
         run_id=resolved_wr_id,
@@ -850,6 +900,7 @@ def get_execution_detail(
         is_synthetic=is_synth,
         model_provider=str(latest_child[7]) if latest_child and latest_child[7] else None,
         model_name=str(latest_child[8]) if latest_child and latest_child[8] else None,
+        classification_confidence=latest_scores.get(resolved_wr_id),
         steps_used=int(latest_child[9]) if latest_child else None,
         tool_calls_used=int(latest_child[10]) if latest_child else None,
         duration_ms=int(latest_child[11])
@@ -1019,6 +1070,7 @@ def get_execution_detail(
                 duration_ms=ev_dur,
                 status=ev_status,
                 is_retry=is_retry,
+                classification_confidence=event_scores.get(str(ev_id)),
                 safe_payload=payload_dict,
             )
         )

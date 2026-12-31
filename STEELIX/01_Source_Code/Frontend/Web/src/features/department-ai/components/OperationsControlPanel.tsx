@@ -8,6 +8,7 @@ import {
   retryWorkflowJob,
 } from '../api'
 import type { OperationsDashboardResponse } from '../types'
+import { ModelConfidence } from './ModelConfidence'
 
 interface OperationsControlPanelProps {
   scope: 'platform_admin' | 'department_staff'
@@ -523,16 +524,24 @@ export const OperationsControlPanel: React.FC<OperationsControlPanelProps> = ({
               <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-700">
                 Recent Persisted Audit Events ({data.recent_audit_events.length})
               </h4>
-              <ul className="space-y-1 text-[11px] text-slate-600">
-                {data.recent_audit_events.slice(0, 8).map((ev) => (
+              {scope === 'platform_admin' && (
+                <p className="text-xs text-slate-600">
+                  AI confidence is the model’s estimate for that action. A dash means no score is available.
+                </p>
+              )}
+              <ul className="max-h-80 space-y-1 overflow-y-auto text-[11px] text-slate-600">
+                {data.recent_audit_events.slice(0, scope === 'platform_admin' ? undefined : 8).map((ev) => (
                   <li
                     key={ev.id}
-                    className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-1 last:border-b-0"
+                    className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 py-2 last:border-b-0"
                   >
-                    <span>
+                    <span className="min-w-0 flex-1 basis-60 break-words">
                       <strong className="text-[#14213d]">{ev.action}</strong> ({ev.target_table}) —{' '}
                       {ev.outcome}
                     </span>
+                    {scope === 'platform_admin' && (
+                      <ModelConfidence label="AI confidence" value={ev.model_confidence} />
+                    )}
                     <span className="tabular-nums">{new Date(ev.created_at).toLocaleString()}</span>
                   </li>
                 ))}

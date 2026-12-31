@@ -196,6 +196,7 @@ class RecentAuditItem(BaseModel):
     target_id: str
     outcome: str
     metadata: dict[str, Any] = Field(default_factory=dict)
+    model_confidence: float | None = Field(default=None, ge=0, le=1)
     created_at: datetime
 
 

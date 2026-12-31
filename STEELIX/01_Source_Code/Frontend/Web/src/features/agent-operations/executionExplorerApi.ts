@@ -33,6 +33,7 @@ export interface ExecutionListItem {
   is_synthetic: boolean
   model_provider: string | null
   model_name: string | null
+  classification_confidence?: number | null
   steps_used: number | null
   tool_calls_used: number | null
   duration_ms: number | null
@@ -67,6 +68,7 @@ export interface ExecutionTimelineEvent {
   duration_ms: number | null
   status: string | null
   is_retry: boolean
+  classification_confidence?: number | null
   safe_payload: Record<string, unknown>
 }
 

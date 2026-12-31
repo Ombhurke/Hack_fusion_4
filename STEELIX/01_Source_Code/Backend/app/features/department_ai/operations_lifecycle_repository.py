@@ -11,6 +11,7 @@ from fastapi import HTTPException, status
 
 from app.core.config import Settings
 from app.features.ai_case.guardrails import redact_secrets
+from app.features.department_ai.admin_confidence import audit_confidence, classification_confidence
 from app.features.department_ai.operations_schemas import (
     ActiveRunOperationsView,
     ConnectorHealthSummary,
@@ -1178,30 +1179,39 @@ class _OperationsLifecycleMixin:
                     )
                 )
 
-            audit_rows = (
-                svc_conn.execute(
-                    """
-                    SELECT ae.id, ae.actor_kind, ae.action, ae.target_table, ae.target_id,
-                           ae.outcome, ae.safe_metadata, ae.occurred_at
-                    FROM app.audit_events ae
-                    ORDER BY ae.occurred_at DESC
-                    LIMIT 20
-                    """
-                ).fetchall()
-                if (is_admin and not scoped_depts)
-                else svc_conn.execute(
-                    """
-                    SELECT ae.id, ae.actor_kind, ae.action, ae.target_table, ae.target_id,
-                           ae.outcome, ae.safe_metadata, ae.occurred_at
-                    FROM app.audit_events ae
+            # Scope and limit first. An audit target is a particular triage attempt, so a
+            # retry for the same grievance must never replace the earlier event's score.
+            audit_scope = ""
+            audit_params: tuple[Any, ...] = ()
+            if not is_admin or scoped_depts:
+                audit_scope = """
                     LEFT JOIN app.grievances g ON g.id = ae.grievance_id
                     WHERE (g.department_id = ANY(%s::uuid[]) OR ae.actor_user_id = %s::uuid)
-                    ORDER BY ae.occurred_at DESC
+                """
+                audit_params = ([str(d) for d in scoped_depts], str(actor_user_id))
+            audit_rows = svc_conn.execute(
+                f"""
+                WITH recent AS (
+                    SELECT ae.id, ae.actor_kind, ae.action, ae.target_table, ae.target_id,
+                           ae.outcome, ae.safe_metadata, ae.occurred_at, ae.grievance_id
+                    FROM app.audit_events ae
+                    {audit_scope}
+                    ORDER BY ae.occurred_at DESC, ae.id DESC
                     LIMIT 20
-                    """,
-                    ([str(d) for d in scoped_depts], str(actor_user_id)),
-                ).fetchall()
-            )
+                )
+                SELECT a.id, a.actor_kind, a.action, a.target_table, a.target_id,
+                       a.outcome, a.safe_metadata, a.occurred_at,
+                       tr.provider_name, tr.model_name, tr.classification_status, tr.confidence
+                FROM recent a
+                LEFT JOIN app.grievance_triage_runs tr
+                  ON %s AND a.actor_kind = 'agent'
+                 AND a.action = 'grievance.classified_and_evaluated'
+                 AND a.target_table = 'app.grievance_triage_runs'
+                 AND tr.grievance_id = a.grievance_id AND tr.id::text = a.target_id
+                ORDER BY a.occurred_at DESC, a.id DESC
+                """,
+                (*audit_params, is_admin),
+            ).fetchall()
             audits = [
                 RecentAuditItem(
                     id=a[0],
@@ -1211,6 +1221,15 @@ class _OperationsLifecycleMixin:
                     target_id=a[4],
                     outcome=a[5],
                     metadata=dict(a[6] or {}),
+                    model_confidence=(
+                        classification_confidence(a[8], a[9], a[10], a[11])
+                        if a[2] == "grievance.classified_and_evaluated"
+                        else audit_confidence(
+                            a[1], a[6] or {}, configured_model=self._settings.llm_model
+                        )
+                    )
+                    if is_admin
+                    else None,
                     created_at=a[7],
                 )
                 for a in audit_rows
