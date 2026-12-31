@@ -4,7 +4,7 @@ import type { CityMap } from './cityMap'
 import type { CityEngine, CityLayers, Pick } from './cityEngine'
 import { NONE_LOCATED, type LocatedCases } from './caseLocations'
 import {
-  confirmedIncident, INFRA_COLORS, INFRA_LABELS, infraFor, nearbyCases, OPERATIONAL_LABELS, operationalState, placeCases, placeDepartments, shortArea, standApart, visualFor, type PlacedCase,
+  confirmedIncident, INFRA_COLORS, INFRA_LABELS, infraFor, nearbyCases, OPERATIONAL_LABELS, operationalState, placeCases, placeDepartments, shortArea, standApart, visualFor, worstPriority, type PlacedCase,
   type Marker, type InfraKind, type OperationalState,
 } from './cityModel'
 import { PRIORITY_COLORS } from './format'
@@ -71,7 +71,7 @@ function hasWebGL() {
 }
 
 /** Pins at one spot stand this far apart on the screen, but never further than MAX_GAP metres on the ground. */
-const PIN_GAP = 30
+const PIN_GAP = 46
 const MAX_GAP = 260
 
 export const CivicCity: React.FC<Props> = ({
@@ -107,6 +107,9 @@ export const CivicCity: React.FC<Props> = ({
   const present = useMemo(() => [...new Set(cases.map((c) => infraFor(c.category_name)))], [cases])
   const departments = useMemo(() => { const ids = new Set(cases.map((c) => c.department_id)); return map.departments.filter((d) => ids.has(d.id)) }, [map, cases])
   const byId = useMemo(() => new Map(placed.map((p) => [p.record.grievance_id, p])), [placed])
+  // An issue that arrives at the place of an open list joins the list.
+  const opened = (openCluster ?? []).flatMap((id) => byId.get(id) ?? [])
+  const listed = placed.filter((p) => opened.some((o) => o === p || (o.x === p.x && o.z === p.z && o.infra === p.infra)))
 
   const latest = useRef({ placed, districts, departments, selectedId, onPick, motion })
   useEffect(() => {
@@ -216,31 +219,34 @@ export const CivicCity: React.FC<Props> = ({
     if (KEYS[e.key]) { e.preventDefault(); engine.current?.nudge(KEYS[e.key]) }
     if (e.key === '0') reset()
   }
-  const clickCluster = (c: Marker) => {
-    // Zooming cannot separate cases that share one spot, so list them when already close.
-    if ((engine.current?.distance() ?? 0) < 90) setOpenCluster(c.ids)
-    else engine.current?.focus(c.ids.flatMap((id) => byId.get(id) ?? []))
-  }
-
-  const issuePin = (p: PlacedCase) => {
+  /** One issue, or several of one kind at one place under a number. */
+  const issuePin = (p: PlacedCase, ids: string[]) => {
     const id = p.record.grievance_id
-    const chosen = id === selectedId || Boolean(group?.includes(id))
+    const members = ids.flatMap((one) => byId.get(one) ?? [])
+    const many = members.length > 1
+    const chosen = id === selectedId || Boolean(group && ids.some((one) => group.includes(one)))
     const state = operationalState(p.record)
-    const color = PRIORITY_COLORS[p.record.priority] ?? '#526f8c'
+    const worst = many ? worstPriority(members) : p.record.priority
+    const color = PRIORITY_COLORS[worst] ?? '#526f8c'
+    const approximate = members.every((m) => m.approximate)
+    const disc = approximate ? { borderColor: color } : { background: color }
+    const size = chosen ? 'h-10 w-10' : many ? 'h-9 w-9' : 'h-7 w-7'
+    const about = `${INFRA_LABELS[p.infra]}${approximate ? ', approximate place from the written address' : ''}`
     return (
       <button
         type="button"
-        onClick={(e) => onPick({ kind: 'grievance', id: p.record.grievance_id }, e.shiftKey || e.ctrlKey || e.metaKey)}
+        onClick={(e) => (many ? setOpenCluster(ids) : onPick({ kind: 'grievance', id }, e.shiftKey || e.ctrlKey || e.metaKey))}
         aria-pressed={chosen}
-        aria-label={`${p.record.tracking_ref}, ${p.record.priority.toLowerCase()} priority, ${INFRA_LABELS[p.infra]}, ${OPERATIONAL_LABELS[state]}${p.approximate ? ', approximate place from the written address' : ''}`}
-        title={`${p.record.tracking_ref} · ${OPERATIONAL_LABELS[state]}${p.approximate ? ' · approximate, from the written address' : ''}`}
+        aria-label={many ? `${members.length} similar grievances, ${about}, highest priority ${worst.toLowerCase()}` : `${p.record.tracking_ref}, ${worst.toLowerCase()} priority, ${OPERATIONAL_LABELS[state]}, ${about}`}
+        title={many ? `${members.length} similar grievances here. Click to list them.` : `${p.record.tracking_ref} · ${OPERATIONAL_LABELS[state]}${approximate ? ' · approximate, from the written address' : ''}`}
         className="pointer-events-auto relative block -translate-x-1/2 -translate-y-full"
       >
+        {many ? <span aria-hidden="true" style={disc} className={`absolute -left-1.5 -top-1 rounded-full border-2 opacity-70 shadow ${approximate ? 'border-dashed bg-white' : 'border-white'} ${size}`} /> : null}
         <span
-          style={p.approximate ? { borderColor: color } : { background: color }}
-          className={`flex items-center justify-center rounded-full border-2 shadow-md ${p.approximate ? 'border-dashed bg-white' : 'border-white'} ${chosen ? 'h-10 w-10 ring-2 ring-[#1d5b79]' : 'h-7 w-7'}`}
+          style={disc}
+          className={`relative flex items-center justify-center rounded-full border-2 shadow-md ${approximate ? 'border-dashed bg-white' : 'border-white'} ${size} ${chosen ? 'ring-2 ring-[#1d5b79]' : ''}`}
         >
-          <svg viewBox="0 0 24 24" className={chosen ? 'h-5 w-5' : 'h-4 w-4'} fill="none" stroke={p.approximate ? color : '#fff'} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <svg viewBox="0 0 24 24" className={chosen || many ? 'h-5 w-5' : 'h-4 w-4'} fill="none" stroke={approximate ? color : '#fff'} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d={ICONS[p.infra]} />
           </svg>
         </span>
@@ -250,7 +256,11 @@ export const CivicCity: React.FC<Props> = ({
           </span>
         ) : null}
         <span aria-hidden="true" className="mx-auto block h-2 w-0.5 bg-white shadow" />
-        {STATE_MARK[state] ? (
+        {many ? (
+          <span aria-hidden="true" className="absolute -right-2 -top-2 flex h-5 min-w-5 items-center justify-center rounded-full border-2 border-white bg-[#12263a] px-1 text-[11px] font-bold leading-none tabular-nums text-white shadow">
+            {members.length}
+          </span>
+        ) : STATE_MARK[state] ? (
           <span aria-hidden="true" className="absolute -right-1.5 -top-1.5 flex h-4 w-4 items-center justify-center rounded-full border border-[#7fa2c2] bg-white text-[9px] font-bold text-[#12263a]">
             {STATE_MARK[state]}
           </span>
@@ -274,7 +284,7 @@ export const CivicCity: React.FC<Props> = ({
       onKeyDown={onKey}
     >
       {mode === '2d' ? (
-        <CityMap2D map={area} placed={placed} districts={districts} departments={departments} selectedId={selectedId} group={group ?? []} onPick={onPick} />
+        <CityMap2D map={area} placed={placed} districts={districts} departments={departments} selectedId={selectedId} group={group ?? []} onPick={onPick} onOpen={setOpenCluster} />
       ) : (
         <div
           ref={mount}
@@ -308,18 +318,18 @@ export const CivicCity: React.FC<Props> = ({
             {clusters.map((c) => {
               const p = byId.get(c.key)
               if (!p) return null
-              if (c.ids.length > 1) {
-                const one = confirmedIncident(c.ids.flatMap((id) => byId.get(id)?.record ?? []))
-                const worst = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].find((level) => c.ids.some((id) => byId.get(id)?.record.priority === level)) ?? 'LOW'
+              const members = c.ids.flatMap((id) => byId.get(id) ?? [])
+              if (confirmedIncident(members.map((m) => m.record))) {
+                const worst = worstPriority(members)
                 return (
                   <span key={c.key} ref={pin(c.key)} className={pinBase}>
                     <button
                       type="button"
-                      onClick={() => clickCluster(c)}
-                      aria-label={one ? `One confirmed incident with ${c.ids.length} grievances, highest priority ${worst.toLowerCase()}` : `${c.ids.length} grievances close together, highest priority ${worst.toLowerCase()}`}
-                      title={one ? 'One confirmed incident' : 'Close together, not one incident'}
+                      onClick={() => setOpenCluster(c.ids)}
+                      aria-label={`One confirmed incident with ${c.ids.length} grievances, highest priority ${worst.toLowerCase()}`}
+                      title="One confirmed incident"
                       style={{ borderColor: PRIORITY_COLORS[worst] }}
-                      className={`pointer-events-auto flex h-10 w-10 -translate-x-1/2 -translate-y-1/2 items-center justify-center border-[3px] text-sm font-bold shadow-md hover:scale-105 ${one ? 'rounded-lg bg-[#7a2e8e] text-white' : 'rounded-full bg-white text-[#12263a]'}`}
+                      className="pointer-events-auto flex h-10 w-10 -translate-x-1/2 -translate-y-1/2 items-center justify-center border-[3px] text-sm font-bold shadow-md hover:scale-105 rounded-lg bg-[#7a2e8e] text-white"
                     >
                       {c.ids.length}
                     </button>
@@ -328,7 +338,7 @@ export const CivicCity: React.FC<Props> = ({
               }
               return (
                 <span key={c.key} ref={pin(c.key)} className={pinBase}>
-                  {issuePin(p)}
+                  {issuePin(p, c.ids)}
                 </span>
               )
             })}
@@ -367,20 +377,37 @@ export const CivicCity: React.FC<Props> = ({
         </fieldset>
       ) : null}
 
-      {openCluster ? (
-        <div role="dialog" aria-label="Grievances close together" className="absolute right-3 top-14 z-30 w-60 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-3 shadow-md">
+      {listed.length ? (
+        <div role="dialog" aria-label="Grievances at this place" className="absolute right-3 top-14 z-30 w-64 rounded-[var(--ls-radius-panel)] border border-[var(--ls-divider)] bg-[var(--ls-surface)] p-3 shadow-md">
           <div className="mb-2 flex items-center justify-between text-xs font-semibold text-[var(--ls-ink)]">
-            {openCluster.length} grievances close together
+            {confirmedIncident(listed.map((p) => p.record)) ? `One incident, ${listed.length} grievances` : `${listed.length} similar grievances`}
             <SmallButton autoFocus onClick={() => setOpenCluster(null)}>Close</SmallButton>
           </div>
-          <ul className="max-h-52 space-y-1 overflow-y-auto">
-            {openCluster.map((id) => byId.get(id)).map((p) => p ? (
-              <li key={p.record.grievance_id}>
-                <button type="button" className="w-full rounded px-2 py-1.5 text-left text-xs text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]" onClick={() => { setOpenCluster(null); onPick({ kind: 'grievance', id: p.record.grievance_id }) }}>
-                  <span className="font-semibold">{p.record.tracking_ref}</span> {p.record.priority.toLowerCase()}, {INFRA_LABELS[p.infra].toLowerCase()}
-                </button>
-              </li>
-            ) : null)}
+          <ul className="max-h-64 space-y-1 overflow-y-auto">
+            {listed.map(({ record, infra }) => {
+              const id = record.grievance_id
+              return (
+                <li key={id}>
+                  <button
+                    type="button"
+                    aria-pressed={id === selectedId || Boolean(group?.includes(id))}
+                    className="flex w-full items-start gap-2 rounded px-2 py-1.5 text-left text-xs text-[var(--ls-ink)] hover:bg-[var(--ls-hover)] aria-pressed:bg-[var(--ls-hover)]"
+                    onClick={(e) => {
+                      const add = e.shiftKey || e.ctrlKey || e.metaKey
+                      if (!add && !group) setOpenCluster(null)
+                      onPick({ kind: 'grievance', id }, add)
+                    }}
+                  >
+                    <span aria-hidden="true" className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: PRIORITY_COLORS[record.priority] }} />
+                    <span className="min-w-0">
+                      <span className="block truncate font-semibold">{record.title}</span>
+                      <span className="block text-[var(--ls-ink-secondary)]">{record.tracking_ref} · {record.priority.toLowerCase()} · {OPERATIONAL_LABELS[operationalState(record)]}</span>
+                      <span className="sr-only">{INFRA_LABELS[infra]}</span>
+                    </span>
+                  </button>
+                </li>
+              )
+            })}
           </ul>
         </div>
       ) : null}
@@ -391,7 +418,7 @@ export const CivicCity: React.FC<Props> = ({
       <div className="pointer-events-none absolute bottom-3 left-3 z-[25] max-w-[min(65%,36rem)] space-y-1.5">
         <p role="status" className={shown ? 'inline-block rounded-md bg-white/95 px-2.5 py-1 text-xs font-semibold text-[#12263a] shadow-sm' : 'sr-only'}>{shown ? `${replayed ? 'Replayed' : 'Live'}: ${shown}` : ''}</p>
         <p className="pointer-events-auto rounded-md border border-white/70 bg-white/85 px-2.5 py-1 text-[11px] text-[#2e4a66] backdrop-blur-sm">
-          {hiddenByLayers ? `${hiddenByLayers} hidden by layers · ` : ''}{area.name} · Solid pin = exact place that the citizen confirmed, dashed = from the written address (scenery illustrative) ·{' '}
+          {hiddenByLayers ? `${hiddenByLayers} hidden by layers · ` : ''}{area.name} · Solid pin = exact place that the citizen confirmed, dashed = from the written address, number = similar grievances at one place (scenery illustrative) ·{' '}
           <a href={`${import.meta.env.BASE_URL}city/${area.id}-CREDITS.txt`} target="_blank" rel="noreferrer" className="underline">
             © OpenStreetMap, Overture Maps · Mini Skyline
           </a>

@@ -112,17 +112,23 @@ describe('city placement', () => {
     expect(under.map((t) => t.url.match(/\d+\/\d+\/\d+/)?.[0])).toEqual(['14/11709/7305', '16/46838/29222'])
     expect(surroundings(nanded, [])).toEqual([])
   })
-  it('gives every issue at one spot its own pin, the first and the selected on the exact place', () => {
+  it('groups similar issues at one spot, and keeps other kinds and places apart', () => {
     const here = at(19.15, 77.3)
-    const twelve = placeCases(Array.from({ length: 12 }, (_, i) => cityCase({ grievance_id: `s${i}`, ...here })), nanded).placed
-    const exact = { x: twelve[0].x, z: twelve[0].z }
-    const pins = standApart(twelve.map((p) => ({ p, gap: 20 })), 's5')
-    expect(pins.map((m) => m.ids.length)).toEqual(Array(12).fill(1))
-    expect(pins.filter((m) => m.x === exact.x && m.z === exact.z).map((m) => m.key).sort()).toEqual(['s0', 's5'])
-    const rest = pins.filter((m) => m.key !== 's5')
-    rest.forEach((a, i) => rest.slice(i + 1).forEach((b) => expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeGreaterThan(19.9)))
-    const linked = twelve.slice(0, 2).map((p) => ({ p: { ...p, record: { ...p.record, shared_incident_id: 'inc' } }, gap: 20 }))
-    expect(standApart(linked).map((m) => m.ids)).toEqual([['s0', 's1']])
+    const kinds = (i: number) => (i < 8 ? 'Water Supply' : 'Road Repair')
+    const twelve = placeCases(Array.from({ length: 12 }, (_, i) => cityCase({ grievance_id: `s${i}`, category_name: kinds(i), ...here })), nanded).placed
+    const pins = (cases: typeof twelve, selected?: string) => standApart(cases.map((p) => ({ p, gap: 20 })), selected)
+    const [water, road] = pins(twelve)
+    expect([water.ids.length, road.ids.length]).toEqual([8, 4])
+    expect({ x: water.x, z: water.z }).toEqual({ x: twelve[0].x, z: twelve[0].z })
+    expect(Math.hypot(water.x - road.x, water.z - road.z)).toBeGreaterThan(19.9)
+    // The group with the selection leads, on the exact place of the selection.
+    const moved = twelve.map((p) => (p.record.grievance_id === 's9' ? { ...p, x: p.x + 5 } : p))
+    const [chosen, other] = pins(moved, 's9')
+    expect(chosen).toMatchObject({ key: 's9', x: moved[9].x, z: moved[9].z })
+    expect([chosen.ids.length, other.ids.length]).toEqual([4, 8])
+    expect(pins([twelve[0], { ...twelve[1], x: twelve[1].x + 30 }]).map((m) => m.ids)).toEqual([['s0'], ['s1']])
+    const linked = [twelve[0], twelve[9]].map((p) => ({ ...p, record: { ...p.record, shared_incident_id: 'inc' } }))
+    expect(pins(linked).map((m) => m.ids)).toEqual([['s0', 's9']])
   })
 })
 

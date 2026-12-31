@@ -916,7 +916,6 @@ export function createCityEngine(container: HTMLElement, options: {
     nudge,
     refreshLabels: () => { dirty = true },
     setMotion(value: boolean) { motion = value; controls.enableDamping = value; dirty = true },
-    distance: () => camera.position.distanceTo(controls.target),
     stats: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, geometries: renderer.info.memory.geometries }),
     dispose() {
       disposed = true

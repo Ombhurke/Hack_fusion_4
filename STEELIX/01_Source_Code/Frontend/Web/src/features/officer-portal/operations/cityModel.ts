@@ -175,8 +175,6 @@ export function filterCases(cases: CityCase[], f: CityFilters, now = Date.now())
   })
 }
 
-/** More pins than this at one spot are shown as a number. */
-const MAX_TOGETHER = 37
 /** Places for `n` pins at one spot, at least `gap` apart: one on the spot, 6 around it, then 12, then 18. */
 export function spreadOffsets(n: number, gap: number): Point[] {
   const places: Point[] = [{ x: 0, z: 0 }]
@@ -194,23 +192,30 @@ export function spreadOffsets(n: number, gap: number): Point[] {
 
 export interface Marker extends Point { key: string; ids: string[] }
 /**
- * One marker for each issue, on the ground. Issues closer than `gap` metres stand side by side.
- * Only a confirmed incident, or a crowd at one spot, shares a marker. The selection keeps its exact place.
+ * One marker for the issues of one kind at one place: closer than `gap` metres. Other kinds at that
+ * place stand beside it. A confirmed incident shares one marker. The selection leads its group and
+ * keeps its exact place.
  */
 export function standApart(cases: { p: PlacedCase; gap: number }[], selectedId?: string | null): Marker[] {
-  const spots: (Point & { gap: number; members: CityCase[] })[] = []
-  for (const { p, gap } of cases) {
-    const near = p.record.grievance_id === selectedId ? undefined
-      : spots.find((s) => s.members[0].grievance_id !== selectedId && Math.hypot(s.x - p.x, s.z - p.z) < s.gap)
-    if (near) near.members.push(p.record)
-    else spots.push({ x: p.x, z: p.z, gap, members: [p.record] })
+  const chosen = cases.filter(({ p }) => p.record.grievance_id === selectedId)
+  const spots: (Point & { gap: number; members: PlacedCase[] })[] = []
+  for (const { p, gap } of [...chosen, ...cases.filter((c) => !chosen.includes(c))]) {
+    const near = spots.find((s) => Math.hypot(s.x - p.x, s.z - p.z) < s.gap)
+    if (near) near.members.push(p)
+    else spots.push({ x: p.x, z: p.z, gap, members: [p] })
   }
   return spots.flatMap(({ x, z, gap, members }): Marker[] => {
-    const ids = members.map((m) => m.grievance_id)
-    if (confirmedIncident(members) || ids.length > MAX_TOGETHER) return [{ key: ids[0], ids, x, z }]
-    return spreadOffsets(ids.length, gap).map((at, i) => ({ key: ids[i], ids: [ids[i]], x: x + at.x, z: z + at.z }))
+    const kinds = confirmedIncident(members.map((m) => m.record)) ? [members]
+      : [...new Set(members.map((m) => m.infra))].map((kind) => members.filter((m) => m.infra === kind))
+    return spreadOffsets(kinds.length, gap).map((at, i) => {
+      const ids = kinds[i].map((m) => m.record.grievance_id)
+      return { key: ids[0], ids, x: x + at.x, z: z + at.z }
+    })
   })
 }
+
+export const worstPriority = (cases: PlacedCase[]) =>
+  ['CRITICAL', 'HIGH', 'MEDIUM'].find((level) => cases.some((p) => p.record.priority === level)) ?? 'LOW'
 
 /** The incident that every case shares, or null. Closeness on the map is never an incident. */
 export function confirmedIncident(cases: CityCase[]): string | null {

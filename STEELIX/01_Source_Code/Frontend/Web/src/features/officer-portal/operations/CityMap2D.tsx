@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react'
 import {
-  confirmedIncident, INFRA_COLORS, INFRA_LABELS, standApart,
+  confirmedIncident, INFRA_COLORS, INFRA_LABELS, standApart, worstPriority,
   type District, type InfraKind, type PlacedCase, type PlacedDepartment,
 } from './cityModel'
 import type { CityMap, Point } from './cityMap'
@@ -17,11 +17,13 @@ interface Props {
   selectedId: string | null
   group: string[]
   onPick: (pick: Pick, add?: boolean) => void
+  /** Lists the issues that share one marker. */
+  onOpen: (ids: string[]) => void
 }
 
 const outline = (rings: Point[][]) => rings.map((r) => `M${r.map((p) => `${p.x} ${p.z}`).join('L')}Z`).join('')
 /** The same city and records without WebGL. */
-export const CityMap2D: React.FC<Props> = ({ map, placed, districts, departments, selectedId, group, onPick }) => {
+export const CityMap2D: React.FC<Props> = ({ map, placed, districts, departments, selectedId, group, onPick, onOpen }) => {
   const outside = useMemo(() => placed.filter((p) => p.away), [placed])
   const tiles = useMemo(() => surroundings(map, outside), [map, outside])
   const size = Math.max(map.half.x + 6, map.half.z + 6, ...outside.map((p) => Math.max(Math.abs(p.x), Math.abs(p.z)) * 1.35)) * 2
@@ -115,11 +117,14 @@ export const CityMap2D: React.FC<Props> = ({ map, placed, districts, departments
           const p = byId.get(c.key)
           if (!p) return null
           if (c.ids.length > 1) {
-            const one = confirmedIncident(c.ids.flatMap((id) => byId.get(id)?.record ?? []))
+            const members = c.ids.flatMap((id) => byId.get(id) ?? [])
+            const one = confirmedIncident(members.map((m) => m.record))
+            const worst = worstPriority(members)
+            const dark = c.key === selectedId || c.ids.some((id) => group.includes(id))
             return (
-              <g key={c.key} {...press(() => zoom(0.5, c))} aria-label={one ? `One confirmed incident with ${c.ids.length} grievances. Zoom in.` : `${c.ids.length} grievances close together. Zoom in.`}>
-                <circle cx={c.x} cy={c.z} r={unit * 2.3} fill={one ? '#7a2e8e' : '#1d5b79'} stroke="#fff" strokeWidth={unit * 0.3} />
-                <text x={c.x} y={c.z + unit * 0.7} textAnchor="middle" fontSize={unit * 2} fontWeight={700} fill="#fff">{c.ids.length}</text>
+              <g key={c.key} {...press(() => onOpen(c.ids))} aria-pressed={dark} aria-label={one ? `One confirmed incident with ${members.length} grievances` : `${members.length} similar grievances, ${INFRA_LABELS[p.infra]}, highest priority ${worst.toLowerCase()}`}>
+                <circle cx={c.x} cy={c.z} r={unit * 2.3} fill={one ? '#7a2e8e' : PRIORITY_COLORS[worst]} stroke={dark ? '#12263a' : '#fff'} strokeWidth={unit * (dark ? 0.6 : 0.3)} />
+                <text x={c.x} y={c.z + unit * 0.7} textAnchor="middle" fontSize={unit * 2} fontWeight={700} fill="#fff">{members.length}</text>
               </g>
             )
           }
