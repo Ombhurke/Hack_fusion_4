@@ -10,12 +10,12 @@
     <header class="header">
       <div class="brand">
         <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
-          <path d="M20 3a17 17 0 1 1 0 34H6a3 3 0 0 1-3-3V20A17 17 0 0 1 20 3Z" fill="#fff" />
-          <path d="M15.5 12.5v14h10" fill="none" stroke="#1d5b79" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M20 3a17 17 0 1 1 0 34H6a3 3 0 0 1-3-3V20A17 17 0 0 1 20 3Z" fill="#1d5b79" />
+          <path d="M15.5 12.5v14h10" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
         <div>
           <div class="brand-name">LokSuno</div>
-          <div class="brand-sub">Smart Form Assistant</div>
+          <div class="brand-sub">Form Assistant</div>
         </div>
       </div>
       <div class="status-pill" id="privacy-pill" title="Saved details are encrypted in this browser">
@@ -31,7 +31,7 @@
       <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
       </svg>
-      <span>You stay in control. LokSuno never submits a form and skips passwords, OTPs and CAPTCHAs.</span>
+      <span>Never submits a form. Skips passwords, OTPs and CAPTCHAs.</span>
     </div>
 
     <div class="tabs-wrap">
@@ -61,10 +61,9 @@
     <!-- SCAN SITE TAB (FIRST) -->
     <section id="tab-fill" class="panel active">
       <div class="hero-card">
-        <div class="hero-badge">This tab only, after you click</div>
         <h2>Scan This Page</h2>
         <p class="hero-desc">
-          Reads the labels of the form fields on this page, not what you typed. Matching happens in this browser and nothing about the page is sent to LokSuno.
+          Reads the field labels in this tab, not what you typed. Matching stays in this browser.
         </p>
         <div class="row-gap mt-10">
           <button id="btn-scan" type="button" class="btn btn-primary flex-1">
@@ -72,7 +71,7 @@
               <circle cx="11" cy="11" r="8"></circle>
               <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
             </svg>
-            <span>Scan This Page</span>
+            <span id="scan-label">Scan This Page</span>
           </button>
           <button id="btn-clear-hints" type="button" class="btn btn-secondary" disabled>Clear</button>
         </div>
@@ -87,19 +86,18 @@
 
       <div id="scan-summary" class="hidden">
         <div class="card summary-card">
-          <div class="row-between">
-            <h3>Page Scan Results</h3>
-            <span class="pill-subtle">Mandatory first</span>
+          <p class="ready"><strong id="stat-ready">0</strong> of <span id="stat-total">0</span> fields ready to fill</p>
+          <div class="ready-bar" aria-hidden="true">
+            <span id="bar-ready"></span><span id="bar-confirm"></span><span id="bar-missing"></span>
           </div>
-          <div class="stats-grid">
-            <div class="stat"><strong id="stat-total">0</strong><span>Total</span></div>
-            <div class="stat stat-mandatory"><strong id="stat-mandatory">0</strong><span>Mandatory</span></div>
-            <div class="stat"><strong id="stat-optional">0</strong><span>Optional</span></div>
-            <div class="stat stat-uncertain"><strong id="stat-uncertain">0</strong><span>Uncertain</span></div>
-            <div class="stat stat-ok"><strong id="stat-matched">0</strong><span>Matched</span></div>
-            <div class="stat stat-missing"><strong id="stat-missing">0</strong><span>Missing</span></div>
-            <div class="stat stat-confirm"><strong id="stat-confirm">0</strong><span>Confirm</span></div>
-          </div>
+          <ul class="legend">
+            <li><i class="dot dot-ok"></i><b id="stat-matched">0</b> matched</li>
+            <li><i class="dot dot-confirm"></i><b id="stat-confirm">0</b> to confirm</li>
+            <li><i class="dot dot-missing"></i><b id="stat-missing">0</b> missing</li>
+          </ul>
+          <p class="muted">
+            <span id="stat-mandatory">0</span> mandatory, <span id="stat-optional">0</span> optional, <span id="stat-uncertain">0</span> uncertain
+          </p>
         </div>
 
         <div class="card">
@@ -110,7 +108,7 @@
               Select all
             </label>
           </div>
-          <p class="muted">Press <strong>Tab</strong> inside any empty field on the page to accept its suggestion.</p>
+          <p class="muted">On the page, press <strong>Tab</strong> in a field or click <strong>Use</strong> to accept one.</p>
           <div id="matched-list" class="field-list"></div>
 
           <div id="sensitive-gate" class="sensitive-gate hidden">
@@ -120,7 +118,7 @@
             </label>
           </div>
 
-          <div class="row-gap mt-10">
+          <div class="row-gap fill-bar">
             <button id="btn-fill" type="button" class="btn btn-primary flex-1">Fill Approved Fields</button>
             <button id="btn-undo" type="button" class="btn btn-secondary" disabled>Undo</button>
           </div>

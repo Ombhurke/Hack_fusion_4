@@ -1,14 +1,15 @@
 // LokSuno content script
 // - Injected only when the user clicks "Scan This Page", with temporary access to that tab
 // - Stored values are never written into page elements before the user accepts them, because the
-//   page can read its own elements. Hints say that a suggestion exists; the panel shows the value.
+//   page can read its own elements. Hints show the value inside a closed shadow root, as generated
+//   text, so page scripts and in-page search cannot read it. Sensitive values arrive masked.
 // - Only real key presses and clicks are obeyed, not events made by the page
 // - Multi-signal label & mandatory / optional / uncertain classification
 // - Filters out search bars, nav controls, passwords, OTPs, and CAPTCHAs
 // - Independent per-field hint state machine:
 //     pending | focused | filled | missing | needs_confirmation | unavailable
 // - Keyboard UX: press TAB on an empty focused field to accept its pending suggestion
-// - Mouse UX: focus hides that hint; blur while empty restores it; typing closes it; clearing restores it
+// - Mouse UX: the chip in the field accepts it; typing closes the hint; clearing restores it
 // - MutationObserver repositioning + full cleanup on re-scan / page navigation
 // - HARD GUARDRAIL: Never submits any form, never solves CAPTCHAs, never handles OTPs or passwords
 
@@ -20,7 +21,7 @@
 
   const ELEMENT_REGISTRY = new Map();
   const FIELD_STATES = new Map(); // field_id -> { state, baseState, value, label, source_document, requirement, el, hintEl, listeners }
-  let UNDO_SNAPSHOT = [];
+  let UNDO_STEPS = []; // one list of changed fields for each fill, Tab or Use
   let SCAN_OVERLAY = null;
   let REPOSITION_RAF = null;
   let MUTATION_OBSERVER = null;
@@ -162,7 +163,7 @@
       'pointer-events:none',
       'z-index:2147483635',
       'overflow:hidden',
-      'background:rgba(20,33,61,0.06)',
+      'background:rgba(29,91,121,0.05)',
       'transition:opacity 0.25s ease',
     ].join(';');
 
@@ -172,8 +173,8 @@
       'left:0',
       'right:0',
       'height:3px',
-      'background:linear-gradient(90deg, transparent, #fca311 20%, #14213d 50%, #fca311 80%, transparent)',
-      'box-shadow:0 0 18px 4px rgba(252,163,17,0.55)',
+      'background:linear-gradient(90deg, transparent, #8ac7d7 20%, #1d5b79 50%, #8ac7d7 80%, transparent)',
+      'box-shadow:0 0 18px 4px rgba(29,91,121,0.35)',
       'top:-4px',
       'transition:top 0.85s cubic-bezier(0.4, 0, 0.2, 1)',
     ].join(';');
@@ -185,9 +186,8 @@
       'top:14px',
       'left:50%',
       'transform:translateX(-50%)',
-      'background:#14213d',
-      'color:#fca311',
-      'border:1px solid #fca311',
+      'background:#1d5b79',
+      'color:#ffffff',
       'border-radius:999px',
       'padding:6px 14px',
       'font-size:12px',
@@ -211,7 +211,7 @@
       setTimeout(() => {
         if (!el.isConnected) return;
         el.style.transition = 'outline-color 0.2s ease, outline-offset 0.2s ease';
-        el.style.outline = '2px solid #fca311';
+        el.style.outline = '2px solid #1d5b79';
         el.style.outlineOffset = '2px';
         setTimeout(() => {
           if (!el.isConnected) return;
@@ -254,12 +254,12 @@
     return words >= 0 ? options[words] : null;
   }
 
-  function setNativeValue(el, value) {
+  function setNativeValue(el, value, exact = false) {
     const tag = el.tagName.toLowerCase();
     const rawType = tag === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : tag;
 
     if (tag === 'select') {
-      const match = pickOption(Array.from(el.options), value, (o) => [o.value, o.text]);
+      const match = exact ? { value } : pickOption(Array.from(el.options), value, (o) => [o.value, o.text]);
       if (!match) return false;
       const desc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
       if (desc && desc.set) desc.set.call(el, match.value);
@@ -287,13 +287,13 @@
     return true;
   }
 
-  function applyHighlight(el, color = '#fca311') {
+  function applyHighlight(el, color = '#1d5b79') {
     const origOutline = el.style.outline;
     const origOffset = el.style.outlineOffset;
     const origBg = el.style.backgroundColor;
     el.style.outline = `2px solid ${color}`;
     el.style.outlineOffset = '2px';
-    el.style.backgroundColor = '#fffbeb';
+    el.style.backgroundColor = '#eef6fb';
     setTimeout(() => {
       el.style.outline = origOutline;
       el.style.outlineOffset = origOffset;
@@ -309,18 +309,24 @@
       hintEl.style.display = 'none';
       return;
     }
-    hintEl.style.top = `${window.scrollY + rect.bottom + 3}px`;
-    hintEl.style.left = `${window.scrollX + rect.left}px`;
-    hintEl.style.maxWidth = `${Math.max(rect.width, 190)}px`;
+    const small = el.type === 'checkbox' || el.type === 'radio';
+    // Room for the arrow of a list and the calendar button of a date.
+    const native = el.tagName === 'SELECT' || /^(date|month|week|time|datetime-local|number)$/.test(el.type) ? 34 : 4;
+    hintEl.style.top = `${window.scrollY + rect.top + (small ? -4 : 4)}px`;
+    hintEl.style.left = `${window.scrollX + (small ? rect.right + 6 : rect.left + 4)}px`;
+    hintEl.style.width = small ? '220px' : `${Math.max(rect.width - 4 - native, 60)}px`;
+    hintEl.style.height = small ? '26px' : `${Math.max(rect.height - 8, 18)}px`;
   }
 
   function updateHintVisibility(entry) {
-    const { hintEl, state } = entry;
+    const { hintEl, state, baseState, el } = entry;
     if (!hintEl) return;
-    if (state === 'focused' || state === 'filled') {
+    // A suggestion stays readable while its field has the focus, because Tab accepts it there.
+    if (state === 'filled' || (state === 'focused' && baseState !== 'pending')) {
       hintEl.style.display = 'none';
     } else {
-      hintEl.style.display = 'inline-flex';
+      hintEl.style.display = 'block';
+      entry.setChip?.(state === 'focused');
       positionHint(entry);
     }
   }
@@ -375,104 +381,98 @@
     const ok = setNativeValue(entry.el, entry.value);
     if (!ok) return false;
 
-    UNDO_SNAPSHOT.push({
+    UNDO_STEPS.push([{
       el: entry.el,
       prevValue,
       prevChecked,
       isCheckbox: entry.el.type === 'checkbox' || entry.el.type === 'radio',
-    });
+    }]);
+    // The panel turns its Undo button on. It learns that something was accepted, not what.
+    try {
+      chrome.runtime.sendMessage({ type: 'LOKSUNO_ACCEPTED' }).catch(() => {});
+    } catch {
+      // The extension was reloaded while this page stayed open.
+    }
     entry.state = 'filled';
     updateHintVisibility(entry);
     applyHighlight(entry.el, '#10b981');
     return true;
   }
 
-  function buildHintElement(fieldId, meta) {
-    const el = document.createElement('div');
-    el.dataset.loksunoHint = '1';
-    el.setAttribute('role', 'note');
+  const HINT_CSS = `
+    :host { all: initial; }
+    .hint { box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; height: 100%;
+      padding: 0 4px 0 9px; border-radius: 5px; overflow: hidden; pointer-events: none; user-select: none;
+      font: 500 13px/1.35 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; animation: in .22s ease-out; }
+    .hint.tall { align-items: flex-start; padding-top: 5px; }
+    .text { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .tall .text { white-space: normal; }
+    .text::after { content: attr(data-text); }
+    .chip { flex: none; border: 0; border-radius: 5px; padding: 3px 8px; font: 600 11px/1.4 inherit; font-family: inherit; }
+    .pending { background: #e6f1f8; color: #1d5b79; }
+    .pending .chip { background: #1d5b79; color: #fff; cursor: pointer; pointer-events: auto; }
+    .pending .chip:hover { background: #164a63; }
+    .confirm { background: #fdf3e1; color: #7a4a06; }
+    .confirm .chip { background: #f7dfb4; color: #6b3f00; }
+    .note { justify-content: flex-end; padding: 0; }
+    .note .text { flex: 0 1 auto; border-radius: 5px; background: #eef2f6; padding: 3px 8px; color: #45586b; font-size: 11.5px; }
+    @keyframes in { from { opacity: 0; transform: translateY(2px); } }
+    @media (prefers-reduced-motion: reduce) { .hint { animation: none; } }
+  `;
 
-    const dotColor =
-      meta.requirement === 'mandatory'
-        ? '#dc2626'
-        : meta.requirement === 'optional'
-          ? '#64748b'
-          : '#d97706';
+  /** 1998-08-14 is shown as 14-08-1998. The field still receives the original. */
+  function readableValue(value) {
+    return String(value ?? '').replace(/^(\d{4})-(\d\d)-(\d\d)$/, '$3-$2-$1');
+  }
 
-    let bg = '#14213d';
-    let fg = '#f8fafc';
-    let border = '#fca311';
-    let text = '';
+  function buildHintElement(fieldId, meta, el) {
+    const host = document.createElement('div');
+    host.dataset.loksunoHint = '1';
+    host.style.cssText = 'position:absolute;z-index:2147483630;pointer-events:none;';
+    const root = host.attachShadow({ mode: 'closed' });
+    const style = document.createElement('style');
+    style.textContent = HINT_CSS;
 
+    const box = document.createElement('div');
+    box.setAttribute('role', 'note');
+    const text = document.createElement('span');
+    text.className = 'text';
+    box.appendChild(text);
+    root.append(style, box);
+
+    let setChip = null;
     if (meta.state === 'pending') {
-      text = 'LokSuno has a suggestion';
-    } else if (meta.state === 'needs_confirmation') {
-      bg = '#fef2f2';
-      fg = '#991b1b';
-      border = '#fca5a5';
-      text = 'Confirm this one in the LokSuno panel';
-    } else if (meta.state === 'missing') {
-      bg = '#fffbeb';
-      fg = '#92400e';
-      border = '#fcd34d';
-      text = meta.recommended_document
-        ? `Missing · Upload ${meta.recommended_document}`
-        : 'Missing · Enter or speak in LokSuno';
-    } else {
-      bg = '#f1f5f9';
-      fg = '#475569';
-      border = '#cbd5e1';
-      text = 'Select manually';
-    }
-
-    el.style.cssText = [
-      'position:absolute',
-      'z-index:2147483630',
-      'display:inline-flex',
-      'align-items:center',
-      'gap:5px',
-      `background:${bg}`,
-      `color:${fg}`,
-      `border:1px solid ${border}`,
-      'border-radius:5px',
-      'padding:2px 7px',
-      'font-size:10.5px',
-      'font-weight:600',
-      'font-family:system-ui,-apple-system,sans-serif',
-      'line-height:1.3',
-      'box-shadow:0 2px 6px rgba(15,23,42,0.16)',
-      'white-space:nowrap',
-      'overflow:hidden',
-      'text-overflow:ellipsis',
-      meta.state === 'pending' ? 'cursor:pointer' : 'pointer-events:none',
-    ].join(';');
-
-    const dot = document.createElement('span');
-    dot.style.cssText = `width:6px;height:6px;border-radius:50%;background:${dotColor};flex-shrink:0;`;
-
-    const label = document.createElement('span');
-    label.style.cssText = 'overflow:hidden;text-overflow:ellipsis;';
-    label.textContent = text;
-    el.append(dot, label);
-
-    if (meta.state === 'pending') {
-      const kbd = document.createElement('span');
-      kbd.textContent = 'Tab';
-      kbd.style.cssText =
-        'background:rgba(252,163,17,0.22);color:#fca311;border:1px solid rgba(252,163,17,0.55);border-radius:3px;padding:0 4px;font-size:9px;font-weight:700;flex-shrink:0;';
-      el.appendChild(kbd);
-    }
-
-    if (meta.state === 'pending') {
-      el.addEventListener('mousedown', (e) => {
+      box.className = 'hint pending';
+      text.dataset.text = readableValue(meta.value);
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'chip';
+      chip.tabIndex = -1;
+      setChip = (focused) => { chip.textContent = focused ? 'Press Tab' : 'Use'; };
+      chip.addEventListener('mousedown', (e) => {
         if (!e.isTrusted) return;
         e.preventDefault();
         e.stopPropagation();
         acceptFieldSuggestion(fieldId);
       });
+      box.appendChild(chip);
+    } else if (meta.state === 'needs_confirmation') {
+      box.className = 'hint confirm';
+      text.dataset.text = readableValue(meta.display);
+      const chip = document.createElement('span');
+      chip.className = 'chip';
+      chip.textContent = meta.check ? 'Check in panel' : 'Confirm in panel';
+      box.appendChild(chip);
+    } else {
+      box.className = 'hint note';
+      text.dataset.text = meta.state !== 'missing'
+        ? 'Choose this one yourself'
+        : meta.recommended_document
+          ? `Not saved. Try ${meta.recommended_document}`
+          : 'Not saved yet';
     }
-
-    return el;
+    if (el.tagName === 'TEXTAREA') box.classList.add('tall');
+    return { hintEl: host, setChip };
   }
 
   function applyFieldHints(hints) {
@@ -485,7 +485,7 @@
 
       const baseState = meta.state;
       const initialState = isFieldFilled(el) ? 'filled' : baseState;
-      const hintEl = buildHintElement(meta.field_id, meta);
+      const { hintEl, setChip } = buildHintElement(meta.field_id, meta, el);
       document.body.appendChild(hintEl);
 
       const entry = {
@@ -494,6 +494,7 @@
         state: initialState,
         el,
         hintEl,
+        setChip,
         listeners: null,
       };
 
@@ -619,6 +620,7 @@
     return {
       page_url_host: window.location.hostname || '',
       fields,
+      canUndo: UNDO_STEPS.length > 0,
     };
   }
 
@@ -644,7 +646,7 @@
       const ok = setNativeValue(el, item.value);
       if (ok) {
         filledCount += 1;
-        applyHighlight(el, '#fca311');
+        applyHighlight(el, '#1d5b79');
         const entry = FIELD_STATES.get(item.field_id);
         if (entry) {
           entry.state = 'filled';
@@ -654,29 +656,28 @@
     }
 
     if (snapshot.length > 0) {
-      UNDO_SNAPSHOT = snapshot;
+      UNDO_STEPS.push(snapshot);
     }
-    return { filledCount, canUndo: UNDO_SNAPSHOT.length > 0 };
+    return { filledCount, canUndo: UNDO_STEPS.length > 0 };
   }
 
   function undoLastFill() {
     let reverted = 0;
-    for (const entry of UNDO_SNAPSHOT) {
+    for (const entry of UNDO_STEPS.pop() || []) {
       if (!entry.el || !entry.el.isConnected) continue;
       if (entry.isCheckbox) {
         entry.el.checked = Boolean(entry.prevChecked);
         entry.el.dispatchEvent(new Event('change', { bubbles: true }));
       } else {
-        setNativeValue(entry.el, entry.prevValue ?? '');
+        setNativeValue(entry.el, entry.prevValue ?? '', true);
       }
       reverted += 1;
     }
-    UNDO_SNAPSHOT = [];
     for (const fs of FIELD_STATES.values()) {
       fs.state = isFieldFilled(fs.el) ? 'filled' : fs.baseState;
       updateHintVisibility(fs);
     }
-    return { reverted };
+    return { reverted, canUndo: UNDO_STEPS.length > 0 };
   }
 
   function jumpToField(fieldId) {

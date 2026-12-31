@@ -150,6 +150,8 @@ export async function saveVault(entries, updatedAt = Date.now()) {
 
 export async function upsertVaultFields(fields) {
   const current = await loadVault();
+  // Fields saved together come from one document, so its expiry date belongs to each of them.
+  const validUntil = fields.find((f) => f?.key === 'valid_until')?.value || '';
   for (const field of fields) {
     if (!field || !field.key || !field.value) continue;
     const key = String(field.key).trim();
@@ -161,6 +163,7 @@ export async function upsertVaultFields(fields) {
       confidence: typeof field.confidence === 'number' ? field.confidence : 1.0,
       sensitive: Boolean(field.sensitive) || isSensitiveKey(key),
       needs_review: Boolean(field.needs_review),
+      valid_until: String(validUntil),
       updated_at: Date.now(),
     };
   }

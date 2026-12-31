@@ -1,6 +1,8 @@
 import { ApiError, extractDocument } from './api.js';
+import { valueWarning } from './checks.js';
 import { isTextFile, readTextLocally } from './local.js';
 import { matchFieldsLocally } from './matcher.js';
+import { normalizeValueForField } from './normalizer.js';
 import { disconnect, getToken, requestConnection } from './session.js';
 import {
   clearVault,
@@ -17,6 +19,18 @@ let vaultCache = {};
 let activeRecognition = null;
 
 const $ = (id) => document.getElementById(id);
+
+function warningLine(text) {
+  const p = document.createElement('p');
+  p.className = 'value-warning';
+  p.textContent = text;
+  return p;
+}
+
+function maskValue(value) {
+  const text = String(value ?? '').replace(/\s+/g, '');
+  return text.length > 6 ? `•••• ${text.slice(-4)}` : '••••';
+}
 
 function showToast(message, variant = '') {
   const el = $('toast');
@@ -68,7 +82,7 @@ function jumpButton(fieldId) {
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'btn-jump';
-  btn.textContent = 'Jump ↗';
+  btn.textContent = 'Show';
   btn.title = 'Scroll to this field on the webpage';
   btn.addEventListener('click', async (e) => {
     e.stopPropagation();
@@ -138,6 +152,8 @@ function renderVault() {
     }
 
     item.append(top, valEl, meta);
+    const warning = valueWarning(entry.key, entry.value, entry.valid_until);
+    if (warning) item.appendChild(warningLine(warning));
     container.appendChild(item);
   }
 }
@@ -223,16 +239,163 @@ async function startVoiceInput(targetInput, micBtn) {
   }
 }
 
+const labelOf = (r) => r.field.label || r.field.placeholder || r.field.name || r.field.field_id;
+
+function matchedItem(r) {
+  const box = document.createElement('div');
+  box.className = 'match-item';
+
+  const label = document.createElement('label');
+  label.className = 'inline-check';
+
+  const cb = document.createElement('input');
+  cb.type = 'checkbox';
+  cb.className = 'match-checkbox';
+  // A sensitive or uncertain value is never chosen in advance.
+  cb.checked = !r.needs_confirmation;
+  cb.dataset.fieldId = r.field.field_id;
+  cb.dataset.sensitive = r.sensitive ? '1' : '0';
+  cb.dataset.value = r.value;
+
+  const textWrap = document.createElement('div');
+  textWrap.style.flex = '1';
+
+  const top = document.createElement('div');
+  top.className = 'item-top';
+  const title = document.createElement('span');
+  title.className = 'item-key';
+  title.textContent = labelOf(r);
+  top.append(title, jumpButton(r.field.field_id));
+
+  const val = document.createElement('div');
+  val.className = 'item-value';
+  val.textContent = r.value;
+
+  const meta = document.createElement('div');
+  meta.className = 'item-meta';
+  meta.appendChild(requirementBadge(r.requirement));
+  const src = document.createElement('span');
+  src.textContent = `From ${r.source_document}`;
+  meta.appendChild(src);
+  if (r.format_hint) {
+    const fmt = document.createElement('span');
+    fmt.className = 'badge badge-ok';
+    fmt.textContent = r.format_hint;
+    meta.appendChild(fmt);
+  }
+  if (r.sensitive) {
+    const sb = document.createElement('span');
+    sb.className = 'badge badge-sensitive';
+    sb.textContent = 'Sensitive';
+    meta.appendChild(sb);
+  } else if (r.needs_confirmation) {
+    const cbBadge = document.createElement('span');
+    cbBadge.className = 'badge badge-review';
+    cbBadge.textContent = 'Confirm';
+    meta.appendChild(cbBadge);
+  }
+
+  textWrap.append(top, val, meta);
+  label.append(cb, textWrap);
+  box.appendChild(label);
+  if (r.warning) {
+    box.append(
+      warningLine(r.warning),
+      valueInputRow(r, r.vault_key, 'Type the correct value', (value) => {
+        if (r.needs_confirmation && !r.sensitive) lastSummary.needs_confirmation -= 1;
+        Object.assign(r, { value, warning: '', needs_confirmation: r.sensitive, source_document: 'Manual / Voice Entry' });
+        box.replaceWith(matchedItem(r));
+        renderStats();
+        updateFillCount();
+      })
+    );
+  }
+  return box;
+}
+
+/** A box to type or speak a value, with a button that saves it and fills the field. */
+function valueInputRow(r, key, placeholder, onSaved) {
+  const fieldLabel = labelOf(r);
+  let doubted = null;
+  const inputRow = document.createElement('div');
+  inputRow.className = 'missing-input-row';
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.placeholder = placeholder;
+  input.setAttribute('aria-label', `${placeholder}: ${fieldLabel}`);
+
+  const micBtn = document.createElement('button');
+  micBtn.type = 'button';
+  micBtn.className = 'btn-mic';
+  micBtn.title = 'Speak value (EN / HI / MR)';
+  micBtn.innerHTML =
+    '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg>';
+  micBtn.addEventListener('click', () => startVoiceInput(input, micBtn));
+
+  const applyBtn = document.createElement('button');
+  applyBtn.type = 'button';
+  applyBtn.className = 'btn btn-secondary btn-xs';
+  applyBtn.textContent = 'Save & Fill';
+  applyBtn.addEventListener('click', async () => {
+    const val = input.value.trim();
+    if (!val) return;
+    const warning = valueWarning(key, val);
+    if (warning && doubted !== val) {
+      doubted = val;
+      showToast(`${warning} Press Save & Fill again to use it anyway.`, 'error');
+      return;
+    }
+    const value = normalizeValueForField(key, val, r.format_hint, r.field.field_type);
+    vaultCache = await upsertVaultFields([
+      {
+        key,
+        label: fieldLabel,
+        value: val,
+        source_document: 'Manual / Voice Entry',
+        confidence: 1.0,
+        sensitive: isSensitiveKey(key),
+      },
+    ]);
+    renderVault();
+    if (currentTabId != null) {
+      const res = await chrome.tabs
+        .sendMessage(currentTabId, { type: 'LOKSUNO_FILL_FIELDS', items: [{ field_id: r.field.field_id, value }] })
+        .catch(() => null);
+      if (!res?.filledCount) {
+        showToast(`Saved "${fieldLabel}", but the page did not accept it. Fill it in yourself.`, 'error');
+        return;
+      }
+      $('btn-undo').disabled = !res.canUndo;
+    }
+    onSaved?.(value);
+    showToast(`Saved "${fieldLabel}" in this browser and filled the field.`, 'ok');
+  });
+
+  inputRow.append(input, micBtn, applyBtn);
+  return inputRow;
+}
+
+function updateFillCount() {
+  const boxes = Array.from(document.querySelectorAll('.match-checkbox'));
+  const chosen = boxes.filter((cb) => cb.checked).length;
+  $('btn-fill').disabled = boxes.length === 0;
+  $('btn-fill').textContent = chosen ? `Fill Approved Fields (${chosen})` : 'Fill Approved Fields';
+  $('select-all-matched').checked = boxes.length > 0 && chosen === boxes.length;
+}
+
+function renderStats() {
+  const { total, matched, missing, mandatory, optional, uncertain, needs_confirmation: confirm } = lastSummary;
+  const ready = matched - confirm;
+  const numbers = { total, matched, missing, mandatory, optional, uncertain, confirm, ready };
+  for (const [name, value] of Object.entries(numbers)) $(`stat-${name}`).textContent = String(value);
+  const shares = { ready, confirm, missing: total - matched };
+  for (const [name, value] of Object.entries(shares)) $(`bar-${name}`).style.flexGrow = String(value);
+}
+
 function renderScanResults() {
   if (!lastSummary) return;
   $('scan-summary').classList.remove('hidden');
-  $('stat-total').textContent = String(lastSummary.total);
-  $('stat-mandatory').textContent = String(lastSummary.mandatory);
-  $('stat-optional').textContent = String(lastSummary.optional);
-  $('stat-uncertain').textContent = String(lastSummary.uncertain);
-  $('stat-matched').textContent = String(lastSummary.matched);
-  $('stat-missing').textContent = String(lastSummary.missing);
-  $('stat-confirm').textContent = String(lastSummary.needs_confirmation);
+  renderStats();
 
   const matchedItems = lastMatchResults.filter((r) => r.matched);
   const missingItems = lastMatchResults.filter((r) => r.state === 'missing' || r.state === 'unavailable');
@@ -252,69 +415,13 @@ function renderScanResults() {
   } else {
     for (const r of matchedItems) {
       if (r.sensitive) hasSensitive = true;
-      const box = document.createElement('div');
-      box.className = 'match-item';
-
-      const label = document.createElement('label');
-      label.className = 'inline-check';
-
-      const cb = document.createElement('input');
-      cb.type = 'checkbox';
-      cb.className = 'match-checkbox';
-      // A sensitive or uncertain value is never chosen in advance.
-      cb.checked = !r.needs_confirmation;
-      cb.dataset.fieldId = r.field.field_id;
-      cb.dataset.sensitive = r.sensitive ? '1' : '0';
-      cb.dataset.value = r.value;
-
-      const textWrap = document.createElement('div');
-      textWrap.style.flex = '1';
-
-      const top = document.createElement('div');
-      top.className = 'item-top';
-      const title = document.createElement('span');
-      title.className = 'item-key';
-      title.textContent = r.field.label || r.field.placeholder || r.field.name || r.field.field_id;
-      top.append(title, jumpButton(r.field.field_id));
-
-      const val = document.createElement('div');
-      val.className = 'item-value';
-      val.textContent = r.value;
-
-      const meta = document.createElement('div');
-      meta.className = 'item-meta';
-      meta.appendChild(requirementBadge(r.requirement));
-      const src = document.createElement('span');
-      src.textContent = `From ${r.source_document}`;
-      meta.appendChild(src);
-      if (r.format_hint) {
-        const fmt = document.createElement('span');
-        fmt.className = 'badge badge-ok';
-        fmt.textContent = r.format_hint;
-        meta.appendChild(fmt);
-      }
-      if (r.sensitive) {
-        const sb = document.createElement('span');
-        sb.className = 'badge badge-sensitive';
-        sb.textContent = 'Sensitive';
-        meta.appendChild(sb);
-      } else if (r.needs_confirmation) {
-        const cbBadge = document.createElement('span');
-        cbBadge.className = 'badge badge-review';
-        cbBadge.textContent = 'Confirm';
-        meta.appendChild(cbBadge);
-      }
-
-      textWrap.append(top, val, meta);
-      label.append(cb, textWrap);
-      box.appendChild(label);
-      matchedContainer.appendChild(box);
+      matchedContainer.appendChild(matchedItem(r));
     }
   }
 
   $('sensitive-gate').classList.toggle('hidden', !hasSensitive);
   $('confirm-sensitive').checked = false;
-  $('btn-fill').disabled = matchedItems.length === 0;
+  updateFillCount();
   $('btn-clear-hints').disabled = lastMatchResults.length === 0;
 
   // Missing + Gap Assistant + Voice Fill
@@ -349,7 +456,7 @@ function renderScanResults() {
   gapSummary.classList.remove('hidden');
 
   for (const r of missingItems) {
-    const fieldLabel = r.field.label || r.field.placeholder || r.field.name || r.field.field_id;
+    const fieldLabel = labelOf(r);
     const box = document.createElement('div');
     box.className = 'missing-item';
 
@@ -378,57 +485,11 @@ function renderScanResults() {
     box.appendChild(meta);
 
     if (r.state !== 'unavailable') {
-      const inputRow = document.createElement('div');
-      inputRow.className = 'missing-input-row';
-      const input = document.createElement('input');
-      input.type = 'text';
-      input.placeholder = `Type or speak ${fieldLabel}`;
-
-      const micBtn = document.createElement('button');
-      micBtn.type = 'button';
-      micBtn.className = 'btn-mic';
-      micBtn.title = 'Speak value (EN / HI / MR)';
-      micBtn.innerHTML =
-        '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg>';
-      micBtn.addEventListener('click', () => startVoiceInput(input, micBtn));
-
-      const applyBtn = document.createElement('button');
-      applyBtn.type = 'button';
-      applyBtn.className = 'btn btn-secondary btn-xs';
-      applyBtn.textContent = 'Save & Fill';
-      applyBtn.addEventListener('click', async () => {
-        const val = input.value.trim();
-        if (!val) return;
-        const key =
-          r.suggested_key ||
-          fieldLabel.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') ||
-          r.field.field_id;
-        vaultCache = await upsertVaultFields([
-          {
-            key,
-            label: fieldLabel,
-            value: val,
-            source_document: 'Manual / Voice Entry',
-            confidence: 1.0,
-            sensitive: isSensitiveKey(key),
-          },
-        ]);
-        renderVault();
-        if (currentTabId != null) {
-          const res = await chrome.tabs
-            .sendMessage(currentTabId, { type: 'LOKSUNO_FILL_FIELDS', items: [{ field_id: r.field.field_id, value: val }] })
-            .catch(() => null);
-          if (!res?.filledCount) {
-            showToast(`Saved "${fieldLabel}", but the page did not accept it. Fill it in yourself.`, 'error');
-            return;
-          }
-          $('btn-undo').disabled = !res.canUndo;
-        }
-        showToast(`Saved "${fieldLabel}" in this browser and filled the field.`, 'ok');
-      });
-
-      inputRow.append(input, micBtn, applyBtn);
-      box.appendChild(inputRow);
+      const key =
+        r.suggested_key ||
+        fieldLabel.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') ||
+        r.field.field_id;
+      box.appendChild(valueInputRow(r, key, `Type or speak ${fieldLabel}`));
     }
 
     missingContainer.appendChild(box);
@@ -507,7 +568,7 @@ async function handleScanPage() {
   const progress = $('scan-progress');
   const progressText = $('scan-progress-text');
   btn.disabled = true;
-  btn.textContent = 'Scanning...';
+  $('scan-label').textContent = 'Scanning…';
   progress.classList.remove('hidden');
   progressText.textContent = 'Scanning active webpage DOM…';
 
@@ -517,6 +578,7 @@ async function handleScanPage() {
       type: 'LOKSUNO_SCAN_FORM',
     });
     const fields = Array.isArray(scan?.fields) ? scan.fields : [];
+    $('btn-undo').disabled = !scan?.canUndo;
     if (fields.length === 0) {
       await chrome.tabs.sendMessage(currentTabId, { type: 'LOKSUNO_STOP_SCAN_ANIM' }).catch(() => {});
       showToast('No fillable form fields found on this page.', 'error');
@@ -535,7 +597,10 @@ async function handleScanPage() {
       requirement: r.requirement,
       // The page side needs a value only where Tab may accept it.
       value: r.state === 'pending' ? r.value : '',
+      // Shown on the page but never filled from there. An ID or bank number shows only its last 4.
+      display: r.state === 'needs_confirmation' ? (r.sensitive ? maskValue(r.value) : r.value) : '',
       recommended_document: r.recommended_document || null,
+      check: Boolean(r.warning),
     }));
     await chrome.tabs.sendMessage(currentTabId, {
       type: 'LOKSUNO_APPLY_HINTS',
@@ -558,7 +623,7 @@ async function handleScanPage() {
     }
     progress.classList.add('hidden');
     btn.disabled = false;
-    btn.textContent = 'Scan This Page';
+    $('scan-label').textContent = 'Scan This Page';
   }
 }
 
@@ -657,11 +722,15 @@ async function init() {
     showToast('Cleared inline page hints.');
   });
   $('btn-fill').addEventListener('click', handleFillApproved);
+  chrome.runtime.onMessage.addListener((message, sender) => {
+    if (sender?.id !== chrome.runtime.id || message?.type !== 'LOKSUNO_ACCEPTED') return;
+    if (sender.tab?.id === currentTabId) $('btn-undo').disabled = false;
+  });
 
   $('btn-undo').addEventListener('click', async () => {
     if (currentTabId == null) return;
     const res = await chrome.tabs.sendMessage(currentTabId, { type: 'LOKSUNO_UNDO_FILL' }).catch(() => null);
-    $('btn-undo').disabled = true;
+    $('btn-undo').disabled = !res?.canUndo;
     showToast(`Reverted ${res?.reverted || 0} field(s).`, 'ok');
   });
 
@@ -669,8 +738,10 @@ async function init() {
     document.querySelectorAll('.match-checkbox').forEach((cb) => {
       cb.checked = e.target.checked;
     });
+    updateFillCount();
   });
 
+  $('matched-list').addEventListener('change', updateFillCount);
   $('btn-upload-missing').addEventListener('click', () => switchTab('vault'));
 }
 

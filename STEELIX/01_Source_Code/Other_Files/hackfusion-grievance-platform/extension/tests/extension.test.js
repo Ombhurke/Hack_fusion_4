@@ -56,7 +56,7 @@ beforeEach(() => {
     storage: { local: area(), session: area() },
     tabs: { create: vi.fn(async () => ({})), query: vi.fn(async () => []), sendMessage: vi.fn(async () => ({})) },
     scripting: { executeScript: vi.fn(async () => []) },
-    runtime: { id: 'self', getURL: (p) => p, onMessage: { addListener: vi.fn() } },
+    runtime: { id: 'self', getURL: (p) => p, onMessage: { addListener: vi.fn() }, sendMessage: vi.fn(async () => {}) },
   };
   vi.stubGlobal('chrome', chromeStub);
   vi.stubGlobal('indexedDB', fakeIndexedDb());
@@ -244,6 +244,22 @@ describe('page scan', () => {
     document.querySelectorAll('[data-loksuno-hint]').forEach((h) => h.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
     expect([input.value, document.getElementById('b').value]).toEqual(['', '']);
   });
+  it('shows the value in a closed layer that the page cannot open', () => {
+    const roots = [];
+    const attach = Element.prototype.attachShadow;
+    const spy = vi.spyOn(Element.prototype, 'attachShadow').mockImplementation(function (init) {
+      const root = attach.call(this, init);
+      roots.push({ mode: init.mode, root });
+      return root;
+    });
+    load('<label for="a">Name</label><input id="a"><label for="b">Aadhaar</label><input id="b">');
+    send({ type: 'LOKSUNO_SCAN_FORM' });
+    send({ type: 'LOKSUNO_APPLY_HINTS', hints: [{ field_id: 'ls_f_1', state: 'pending', value: 'Asha Private' }, { field_id: 'ls_f_2', state: 'needs_confirmation', value: '', display: '•••• 9012' }] });
+    spy.mockRestore();
+    expect(roots.map((r) => r.mode)).toEqual(['closed', 'closed']);
+    expect(roots.map((r) => r.root.querySelector('.text').dataset.text)).toEqual(['Asha Private', '•••• 9012']);
+    expect([...document.querySelectorAll('[data-loksuno-hint]')].map((h) => h.shadowRoot)).toEqual([null, null]);
+  });
   it('fills only on request, can undo, and never submits', () => {
     const submitted = vi.fn((e) => e.preventDefault());
     load('<form><label for="a">Name</label><input id="a"><button>Send</button></form>');
@@ -256,6 +272,27 @@ describe('page scan', () => {
     expect(submitted).not.toHaveBeenCalled();
     expect(send({ type: 'LOKSUNO_SCAN_FORM' }, { id: 'another-extension' })).toBeUndefined();
   });
+  it('undoes a suggestion accepted with Tab, one step at a time, and tells the panel without the value', () => {
+    load('<label for="a">Name</label><input id="a"><label for="g">Gender</label><select id="g"><option value="">Select</option><option value="2">Male</option></select>');
+    const keydown = {};
+    for (const id of ['a', 'g']) {
+      const el = document.getElementById(id);
+      const add = el.addEventListener.bind(el);
+      el.addEventListener = (type, fn, ...rest) => { if (type === 'keydown') keydown[id] = fn; add(type, fn, ...rest); };
+    }
+    send({ type: 'LOKSUNO_SCAN_FORM' });
+    send({ type: 'LOKSUNO_APPLY_HINTS', hints: [{ field_id: 'ls_f_1', state: 'pending', value: 'Asha Private' }, { field_id: 'ls_f_2', state: 'pending', value: 'Male' }] });
+    // A page cannot make a trusted event, so the handler is called as the browser would.
+    keydown.a({ isTrusted: true, key: 'Tab' });
+    keydown.g({ isTrusted: true, key: 'Tab' });
+    const values = () => ['a', 'g'].map((id) => document.getElementById(id).value);
+    expect(values()).toEqual(['Asha Private', '2']);
+    expect(chromeStub.runtime.sendMessage.mock.calls).toEqual([[{ type: 'LOKSUNO_ACCEPTED' }], [{ type: 'LOKSUNO_ACCEPTED' }]]);
+    expect(send({ type: 'LOKSUNO_UNDO_FILL' })).toEqual({ reverted: 1, canUndo: true });
+    expect(values()).toEqual(['Asha Private', '']);
+    expect(send({ type: 'LOKSUNO_UNDO_FILL' })).toEqual({ reverted: 1, canUndo: false });
+    expect(values()).toEqual(['', '']);
+  });
   it('chooses the matching answer, so "Male" never selects "Female"', () => {
     load('<label for="g">Gender</label><select id="g"><option value="">Select</option><option value="1">Female</option><option value="2">Male</option></select>'
       + '<label><input type="radio" name="r" value="F" id="rf">Female</label><label><input type="radio" name="r" value="M" id="rm">Male</label>');
@@ -263,6 +300,80 @@ describe('page scan', () => {
     send({ type: 'LOKSUNO_FILL_FIELDS', items: ['ls_f_1', 'ls_f_2', 'ls_f_3'].map((field_id) => ({ field_id, value: 'Male' })) });
     expect(document.getElementById('g').value).toBe('2');
     expect([document.getElementById('rf').checked, document.getElementById('rm').checked]).toEqual([false, true]);
+  });
+});
+
+describe('value checks', () => {
+  it('names what is wrong and stays quiet about good values', async () => {
+    const { valueWarning } = await import('../checks.js');
+    const good = [['phone', '9876543210'], ['phone', '+91 98765 43210'], ['phone', '09876543210'], ['phone', '९८७६५४३२१०'], ['pincode', '431 602'], ['email', 'a.b@example.com'],
+      ['dob', '14/05/1998'], ['dob', '29-02-2000'], ['pan_number', 'abcde1234f'], ['ifsc_code', 'SBIN0001234'], ['aadhaar_number', '9999 9999 0019'], ['full_name', 'आशा पाटील'], ['occupation', 'x'], ['reference_id', 'A1']];
+    expect(good.filter(([k, v]) => valueWarning(k, v))).toEqual([]);
+    const bad = [['phone', '987654321'], ['phone', '1234567890'], ['phone', '98765432101'], ['pincode', '43160'], ['pincode', '4316022'], ['email', 'a.b@example'], ['dob', '31/02/1998'],
+      ['dob', '14/05/2990'], ['dob', '5 May'], ['pan_number', 'ABCD1234F'], ['ifsc_code', 'SBIN1001234'], ['aadhaar_number', '9999 9999 0018'], ['aadhaar_number', '99999999'], ['mobile_number', '987'], ['full_name', 'Asha 9']];
+    expect(bad.filter(([k, v]) => !valueWarning(k, v))).toEqual([]);
+  });
+  it('warns about a certificate from a text file whose date has passed', async () => {
+    const { readLabelledText } = await import('../local.js');
+    const { upsertVaultFields } = await import('../vault.js');
+    const { matchFieldsLocally } = await import('../matcher.js');
+    const states = async (until) => {
+      const vault = await upsertVaultFields(readLabelledText(`Full Name: Asha P\nAnnual Income: 90000\nValid until: ${until}`, 'income.txt'));
+      return matchFieldsLocally([{ field_id: '1', label: 'Annual Income' }, { field_id: '2', label: 'Full Name' }], vault).results.map((r) => [r.state, Boolean(r.warning)]);
+    };
+    expect(await states('31/03/2020')).toEqual([['needs_confirmation', true], ['pending', false]]);
+    expect(await states('31/03/2990')).toEqual([['pending', false], ['pending', false]]);
+  });
+  it('warns when the server says that an uploaded document has expired', async () => {
+    const { readFields } = await import('../api.js');
+    const { upsertVaultFields } = await import('../vault.js');
+    const { matchFieldsLocally } = await import('../matcher.js');
+    const field = (key, value) => ({ key, value, label: key, confidence: 0.9, sensitive: false, needs_review: false });
+    const { fields } = readFields({ source_document: 'c.pdf', fields: [field('annual_income', '90000'), field('valid_until', '31/03/2020')] });
+    const [result] = matchFieldsLocally([{ field_id: '1', label: 'Annual Income' }], await upsertVaultFields(fields)).results;
+    expect([result.state, result.warning]).toEqual(['needs_confirmation', 'The document this came from expired on 31/03/2020.']);
+  });
+  it('never chooses a doubtful value in advance, and lets the person correct it', async () => {
+    document.body.innerHTML = read('sidepanel.html').replace(/<script[^>]*><\/script>/g, '');
+    const { upsertVaultFields } = await import('../vault.js');
+    await upsertVaultFields([{ key: 'phone', value: '987654321' }]);
+    chromeStub.tabs.query.mockResolvedValue([{ id: 7, url: 'https://example.org/' }]);
+    chromeStub.tabs.sendMessage.mockImplementation(async (_tab, m) => (m.type === 'LOKSUNO_SCAN_FORM' ? { fields: [{ field_id: 'f1', label: 'Mobile Number', field_type: 'tel', requirement: 'mandatory' }] } : { filledCount: 1, canUndo: true }));
+    await import('../sidepanel.js');
+    await vi.waitFor(() => expect(document.getElementById('account-status').textContent).toBe('Not connected'));
+    // The panel is ready once its saved details and sign-in state are loaded.
+    await new Promise((r) => setTimeout(r, 60));
+    document.getElementById('btn-scan').click();
+    await vi.waitFor(() => expect(document.querySelector('.match-item .value-warning')).not.toBeNull());
+    expect(document.querySelector('.match-checkbox').checked).toBe(false);
+    const hints = chromeStub.tabs.sendMessage.mock.calls.find(([, m]) => m.type === 'LOKSUNO_APPLY_HINTS')[1].hints;
+    expect(hints[0]).toMatchObject({ state: 'needs_confirmation', value: '', check: true });
+    const fills = () => chromeStub.tabs.sendMessage.mock.calls.filter(([, m]) => m.type === 'LOKSUNO_FILL_FIELDS').map(([, m]) => m.items[0].value);
+    const save = (value) => { document.querySelector('.match-item .missing-input-row input').value = value; document.querySelector('.match-item .missing-input-row .btn').click(); };
+    save('12345');
+    await new Promise((r) => setTimeout(r, 30));
+    expect(fills()).toEqual([]);
+    save('98765 43210');
+    await vi.waitFor(() => expect(fills()).toEqual(['9876543210']));
+    await vi.waitFor(() => expect(document.querySelector('.match-item .value-warning')).toBeNull());
+    expect(document.getElementById('stat-ready').textContent).toBe('1');
+  });
+  it('turns on Undo when the scanned tab reports an accepted suggestion', async () => {
+    document.body.innerHTML = read('sidepanel.html').replace(/<script[^>]*><\/script>/g, '');
+    chromeStub.tabs.query.mockResolvedValue([{ id: 7, url: 'https://example.org/' }]);
+    chromeStub.tabs.sendMessage.mockResolvedValue({ fields: [{ field_id: 'f1', label: 'Zzz' }] });
+    await import('../sidepanel.js');
+    await vi.waitFor(() => expect(document.getElementById('account-status').textContent).toBe('Not connected'));
+    // The panel is ready once its saved details and sign-in state are loaded.
+    await new Promise((r) => setTimeout(r, 60));
+    document.getElementById('btn-scan').click();
+    await vi.waitFor(() => expect(document.getElementById('scan-summary').classList.contains('hidden')).toBe(false));
+    const undo = document.getElementById('btn-undo');
+    const tell = chromeStub.runtime.onMessage.addListener.mock.calls.at(-1)[0];
+    tell({ type: 'LOKSUNO_ACCEPTED' }, { id: 'self', tab: { id: 8 } });
+    expect(undo.disabled).toBe(true);
+    tell({ type: 'LOKSUNO_ACCEPTED' }, { id: 'self', tab: { id: 7 } });
+    expect(undo.disabled).toBe(false);
   });
 });
 

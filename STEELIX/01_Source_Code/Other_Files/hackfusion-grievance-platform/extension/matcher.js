@@ -1,6 +1,7 @@
 // LokSuno Local Privacy-First Semantic Field Matcher
 // Runs 100% inside the browser — zero network calls, zero raw PII transmitted.
 
+import { KEY_SYNONYMS, valueWarning } from './checks.js';
 import { deriveSplitNames, normalizeValueForField } from './normalizer.js';
 import { isSensitiveKey } from './vault.js';
 
@@ -62,17 +63,8 @@ export const FIELD_ALIASES = {
   occupation: ['occupation', 'profession', 'job', 'व्यवसाय', 'पेशा'],
   college_name: ['college name', 'college', 'institute name', 'institution', 'university', 'school name', 'महाविद्यालय', 'कॉलेज'],
   grievance_subject: ['subject', 'title', 'complaint title', 'विषय'],
+  valid_until: ['valid until', 'valid upto', 'valid up to', 'valid till', 'date of expiry'],
   reference_id: ['reference', 'certificate no', 'certificate number', 'application no', 'संदर्भ क्रमांक'],
-};
-
-const KEY_SYNONYMS = {
-  phone_number: 'phone',
-  mobile: 'phone',
-  mobile_number: 'phone',
-  date_of_birth: 'dob',
-  permanent_address: 'address',
-  postal_code: 'pincode',
-  pin_code: 'pincode',
 };
 
 export const RECOMMENDED_DOCUMENTS = {
@@ -244,7 +236,9 @@ export function matchFieldsLocally(scannedFields, vaultEntries) {
       const formatHint = inferFormatHint(field, match.key);
       const value = normalizeValueForField(match.key, entry.value, formatHint, ftype);
       const lowConfidence = match.confidence < 0.85 || Number(entry.confidence ?? 1) < 0.78;
-      const needsConfirm = sensitive || lowConfidence;
+      // The saved text is checked, because formatting can cut a wrong number down to a right length.
+      const warning = valueWarning(match.key, entry.value, entry.valid_until);
+      const needsConfirm = sensitive || lowConfidence || Boolean(warning);
 
       results.push({
         field,
@@ -258,6 +252,7 @@ export function matchFieldsLocally(scannedFields, vaultEntries) {
         format_hint: formatHint,
         sensitive,
         needs_confirmation: needsConfirm,
+        warning,
         reason: match.reason,
       });
     } else {

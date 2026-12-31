@@ -7,9 +7,11 @@ fill and submit the form yourself.
 - **Saved details** stay in `chrome.storage.local`, encrypted with AES-GCM. The key is non-extractable
   and lives in IndexedDB. This does not protect against someone who controls your computer account.
 - **Scanning a page** reads field labels in that tab after you click. Nothing about the page is sent.
+- **Hints on the page** show the saved value inside each empty field, in a closed layer that page scripts cannot open. ID and bank numbers show only their last 4 characters. The page receives a value only when you accept it.
 - **A text file (`.txt`) with labels**, such as `Full Name: ...`, is read in the browser. No sign-in is needed and nothing is sent.
 - **Any other document you upload** goes to the LokSuno API, only after you tick the consent for that upload.
   It is not kept. It goes to the AI provider only if you also allow that.
+- **Doubtful values**, such as a 9-digit mobile number, are marked and never selected for you. A certificate, licence or passport is also marked when its document has expired. The date is read only where it is clearly labelled, such as `Valid until: 31/03/2027`.
 - **Voice input** uses Chrome's speech service, which may process audio on its servers.
 - **Never:** submitting a form, or reading passwords, OTPs, CAPTCHAs or PINs.
 

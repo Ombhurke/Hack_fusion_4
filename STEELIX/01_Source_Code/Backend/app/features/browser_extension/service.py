@@ -16,6 +16,7 @@ import io
 import json
 import re
 from dataclasses import dataclass
+from datetime import date, datetime
 
 import httpx
 from PIL import Image, ImageOps
@@ -91,6 +92,7 @@ CANONICAL_LABELS: dict[str, str] = {
     "caste_category": "Category / Caste",
     "occupation": "Occupation",
     "grievance_subject": "Grievance / Application Subject",
+    "valid_until": "Valid Until",
     "reference_id": "Reference / Certificate Number",
 }
 
@@ -209,6 +211,8 @@ KEY_ALIASES: dict[str, tuple[str, ...]] = {
     ),
     "occupation": ("occupation", "profession", "व्यवसाय", "पेशा"),
     "grievance_subject": ("subject", "title", "complaint title", "विषय"),
+    # Keep in step with FIELD_ALIASES in extension/matcher.js.
+    "valid_until": ("valid until", "valid upto", "valid up to", "valid till", "date of expiry"),
     "reference_id": ("reference", "certificate no", "certificate number", "संदर्भ क्रमांक"),
 }
 
@@ -329,6 +333,65 @@ def _is_sensitive_key(key: str) -> bool:
     )
 
 
+_DATE = (
+    r"(\d{1,2}[/.\-]\d{1,2}[/.\-]\d{4}|\d{4}-\d{2}-\d{2}"
+    r"|\d{1,2}(?:st|nd|rd|th)?[ \t\-]+[A-Za-z]{3,9}\.?,?[ \t\-]+\d{4})\b"
+)
+_EXPIRY_LABEL = (
+    r"(?:\bvalid(?:ity)?\s*(?:until|up\s*to|till)|\bdate\s*of\s*expiry|\bexpiry\s*date"
+    r"|\bexpires(?:\s*on)?|\bvalidity(?:\s*\([A-Za-z]+\))?|वैधता)"
+)
+# A second date beside the first means a row of columns, where the first may be the issue date.
+_ALONE = rf"(?![ \t]*{_DATE.replace('(', '(?:', 1)})"
+_EXPIRY_PATTERNS = tuple(
+    re.compile(pattern, re.IGNORECASE | re.MULTILINE)
+    for pattern in (
+        rf"{_EXPIRY_LABEL}[ \t]*[:\-]?[ \t]*{_DATE}{_ALONE}",
+        rf"{_EXPIRY_LABEL}[ \t]*:?[ \t]*\n[ \t]*{_DATE}[ \t]*$",
+        rf"\bvalid\s*from\s*{_DATE.replace('(', '(?:', 1)}\s*(?:to|till|until|up\s*to|-)\s*{_DATE}",
+        rf"{_DATE}\s*(?:पर्यंत|तक)\s*(?:वैध|मान्य)",
+    )
+)
+_EXPIRY_KEYS = {
+    "valid_until",
+    "valid_upto",
+    "valid_up_to",
+    "valid_till",
+    "validity",
+    "expiry",
+    "expiry_date",
+    "expiration_date",
+    "date_of_expiry",
+}
+
+
+def _read_date(raw: str) -> date | None:
+    # Devanagari digits become 0-9.
+    raw = "".join(str(int(ch)) if ch.isdecimal() else ch for ch in raw)
+    text = re.sub(r"(?<=\d)(?:st|nd|rd|th)\b", "", raw.strip(), flags=re.IGNORECASE)
+    parts = [part for part in re.split(r"[/.,\-\s]+", text) if part]
+    for pattern in ("%d %m %Y", "%Y %m %d", "%d %b %Y", "%d %B %Y"):
+        try:
+            return datetime.strptime(" ".join(parts), pattern).date()
+        except ValueError:
+            continue
+    return None
+
+
+def _find_expiry(text: str) -> date | None:
+    """The latest clearly labelled expiry date, so a document is not called expired too early."""
+    found = (_read_date(m.group(1)) for p in _EXPIRY_PATTERNS for m in p.finditer(text))
+    return max((day for day in found if day), default=None)
+
+
+def _tidy_ai_field(key: str, value: str) -> tuple[str, str]:
+    """Give an expiry date from the AI one name and one format, or drop it when it is no date."""
+    if key not in _EXPIRY_KEYS:
+        return key, value
+    day = _read_date(value)
+    return "valid_until", day.strftime("%d/%m/%Y") if day else ""
+
+
 def _detect_document_type(filename: str, text: str) -> str:
     haystack = f"{filename} {text[:800]}".lower()
     if "aadhaar" in haystack or "aadhar" in haystack or "uidai" in haystack:
@@ -405,6 +468,10 @@ def _extract_fields_deterministic(text: str, source_document: str) -> list[Extra
     )
     if dob_match:
         put("dob", dob_match.group(1), 0.92)
+
+    expiry = _find_expiry(text)
+    if expiry:
+        put("valid_until", expiry.strftime("%d/%m/%Y"), 0.9)
 
     pin_match = re.search(
         r"(?:PIN|Pincode|Pin\s*Code|पिनकोड|पिन\s*कोड)\s*[:\-]?\s*(\d{6})\b", text, re.IGNORECASE
@@ -509,7 +576,8 @@ def _extract_with_gemini_vision(
         '{"fields": [{"key": "snake_case_key", "label": "Human Label", "value": "exact value", "confidence": 0.9}]}. '
         "Preferred keys: full_name, father_name, mother_name, dob, gender, email, phone, address, city, "
         "taluka, district, state, pincode, aadhaar_number, pan_number, voter_id, passport_number, "
-        "driving_license, ration_card_number, bank_account, ifsc_code, annual_income, caste_category, occupation, reference_id. "
+        "driving_license, ration_card_number, bank_account, ifsc_code, annual_income, caste_category, occupation, reference_id, "
+        "valid_until (the date this document itself expires, DD/MM/YYYY). "
         "Never guess or invent unreadable values."
     )
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
@@ -555,6 +623,7 @@ def _extract_with_gemini_vision(
             continue
         key = _normalize_key(str(item.get("key") or ""))
         value = str(item.get("value") or "").strip()
+        key, value = _tidy_ai_field(key, value)
         if not key or not value or is_secret_field(key):
             continue
         conf = (
@@ -593,6 +662,7 @@ def _enrich_text_with_llm(
         "You extract structured form-fillable fields from a document (English, Hindi, or Marathi). "
         "Return ONLY valid JSON: "
         '{"fields": [{"key": "snake_case_key", "label": "Human Label", "value": "exact value", "confidence": 0.9}]}. '
+        "Use the key valid_until for the date the document itself expires, as DD/MM/YYYY. "
         "Never fabricate missing fields."
     )
     try:
@@ -608,6 +678,7 @@ def _enrich_text_with_llm(
             continue
         key = _normalize_key(str(item.get("key") or ""))
         value = str(item.get("value") or "").strip()
+        key, value = _tidy_ai_field(key, value)
         if not key or not value or is_secret_field(key):
             continue
         conf = (

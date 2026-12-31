@@ -330,3 +330,98 @@ def test_secret_fields_are_recognised(text: str) -> None:
 )  # fmt: skip
 def test_ordinary_fields_are_not_skipped(text: str) -> None:
     assert not is_secret_field(text)
+
+
+def _pdf(*lines: str) -> bytes:
+    """A small one-page PDF with real text."""
+    text = "BT /F1 12 Tf 50 750 Td 16 TL " + " ".join(f"({line}) Tj T*" for line in lines) + " ET"
+    objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R "
+        "/Resources << /Font << /F1 5 0 R >> >> >>",
+        f"<< /Length {len(text)} >>\nstream\n{text}\nendstream",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    out = "%PDF-1.4\n"
+    offsets = []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += f"{number} 0 obj\n{body}\nendobj\n"
+    table = "".join(f"{offset:010d} 00000 n \n" for offset in offsets)
+    return (
+        f"{out}xref\n0 {len(objects) + 1}\n0000000000 65535 f \n{table}"
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{len(out)}\n%%EOF\n"
+    ).encode()
+
+
+def _expiry(text: str) -> str | None:
+    fields = service._extract_fields_deterministic(text, "a.txt")
+    return next((f.value for f in fields if f.key == "valid_until"), None)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Valid until: 31/03/2027", "31/03/2027"),
+        ("This certificate is valid up to 31 March 2027 only.", "31/03/2027"),
+        ("Valid upto 1-Apr-2027", "01/04/2027"),
+        ("VALID TILL : 2027-03-31", "31/03/2027"),
+        ("Valid from 01/04/2024 to 31.03.2027", "31/03/2027"),
+        ("Date of Issue: 12/03/2015 Date of Expiry: 11/03/2025", "11/03/2025"),
+        ("Date of Expiry\n11/03/2025", "11/03/2025"),
+        ("Validity (NT): 12-03-2025\nValidity (TR): 12-03-2030", "12/03/2030"),
+        ("हे प्रमाणपत्र ३१/०३/२०२७ पर्यंत वैध आहे", "31/03/2027"),
+        ("वैधता: 31/03/2027", "31/03/2027"),
+        # Not certain, so nothing is returned: a wrong date would raise a false warning.
+        ("Date of Issue Date of Expiry\n12/03/2015 11/03/2025", None),
+        ("Valid until: 31/02/2027", None),
+        ("Valid for three years from the date of issue 12/03/2015", None),
+        ("Date of Issue: 12/03/2015", None),
+        ("Date of Birth: 14/05/1998", None),
+    ],
+)
+def test_expiry_date_is_read_only_when_it_is_clear(text: str, expected: str | None) -> None:
+    assert _expiry(text) == expected
+
+
+def test_expiry_date_is_returned_for_a_pdf() -> None:
+    content = _pdf("Income Certificate", "Name: Asha Patil", "Valid until 31 March 2020")
+    resp = _make_client().post(EXTRACT, files={"file": ("c.pdf", content, "application/pdf")})
+    assert resp.status_code == 200, resp.text
+    values = {f["key"]: f["value"] for f in resp.json()["fields"]}
+    assert (values["full_name"], values["valid_until"]) == ("Asha Patil", "31/03/2020")
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "expected"),
+    [
+        ("expiry_date", "31 Mar 2020", "31/03/2020"),
+        ("valid_until", "31/03/2020", "31/03/2020"),
+        ("Valid Up To", "2020-03-31", "31/03/2020"),
+        ("valid_until", "lifetime", None),
+    ],
+)
+def test_expiry_date_from_a_photo_has_one_name_and_format(
+    monkeypatch: pytest.MonkeyPatch, key: str, value: str, expected: str | None
+) -> None:
+    prompts: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        prompts.append(request.content.decode())
+        fields = {"fields": [{"key": key, "label": "x", "value": value, "confidence": 0.9}]}
+        part = {"text": json.dumps(fields)}
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [part]}}]})
+
+    real = httpx.Client
+    monkeypatch.setattr(
+        service.httpx, "Client", lambda **kw: real(transport=httpx.MockTransport(answer), **kw)
+    )
+    client = _make_client(llm_provider="gemini", llm_api_key="test-key-not-real")
+    resp = client.post(
+        EXTRACT, files={"file": ("a.jpg", _photo(), "image/jpeg")}, data={"allow_ai": "true"}
+    )
+    assert resp.status_code == 200, resp.text
+    assert "valid_until" in prompts[0]
+    found = [f["value"] for f in resp.json()["fields"] if f["key"] == "valid_until"]
+    assert found == ([expected] if expected else [])
