@@ -1,1 +1,1 @@
-extend = "backend/pyproject.toml"
+extend = "../../Backend/pyproject.toml"

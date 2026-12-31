@@ -115,4 +115,4 @@ LokSuno also provides [Open311](STEELIX/01_Source_Code/Backend/app/features/open
 
 The [HackFusion brief](STEELIX/01_Source_Code/Other_Files/hackfusion-grievance-platform/hackfusion%204%20PS%20.pdf) and [live update pack](STEELIX/01_Source_Code/Other_Files/hackfusion-grievance-platform/HackFusion_Policy_Updates/) use synthetic records. Use test accounts and approved sandbox destinations for demonstrations.
 
-**Start here**  [STEELIX submission](STEELIX/) · [Run the web platform](hackfusion-grievance-platform/) · [Mobile source](loksuno-mobile/)
+**Start here**  [STEELIX submission](STEELIX/) · [Source code](STEELIX/01_Source_Code/) · [Web frontend](STEELIX/01_Source_Code/Frontend/Web/) · [Mobile source](STEELIX/01_Source_Code/Frontend/Mobile/) · [Backend](STEELIX/01_Source_Code/Backend/)

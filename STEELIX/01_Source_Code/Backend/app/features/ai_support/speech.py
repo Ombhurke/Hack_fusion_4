@@ -30,7 +30,9 @@ from app.features.ai_support.schemas import (
     SupportedLocale,
 )
 
-_REPO_ROOT = Path(__file__).resolve().parents[4]
+from app.core.paths import resolve_repo_root
+
+_REPO_ROOT = resolve_repo_root()
 _ALLOWED_AUDIO_MIMES = frozenset(
     {
         "audio/webm",

@@ -1,6 +1,6 @@
 # Production Dockerfile for LokSuno FastAPI backend (Render / container hosts)
-# Build context MUST be hackfusion-grievance-platform/ because the backend reads
-# ../contracts, ../data, ../HackFusion_Policy_Updates, and ../loksuno-voice at runtime.
+# Build context MUST be STEELIX/01_Source_Code/ so Backend and Other_Files sibling
+# runtime assets (contracts, data, HackFusion_Policy_Updates, loksuno-voice) are accessible.
 
 FROM python:3.14-slim
 
@@ -15,22 +15,19 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Install runtime dependencies directly from backend/pyproject.toml (single source of truth).
-# We intentionally do NOT run a non-editable `pip install /app/backend` because backend code
-# resolves ../contracts, ../data, ../HackFusion_Policy_Updates, and ../loksuno-voice relative
-# to backend/app/__file__.
-COPY backend/pyproject.toml /app/backend/pyproject.toml
+# Install runtime dependencies directly from Backend/pyproject.toml (single source of truth).
+COPY Backend/pyproject.toml /app/backend/pyproject.toml
 RUN python -m pip install --upgrade pip setuptools wheel \
     && python -c "import subprocess, sys, tomllib; deps = tomllib.load(open('/app/backend/pyproject.toml', 'rb'))['project']['dependencies']; subprocess.check_call([sys.executable, '-m', 'pip', 'install', '--no-cache-dir', *deps])"
 
-# Copy backend source and required sibling runtime directories (read-only reference data + contracts).
-COPY backend/app /app/backend/app
-COPY contracts /app/contracts
-COPY data /app/data
-COPY HackFusion_Policy_Updates /app/HackFusion_Policy_Updates
-COPY loksuno-voice /app/loksuno-voice
+# Inside the container, keep backend/, contracts/, data/, HackFusion_Policy_Updates/, and
+# loksuno-voice/ as direct siblings under /app so app.core.paths.resolve_repo_root() returns /app.
+COPY Backend/app /app/backend/app
+COPY Other_Files/hackfusion-grievance-platform/contracts /app/contracts
+COPY Other_Files/hackfusion-grievance-platform/data /app/data
+COPY Other_Files/hackfusion-grievance-platform/HackFusion_Policy_Updates /app/HackFusion_Policy_Updates
+COPY Other_Files/hackfusion-grievance-platform/loksuno-voice /app/loksuno-voice
 
-# Create non-root user and writable local dir for SQLite voice-bridge fallback if Postgres backend is not enabled.
 RUN useradd --create-home --home-dir /home/appuser --shell /usr/sbin/nologin appuser \
     && mkdir -p /home/appuser/LokSunoVoice /app/backend/data \
     && chown -R appuser:appuser /home/appuser /app/backend/data

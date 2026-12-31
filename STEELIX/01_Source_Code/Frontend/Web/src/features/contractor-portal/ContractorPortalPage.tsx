@@ -16,6 +16,31 @@ function formatStatusLabel(status: string): string {
     .join(' ')
 }
 
+const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp'])
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+
+function gpsBadge(
+  status?: string,
+  distanceMeters?: number | null,
+  maxMeters = 150,
+): { label: string; tone: 'success' | 'warning' | 'neutral' } | null {
+  if (!status) return null
+  const distText = typeof distanceMeters === 'number' ? ` (${Math.round(distanceMeters)}m / ${Math.round(maxMeters)}m)` : ''
+  if (status === 'WITHIN_RADIUS') {
+    return { label: `GPS OK${distText}`, tone: 'success' }
+  }
+  if (status === 'OUTSIDE_RADIUS') {
+    return { label: `Outside radius${distText} · Review flagged`, tone: 'warning' }
+  }
+  if (status === 'GPS_MISSING') {
+    return { label: 'No EXIF GPS · Manual review', tone: 'warning' }
+  }
+  if (status === 'CASE_LOCATION_MISSING') {
+    return { label: 'Site GPS unavailable', tone: 'neutral' }
+  }
+  return { label: formatStatusLabel(status), tone: 'neutral' }
+}
+
 export const ContractorPortalPage: React.FC = () => {
   const params =
     typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams()
@@ -88,14 +113,24 @@ export const ContractorPortalPage: React.FC = () => {
   }, [photoPreviewUrl])
 
   useEffect(() => {
-    if (!assignment || !requestedVerifyStep) return
-    const hasBefore = (assignment.evidence || []).some(
-      (ev) => (ev.evidence_role || '').toUpperCase() === 'BEFORE',
+    if (!assignment) return
+    const evidenceList = assignment.evidence || []
+    const hasActiveBefore = evidenceList.some(
+      (ev) => (ev.evidence_role || 'AFTER').toUpperCase() === 'BEFORE' && ev.verification_status !== 'REJECTED',
     )
-    if (hasBefore) setEvidenceRole('AFTER')
-    const el = document.getElementById('verify-work')
-    if (el && typeof el.scrollIntoView === 'function') {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    const hasActiveAfter = evidenceList.some(
+      (ev) => (ev.evidence_role || 'AFTER').toUpperCase() === 'AFTER' && ev.verification_status !== 'REJECTED',
+    )
+    if (hasActiveBefore && !hasActiveAfter) {
+      setEvidenceRole('AFTER')
+    } else if (!hasActiveBefore) {
+      setEvidenceRole('BEFORE')
+    }
+    if (requestedVerifyStep) {
+      const el = document.getElementById('verify-work')
+      if (el && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }
     }
   }, [assignment, requestedVerifyStep])
 
@@ -122,9 +157,33 @@ export const ContractorPortalPage: React.FC = () => {
 
   const handleSelectPhoto = (file: File | null) => {
     if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl)
+    if (!file) {
+      setPhotoFile(null)
+      setPhotoPreviewUrl(null)
+      return
+    }
+    if (file.type && !ALLOWED_IMAGE_TYPES.has(file.type.toLowerCase())) {
+      setPhotoFile(null)
+      setPhotoPreviewUrl(null)
+      setError('Only JPEG, PNG, or WebP photograph files are accepted.')
+      return
+    }
+    if (file.size <= 0) {
+      setPhotoFile(null)
+      setPhotoPreviewUrl(null)
+      setError('Selected image file is empty.')
+      return
+    }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      setPhotoFile(null)
+      setPhotoPreviewUrl(null)
+      setError('Image is larger than 10 MB. Please upload a photo under 10 MB.')
+      return
+    }
+    setError(null)
     setPhotoFile(file)
-    setPhotoPreviewUrl(file ? URL.createObjectURL(file) : null)
-    if (file && !gpsCoords) {
+    setPhotoPreviewUrl(URL.createObjectURL(file))
+    if (!gpsCoords) {
       captureBrowserGps()
     }
   }
@@ -211,11 +270,69 @@ export const ContractorPortalPage: React.FC = () => {
   const statusTone =
     assignment?.assignment_status === 'COMPLETED'
       ? 'success'
-      : assignment?.assignment_status === 'REJECTED'
+      : assignment?.assignment_status === 'REJECTED' || assignment?.assignment_status === 'EXPIRED'
         ? 'danger'
         : assignment?.assignment_status === 'PENDING_CONFIRMATION'
           ? 'warning'
           : 'info'
+
+  const evidenceItems = assignment?.evidence ?? []
+  const maxGpsMeters = assignment?.max_gps_distance_meters ?? 150
+  const isInactiveAssignment = Boolean(
+    assignment &&
+      ['REJECTED', 'EXPIRED', 'REASSIGNED', 'CANCELLED'].includes(assignment.assignment_status),
+  )
+  const hasBeforePhoto = evidenceItems.some(
+    (ev) => (ev.evidence_role || 'AFTER').toUpperCase() === 'BEFORE' && ev.verification_status !== 'REJECTED',
+  )
+  const hasAfterPhoto = evidenceItems.some(
+    (ev) => (ev.evidence_role || 'AFTER').toUpperCase() === 'AFTER' && ev.verification_status !== 'REJECTED',
+  )
+  const hasApprovedAfter = evidenceItems.some(
+    (ev) => (ev.evidence_role || 'AFTER').toUpperCase() === 'AFTER' && ev.verification_status === 'APPROVED',
+  )
+  const latestRejectedBefore = evidenceItems.find(
+    (ev) => (ev.evidence_role || 'AFTER').toUpperCase() === 'BEFORE' && ev.verification_status === 'REJECTED',
+  )
+  const latestRejectedAfter = evidenceItems.find(
+    (ev) => (ev.evidence_role || 'AFTER').toUpperCase() === 'AFTER' && ev.verification_status === 'REJECTED',
+  )
+  const acceptedOrBeyond = Boolean(
+    assignment && ['ACCEPTED', 'IN_PROGRESS', 'COMPLETED'].includes(assignment.assignment_status),
+  )
+  const startedOrBeyond = Boolean(
+    assignment && ['IN_PROGRESS', 'COMPLETED'].includes(assignment.assignment_status),
+  )
+  const stepStates: Array<{ label: string; state: 'done' | 'active' | 'pending' | 'rework' }> = [
+    {
+      label: '1. Accept',
+      state: acceptedOrBeyond ? 'done' : assignment?.assignment_status === 'PENDING_CONFIRMATION' ? 'active' : 'pending',
+    },
+    {
+      label: '2. Start work',
+      state: startedOrBeyond ? 'done' : assignment?.assignment_status === 'ACCEPTED' ? 'active' : 'pending',
+    },
+    {
+      label: '3. Before photo',
+      state: hasBeforePhoto
+        ? 'done'
+        : latestRejectedBefore
+          ? 'rework'
+          : acceptedOrBeyond
+            ? 'active'
+            : 'pending',
+    },
+    {
+      label: '4. After photo',
+      state: hasApprovedAfter || hasAfterPhoto
+        ? 'done'
+        : latestRejectedAfter
+          ? 'rework'
+          : hasBeforePhoto && acceptedOrBeyond
+            ? 'active'
+            : 'pending',
+    },
+  ]
 
   return (
     <main className="min-h-screen bg-[var(--ls-canvas)] px-4 py-8 text-[var(--ls-ink)]">
@@ -347,6 +464,74 @@ export const ContractorPortalPage: React.FC = () => {
               ) : null}
             </section>
 
+            {/* Step Progress Tracker */}
+            {!isInactiveAssignment ? (
+              <ol
+                aria-label="Assignment progress steps"
+                className="grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4"
+              >
+                {stepStates.map((st) => (
+                  <li
+                    key={st.label}
+                    className={`rounded-lg border px-2.5 py-2 text-center font-medium ${
+                      st.state === 'done'
+                        ? 'border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] text-[var(--ls-state-success-fg)]'
+                        : st.state === 'rework'
+                          ? 'border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] text-[var(--ls-state-danger-fg)]'
+                          : st.state === 'active'
+                            ? 'border-[var(--ls-brand)] bg-[var(--ls-brand)]/5 text-[var(--ls-brand)]'
+                            : 'border-[var(--ls-divider)] bg-[var(--ls-canvas)] text-[var(--ls-muted)]'
+                    }`}
+                  >
+                    {st.state === 'done' ? `✓ ${st.label}` : st.state === 'rework' ? `! ${st.label}` : st.label}
+                  </li>
+                ))}
+              </ol>
+            ) : null}
+
+            {/* Inactive / Closed Assignment Banner */}
+            {isInactiveAssignment ? (
+              <div
+                role="status"
+                className="rounded-xl border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] p-4 text-xs text-[var(--ls-state-warning-fg)]"
+              >
+                This assignment is currently <strong>{formatStatusLabel(assignment.assignment_status)}</strong> and can no longer accept status changes or photo uploads. Contact your department officer if you need assistance.
+              </div>
+            ) : null}
+
+            {/* Verified Complete Banner */}
+            {hasApprovedAfter ? (
+              <div
+                role="status"
+                className="rounded-xl border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] p-4 text-xs text-[var(--ls-state-success-fg)]"
+              >
+                <p className="font-semibold">Work verified and approved by officer</p>
+                <p className="mt-1">
+                  Your AFTER completion photograph has been approved. Further uploads are locked for this assignment.
+                </p>
+              </div>
+            ) : null}
+
+            {/* Rework Banner when Officer Rejected a Photo */}
+            {!hasApprovedAfter && ((latestRejectedBefore && !hasBeforePhoto) || (latestRejectedAfter && !hasAfterPhoto)) ? (
+              <div
+                role="alert"
+                className="space-y-1.5 rounded-xl border border-[var(--ls-state-danger-border)] bg-[var(--ls-state-danger-bg)] p-3.5 text-xs text-[var(--ls-state-danger-fg)]"
+              >
+                <p className="font-semibold">Officer requested a replacement photograph</p>
+                {latestRejectedBefore && !hasBeforePhoto ? (
+                  <p>
+                    <strong>BEFORE photo rejected:</strong> {latestRejectedBefore.review_reason || 'Please upload a clearer BEFORE photo.'}
+                  </p>
+                ) : null}
+                {latestRejectedAfter && !hasAfterPhoto ? (
+                  <p>
+                    <strong>AFTER photo rejected:</strong> {latestRejectedAfter.review_reason || 'Please complete rework and upload a revised AFTER photo.'}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+
             {/* Step 1: Respond */}
             {assignment.assignment_status === 'PENDING_CONFIRMATION' ? (
               <section className="space-y-3 rounded-xl border border-[var(--ls-divider)] p-4 text-xs">
@@ -402,8 +587,8 @@ export const ContractorPortalPage: React.FC = () => {
               </section>
             ) : null}
 
-            {/* Step 3: Submit Completion Proof */}
-            {['ACCEPTED', 'IN_PROGRESS', 'COMPLETED'].includes(assignment.assignment_status) ? (
+            {/* Step 3 & 4: Submit BEFORE / AFTER Proof */}
+            {['ACCEPTED', 'IN_PROGRESS', 'COMPLETED'].includes(assignment.assignment_status) && !hasApprovedAfter ? (
               <form
                 id="verify-work"
                 onSubmit={(e) => void handleUploadEvidence(e)}
@@ -416,10 +601,10 @@ export const ContractorPortalPage: React.FC = () => {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <p className="text-sm font-medium text-[var(--ls-ink)]">
-                      3. Upload BEFORE &amp; AFTER photographs
+                      3 &amp; 4. Upload BEFORE &amp; AFTER photographs
                     </p>
                     <p className="text-xs text-[var(--ls-muted)]">
-                      Original photo files are required so server-side EXIF GPS (max {assignment.max_gps_distance_meters ?? 150} m from grievance location) and capture timestamps can be checked. Missing or out-of-range GPS is sent for manual officer review.
+                      Original photo files are required so server-side EXIF GPS (max {maxGpsMeters} m from grievance location) and capture timestamps can be checked. Missing or out-of-range GPS is flagged for manual officer review.
                     </p>
                   </div>
                   <button
@@ -446,10 +631,21 @@ export const ContractorPortalPage: React.FC = () => {
                           : 'border-[var(--ls-divider)] bg-[var(--ls-canvas)] text-[var(--ls-ink)] hover:bg-[var(--ls-hover)]'
                       }`}
                     >
-                      {role === 'BEFORE' ? 'BEFORE work photo' : 'AFTER work photo'}
+                      {role === 'BEFORE'
+                        ? `3. BEFORE work photo${hasBeforePhoto ? ' ✓' : ''}`
+                        : `4. AFTER work photo${hasAfterPhoto ? ' ✓' : ''}`}
                     </button>
                   ))}
                 </div>
+
+                {evidenceRole === 'AFTER' && !hasBeforePhoto ? (
+                  <p
+                    role="status"
+                    className="rounded-lg border border-[var(--ls-state-warning-border)] bg-[var(--ls-state-warning-bg)] px-3 py-2 text-xs text-[var(--ls-state-warning-fg)]"
+                  >
+                    Recommended: upload a <strong>BEFORE</strong> photo first so the officer can compare site condition before and after your work.
+                  </p>
+                ) : null}
 
                 {gpsError ? (
                   <p role="alert" className="text-xs text-amber-800">{gpsError}</p>
@@ -461,7 +657,10 @@ export const ContractorPortalPage: React.FC = () => {
                       type="file"
                       accept="image/jpeg,image/png,image/webp"
                       capture="environment"
-                      onChange={(e) => handleSelectPhoto(e.target.files?.[0] ?? null)}
+                      onChange={(e) => {
+                        handleSelectPhoto(e.target.files?.[0] ?? null)
+                        e.currentTarget.value = ''
+                      }}
                       className="sr-only"
                     />
                     {photoFile ? 'Retake live photo' : 'Open rear camera'}
@@ -470,18 +669,30 @@ export const ContractorPortalPage: React.FC = () => {
                     <input
                       type="file"
                       accept="image/jpeg,image/png,image/webp"
-                      onChange={(e) => handleSelectPhoto(e.target.files?.[0] ?? null)}
+                      onChange={(e) => {
+                        handleSelectPhoto(e.target.files?.[0] ?? null)
+                        e.currentTarget.value = ''
+                      }}
                       className="sr-only"
                     />
                     Choose image file
                   </label>
+                  {photoFile ? (
+                    <button
+                      type="button"
+                      onClick={() => handleSelectPhoto(null)}
+                      className="min-h-[44px] rounded-lg px-3 text-xs font-medium text-[var(--ls-muted)] underline hover:text-[var(--ls-ink)]"
+                    >
+                      Remove ({Math.max(1, Math.round(photoFile.size / 1024))} KB)
+                    </button>
+                  ) : null}
                 </div>
 
                 {photoPreviewUrl ? (
                   <div className="overflow-hidden rounded-lg border border-[var(--ls-divider)]">
                     <img
                       src={photoPreviewUrl}
-                      alt="Completion proof preview"
+                      alt={`${evidenceRole} proof preview`}
                       className="max-h-64 w-full object-cover"
                     />
                   </div>
@@ -491,7 +702,11 @@ export const ContractorPortalPage: React.FC = () => {
                   rows={2}
                   value={completionNotes}
                   onChange={(e) => setCompletionNotes(e.target.value)}
-                  placeholder="Describe the completed work and site condition"
+                  placeholder={
+                    evidenceRole === 'BEFORE'
+                      ? 'Describe the initial site condition before starting work'
+                      : 'Describe the completed work and site condition'
+                  }
                   className="w-full rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-canvas)] p-3 text-sm text-[var(--ls-ink)]"
                 />
                 <button
@@ -507,38 +722,51 @@ export const ContractorPortalPage: React.FC = () => {
             ) : null}
 
             {/* Submitted Proofs */}
-            {assignment.evidence && assignment.evidence.length > 0 ? (
+            {evidenceItems.length > 0 ? (
               <section className="space-y-2 rounded-xl border border-[var(--ls-divider)] bg-[var(--ls-canvas)] p-4 text-xs">
                 <p className="font-medium text-[var(--ls-ink)]">
-                  Submitted proofs ({assignment.evidence.length})
+                  Submitted proofs ({evidenceItems.length})
                 </p>
-                <ul className="space-y-1.5">
-                  {assignment.evidence.map((ev, idx) => (
-                    <li
-                      key={ev.id ?? idx}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 py-2"
-                    >
-                      <div className="min-w-0">
-                        <span className="mr-2 rounded border border-[var(--ls-divider)] bg-[var(--ls-canvas)] px-1.5 py-0.5 font-mono text-[10px] font-semibold">
-                          {ev.evidence_role || 'AFTER'}
-                        </span>
-                        <span className="truncate font-medium text-[var(--ls-ink)]">
-                          {ev.original_filename || `Proof ${idx + 1}`}
-                        </span>
-                        {ev.gps_verification_status ? (
-                          <span className="ml-2 font-mono text-[10px] tabular-nums text-[var(--ls-muted)]">
-                            {ev.gps_verification_status}
-                            {typeof ev.gps_distance_meters === 'number'
-                              ? ` (${Math.round(ev.gps_distance_meters)}m)`
-                              : ''}
-                          </span>
+                <ul className="space-y-2">
+                  {evidenceItems.map((ev, idx) => {
+                    const gps = gpsBadge(ev.gps_verification_status, ev.gps_distance_meters, maxGpsMeters)
+                    const vTone =
+                      ev.verification_status === 'APPROVED'
+                        ? 'success'
+                        : ev.verification_status === 'REJECTED'
+                          ? 'danger'
+                          : 'warning'
+                    return (
+                      <li
+                        key={ev.id ?? idx}
+                        className="space-y-1.5 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-surface)] px-3 py-2.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                            <span className="rounded border border-[var(--ls-divider)] bg-[var(--ls-canvas)] px-1.5 py-0.5 font-mono text-[10px] font-semibold">
+                              {ev.evidence_role || 'AFTER'}
+                            </span>
+                            <span className="truncate font-medium text-[var(--ls-ink)]">
+                              {ev.original_filename || `Proof ${idx + 1}`}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {gps ? <StatusBadge size="sm" label={gps.label} tone={gps.tone} /> : null}
+                            <StatusBadge
+                              size="sm"
+                              label={formatStatusLabel(ev.verification_status || 'PENDING_REVIEW')}
+                              tone={vTone}
+                            />
+                          </div>
+                        </div>
+                        {ev.review_reason ? (
+                          <p className="text-[11px] text-[var(--ls-ink-secondary)]">
+                            Officer note: {ev.review_reason}
+                          </p>
                         ) : null}
-                      </div>
-                      <span className="font-mono text-[11px] text-[var(--ls-muted)]">
-                        {formatStatusLabel(ev.verification_status || 'PENDING')}
-                      </span>
-                    </li>
-                  ))}
+                      </li>
+                    )
+                  })}
                 </ul>
               </section>
             ) : null}

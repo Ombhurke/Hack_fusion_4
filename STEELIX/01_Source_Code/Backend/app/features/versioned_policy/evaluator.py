@@ -31,7 +31,9 @@ from app.services.policy_update_service import (
     validate_policy_snapshot_dir,
 )
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
+from app.core.paths import resolve_repo_root
+
+REPO_ROOT = resolve_repo_root()
 DEFAULT_DEMO_DATE = date(2026, 12, 29)
 _PROTECTED_CATS_CACHE: dict[str, frozenset[str]] = {}
 

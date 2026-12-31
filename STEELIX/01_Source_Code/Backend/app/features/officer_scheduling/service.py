@@ -552,7 +552,7 @@ def list_schedule_workspace(
             (*scope_params, today),
         ).fetchall()
 
-    schedules = _hydrate_schedules(conn, actor.user_id, sched_rows)
+        schedules = _hydrate_schedules(conn, actor.user_id, sched_rows)
     total_conflicts = sum(1 for s in schedules if s.has_conflict)
     pending = [
         PendingFieldWorkCandidate(
@@ -742,7 +742,7 @@ def create_field_visit_schedule(
             (schedule_id,),
         ).fetchall()
 
-    return _hydrate_schedules(conn, actor.user_id, loaded)[0]
+        return _hydrate_schedules(conn, actor.user_id, loaded)[0]
 
 
 def reschedule_field_visit(
@@ -947,4 +947,4 @@ def reschedule_field_visit(
             (schedule_id,),
         ).fetchall()
 
-    return _hydrate_schedules(conn, actor.user_id, loaded)[0]
+        return _hydrate_schedules(conn, actor.user_id, loaded)[0]

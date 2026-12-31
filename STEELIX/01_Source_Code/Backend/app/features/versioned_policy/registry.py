@@ -19,7 +19,9 @@ from app.features.versioned_policy.contracts import (
 )
 from app.services.policy_update_service import validate_policy_snapshot_dir
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
+from app.core.paths import resolve_repo_root
+
+REPO_ROOT = resolve_repo_root()
 DEFAULT_POLICY_UPDATES_DIR = REPO_ROOT / "HackFusion_Policy_Updates"
 
 

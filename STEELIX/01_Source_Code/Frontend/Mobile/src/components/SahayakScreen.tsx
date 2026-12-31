@@ -624,7 +624,7 @@ export const SahayakScreen: React.FC<SahayakScreenProps> = ({
                 </div>
               ) : null}
 
-              {m.suggestedActions && m.suggestedActions.length > 0 ? (
+              {m.suggestedActions && m.suggestedActions.length > 0 && !hasDraft ? (
                 <div className="flex max-w-[92%] flex-wrap gap-1.5">
                   {m.suggestedActions.slice(0, 4).map((act, aIdx) => (
                     <button

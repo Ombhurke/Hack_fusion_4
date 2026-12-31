@@ -25,7 +25,9 @@ from app.core.config import Settings
 
 # ONE authoritative SQLite ledger shared with standalone `loksuno-voice/start.py`.
 DEFAULT_VOICE_BRIDGE_DB = Path(os.getenv("LOCALAPPDATA", str(Path.home()))) / "LokSunoVoice" / "calls.sqlite3"
-_LOKSUNO_VOICE_DIR = Path(__file__).resolve().parents[4] / "loksuno-voice"
+from app.core.paths import resolve_repo_root
+
+_LOKSUNO_VOICE_DIR = resolve_repo_root() / "loksuno-voice"
 
 
 def _load_planner_module() -> Any:

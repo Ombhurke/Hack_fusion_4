@@ -16,6 +16,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from app.core.paths import resolve_repo_root
 from typing import Any, Literal
 
 from app.features.ai_case.guardrails import redact_secrets
@@ -40,7 +41,7 @@ FeedbackKind = Literal[
 ]
 
 _DEFAULT_HISTORY_CSV = (
-    Path(__file__).resolve().parents[4] / "data" / "source" / "mock_grievance_history.csv"
+    resolve_repo_root() / "data" / "source" / "mock_grievance_history.csv"
 )
 
 

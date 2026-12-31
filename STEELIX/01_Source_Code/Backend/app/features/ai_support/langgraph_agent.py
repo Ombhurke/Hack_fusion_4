@@ -272,6 +272,16 @@ def _explicit_location_reuse_in_text(text: str) -> bool:
     return bool(_EXPLICIT_LOCATION_REUSE_RE.search(text or ""))
 
 
+_LOC_FACT_KEYS = frozenset({"locality", "taluka", "taluka_name", "jurisdiction_id"})
+_FALSE_PREFILL_CLAIM_RE = re.compile(
+    r"(?:pre[- ]?fill(?:ed|ing)?\s+(?:your|the)\s+(?:grievance\s+)?form"
+    r"|draft\s+is\s+(?:now\s+)?complete"
+    r"|form\s+is\s+(?:now\s+)?ready\s+and\s+has\s+been\s+pre[- ]?filled"
+    r"|click\s+submit\s+to\s+send\s+it)",
+    re.IGNORECASE,
+)
+
+
 def _loc_claim_key(taluka: str, locality: str) -> tuple[str, str]:
     return (_normalize_loc_text(taluka), _normalize_loc_text(locality))
 
@@ -708,11 +718,20 @@ def _apply_draft_patch_to_state(
         department_name=patch.department_name,
         catalog_snapshot=catalog_snapshot,
     )
+    cand_patch_tal = (patch.taluka_name or "").strip() or str(
+        patch.known_facts.get("taluka_name") or patch.known_facts.get("taluka") or ""
+    ).strip()
+    cand_patch_loc = (patch.locality or "").strip() or str(
+        patch.known_facts.get("locality") or ""
+    ).strip()
+    cand_patch_jur = (patch.jurisdiction_id or "").strip() or str(
+        patch.known_facts.get("jurisdiction_id") or ""
+    ).strip()
     loc_confirmed, loc_source, v_tal, v_loc, v_jur = verify_per_draft_location_evidence(
         target_draft=target_draft,
-        candidate_taluka=patch.taluka_name or "",
-        candidate_locality=patch.locality or "",
-        candidate_jurisdiction_id=patch.jurisdiction_id or "",
+        candidate_taluka=cand_patch_tal,
+        candidate_locality=cand_patch_loc,
+        candidate_jurisdiction_id=cand_patch_jur,
         location_evidence_text=patch.location_evidence_text,
         current_turn_text=current_turn_text,
         client_context=client_context,
@@ -720,11 +739,39 @@ def _apply_draft_patch_to_state(
         allow_cross_draft_reuse_from=reuse_source_draft,
     )
     next_facts = dict(target_draft.known_facts)
+    had_loc_fact = False
+    had_tal_fact = False
+    had_jur_fact = False
     for fk, fv in patch.known_facts.items():
         clean_k = str(fk).strip()[:64]
         clean_v = str(fv).strip()[:300]
         if clean_k and clean_v:
+            # Never store unverified location strings in known_facts where they mislead later turns.
+            k_low = clean_k.lower()
+            if k_low in _LOC_FACT_KEYS:
+                if k_low == "locality":
+                    had_loc_fact = True
+                elif k_low in {"taluka", "taluka_name"}:
+                    had_tal_fact = True
+                elif k_low == "jurisdiction_id":
+                    had_jur_fact = True
+                continue
             next_facts[clean_k] = clean_v
+    if had_loc_fact:
+        if v_loc:
+            next_facts["locality"] = v_loc[:300]
+        else:
+            next_facts.pop("locality", None)
+    if had_tal_fact:
+        if v_tal:
+            next_facts["taluka_name"] = v_tal[:300]
+        else:
+            next_facts.pop("taluka_name", None)
+    if had_jur_fact:
+        if v_jur:
+            next_facts["jurisdiction_id"] = v_jur[:300]
+        else:
+            next_facts.pop("jurisdiction_id", None)
     if len(next_facts) > 20:
         next_facts = dict(list(next_facts.items())[-20:])
 
@@ -3210,6 +3257,9 @@ class SupportTurnLangGraphRunner:
                 clean_k = str(k).strip()[:64]
                 clean_v = str(v).strip()[:300]
                 if clean_k and clean_v:
+                    # Defer location keys until after verify_per_draft_location_evidence runs.
+                    if clean_k.lower() in _LOC_FACT_KEYS:
+                        continue
                     merged_facts[clean_k] = clean_v
             if len(merged_facts) > 20:
                 merged_facts = dict(list(merged_facts.items())[-20:])
@@ -3289,6 +3339,19 @@ class SupportTurnLangGraphRunner:
             cand_tal_check = prev_draft_state.taluka_name
             cand_loc_check = prev_draft_state.locality
             cand_jur_check = prev_draft_state.jurisdiction_id
+        # Fall back to LLM known_facts only when no explicit draft_patches were emitted
+        # (prevents flat source-draft known_facts from leaking across drafts).
+        if not patches:
+            if not cand_tal_check:
+                cand_tal_check = str(
+                    llm_response.known_facts.get("taluka_name")
+                    or llm_response.known_facts.get("taluka")
+                    or ""
+                ).strip()
+            if not cand_loc_check:
+                cand_loc_check = str(llm_response.known_facts.get("locality") or "").strip()
+            if not cand_jur_check:
+                cand_jur_check = str(llm_response.known_facts.get("jurisdiction_id") or "").strip()
 
         (
             resolved_location_confirmed,
@@ -3364,17 +3427,41 @@ class SupportTurnLangGraphRunner:
 
             # Declarative backend completeness gate: never allow ready_to_prefill without a
             # location confirmed for THIS incident (never silently reuse unconfirmed suggestions).
-            if not resolved_location_confirmed and (
+            has_confirmed_taluka_now = bool((verified_tal_val or verified_jur_val).strip())
+            if (
+                not resolved_location_confirmed
+                or (resolved_location_confirmed and verified_loc_val and not has_confirmed_taluka_now)
+            ) and (
                 grievance_draft.ready_to_prefill
                 or llm_response.draft_stage == "ready_to_prefill"
                 or client_action in {"prompt_evidence_upload", "prefill_grievance_form"}
             ):
-                blocked_for_unconfirmed_location = True
+                blocked_for_unconfirmed_location = not resolved_location_confirmed
+                blocked_for_missing_taluka = bool(
+                    resolved_location_confirmed and not has_confirmed_taluka_now
+                )
                 grievance_draft = None
                 client_action = "none"
-                if (
-                    "exact location" not in final_reply.lower()
-                    and "taluka" not in final_reply.lower()
+                has_false_claim = bool(_FALSE_PREFILL_CLAIM_RE.search(final_reply))
+                if blocked_for_missing_taluka:
+                    tal_hint = (
+                        (cc_ctx.saved_taluka_name or "").strip() if cc_ctx else ""
+                    )
+                    tal_prompt = (
+                        f"I have noted {verified_loc_val}. Before I pre-fill your form, "
+                        f"please confirm the exact Taluka in Nanded district"
+                        + (f" (should I use {tal_hint}?)" if tal_hint else "")
+                        + " or tap Use live location."
+                    )
+                    if has_false_claim or "?" not in final_reply:
+                        final_reply = tal_prompt
+                elif (
+                    has_false_claim
+                    or "?" not in final_reply
+                    or (
+                        "exact location" not in final_reply.lower()
+                        and "taluka" not in final_reply.lower()
+                    )
                 ):
                     if suggested_loc_clean or suggested_tal_clean:
                         suggestion_label = ", ".join(
@@ -3385,19 +3472,23 @@ class SupportTurnLangGraphRunner:
                             )
                             if p
                         )
-                        final_reply = (
-                            f"{final_reply.rstrip()} Before I pre-fill the form, please confirm "
-                            f"the exact location (village/ward, landmark, and Taluka) for this "
-                            f"issue — should I use your saved suggestion ({suggestion_label}), a "
-                            "different location, or check your live GPS location?"
+                        prompt_text = (
+                            f"Before I pre-fill the form, please confirm the exact location "
+                            f"(village/ward, landmark, and Taluka) for this issue — should I use "
+                            f"your saved suggestion ({suggestion_label}), a different location, or "
+                            "check your live GPS location?"
                         )
                     else:
-                        final_reply = (
-                            f"{final_reply.rstrip()} Before I pre-fill the form, could you share "
-                            "the exact location (village/ward, landmark, and Taluka) where this "
-                            "issue is happening — or let me know if you want to share your live "
-                            "GPS location?"
+                        prompt_text = (
+                            "Before I pre-fill the form, could you share the exact location "
+                            "(village/ward, landmark, and Taluka) where this issue is happening "
+                            "— or let me know if you want to share your live GPS location?"
                         )
+                    final_reply = (
+                        prompt_text
+                        if has_false_claim
+                        else f"{final_reply.rstrip()} {prompt_text}"
+                    )
             elif client_action in {"prompt_evidence_upload", "prefill_grievance_form"}:
                 grievance_draft = grievance_draft.model_copy(update={"ready_to_prefill": True})
             if (
@@ -3804,6 +3895,26 @@ class SupportTurnLangGraphRunner:
                 ):
                     merged_facts["description"] = gd_desc[:2000]
 
+            if not patches and not suppressed_source_preview_for_new_draft and not auto_forked_new_issue:
+                flat_fact_keys = {str(k).strip().lower() for k in llm_response.known_facts}
+                if "locality" in flat_fact_keys:
+                    if verified_loc_val and not clear_loc:
+                        merged_facts["locality"] = verified_loc_val[:300]
+                    else:
+                        merged_facts.pop("locality", None)
+                if "taluka_name" in flat_fact_keys or "taluka" in flat_fact_keys:
+                    if verified_tal_val and not clear_loc:
+                        merged_facts["taluka_name"] = verified_tal_val[:300]
+                    else:
+                        merged_facts.pop("taluka_name", None)
+                if "jurisdiction_id" in flat_fact_keys:
+                    if verified_jur_val and not clear_loc:
+                        merged_facts["jurisdiction_id"] = verified_jur_val[:300]
+                    else:
+                        merged_facts.pop("jurisdiction_id", None)
+            elif clear_loc:
+                for lk in _LOC_FACT_KEYS:
+                    merged_facts.pop(lk, None)
             if patched_inactive_only:
                 # Active draft was NOT targeted by any patch in this turn — preserve it verbatim.
                 next_draft_state = prev_draft_state

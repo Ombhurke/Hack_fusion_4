@@ -21,7 +21,9 @@ from typing import Any
 
 import psycopg
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
+from app.core.paths import resolve_repo_root
+
+REPO_ROOT = resolve_repo_root()
 DEFAULT_MANIFEST_PATH = REPO_ROOT / "data" / "manifests" / "source-data-manifest.json"
 
 EXPECTED_COLUMNS: dict[str, list[str]] = {

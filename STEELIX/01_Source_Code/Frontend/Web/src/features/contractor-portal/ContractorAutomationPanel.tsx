@@ -546,6 +546,9 @@ export const ContractorAutomationPanel: React.FC<ContractorAutomationPanelProps>
                     >
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
+                            {ev.evidence_role || 'AFTER'}
+                          </span>
                           <span className="font-medium text-slate-900">{ev.original_filename}</span>
                           <StatusBadge
                             label={ev.verification_status}
@@ -554,9 +557,11 @@ export const ContractorAutomationPanel: React.FC<ContractorAutomationPanelProps>
                         </div>
                         <p className="text-[11px] text-slate-500">
                           Submitted {formatDateTime(ev.submitted_at)} ·{' '}
-                          {ev.gps_latitude !== null && ev.gps_longitude !== null
-                            ? `GPS: ${ev.gps_latitude}, ${ev.gps_longitude} (${ev.gps_source})`
-                            : 'GPS metadata unavailable'}
+                          {ev.gps_verification_status
+                            ? `${ev.gps_verification_status}${typeof ev.gps_distance_meters === 'number' ? ` (${Math.round(ev.gps_distance_meters)}m / 150m)` : ''}`
+                            : ev.gps_latitude !== null && ev.gps_longitude !== null
+                              ? `GPS: ${ev.gps_latitude}, ${ev.gps_longitude} (${ev.gps_source})`
+                              : 'GPS metadata unavailable'}
                         </p>
                         {ev.review_reason ? (
                           <p className="text-[11px] text-slate-600">Review note: {ev.review_reason}</p>
@@ -579,7 +584,9 @@ export const ContractorAutomationPanel: React.FC<ContractorAutomationPanelProps>
                               onClick={() => void handleVerifyEvidence(ev.id, 'APPROVE')}
                               className="rounded bg-emerald-700 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-800"
                             >
-                              Approve &amp; Resolve
+                              {(ev.evidence_role || 'AFTER') === 'BEFORE'
+                                ? 'Approve BEFORE'
+                                : 'Approve & Resolve'}
                             </button>
                             <button
                               type="button"

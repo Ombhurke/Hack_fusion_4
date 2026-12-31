@@ -37,6 +37,7 @@ export const CitizenReceiptPage: React.FC = () => {
   const token = params.get('token') || ''
 
   const [data, setData] = useState<ReceiptData | null>(null)
+  const [imgExpired, setImgExpired] = useState(false)
   const [loading, setLoading] = useState(Boolean(ref && token))
   const [error, setError] = useState<string | null>(null)
   const [isResolved, setIsResolved] = useState<'yes' | 'no' | 'unsure' | 'none'>('none')
@@ -65,7 +66,10 @@ export const CitizenReceiptPage: React.FC = () => {
         return (await res.json()) as ReceiptData
       })
       .then((json) => {
-        if (active) setData(json)
+        if (active) {
+          setData(json)
+          setImgExpired(false)
+        }
       })
       .catch((err: unknown) => {
         if (active) setError(err instanceof Error ? err.message : 'Unable to load receipt.')
@@ -170,22 +174,36 @@ export const CitizenReceiptPage: React.FC = () => {
             {data.evidence ? (
               <section className="space-y-2">
                 <h3 className="text-sm font-medium text-[var(--ls-ink)]">
-                  Verified completion evidence
+                  Verified AFTER completion photograph
                 </h3>
                 {data.evidence.image_redacted_for_privacy ? (
                   <p className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-canvas)] p-3 text-xs text-[var(--ls-muted)]">
                     Photo hidden to protect privacy on this sensitive grievance.
                   </p>
-                ) : data.evidence.after_image_url ? (
+                ) : data.evidence.after_image_url && !imgExpired ? (
                   <img
                     src={data.evidence.after_image_url}
-                    alt="Verified completion photograph"
+                    alt="Verified AFTER completion photograph"
+                    onError={() => setImgExpired(true)}
                     className="max-h-72 w-full rounded-xl border border-[var(--ls-divider)] object-cover"
                   />
                 ) : (
-                  <p className="text-xs text-[var(--ls-muted)]">
-                    Completion record: {data.evidence.filename} ({data.evidence.verification_status})
-                  </p>
+                  <div className="space-y-2 rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-canvas)] p-3 text-xs text-[var(--ls-muted)]">
+                    <p>
+                      {imgExpired
+                        ? 'This temporary photo preview link expired.'
+                        : `Completion record: ${data.evidence.filename} (${data.evidence.verification_status})`}
+                    </p>
+                    {imgExpired ? (
+                      <button
+                        type="button"
+                        onClick={() => window.location.reload()}
+                        className="font-medium text-[var(--ls-brand)] underline"
+                      >
+                        Reload receipt to view photo
+                      </button>
+                    ) : null}
+                  </div>
                 )}
                 <p className="text-xs text-[var(--ls-muted)]">
                   Location source: {data.evidence.gps_source}

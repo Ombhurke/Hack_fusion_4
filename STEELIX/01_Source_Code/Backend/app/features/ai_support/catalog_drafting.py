@@ -6,6 +6,7 @@ import csv
 import re
 from functools import lru_cache
 from pathlib import Path
+from app.core.paths import resolve_repo_root
 
 from app.features.ai_support.schemas import PrefilledGrievanceDraft
 
@@ -135,7 +136,7 @@ _FALLBACK_CATALOG: list[dict[str, str]] = [
 def load_category_master_rows() -> tuple[dict[str, str], ...]:
     """Load official Category Master rows from CSV cleanly without failing if missing."""
     csv_path = (
-        Path(__file__).resolve().parents[4] / "data" / "source" / "grievance_category_master.csv"
+        resolve_repo_root() / "data" / "source" / "grievance_category_master.csv"
     )
     if not csv_path.exists():
         return tuple(_FALLBACK_CATALOG)

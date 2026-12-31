@@ -14,6 +14,7 @@ import hashlib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from app.core.paths import resolve_repo_root
 from typing import Any, Literal
 
 from app.features.department_ai.classification_service import sanitize_safe_summary
@@ -34,7 +35,7 @@ TriggerType = Literal[
 RiskLevel = Literal["LOW", "MEDIUM", "HIGH", "CRITICAL", "UNKNOWN"]
 
 _DEFAULT_HISTORY_CSV = (
-    Path(__file__).resolve().parents[4] / "data" / "source" / "mock_grievance_history.csv"
+    resolve_repo_root() / "data" / "source" / "mock_grievance_history.csv"
 )
 
 

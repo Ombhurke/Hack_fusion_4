@@ -23,6 +23,7 @@ import re
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from app.core.paths import resolve_backend_dir, resolve_repo_root
 from typing import Any, Literal
 
 from app.features.ai_case.guardrails import redact_secrets
@@ -39,10 +40,10 @@ UsageRole = Literal["resolution_precedent", "classification_example_only"]
 # Unicode-aware tokenizer preserving ASCII words and Devanagari (Marathi/Hindi) scripts.
 _TOKEN_RE = re.compile(r"[A-Za-z0-9\u0900-\u097F]{2,}")
 _DEFAULT_HISTORY_CSV = (
-    Path(__file__).resolve().parents[4] / "data" / "source" / "mock_grievance_history.csv"
+    resolve_repo_root() / "data" / "source" / "mock_grievance_history.csv"
 )
 _DEFAULT_VECTOR_INDEX_PATH = (
-    Path(__file__).resolve().parents[3] / "data" / "generated" / "historical_embeddings.json"
+    resolve_backend_dir() / "data" / "generated" / "historical_embeddings.json"
 )
 
 # Conservative relevance thresholds (explicit abstention below threshold).

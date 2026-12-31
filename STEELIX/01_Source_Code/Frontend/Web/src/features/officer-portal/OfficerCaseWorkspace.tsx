@@ -42,6 +42,7 @@ import {
 import { V4CoordinationPanel } from '../v4-portals/V4CoordinationPanel'
 import { AiProposalsCard } from './AiProposalsCard'
 import { AuditComparisonSection } from './AuditComparisonPanel'
+import { ContractorEvidenceReviewSection } from './ContractorEvidenceReviewSection'
 import { isOverdue } from './caseDates'
 import { type B6OperationalEvent } from './b6OperationalEvents'
 import { humanize } from './operations/format'
@@ -88,6 +89,7 @@ export interface OfficerCaseWorkspaceProps {
 
 interface OfficerCaseDetailMetadata {
   version?: number
+  canonical_status?: string
   raw_complaint_text?: string | null
   incident_date?: string | null
   incident_duration?: string | null
@@ -186,6 +188,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
     note: string
   } | null>(null)
   const [reviewBusy, setReviewBusy] = useState(false)
+  const [contractorEvidenceCount, setContractorEvidenceCount] = useState(0)
 
   // Read-only work timeline
   const [replayTimeline, setReplayTimeline] = useState<OperationalReplayResponse | null>(null)
@@ -242,6 +245,22 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
     setV4RefreshTick((t) => t + 1)
     onCaseUpdated?.()
   }, [onCaseUpdated])
+
+  // Clear stale case metadata & evidence previews when switching grievances.
+  useEffect(() => {
+    setCaseDetailMeta(null)
+    setPreviewMap({})
+    setCaseAttachments([])
+    setReviewingEvidence(null)
+    setContractorEvidenceCount(0)
+  }, [item.tracking_ref])
+
+  // Refresh case version/status whenever the officer returns to this browser tab.
+  useEffect(() => {
+    const handleFocus = () => setV4RefreshTick((t) => t + 1)
+    window.addEventListener('focus', handleFocus)
+    return () => window.removeEventListener('focus', handleFocus)
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -497,7 +516,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
   })
   const nextStepKey = getNextStepKeyFromStage(stage.key)
 
-  const status = v4Snapshot?.officialStatus ?? item.canonical_status
+  const status = v4Snapshot?.officialStatus ?? caseDetailMeta?.canonical_status ?? item.canonical_status
   const overdue = isOverdue({ ...item, canonical_status: status })
   const dueParts = item.sla_due_at ? splitCaseDateParts(item.sla_due_at, language) : null
 
@@ -1227,6 +1246,14 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                 <StatusBadge size="sm" label="Contractor" tone="success" />
               </div>
 
+              <ContractorEvidenceReviewSection
+                trackingRef={item.tracking_ref}
+                grievanceId={item.id}
+                refreshToken={v4RefreshTick}
+                onMutated={handleMutated}
+                onCountChange={setContractorEvidenceCount}
+              />
+
               {(v4Snapshot?.evidenceItems ?? []).length > 0 ? (
                 <ul className="space-y-2">
                   {(v4Snapshot?.evidenceItems ?? []).map((ei) => {
@@ -1374,7 +1401,8 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
                 />
               ) : null}
 
-              {(v4Snapshot?.evidenceItems ?? []).length === 0 &&
+              {contractorEvidenceCount === 0 &&
+              (v4Snapshot?.evidenceItems ?? []).length === 0 &&
               (resolutionCtx?.attempts ?? []).flatMap((a) => a.evidence ?? []).length === 0 ? (
                 <p className="rounded-lg border border-[var(--ls-divider)] bg-[var(--ls-canvas)] px-3.5 py-3 text-xs text-[var(--ls-muted)]">
                   No files
@@ -1450,6 +1478,7 @@ export const OfficerCaseWorkspace: React.FC<OfficerCaseWorkspaceProps> = ({
         caseVersion={caseDetailMeta?.version}
         variant="footer"
         onDecisionCommitted={handleMutated}
+        onConflictRefreshed={handleMutated}
       />
     </section>
   )

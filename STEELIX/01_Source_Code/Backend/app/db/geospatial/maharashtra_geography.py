@@ -18,7 +18,9 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-_REPO_ROOT = Path(__file__).resolve().parents[4]
+from app.core.paths import resolve_repo_root
+
+_REPO_ROOT = resolve_repo_root()
 _GEO_DIR = _REPO_ROOT / "data" / "geospatial"
 _DISTRICTS_JSON = _GEO_DIR / "maharashtra_districts_lgd.json"
 _SUBDISTRICTS_JSON = _GEO_DIR / "maharashtra_subdistricts_lgd.json"

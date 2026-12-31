@@ -7,7 +7,9 @@ from typing import Annotated, Any, Literal
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
-_REPO_ROOT = Path(__file__).resolve().parents[3]
+from app.core.paths import resolve_repo_root
+
+_REPO_ROOT = resolve_repo_root()
 _DEFAULT_CORS_ORIGINS = [
     "http://localhost:5173",
     "http://127.0.0.1:5173",

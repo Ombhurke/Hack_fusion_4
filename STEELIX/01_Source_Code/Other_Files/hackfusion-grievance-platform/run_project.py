@@ -30,8 +30,13 @@ import urllib.request
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent
-BACKEND_DIR = REPO_ROOT / "backend"
-FRONTEND_DIR = REPO_ROOT / "frontend"
+_SOURCE_CODE_ROOT = REPO_ROOT.parent.parent
+if (_SOURCE_CODE_ROOT / "Backend").is_dir() and (_SOURCE_CODE_ROOT / "Frontend" / "Web").is_dir():
+    BACKEND_DIR = _SOURCE_CODE_ROOT / "Backend"
+    FRONTEND_DIR = _SOURCE_CODE_ROOT / "Frontend" / "Web"
+else:
+    BACKEND_DIR = REPO_ROOT / "backend"
+    FRONTEND_DIR = REPO_ROOT / "frontend"
 EXTENSION_DIR = REPO_ROOT / "extension"
 
 BACKEND_HOST = "127.0.0.1"

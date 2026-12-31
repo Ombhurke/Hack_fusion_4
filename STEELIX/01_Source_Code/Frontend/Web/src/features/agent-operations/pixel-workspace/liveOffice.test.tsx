@@ -444,4 +444,89 @@ describe('AdminLiveOfficePage', () => {
     expect(mutatingCalls).toHaveLength(0)
     fetchSpy.mockRestore()
   })
+
+  it('renders accessible workstation strip including Field & Visit and degraded Meta WA notice', async () => {
+    const base = makeSnapshot('id-D002', 'D002', 'Water Supply', 'LS-D002-1')
+    base.stations.push({
+      station_id: 'field_ops',
+      label: 'Field & Contractor Desk',
+      availability: 'ready',
+      unavailable_reason: null,
+      active_count: 1,
+      queue_count: 1,
+      waiting_count: 0,
+      history_count: 2,
+      archived_count: 0,
+      is_employee_here: false,
+      current_activity_label: 'Accepted',
+      active_tracking_ref: 'LS-D005-1',
+      capabilities: [],
+    })
+    mockFetchSnapshot.mockResolvedValueOnce(base)
+    mockFetchStationDetail.mockImplementation(async (deptId, stationId) => {
+      const code = deptId === 'id-D001' ? 'D001' : 'D002'
+      if (stationId === 'field_ops') {
+        return {
+          ...makeStationDetail(code, 'field_ops'),
+          label: 'Field & Contractor Desk',
+          live: [
+            {
+              item_id: 'ca:1',
+              title: 'Ramesh Electricals',
+              case_id: `case-${code}`,
+              tracking_ref: `LS-${code}-1`,
+              canonical_status: 'ASSIGNED',
+              workflow_phase: null,
+              epoch: null,
+              worker_job_state: null,
+              activity_label: 'Accepted',
+              status: 'ACCEPTED',
+              started_at: '2026-12-31T01:53:00Z',
+              updated_at: '2026-12-31T01:54:00Z',
+              blocker: null,
+              source_table: 'app.contractor_assignments',
+              source_id: '1',
+              link_path: null,
+              metadata: { visit: '2027-01-01 10:00–12:00' },
+            },
+          ],
+        }
+      }
+      const d = makeStationDetail(code, stationId)
+      if (stationId === 'comms') {
+        d.capabilities = [
+          {
+            capability_id: 'comms.whatsapp.meta_cloud',
+            station_id: 'comms',
+            label: 'Meta WhatsApp Cloud Coordination',
+            contract_version: '1.0.0',
+            availability: 'degraded',
+            reason: 'Missing META_WHATSAPP_PHONE_NUMBER_ID in this backend environment.',
+            channel: 'whatsapp',
+            provider: 'meta_cloud',
+          },
+        ]
+      }
+      return d
+    })
+
+    render(<AdminLiveOfficePage />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('navigation', { name: /Workstation counters/i })).toBeInTheDocument()
+    })
+
+    // Click the Field & Visit button inside the accessible workstation strip
+    fireEvent.click(
+      screen.getByRole('navigation', { name: /Workstation counters/i }).querySelector('button:nth-of-type(5)')!,
+    )
+    await waitFor(() => {
+      expect(screen.getByText('Ramesh Electricals')).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /Communications PC/i }))
+    await waitFor(() => {
+      expect(screen.getByText(/META_WHATSAPP_PHONE_NUMBER_ID/i)).toBeInTheDocument()
+    })
+  })
 })

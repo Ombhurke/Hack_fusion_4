@@ -5,9 +5,10 @@ from __future__ import annotations
 import csv
 from dataclasses import dataclass
 from pathlib import Path
+from app.core.paths import resolve_repo_root
 
 _DEFAULT_DIRECTORY_CSV = (
-    Path(__file__).resolve().parents[4] / "data" / "source" / "department_directory.csv"
+    resolve_repo_root() / "data" / "source" / "department_directory.csv"
 )
 
 

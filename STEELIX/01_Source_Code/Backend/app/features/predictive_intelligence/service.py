@@ -48,7 +48,9 @@ from app.features.sla.risk import (
 
 logger = logging.getLogger("loksuno.predictive_intelligence")
 
-_REPO_ROOT = Path(__file__).resolve().parents[4]
+from app.core.paths import resolve_repo_root
+
+_REPO_ROOT = resolve_repo_root()
 DEFAULT_ARTIFACT_DIR = _REPO_ROOT / "data" / "processed" / "ml_artifacts" / "sla_breach_demo_v2"
 DEFAULT_ARTIFACTS_ROOT = _REPO_ROOT / "data" / "processed" / "ml_artifacts"
 DEFAULT_HISTORY_CSV = _REPO_ROOT / "data" / "source" / "mock_grievance_history.csv"

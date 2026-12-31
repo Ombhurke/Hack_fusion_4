@@ -18,7 +18,11 @@ from app.features.department_ai.live_office_routes import (
 )
 from app.features.department_ai.live_office_service import (
     CAPABILITY_REGISTRY,
+    STATION_LABELS,
+    STATION_ORDER,
     LiveOfficeService,
+    _mask_phone,
+    _safe_table_query,
     map_activity_to_station_and_label,
 )
 
@@ -116,6 +120,107 @@ def test_activity_mapping_keeps_waiting_and_failure_off_avatar() -> None:
     assert map_activity_to_station_and_label(
         canonical_status="SUBMITTED", job_status="LEASED", job_type="classify_and_route"
     ) == ("intake", "Classifying Issue")
+
+
+def test_field_ops_station_and_automation_capabilities() -> None:
+    assert "field_ops" in STATION_ORDER
+    assert STATION_LABELS["field_ops"] == "Field & Contractor Desk"
+
+    by_id = {c.capability_id: c for c in CAPABILITY_REGISTRY}
+    assert "field_ops.contractor_dispatch" in by_id
+    assert "comms.whatsapp.meta_cloud" in by_id
+    assert "comms.voice.fallback" in by_id
+    assert "comms.email.transactional" in by_id
+
+    meta = by_id["comms.whatsapp.meta_cloud"]
+    assert meta.check_availability(
+        {
+            "whatsapp_provider": "meta_cloud",
+            "whatsapp_enabled": True,
+            "whatsapp_send_enabled": True,
+            "meta_whatsapp_has_token": True,
+            "meta_whatsapp_has_phone_id": False,
+        }
+    )[0] == "degraded"
+    assert meta.check_availability(
+        {
+            "whatsapp_provider": "meta_cloud",
+            "whatsapp_enabled": True,
+            "whatsapp_send_enabled": True,
+            "meta_whatsapp_has_token": True,
+            "meta_whatsapp_has_phone_id": True,
+            "whatsapp_active_windows": 2,
+        }
+    ) == ("ready", None)
+    assert meta.check_availability(
+        {"whatsapp_provider": "meta_cloud", "whatsapp_enabled": False}
+    )[0] == "not_configured"
+
+    voice = by_id["comms.voice.fallback"]
+    assert voice.check_availability({"voice_integration_enabled": False})[0] == "not_configured"
+    assert (
+        voice.check_availability(
+            {
+                "voice_integration_enabled": True,
+                "voice_has_el_key": True,
+                "voice_live_calls_enabled": False,
+            }
+        )[0]
+        == "degraded"
+    )
+    assert (
+        voice.check_availability(
+            {
+                "voice_integration_enabled": True,
+                "voice_has_el_key": True,
+                "voice_live_calls_enabled": True,
+            }
+        )
+        == ("ready", None)
+    )
+
+    email_tx = by_id["comms.email.transactional"]
+    assert (
+        email_tx.check_availability({"email_delivery_mode": "sandbox", "email_has_resend": True})[0]
+        == "degraded"
+    )
+    assert (
+        email_tx.check_availability({"email_delivery_mode": "live", "email_has_resend": True})
+        == ("ready", None)
+    )
+
+    assert map_activity_to_station_and_label(event_type="contractor.assigned") == (
+        "field_ops",
+        "Contractor Event",
+    )
+    assert map_activity_to_station_and_label(event_type="field_visit.scheduled") == (
+        "field_ops",
+        "Visit Scheduled",
+    )
+    assert _mask_phone("+919022434807") == "+91******4807"
+    assert _mask_phone("123") == "****"
+
+
+def test_safe_table_query_rolls_back_savepoint_on_error() -> None:
+    calls: list[str] = []
+
+    class FakeConn:
+        def execute(self, sql: str, _params: tuple = ()):
+            calls.append(sql)
+            if sql.startswith("SELECT"):
+                raise RuntimeError("missing table")
+            return SimpleNamespace(fetchall=lambda: [])
+
+    assert _safe_table_query(FakeConn(), "sp_test", "SELECT 1") == []
+    assert calls[0] == "SAVEPOINT sp_test"
+    assert "ROLLBACK TO SAVEPOINT sp_test" in calls
+    assert "RELEASE SAVEPOINT sp_test" in calls
+
+
+def test_field_ops_route_enforces_platform_admin() -> None:
+    client = _make_test_app("officer")
+    resp = client.get("/api/v1/admin/live-office/departments/D005/stations/field_ops")
+    assert resp.status_code == 403
 
 
 def test_capability_registry_exposes_whatsapp_slot_as_not_available() -> None:

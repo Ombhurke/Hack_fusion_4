@@ -31,11 +31,11 @@ export const OFFICE_STATION_LAYOUT: readonly OfficeStationLayout[] = [
   {
     stationId: 'intake',
     shortLabel: 'Intake Desk',
-    x: 44,
-    y: 52,
-    width: 176,
+    x: 26,
+    y: 50,
+    width: 152,
     height: 102,
-    avatarX: 132,
+    avatarX: 102,
     avatarY: 174,
     corridorY: CORRIDOR_NORTH_Y,
     zone: 'north',
@@ -43,11 +43,11 @@ export const OFFICE_STATION_LAYOUT: readonly OfficeStationLayout[] = [
   {
     stationId: 'evidence',
     shortLabel: 'Evidence Lab',
-    x: 248,
-    y: 52,
-    width: 176,
+    x: 190,
+    y: 50,
+    width: 152,
     height: 102,
-    avatarX: 336,
+    avatarX: 266,
     avatarY: 174,
     corridorY: CORRIDOR_NORTH_Y,
     zone: 'north',
@@ -55,11 +55,11 @@ export const OFFICE_STATION_LAYOUT: readonly OfficeStationLayout[] = [
   {
     stationId: 'memory',
     shortLabel: 'Memory Library',
-    x: 452,
-    y: 52,
-    width: 184,
+    x: 354,
+    y: 50,
+    width: 152,
     height: 102,
-    avatarX: 544,
+    avatarX: 430,
     avatarY: 174,
     corridorY: CORRIDOR_NORTH_Y,
     zone: 'north',
@@ -67,11 +67,23 @@ export const OFFICE_STATION_LAYOUT: readonly OfficeStationLayout[] = [
   {
     stationId: 'contacts',
     shortLabel: 'Contacts',
-    x: 664,
-    y: 52,
+    x: 518,
+    y: 50,
     width: 152,
     height: 102,
-    avatarX: 740,
+    avatarX: 594,
+    avatarY: 174,
+    corridorY: CORRIDOR_NORTH_Y,
+    zone: 'north',
+  },
+  {
+    stationId: 'field_ops',
+    shortLabel: 'Field & Visit',
+    x: 682,
+    y: 50,
+    width: 152,
+    height: 102,
+    avatarX: 758,
     avatarY: 174,
     corridorY: CORRIDOR_NORTH_Y,
     zone: 'north',
@@ -79,11 +91,11 @@ export const OFFICE_STATION_LAYOUT: readonly OfficeStationLayout[] = [
   {
     stationId: 'queue',
     shortLabel: 'Queue Board',
-    x: 44,
+    x: 26,
     y: 298,
-    width: 176,
+    width: 187,
     height: 118,
-    avatarX: 132,
+    avatarX: 120,
     avatarY: 280,
     corridorY: CORRIDOR_SOUTH_Y,
     zone: 'south',
@@ -91,11 +103,11 @@ export const OFFICE_STATION_LAYOUT: readonly OfficeStationLayout[] = [
   {
     stationId: 'comms',
     shortLabel: 'Comms PC',
-    x: 248,
+    x: 233,
     y: 298,
-    width: 184,
+    width: 187,
     height: 118,
-    avatarX: 340,
+    avatarX: 326,
     avatarY: 280,
     corridorY: CORRIDOR_SOUTH_Y,
     zone: 'south',
@@ -103,11 +115,11 @@ export const OFFICE_STATION_LAYOUT: readonly OfficeStationLayout[] = [
   {
     stationId: 'feedback',
     shortLabel: 'Citizen Feedback',
-    x: 460,
+    x: 440,
     y: 298,
-    width: 168,
+    width: 187,
     height: 118,
-    avatarX: 544,
+    avatarX: 534,
     avatarY: 280,
     corridorY: CORRIDOR_SOUTH_Y,
     zone: 'south',
@@ -115,11 +127,11 @@ export const OFFICE_STATION_LAYOUT: readonly OfficeStationLayout[] = [
   {
     stationId: 'officer_review',
     shortLabel: 'Officer Review',
-    x: 656,
+    x: 647,
     y: 298,
-    width: 160,
+    width: 187,
     height: 118,
-    avatarX: 736,
+    avatarX: 740,
     avatarY: 280,
     corridorY: CORRIDOR_SOUTH_Y,
     zone: 'south',
@@ -165,7 +177,7 @@ export function computeWalkPath(fromStation: StationId, toStation: StationId): O
   if (from.corridorY === to.corridorY) {
     pts.push({ x: to.avatarX, y: to.corridorY })
   } else {
-    // Route around center AI hub desk via left (x=236) or right (x=640) vertical aisle
+    // Route around center AI hub desk via left (x=234) or right (x=644) vertical aisle
     const useLeftAisle = from.avatarX + to.avatarX < OFFICE_VIEWBOX.width
     const aisleX = useLeftAisle ? 234 : 644
     pts.push({ x: aisleX, y: from.corridorY })
@@ -192,17 +204,30 @@ export function formatStatusTone(
   status: string,
 ): 'success' | 'warning' | 'danger' | 'info' | 'neutral' {
   const s = status.toUpperCase()
-  if (s === 'READY' || s === 'COMPLETED' || s === 'APPROVED' || s === 'ACTIVE' || s === 'SUCCEEDED') {
+  if (
+    s === 'READY' ||
+    s === 'COMPLETED' ||
+    s === 'APPROVED' ||
+    s === 'ACTIVE' ||
+    s === 'SUCCEEDED' ||
+    s === 'ACCEPTED' ||
+    s === 'SENT' ||
+    s === 'DELIVERED' ||
+    s === 'READ'
+  ) {
     return 'success'
   }
   if (
     s === 'WAITING' ||
     s === 'PENDING' ||
     s === 'PENDING_REVIEW' ||
+    s === 'PENDING_CONFIRMATION' ||
+    s === 'PROVIDER_NOT_CONFIGURED' ||
     s === 'EMPTY_RECALL' ||
     s === 'NOT_CONFIGURED' ||
     s === 'DEGRADED' ||
     s === 'STALE' ||
+    s === 'RESCHEDULED' ||
     s === 'RESOLUTION_PENDING_REVIEW' ||
     s === 'TRIAGE_PENDING'
   ) {
@@ -214,11 +239,19 @@ export function formatStatusTone(
     s === 'BLOCKED' ||
     s === 'REJECTED' ||
     s === 'REVOKED' ||
+    s === 'CANCELLED' ||
     s === 'OFFLINE'
   ) {
     return 'danger'
   }
-  if (s === 'LEASED' || s === 'RUNNING' || s === 'IN_PROGRESS' || s === 'ASSIGNED' || s === 'QUEUED') {
+  if (
+    s === 'LEASED' ||
+    s === 'RUNNING' ||
+    s === 'IN_PROGRESS' ||
+    s === 'ASSIGNED' ||
+    s === 'QUEUED' ||
+    s === 'SCHEDULED'
+  ) {
     return 'info'
   }
   return 'neutral'

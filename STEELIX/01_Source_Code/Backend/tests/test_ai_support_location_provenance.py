@@ -165,3 +165,83 @@ def test_user_confirmed_suggestion_allows_ready_to_prefill_with_provenance() -> 
     assert draft.location_confirmed is True
     assert draft.location_source == "user_confirmed_suggestion"
     assert out["next_draft_state"].stage == "ready_to_prefill"
+
+
+def test_known_facts_locality_is_grounded_and_false_prefill_claim_is_replaced() -> None:
+    runner = _make_runner()
+    # Turn 1: citizen gives locality with space before comma, without naming taluka.
+    llm_turn1 = SupportLLMResponse(
+        intent="support.submission_guidance",
+        confidence_band="high",
+        clarification_needed=True,
+        reply="Would you like to add a photo before I prefill?",
+        draft_stage="gathering_info",
+        client_action="none",
+        known_facts={
+            "category_id": "C004",
+            "category_name": "Water Supply",
+            "locality": "Vishnupuri, near SGGS College",
+            "taluka_name": "Nanded",
+        },
+    )
+    payload1 = SendSupportMessageRequest(
+        content="Vishnupuri , near SGGS college",
+        client_context=ClientSupportContext(
+            saved_taluka_name="Nanded",
+            saved_locality="vishnu puri",
+            location_suggestion_source="saved_profile_suggestion",
+            location_suggestion_confirmed=False,
+        ),
+    )
+    state1 = _make_state(llm_response=llm_turn1, payload=payload1)
+    out1 = asyncio.run(runner._node_compose_and_guide(state1))  # type: ignore[arg-type]
+    ds1 = out1["next_draft_state"]
+    assert ds1.locality == "Vishnupuri, near SGGS College"
+    assert ds1.location_confirmed is True
+    assert ds1.taluka_name == ""
+    assert "taluka_name" not in ds1.known_facts
+
+    # Turn 2: LLM prematurely claims "has been pre-filled" without confirmed taluka.
+    llm_turn2 = SupportLLMResponse(
+        intent="support.submission_guidance",
+        confidence_band="high",
+        clarification_needed=False,
+        reply=(
+            "Your grievance form is ready and has been pre-filled with all the details. "
+            "Please review the form and click submit to send it officially."
+        ),
+        draft_stage="ready_to_prefill",
+        client_action="prefill_grievance_form",
+        grievance_draft=PrefilledGrievanceDraft(
+            title="Low water supply in Vishnupuri",
+            description="Irregular low water supply near SGGS college for two days.",
+            category_id="C004",
+            category_name="Water Supply",
+            subcategory="Irregular water supply",
+            department_name="Water Supply Department",
+            locality="Vishnupuri, near SGGS College",
+            taluka_name="",
+            ready_to_prefill=True,
+        ),
+    )
+    payload2 = SendSupportMessageRequest(
+        content="Go ahead and fill the form and submit it too",
+        client_context=ClientSupportContext(
+            saved_taluka_name="Nanded",
+            saved_locality="vishnu puri",
+            location_suggestion_source="saved_profile_suggestion",
+            location_suggestion_confirmed=False,
+        ),
+    )
+    state2 = _make_state(llm_response=llm_turn2, payload=payload2)
+    session2 = state2["session"]
+    session2.conversation_state.draft_state = ds1  # type: ignore[union-attr]
+    session2.conversation_state.drafts = {ds1.draft_id: ds1}  # type: ignore[union-attr]
+    session2.conversation_state.active_draft_id = ds1.draft_id  # type: ignore[union-attr]
+    out2 = asyncio.run(runner._node_compose_and_guide(state2))  # type: ignore[arg-type]
+    assert out2["grievance_draft"] is None
+    assert out2["client_action"] == "none"
+    assert "has been pre-filled" not in out2["final_reply"].lower()
+    assert "Vishnupuri, near SGGS College" in out2["final_reply"]
+    assert "taluka" in out2["final_reply"].lower()
+    assert out2["next_draft_state"].locality == "Vishnupuri, near SGGS College"

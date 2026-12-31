@@ -7,11 +7,17 @@ import sys
 
 here = Path(__file__).resolve().parent
 if len(sys.argv) != 2:
-    raise SystemExit("Pass the path to hackfusion-grievance-platform as the only argument.")
-app = Path(sys.argv[1]).resolve()
-if not (app / "backend/app/features/versioned_policy/evaluator.py").is_file():
-    raise SystemExit("Use the original or reassembled application folder.")
-sys.path[:0] = [str(app / "backend"), str(app)]
+    raise SystemExit("Pass the path to STEELIX/01_Source_Code (or hackfusion-grievance-platform) as the only argument.")
+arg_path = Path(sys.argv[1]).resolve()
+if (arg_path / "Backend/app/features/versioned_policy/evaluator.py").is_file():
+    backend_dir = arg_path / "Backend"
+    app = arg_path / "Other_Files/hackfusion-grievance-platform"
+elif (arg_path / "backend/app/features/versioned_policy/evaluator.py").is_file():
+    backend_dir = arg_path / "backend"
+    app = arg_path
+else:
+    raise SystemExit("Use STEELIX/01_Source_Code or the reassembled application folder.")
+sys.path[:0] = [str(backend_dir), str(app)]
 from app.features.versioned_policy.evaluator import evaluate_effective_policy, load_policy_snapshot
 
 samples = json.loads((here / "Sample_Test_Data/policy_examples.json").read_text(encoding="utf8"))

@@ -6,7 +6,9 @@ import importlib.util
 import sys
 from pathlib import Path
 
-_REPO_ROOT = Path(__file__).resolve().parents[4]
+from app.core.paths import resolve_repo_root
+
+_REPO_ROOT = resolve_repo_root()
 if importlib.util.find_spec("contracts") is None and str(_REPO_ROOT) not in sys.path:
     sys.path.append(str(_REPO_ROOT))
 

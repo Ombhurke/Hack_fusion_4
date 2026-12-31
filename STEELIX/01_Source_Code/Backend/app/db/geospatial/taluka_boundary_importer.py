@@ -28,7 +28,9 @@ from shapely.geometry import LineString, MultiPolygon, mapping, shape
 from shapely.ops import linemerge, polygonize, unary_union
 from shapely.validation import explain_validity
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
+from app.core.paths import resolve_repo_root
+
+REPO_ROOT = resolve_repo_root()
 GEOSPATIAL_DIR = REPO_ROOT / "data" / "geospatial"
 RAW_OSM_PATH = GEOSPATIAL_DIR / "raw" / "osm_overpass_nanded_16_talukas_raw.json"
 NORMALIZED_GEOJSON_PATH = GEOSPATIAL_DIR / "nanded_talukas_verified.geojson"

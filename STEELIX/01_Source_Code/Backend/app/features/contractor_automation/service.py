@@ -460,6 +460,7 @@ def _dispatch_citizen_stage_notifications(
 def _hydrate_assignments(
     conn: Connection[Any],
     raw_rows: list[tuple[Any, ...]],
+    settings: Settings | None = None,
 ) -> list[ContractorAssignmentItem]:
     if not raw_rows:
         return []
@@ -496,6 +497,10 @@ def _hydrate_assignments(
         )
 
     ev_by_a: dict[uuid.UUID, list[ContractorCompletionEvidenceItem]] = {}
+    coords_cache: dict[uuid.UUID, tuple[float | None, float | None, bool]] = {}
+    from app.features.contractor_automation.safety_helpers import evaluate_gps_proximity
+
+    max_dist = float(getattr(settings, "evidence_max_gps_distance_meters", 150.0)) if settings is not None else 150.0
     for er in conn.execute(
         """
         SELECT id, assignment_id, grievance_id, original_filename, verified_mime_type,
@@ -507,6 +512,18 @@ def _hydrate_assignments(
         """,
         (a_ids,),
     ).fetchall():
+        ev_role, ev_clean_notes = _parse_evidence_role_and_notes(er[10])
+        g_uid = er[2]
+        if g_uid not in coords_cache:
+            coords_cache[g_uid] = _lookup_grievance_coords(conn, g_uid)
+        c_lat, c_lon, _c_sens = coords_cache[g_uid]
+        prox = evaluate_gps_proximity(
+            photo_lat=er[7],
+            photo_lon=er[8],
+            case_lat=c_lat,
+            case_lon=c_lon,
+            max_radius_meters=max_dist,
+        )
         ev_by_a.setdefault(er[1], []).append(
             ContractorCompletionEvidenceItem(
                 id=er[0],
@@ -519,7 +536,10 @@ def _hydrate_assignments(
                 gps_latitude=er[7],
                 gps_longitude=er[8],
                 gps_source=er[9],
-                completion_notes=er[10] or "",
+                gps_distance_meters=prox.distance_meters,
+                gps_verification_status=prox.status,
+                evidence_role=ev_role,  # type: ignore[arg-type]
+                completion_notes=ev_clean_notes,
                 verification_status=er[11],
                 review_reason=er[12],
                 reviewed_at=er[13],
@@ -797,7 +817,15 @@ def ensure_department_worker_assignment_in_tx(
     conf_hours = max(1, int(getattr(settings, "contractor_confirmation_timeout_hours", 2)))
     conf_dl = now + timedelta(hours=conf_hours)
     res_dl = sla_due_at if (sla_due_at is not None and sla_due_at > now) else now + timedelta(days=2)
-    clean_instructions = (work_instructions or "Inspect and resolve assigned grievance.").strip()
+    raw_instructions = (work_instructions or "").strip()
+    if len(raw_instructions) < 5:
+        fallback_base = f"Inspect and resolve assigned grievance ({grievance_id})."
+        clean_instructions = (
+            f"{fallback_base} (Note: {raw_instructions})" if raw_instructions else fallback_base
+        )
+    else:
+        clean_instructions = raw_instructions
+    clean_instructions = clean_instructions[:600]
     token_hash = _hash_token(secrets.token_urlsafe(32))
     idem_key = f"auto-assign:{grievance_id}:{worker_id}"
 
@@ -2161,6 +2189,21 @@ def upload_completion_evidence(
     if not raw_bytes:
         raise HTTPException(status_code=422, detail="Uploaded photo cannot be empty.")
     norm_role = _normalize_evidence_role(evidence_role)
+    if (device_latitude is None) != (device_longitude is None):
+        raise HTTPException(
+            status_code=422,
+            detail="Both device latitude and longitude are required when sending GPS coordinates.",
+        )
+    if device_latitude is not None and device_longitude is not None:
+        import math
+
+        if (
+            not math.isfinite(float(device_latitude))
+            or not math.isfinite(float(device_longitude))
+            or not (-90.0 <= float(device_latitude) <= 90.0)
+            or not (-180.0 <= float(device_longitude) <= 180.0)
+        ):
+            raise HTTPException(status_code=422, detail="Invalid GPS coordinate bounds.")
 
     # Verify auth (token OR scoped officer)
     if actor is None:
@@ -2217,6 +2260,28 @@ def upload_completion_evidence(
             status_code=409,
             detail=f"Cannot upload completion photos while assignment is {a_status}.",
         )
+    if cur_g_status in {"RESOLVED", "CLOSED"}:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Cannot upload completion photos after grievance is {cur_g_status}.",
+        )
+    with open_backend_service_transaction(settings) as chk_conn:
+        if hasattr(chk_conn, "pgconn"):
+            already_approved_after = chk_conn.execute(
+                """
+                SELECT 1 FROM app.contractor_completion_evidence
+                WHERE assignment_id = %s
+                  AND verification_status = 'APPROVED'
+                  AND upper(COALESCE(completion_notes, '')) NOT LIKE '[BEFORE]%%'
+                LIMIT 1;
+                """,
+                (assignment_id,),
+            ).fetchone()
+            if already_approved_after is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="AFTER completion evidence has already been approved for this assignment.",
+                )
 
     # Extract EXIF GPS + capture timestamp + integrity BEFORE any metadata stripping!
     from app.features.contractor_automation.transports import extract_exif_metadata_from_image_bytes
@@ -2451,7 +2516,8 @@ def verify_completion_evidence(
             SELECT e.id, e.assignment_id, e.grievance_id, g.tracking_ref, g.department_id,
                    g.jurisdiction_id, g.status, g.citizen_user_id, d.department_name,
                    e.original_filename, e.gps_latitude, e.gps_longitude, e.gps_source,
-                   a.field_visit_schedule_id, fc.email, fc.whatsapp_phone
+                   a.field_visit_schedule_id, fc.email, fc.whatsapp_phone,
+                   e.completion_notes, e.verification_status
             FROM app.contractor_completion_evidence e
             JOIN app.contractor_assignments a ON a.id = e.assignment_id
             JOIN app.grievances g ON g.id = e.grievance_id
@@ -2482,10 +2548,49 @@ def verify_completion_evidence(
             sched_id,
             con_email,
             con_phone,
-        ) = row
+        ) = row[:16]
+        ev_raw_notes = row[16] if len(row) > 16 else ""
+        ev_cur_status = str(row[17]) if len(row) > 17 and row[17] else "PENDING_REVIEW"
+        ev_role, _ = _parse_evidence_role_and_notes(ev_raw_notes)
         actor_role = _authorize_dept_jurisdiction(conn, actor.user_id, dept_id, jur_id)
+        if ev_cur_status != "PENDING_REVIEW":
+            raise HTTPException(
+                status_code=409,
+                detail=f"Evidence has already been {ev_cur_status.lower()}.",
+            )
 
-        if payload.decision == "APPROVE":
+        case_lat, case_lon, _ = _lookup_grievance_coords(conn, g_id)
+        from app.features.contractor_automation.safety_helpers import evaluate_gps_proximity
+
+        prox = evaluate_gps_proximity(
+            photo_lat=gps_lat,
+            photo_lon=gps_lon,
+            case_lat=case_lat,
+            case_lon=case_lon,
+            max_radius_meters=float(getattr(settings, "evidence_max_gps_distance_meters", 150.0)),
+        )
+
+        if payload.decision == "APPROVE" and ev_role == "BEFORE":
+            # Approving a BEFORE photo verifies baseline condition only — it MUST NOT
+            # resolve the grievance or send the citizen a completion receipt!
+            ev_upd = conn.execute(
+                """
+                UPDATE app.contractor_completion_evidence
+                SET verification_status = 'APPROVED',
+                    reviewed_by_officer_id = %s,
+                    review_reason = %s,
+                    reviewed_at = now()
+                WHERE id = %s
+                RETURNING id, assignment_id, grievance_id, original_filename, verified_mime_type,
+                          file_size_bytes, sha256, gps_latitude, gps_longitude, gps_source,
+                          completion_notes, verification_status, review_reason, reviewed_at,
+                          submitted_at;
+                """,
+                (actor.user_id, reason or "BEFORE photo reviewed and approved.", ev_id),
+            ).fetchone()
+            assert ev_upd is not None
+            audit_action = "contractor.before_evidence_approved"
+        elif payload.decision == "APPROVE":
             target_status = payload.target_terminal_status
             ev_upd = conn.execute(
                 """
@@ -2621,35 +2726,36 @@ def verify_completion_evidence(
             ).fetchone()
             assert ev_upd is not None
 
-            conn.execute(
-                """
-                UPDATE app.contractor_assignments
-                SET assignment_status = 'IN_PROGRESS',
-                    completed_at = NULL,
-                    updated_at = now()
-                WHERE id = %s;
-                """,
-                (aid,),
-            )
-            if str(cur_g_status) not in {"IN_PROGRESS", "RESOLVED", "CLOSED"}:
+            if ev_role == "AFTER":
                 conn.execute(
                     """
-                    UPDATE app.grievances
-                    SET status = 'IN_PROGRESS', updated_at = now()
+                    UPDATE app.contractor_assignments
+                    SET assignment_status = 'IN_PROGRESS',
+                        completed_at = NULL,
+                        updated_at = now()
                     WHERE id = %s;
                     """,
-                    (g_id,),
+                    (aid,),
                 )
-                conn.execute(
-                    """
-                    INSERT INTO app.grievance_status_history (
-                        grievance_id, from_status, to_status, changed_by_user_id,
-                        actor_kind, reason_code, safe_note
+                if str(cur_g_status) not in {"IN_PROGRESS", "RESOLVED", "CLOSED"}:
+                    conn.execute(
+                        """
+                        UPDATE app.grievances
+                        SET status = 'IN_PROGRESS', updated_at = now()
+                        WHERE id = %s;
+                        """,
+                        (g_id,),
                     )
-                    VALUES (%s, %s, 'IN_PROGRESS', %s, %s, 'EVIDENCE_REJECTED_REWORK', %s);
-                    """,
-                    (g_id, cur_g_status, actor.user_id, actor_role, reason),
-                )
+                    conn.execute(
+                        """
+                        INSERT INTO app.grievance_status_history (
+                            grievance_id, from_status, to_status, changed_by_user_id,
+                            actor_kind, reason_code, safe_note
+                        )
+                        VALUES (%s, %s, 'IN_PROGRESS', %s, %s, 'EVIDENCE_REJECTED_REWORK', %s);
+                        """,
+                        (g_id, cur_g_status, actor.user_id, actor_role, reason),
+                    )
 
             rework_msg = (
                 f"LokSuno Evidence Rejected [{tracking_ref}]: Officer requested rework ({reason}). "
@@ -2749,7 +2855,11 @@ def verify_completion_evidence(
                     actor_user_id=actor.user_id,
                     actor_role=actor_role,
                 )
-            audit_action = "contractor.evidence_rejected"
+            audit_action = (
+                "contractor.before_evidence_rejected"
+                if ev_role == "BEFORE"
+                else "contractor.evidence_rejected"
+            )
 
         record_audit_event(
             conn,
@@ -2768,7 +2878,7 @@ def verify_completion_evidence(
         schedule_citizen_lifecycle_notification,
     )
 
-    if payload.decision == "APPROVE":
+    if payload.decision == "APPROVE" and ev_role == "AFTER":
         schedule_citizen_lifecycle_notification(
             settings,
             grievance_id=g_id,
@@ -2777,7 +2887,7 @@ def verify_completion_evidence(
             note=reason or "Work verified and resolved by the reviewing officer.",
             dedupe_key=f"cit:resolved:{ev_id}",
         )
-    else:
+    elif payload.decision == "REJECT" and ev_role == "AFTER":
         schedule_citizen_lifecycle_notification(
             settings,
             grievance_id=g_id,
@@ -2798,7 +2908,10 @@ def verify_completion_evidence(
         gps_latitude=ev_upd[7],
         gps_longitude=ev_upd[8],
         gps_source=ev_upd[9],
-        completion_notes=ev_upd[10] or "",
+        gps_distance_meters=prox.distance_meters,
+        gps_verification_status=prox.status,
+        evidence_role=ev_role,  # type: ignore[arg-type]
+        completion_notes=_parse_evidence_role_and_notes(ev_upd[10])[1],
         verification_status=ev_upd[11],
         review_reason=ev_upd[12],
         reviewed_at=ev_upd[13],
@@ -3743,6 +3856,7 @@ def get_citizen_completion_receipt(
             FROM app.contractor_completion_evidence
             WHERE grievance_id = %s::uuid
               AND verification_status = 'APPROVED'
+              AND upper(COALESCE(completion_notes, '')) NOT LIKE '[BEFORE]%%'
             ORDER BY reviewed_at DESC NULLS LAST, submitted_at DESC
             LIMIT 1;
             """,
@@ -3758,13 +3872,13 @@ def get_citizen_completion_receipt(
                     settings=settings,
                     bucket=str(ev[1]),
                     object_key=str(ev[2]),
-                    expires_in=int(settings.evidence_signed_url_ttl_seconds),
+                    expires_in_seconds=int(settings.evidence_signed_url_ttl_seconds),
                 )
             except Exception:
                 after_image_url = None
         evidence_summary = {
             "evidence_id": str(ev[0]),
-            "filename": str(ev[3] or "completion_photo"),
+            "filename": "Protected evidence" if protected else str(ev[3] or "completion_photo"),
             "gps_source": str(ev[6] or "unavailable"),
             "gps_available": ev[4] is not None and ev[5] is not None,
             "verification_status": str(ev[7]),

@@ -150,9 +150,7 @@ export const WorkstationInspector: React.FC<WorkstationInspectorProps> = ({
                 className={`rounded border px-2 py-0.5 font-mono text-[10px] ${
                   cap.availability === 'ready'
                     ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                    : cap.availability === 'not_configured'
-                      ? 'border-amber-200 bg-amber-50 text-amber-900'
-                      : 'border-slate-200 bg-slate-50 text-slate-700'
+                    : 'border-slate-200 bg-slate-50 text-slate-600'
                 }`}
               >
                 {cap.provider
@@ -211,8 +209,8 @@ export const WorkstationInspector: React.FC<WorkstationInspectorProps> = ({
         {loading && !detail ? (
           <div role="status" className="space-y-2 py-4 text-[var(--ls-muted)]">
             <p>Loading {selectedStationLabel ?? 'workstation'} records…</p>
-            <div className="h-3 w-2/3 animate-pulse rounded bg-slate-200" />
-            <div className="h-3 w-1/2 animate-pulse rounded bg-slate-200" />
+            <div className="h-3 w-2/3 rounded bg-slate-100" />
+            <div className="h-3 w-1/2 rounded bg-slate-100" />
           </div>
         ) : error ? (
           <div className="space-y-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-rose-900">
@@ -231,22 +229,6 @@ export const WorkstationInspector: React.FC<WorkstationInspectorProps> = ({
           <p className="text-[var(--ls-muted)]">Select a workstation on the floor plan.</p>
         ) : (
           <div className="space-y-3">
-            {/* Honest unavailability notices for unplugged capabilities (e.g. WhatsApp slot) */}
-            {detail.capabilities
-              .filter((c) => c.availability !== 'ready' && c.reason)
-              .map((cap) => (
-                <div
-                  key={`notice-${cap.capability_id}`}
-                  role="status"
-                  className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-700"
-                >
-                  <div className="font-medium text-slate-900">
-                    {cap.label} ({cap.availability.replace('_', ' ')})
-                  </div>
-                  <p className="mt-0.5">{cap.reason}</p>
-                </div>
-              ))}
-
             {activeTab === 'live' ? (
               filteredLive.length === 0 ? (
                 <p className="text-[var(--ls-muted)]">
@@ -624,6 +606,29 @@ export const WorkstationInspector: React.FC<WorkstationInspectorProps> = ({
                   ) : null}
                 </div>
               )
+            ) : null}
+
+            {/* Quiet footer notes for optional/paused adapters (kept honest, never loud banners) */}
+            {detail.capabilities.some((c) => c.availability !== 'ready' && c.reason) ? (
+              <div className="space-y-1.5 border-t border-[var(--ls-divider)] pt-3">
+                <div className="text-[11px] font-medium text-[var(--ls-muted)]">
+                  Channel notes
+                </div>
+                {detail.capabilities
+                  .filter((c) => c.availability !== 'ready' && c.reason)
+                  .map((cap) => (
+                    <div
+                      key={`notice-${cap.capability_id}`}
+                      role="status"
+                      className="rounded border border-slate-200 bg-slate-50/80 px-2.5 py-1.5 text-[11px] text-slate-600"
+                    >
+                      <span className="font-medium text-slate-800">{cap.label}</span>
+                      <span className="mx-1 text-slate-400">·</span>
+                      <span>{cap.availability.replace('_', ' ')}</span>
+                      <p className="mt-0.5 text-[10.5px]">{cap.reason}</p>
+                    </div>
+                  ))}
+              </div>
             ) : null}
           </div>
         )}

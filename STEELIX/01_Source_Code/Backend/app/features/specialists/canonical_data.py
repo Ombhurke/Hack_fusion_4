@@ -22,7 +22,9 @@ from pathlib import Path
 from statistics import mean, median
 from typing import Literal
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
+from app.core.paths import resolve_repo_root
+
+REPO_ROOT = resolve_repo_root()
 SOURCE_DATA_DIR = REPO_ROOT / "data" / "source"
 
 CATEGORY_MASTER_CSV = SOURCE_DATA_DIR / "grievance_category_master.csv"

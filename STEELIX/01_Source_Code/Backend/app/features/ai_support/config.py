@@ -11,7 +11,9 @@ from dotenv import dotenv_values
 from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-_REPO_ROOT = Path(__file__).resolve().parents[4]
+from app.core.paths import resolve_repo_root
+
+_REPO_ROOT = resolve_repo_root()
 GEMINI_OPENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1"
 

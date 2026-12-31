@@ -11,7 +11,9 @@ import {
   formatOfficerWelcomeMessage,
   OFFICER_WELCOME_TEMPLATES,
 } from './officerWelcome'
+import { LokSunoApiError } from '../../services/loksunoApi'
 import * as authService from '../../services/authService'
+import * as statusTransitionsApi from '../status-transitions/api'
 import * as group2Api from './group2Api'
 
 vi.mock('../../services/authService', async (importOriginal) => {
@@ -435,5 +437,185 @@ describe('Group 2 Officer Command Center UI', () => {
     })
     fireEvent.click(option)
     expect(contractorTrigger).toHaveTextContent('Ramesh Contractor — Water Repair Alpha')
+  })
+
+  it('retries Accept once when background v4 triage bumps SUBMITTED v1 to TRIAGE_PENDING v2', async () => {
+    const allowedSpy = vi
+      .spyOn(statusTransitionsApi, 'fetchAllowedTransitions')
+      .mockResolvedValue({
+        grievance_id: 'gid-1',
+        tracking_ref: 'LS-2026-104F9E45',
+        current_status: 'TRIAGE_PENDING',
+        current_label: 'Under Review',
+        version: 2,
+        auto_resolution_allowed: false,
+        allowed_transitions: [
+          { to_status: 'NEEDS_CLARIFICATION', label: 'Needs Clarification', requires_reason: true },
+          { to_status: 'ASSIGNED', label: 'Assigned', requires_reason: false },
+        ],
+      })
+    const commitSpy = vi
+      .spyOn(statusTransitionsApi, 'commitStatusTransition')
+      .mockRejectedValueOnce(new LokSunoApiError(409, 'Version conflict: expected 1, current is 2.'))
+      .mockResolvedValueOnce({
+        grievance_id: 'gid-1',
+        tracking_ref: 'LS-2026-104F9E45',
+        from_status: 'TRIAGE_PENDING',
+        to_status: 'ASSIGNED',
+        status_label: 'Assigned',
+        version: 3,
+        status_history_id: 'h-1',
+        resolved_at: null,
+        closed_at: null,
+        updated_at: new Date().toISOString(),
+      })
+    const onCommitted = vi.fn()
+
+    render(
+      <Wrap>
+        <OfficerReviewDecisionBar
+          grievanceRefOrId="LS-2026-104F9E45"
+          canonicalStatus="SUBMITTED"
+          departmentId="dept-1"
+          caseVersion={1}
+          variant="footer"
+          onDecisionCommitted={onCommitted}
+        />
+      </Wrap>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Accept for Processing' }))
+    fireEvent.change(screen.getByLabelText(/Note \(optional\)/i), {
+      target: { value: 'working' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+
+    await waitFor(() => {
+      expect(onCommitted).toHaveBeenCalledTimes(1)
+    })
+    expect(allowedSpy).toHaveBeenCalled()
+    expect(commitSpy).toHaveBeenCalledTimes(2)
+    expect(commitSpy).toHaveBeenNthCalledWith(
+      2,
+      'LS-2026-104F9E45',
+      expect.objectContaining({
+        to_status: 'ASSIGNED',
+        reason_code: 'OFFICER_ACCEPTED_FOR_PROCESSING',
+        safe_note: 'working',
+        expected_version: 2,
+      }),
+    )
+    expect(screen.getByText(/Grievance accepted and moved to ASSIGNED/i)).toBeInTheDocument()
+  })
+
+  it('does not auto-retry Accept when another officer concurrently changed the status to ASSIGNED', async () => {
+    vi.spyOn(statusTransitionsApi, 'fetchAllowedTransitions').mockResolvedValue({
+      grievance_id: 'gid-1',
+      tracking_ref: 'LS-2026-CONC-1',
+      current_status: 'ASSIGNED',
+      current_label: 'Assigned',
+      version: 2,
+      auto_resolution_allowed: false,
+      allowed_transitions: [
+        { to_status: 'IN_PROGRESS', label: 'In Progress', requires_reason: false },
+      ],
+    })
+    const commitSpy = vi
+      .spyOn(statusTransitionsApi, 'commitStatusTransition')
+      .mockRejectedValueOnce(new LokSunoApiError(409, 'Version conflict: expected 1, current is 2.'))
+    const onConflict = vi.fn()
+
+    render(
+      <Wrap>
+        <OfficerReviewDecisionBar
+          grievanceRefOrId="LS-2026-CONC-1"
+          canonicalStatus="SUBMITTED"
+          departmentId="dept-1"
+          caseVersion={1}
+          variant="footer"
+          onConflictRefreshed={onConflict}
+        />
+      </Wrap>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Accept for Processing' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Case updated concurrently \(now Assigned, v2\)/i),
+      ).toBeInTheDocument()
+    })
+    expect(commitSpy).toHaveBeenCalledTimes(1)
+    expect(onConflict).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not auto-retry Reject on 409 and updates expected_version for the next click', async () => {
+    vi.spyOn(statusTransitionsApi, 'fetchAllowedTransitions').mockResolvedValue({
+      grievance_id: 'gid-1',
+      tracking_ref: 'LS-2026-REJ-409',
+      current_status: 'TRIAGE_PENDING',
+      current_label: 'Under Review',
+      version: 2,
+      auto_resolution_allowed: false,
+      allowed_transitions: [
+        { to_status: 'ASSIGNED', label: 'Assigned', requires_reason: false },
+      ],
+    })
+    const rejSpy = vi
+      .spyOn(group2Api, 'rejectInvalidGrievance')
+      .mockRejectedValueOnce(new LokSunoApiError(409, 'Version conflict: expected 1, current is 2.'))
+      .mockResolvedValueOnce({
+        grievance_id: 'gid-1',
+        tracking_ref: 'LS-2026-REJ-409',
+        action: 'REJECTED_INVALID',
+        canonical_status: 'CLOSED',
+        status_label: 'Closed',
+        department_id: 'dept-1',
+        department_name: 'Water Supply',
+        category_id: 'C002',
+        version: 3,
+        audit_event_id: 'aud-1',
+        updated_at: new Date().toISOString(),
+      })
+    const onConflict = vi.fn()
+    const onCommitted = vi.fn()
+
+    render(
+      <Wrap>
+        <OfficerReviewDecisionBar
+          grievanceRefOrId="LS-2026-REJ-409"
+          canonicalStatus="SUBMITTED"
+          departmentId="dept-1"
+          caseVersion={1}
+          onConflictRefreshed={onConflict}
+          onDecisionCommitted={onCommitted}
+        />
+      </Wrap>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
+    fireEvent.change(screen.getByLabelText(/Reason for rejecting/i), {
+      target: { value: 'Duplicate of existing complaint already resolved.' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Case updated concurrently \(now Under Review, v2\)/i),
+      ).toBeInTheDocument()
+    })
+    expect(rejSpy).toHaveBeenCalledTimes(1)
+    expect(onConflict).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+    await waitFor(() => {
+      expect(onCommitted).toHaveBeenCalledTimes(1)
+    })
+    expect(rejSpy).toHaveBeenNthCalledWith(
+      2,
+      'LS-2026-REJ-409',
+      expect.objectContaining({ expected_version: 2 }),
+    )
   })
 })
