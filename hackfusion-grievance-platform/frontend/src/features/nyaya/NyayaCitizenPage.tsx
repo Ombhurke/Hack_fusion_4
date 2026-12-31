@@ -39,7 +39,8 @@ export const NyayaCitizenPage: React.FC = () => {
     try {
       const h = await fetchNyayaHealth()
       setHealth(h)
-      if (!h.module1_enabled) {
+      const isEnabled = Boolean(h.intake_enabled ?? h.module1_enabled)
+      if (!isEnabled) {
         setCases([])
         return
       }
@@ -138,7 +139,7 @@ export const NyayaCitizenPage: React.FC = () => {
       showEmergencyCall={false}
     >
       <div className="space-y-4">
-        {health && !health.module1_enabled && (
+        {health && !(health.intake_enabled ?? health.module1_enabled) && (
           <InlineNotice
             tone="warning"
             title="Confidential intake is currently disabled"
@@ -181,7 +182,7 @@ export const NyayaCitizenPage: React.FC = () => {
               className="w-full rounded border border-[var(--ls-border-strong)] bg-white p-2.5 text-sm"
               placeholder="Share only what you feel safe sharing..."
             />
-            <Button type="submit" variant="primary" disabled={submitting || !health?.module1_enabled}>
+            <Button type="submit" variant="primary" disabled={submitting || !(health?.intake_enabled ?? health?.module1_enabled)}>
               {submitting ? 'Submitting privately…' : 'Submit Confidentially'}
             </Button>
           </form>

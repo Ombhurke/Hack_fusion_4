@@ -6,13 +6,15 @@
 import { featureAuthFetch } from '../sharedAuthFetch'
 
 export interface NyayaHealthResponse {
-  module1_enabled: boolean
+  intake_enabled?: boolean
+  module1_enabled?: boolean
   module2_enabled?: boolean
   module3_enabled?: boolean
   module4_enabled?: boolean
   module5_enabled?: boolean
   live_referrals_enabled?: boolean
   storage_mode?: string
+  invariants?: Record<string, boolean>
 }
 
 export interface NyayaProtectedCaseCitizenView {
@@ -238,7 +240,11 @@ export async function submitCitizenOutcomeResponse(
 // Module 2 — Officer Queue, Notes, Conflicts, Officers & Directory
 export async function fetchMyAssignedNyayaCases(): Promise<NyayaAssignedCaseSummary[]> {
   const res = await featureAuthFetch('/nyaya/coordination/my-assigned-cases')
-  return parseJsonOrThrow<NyayaAssignedCaseSummary[]>(res, 'Could not load assigned protected cases')
+  const data = await parseJsonOrThrow<
+    NyayaAssignedCaseSummary[] | { cases?: NyayaAssignedCaseSummary[]; items?: NyayaAssignedCaseSummary[] }
+  >(res, 'Could not load assigned protected cases')
+  if (Array.isArray(data)) return data
+  return data.cases ?? data.items ?? []
 }
 
 export async function fetchCasePrivateNotes(caseId: string): Promise<NyayaPrivateNote[]> {
@@ -353,7 +359,7 @@ export async function decideNyayaRecommendation(
   decisionNote: string,
 ): Promise<unknown> {
   const res = await featureAuthFetch(
-    `/nyaya/assistant/recommendations/${encodeURIComponent(recommendationId)}/decide`,
+    `/nyaya/assistant/recommendations/${encodeURIComponent(recommendationId)}/decision`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

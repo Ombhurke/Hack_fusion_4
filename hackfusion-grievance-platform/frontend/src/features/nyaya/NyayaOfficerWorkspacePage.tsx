@@ -72,7 +72,7 @@ export const NyayaOfficerWorkspacePage: React.FC<NyayaOfficerWorkspaceProps> = (
     setError(null)
     try {
       const h = await fetchNyayaHealth()
-      setModuleEnabled(Boolean(h.module2_enabled ?? h.module1_enabled))
+      setModuleEnabled(Boolean(h.module2_enabled ?? h.intake_enabled ?? h.module1_enabled))
       const [caseList, partnerList] = await Promise.all([
         fetchMyAssignedNyayaCases(),
         fetchNyayaPartners(true),
@@ -404,7 +404,7 @@ export const NyayaOfficerWorkspacePage: React.FC<NyayaOfficerWorkspaceProps> = (
                           </div>
                           <p className="text-[var(--ls-ink-secondary)]">{rec.justification}</p>
                           <div className="flex flex-wrap gap-2">
-                            {rec.approval_status === 'PENDING_OFFICER_REVIEW' && (
+                            {rec.approval_status === 'PENDING_OFFICER_APPROVAL' && (
                               <>
                                 <Button size="sm" variant="primary" onClick={() => void handleDecideRec(rec.recommendation_id, 'APPROVE')}>
                                   Approve

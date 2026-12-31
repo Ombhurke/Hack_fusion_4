@@ -30,6 +30,7 @@ from app.features.nyaya.pg_store import (
     pg_get_active_assignment,
     pg_get_officer_profile as _pg_get_officer_profile,
     pg_has_active_conflict as _pg_has_active_conflict,
+    pg_list_active_assignments_for_officer as _pg_list_active_assignments_for_officer,
     pg_list_assignment_history as _pg_list_assignment_history,
     pg_list_officer_profiles as _pg_list_officer_profiles,
     pg_list_private_notes as _pg_list_private_notes,
@@ -182,7 +183,7 @@ class NyayaCoordinationUnitService:
                 cached = self._by_idempotency[req.idempotency_key]
                 return cached.model_copy(update={"deduplicated": True})
 
-            case = self._cases._cases_by_id.get(req.protected_case_id)
+            case = self._cases.get_stored_case_by_id(req.protected_case_id)
             if case is None:
                 raise KeyError("Protected case not found.")
 
@@ -194,7 +195,11 @@ class NyayaCoordinationUnitService:
             eligible: list[tuple[tuple[int, int, int, str], NyayaOfficerProfileView]] = []
 
             if req.preferred_officer_user_id is not None:
-                target = self._officers.get(req.preferred_officer_user_id)
+                target = (
+                    self.get_officer_profile(req.preferred_officer_user_id)
+                    if self._use_postgres
+                    else self._officers.get(req.preferred_officer_user_id)
+                )
                 if target is None:
                     rejected.append(
                         {"officer_user_id": str(req.preferred_officer_user_id), "reason": "OFFICER_NOT_FOUND"}
@@ -211,7 +216,12 @@ class NyayaCoordinationUnitService:
                     else:
                         eligible.append(((0, 0, target.active_workload, str(target.officer_user_id)), target))
             else:
-                for off in self._officers.values():
+                officer_iter = (
+                    self.list_officer_profiles()
+                    if self._use_postgres
+                    else list(self._officers.values())
+                )
+                for off in officer_iter:
                     reason = self._evaluate_candidate(
                         off,
                         protected_case_id=req.protected_case_id,
@@ -331,6 +341,15 @@ class NyayaCoordinationUnitService:
             return active is not None and active.officer_user_id == officer_user_id
 
     def list_officer_assigned_cases(self, officer_user_id: uuid.UUID) -> list[dict[str, Any]]:
+        if self._use_postgres:
+            off_row = _pg_get_officer_profile(officer_user_id)
+            if (
+                off_row is None
+                or not off_row["is_active"]
+                or not off_row["can_handle_sensitive_cases"]
+            ):
+                raise PermissionError("Active sensitive-case officer authorization required.")
+            return _pg_list_active_assignments_for_officer(officer_user_id)
         with self._lock:
             off = self._officers.get(officer_user_id)
             if off is None or not off.is_active or not off.can_handle_sensitive_cases:

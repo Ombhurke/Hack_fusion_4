@@ -138,7 +138,7 @@ class NyayaLegalAssistantService:
             if req.idempotency_key and req.idempotency_key in self._by_idempotency:
                 return self._recommendations[self._by_idempotency[req.idempotency_key]]
 
-        case = self._cases._cases_by_id.get(protected_case_id)
+        case = self._cases.get_stored_case_by_id(protected_case_id)
         if case is None:
             raise KeyError("Protected case not found.")
 
@@ -374,10 +374,14 @@ class NyayaLegalAssistantService:
         officer_user_id: uuid.UUID,
         payload: OfficerRecommendationDecisionRequest,
     ) -> OfficerRecommendationDecisionView:
-        with self._lock:
-            rec = self._recommendations.get(recommendation_id)
-            if rec is None:
-                raise KeyError("Recommendation not found.")
+        if self._use_postgres:
+            rec_row = pg_get_recommendation(recommendation_id)
+            rec = NyayaRecommendationView(**rec_row) if rec_row is not None else None
+        else:
+            with self._lock:
+                rec = self._recommendations.get(recommendation_id)
+        if rec is None:
+            raise KeyError("Recommendation not found.")
 
         if not self._coord.is_assigned_authorized_officer(
             protected_case_id=rec.protected_case_id,

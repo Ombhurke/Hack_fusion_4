@@ -92,13 +92,13 @@ export const NyayaAdminPage: React.FC = () => {
         geographic_coverage: [partnerJurisdiction.trim()],
         complaint_types_handled: ['sexual_harassment', 'workplace_harassment'],
         authorized_referral_channels: ['formal_written'],
-        verification_status: 'VERIFIED_SYNTHETIC',
-        is_active: true,
+        verification_status: 'PENDING_REVIEW',
+        is_active: false,
         data_origin: 'SYNTHETIC_DEMO',
       })
       setPartnerCode('')
       setPartnerName('')
-      setNotice('Partner record saved as SYNTHETIC_DEMO (ineligible for live dispatch).')
+      setNotice('Partner saved as PENDING_REVIEW and inactive (requires authorized verification before activation; ineligible for live dispatch).')
       await loadData()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save referral partner.')
@@ -210,7 +210,7 @@ export const NyayaAdminPage: React.FC = () => {
                 className="rounded border border-[var(--ls-border-strong)] bg-white px-2.5 py-1.5 text-sm"
               />
             </div>
-            <Button type="submit" size="sm" variant="primary">Save Synthetic Partner</Button>
+            <Button type="submit" size="sm" variant="primary">Save Partner (Pending Review)</Button>
             <div className="space-y-1 border-t border-[var(--ls-divider)] pt-2">
               {loading ? (
                 <p className="text-xs text-[var(--ls-muted)]">Loading partners…</p>

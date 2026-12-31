@@ -1496,3 +1496,38 @@ def pg_apply_signed_callback_atomic(
                     ),
                 )
     return True
+
+
+def pg_list_active_assignments_for_officer(officer_user_id: uuid.UUID) -> list[dict[str, Any]]:
+    with open_backend_service_transaction() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT a.id, a.protected_case_id, a.case_version,
+                       c.tracking_ref, c.routing_track, c.concern_labels,
+                       c.safety_level, c.urgent_escalation_required,
+                       c.lifecycle_state, c.redacted_summary, c.created_at
+                FROM app.nyaya_case_assignments a
+                JOIN app.nyaya_protected_cases c ON c.id = a.protected_case_id
+                WHERE a.officer_user_id = %s
+                  AND a.assignment_status = 'ACTIVE'
+                ORDER BY c.urgent_escalation_required DESC, c.created_at DESC
+                """,
+                (officer_user_id,),
+            )
+            return [
+                {
+                    "protected_case_id": str(r[1]),
+                    "tracking_ref": r[3],
+                    "routing_track": r[4],
+                    "concern_labels": list(r[5] or []),
+                    "safety_level": r[6],
+                    "urgent_escalation_required": bool(r[7]),
+                    "lifecycle_state": r[8],
+                    "redacted_summary": r[9],
+                    "assignment_id": str(r[0]),
+                    "case_version": int(r[2]),
+                    "created_at": r[10].isoformat(),
+                }
+                for r in cur.fetchall()
+            ]
