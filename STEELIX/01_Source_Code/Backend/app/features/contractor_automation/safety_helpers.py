@@ -99,10 +99,255 @@ def _b64u_decode(text: str) -> bytes:
     return base64.urlsafe_b64decode(text + pad)
 
 
+ActionTokenPurpose = Literal[
+    "contractor_upload",
+    "contractor_portal",
+    "citizen_receipt",
+    "citizen_track",
+    "followup",
+]
+
+_INVISIBLE_TOKEN_CHARS = "\u200b\u200c\u200d\ufeff\u00a0"
+_TRAILING_LINK_PUNCT = ".,;)|]>\"'"
+
+
+def sanitize_action_token(raw_token: str | None) -> str:
+    """Trim whitespace, invisible unicode chars, and trailing linkifier punctuation."""
+    if not raw_token:
+        return ""
+    cleaned = str(raw_token).strip()
+    for ch in _INVISIBLE_TOKEN_CHARS:
+        cleaned = cleaned.replace(ch, "")
+    cleaned = cleaned.strip().rstrip(_TRAILING_LINK_PUNCT)
+    return cleaned
+
+
+@dataclass(frozen=True)
+class BeforeAfterProximityResult:
+    status: Literal[
+        "MATCHED",
+        "OUTSIDE_RANGE",
+        "MISSING_BEFORE_PHOTO",
+        "MISSING_AFTER_PHOTO",
+        "MISSING_BEFORE_GPS",
+        "MISSING_AFTER_GPS",
+        "MISSING_BOTH_GPS",
+    ]
+    distance_meters: float | None
+    max_radius_meters: float
+    flag_for_review: bool
+    before_evidence_id: str | None
+    before_filename: str | None
+    before_latitude: float | None
+    before_longitude: float | None
+    before_source: str | None
+    after_evidence_id: str | None
+    after_filename: str | None
+    after_latitude: float | None
+    after_longitude: float | None
+    after_source: str | None
+    summary: str
+
+
+def evaluate_before_after_proximity(
+    *,
+    before_lat: float | None,
+    before_lon: float | None,
+    before_source: str | None = None,
+    before_evidence_id: str | None = None,
+    before_filename: str | None = None,
+    after_lat: float | None,
+    after_lon: float | None,
+    after_source: str | None = None,
+    after_evidence_id: str | None = None,
+    after_filename: str | None = None,
+    has_before_photo: bool = True,
+    has_after_photo: bool = True,
+    max_radius_meters: float = DEFAULT_GPS_RADIUS_METERS,
+) -> BeforeAfterProximityResult:
+    """Compare BEFORE and AFTER photo coordinates to verify both came from the same range."""
+    radius = float(max_radius_meters)
+    b_ok = before_lat is not None and before_lon is not None
+    a_ok = after_lat is not None and after_lon is not None
+
+    if not has_before_photo:
+        status_val: Any = "MISSING_BEFORE_PHOTO"
+        summary = "Upload a BEFORE photograph to measure distance against the AFTER photograph."
+        return BeforeAfterProximityResult(
+            status=status_val,
+            distance_meters=None,
+            max_radius_meters=radius,
+            flag_for_review=True,
+            before_evidence_id=None,
+            before_filename=None,
+            before_latitude=None,
+            before_longitude=None,
+            before_source=None,
+            after_evidence_id=after_evidence_id,
+            after_filename=after_filename,
+            after_latitude=after_lat,
+            after_longitude=after_lon,
+            after_source=after_source,
+            summary=summary,
+        )
+    if not has_after_photo:
+        status_val = "MISSING_AFTER_PHOTO"
+        summary = "Upload an AFTER photograph to measure distance from the BEFORE photograph."
+        return BeforeAfterProximityResult(
+            status=status_val,
+            distance_meters=None,
+            max_radius_meters=radius,
+            flag_for_review=True,
+            before_evidence_id=before_evidence_id,
+            before_filename=before_filename,
+            before_latitude=before_lat,
+            before_longitude=before_lon,
+            before_source=before_source,
+            after_evidence_id=None,
+            after_filename=None,
+            after_latitude=None,
+            after_longitude=None,
+            after_source=None,
+            summary=summary,
+        )
+    if not b_ok and not a_ok:
+        return BeforeAfterProximityResult(
+            status="MISSING_BOTH_GPS",
+            distance_meters=None,
+            max_radius_meters=radius,
+            flag_for_review=True,
+            before_evidence_id=before_evidence_id,
+            before_filename=before_filename,
+            before_latitude=None,
+            before_longitude=None,
+            before_source=before_source,
+            after_evidence_id=after_evidence_id,
+            after_filename=after_filename,
+            after_latitude=None,
+            after_longitude=None,
+            after_source=after_source,
+            summary="Both BEFORE and AFTER photographs are missing GPS coordinates.",
+        )
+    if not b_ok:
+        return BeforeAfterProximityResult(
+            status="MISSING_BEFORE_GPS",
+            distance_meters=None,
+            max_radius_meters=radius,
+            flag_for_review=True,
+            before_evidence_id=before_evidence_id,
+            before_filename=before_filename,
+            before_latitude=None,
+            before_longitude=None,
+            before_source=before_source,
+            after_evidence_id=after_evidence_id,
+            after_filename=after_filename,
+            after_latitude=after_lat,
+            after_longitude=after_lon,
+            after_source=after_source,
+            summary="BEFORE photograph is missing GPS coordinates; distance cannot be verified.",
+        )
+    if not a_ok:
+        return BeforeAfterProximityResult(
+            status="MISSING_AFTER_GPS",
+            distance_meters=None,
+            max_radius_meters=radius,
+            flag_for_review=True,
+            before_evidence_id=before_evidence_id,
+            before_filename=before_filename,
+            before_latitude=before_lat,
+            before_longitude=before_lon,
+            before_source=before_source,
+            after_evidence_id=after_evidence_id,
+            after_filename=after_filename,
+            after_latitude=None,
+            after_longitude=None,
+            after_source=after_source,
+            summary="AFTER photograph is missing GPS coordinates; distance cannot be verified.",
+        )
+
+    assert before_lat is not None and before_lon is not None
+    assert after_lat is not None and after_lon is not None
+    dist = haversine_distance_meters(
+        float(before_lat),
+        float(before_lon),
+        float(after_lat),
+        float(after_lon),
+    )
+    matched = dist <= radius
+    summary = (
+        f"BEFORE and AFTER photos were taken {dist:.1f} m apart (within {radius:.0f} m range)."
+        if matched
+        else f"BEFORE and AFTER photos were taken {dist:.1f} m apart (exceeds {radius:.0f} m range)."
+    )
+    return BeforeAfterProximityResult(
+        status="MATCHED" if matched else "OUTSIDE_RANGE",
+        distance_meters=dist,
+        max_radius_meters=radius,
+        flag_for_review=not matched,
+        before_evidence_id=before_evidence_id,
+        before_filename=before_filename,
+        before_latitude=round(float(before_lat), 6),
+        before_longitude=round(float(before_lon), 6),
+        before_source=before_source,
+        after_evidence_id=after_evidence_id,
+        after_filename=after_filename,
+        after_latitude=round(float(after_lat), 6),
+        after_longitude=round(float(after_lon), 6),
+        after_source=after_source,
+        summary=summary,
+    )
+
+
+def select_latest_before_after_comparison(
+    evidence_items: list[Any],
+    *,
+    max_radius_meters: float = DEFAULT_GPS_RADIUS_METERS,
+) -> BeforeAfterProximityResult | None:
+    """Build pairwise comparison from latest non-rejected BEFORE and AFTER evidence items."""
+    if not evidence_items:
+        return None
+    active = [
+        ev
+        for ev in evidence_items
+        if str(getattr(ev, "verification_status", "") or "").upper() != "REJECTED"
+    ]
+    if not active:
+        return None
+    # Sort newest first if submitted_at is present.
+    active_sorted = sorted(
+        active,
+        key=lambda ev: getattr(ev, "submitted_at", None) or datetime.min.replace(tzinfo=UTC),
+        reverse=True,
+    )
+    latest_before = next(
+        (ev for ev in active_sorted if str(getattr(ev, "evidence_role", "AFTER")).upper() == "BEFORE"),
+        None,
+    )
+    latest_after = next(
+        (ev for ev in active_sorted if str(getattr(ev, "evidence_role", "AFTER")).upper() == "AFTER"),
+        None,
+    )
+    return evaluate_before_after_proximity(
+        before_lat=getattr(latest_before, "gps_latitude", None) if latest_before else None,
+        before_lon=getattr(latest_before, "gps_longitude", None) if latest_before else None,
+        before_source=getattr(latest_before, "gps_source", None) if latest_before else None,
+        before_evidence_id=str(getattr(latest_before, "id", "")) if latest_before else None,
+        before_filename=getattr(latest_before, "original_filename", None) if latest_before else None,
+        after_lat=getattr(latest_after, "gps_latitude", None) if latest_after else None,
+        after_lon=getattr(latest_after, "gps_longitude", None) if latest_after else None,
+        after_source=getattr(latest_after, "gps_source", None) if latest_after else None,
+        after_evidence_id=str(getattr(latest_after, "id", "")) if latest_after else None,
+        after_filename=getattr(latest_after, "original_filename", None) if latest_after else None,
+        has_before_photo=latest_before is not None,
+        has_after_photo=latest_after is not None,
+        max_radius_meters=max_radius_meters,
+    )
+
+
 def build_signed_action_token(
     *,
     secret: str,
-    purpose: Literal["contractor_upload", "citizen_receipt"],
+    purpose: ActionTokenPurpose,
     target_id: str,
     epoch: int = 1,
     ttl_seconds: int = 86_400 * 3,
@@ -122,15 +367,16 @@ def verify_signed_action_token(
     *,
     secret: str,
     token: str,
-    expected_purpose: Literal["contractor_upload", "citizen_receipt"],
+    expected_purpose: ActionTokenPurpose,
     expected_target_id: str,
     expected_epoch: int | None = None,
     now_ts: int | None = None,
 ) -> tuple[bool, str]:
     """Verify signature, expiry, purpose, target ID and epoch using constant-time compare."""
-    if not secret or not token or "." not in token:
+    cleaned_token = sanitize_action_token(token)
+    if not secret or not cleaned_token or "." not in cleaned_token:
         return False, "INVALID_TOKEN_FORMAT"
-    body, _, sig = token.strip().partition(".")
+    body, _, sig = cleaned_token.partition(".")
     if not body or not sig:
         return False, "INVALID_TOKEN_FORMAT"
     expected_sig = _b64u_encode(hmac.digest(secret.encode("utf-8"), body.encode("ascii"), "sha256"))
@@ -144,7 +390,13 @@ def verify_signed_action_token(
         return False, "CORRUPTED_TOKEN"
     if payload.get("p") != expected_purpose:
         return False, "TOKEN_PURPOSE_MISMATCH"
-    if str(payload.get("t") or "") != str(expected_target_id):
+    token_target = str(payload.get("t") or "")
+    expected_target = str(expected_target_id)
+    if expected_purpose in {"contractor_portal", "contractor_upload"}:
+        target_matches = token_target.lower() == expected_target.lower()
+    else:
+        target_matches = token_target == expected_target
+    if not target_matches:
         return False, "TOKEN_TARGET_MISMATCH"
     if expected_epoch is not None and int(payload.get("e") or 0) != int(expected_epoch):
         return False, "TOKEN_STALE_EPOCH"

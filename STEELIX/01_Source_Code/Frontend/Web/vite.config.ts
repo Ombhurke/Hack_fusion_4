@@ -8,6 +8,12 @@ export default defineConfig({
   server: {
     host: '127.0.0.1',
     port: 5173,
+    proxy: {
+      '/api': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: false,
+      },
+    },
     // Only the test run may read the extension folder, never the dev server.
     ...(process.env.VITEST ? { fs: { allow: ['.', '../extension'] } } : {}),
   },

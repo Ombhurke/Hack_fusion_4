@@ -23,6 +23,7 @@ from app.features.audit.service import (
     staff_actor_kind,
 )
 from app.features.contractor_automation.schemas import (
+    BeforeAfterLocationComparison,
     ContractorAssignmentItem,
     ContractorCommunicationLogItem,
     ContractorCompletionEvidenceItem,
@@ -498,7 +499,10 @@ def _hydrate_assignments(
 
     ev_by_a: dict[uuid.UUID, list[ContractorCompletionEvidenceItem]] = {}
     coords_cache: dict[uuid.UUID, tuple[float | None, float | None, bool]] = {}
-    from app.features.contractor_automation.safety_helpers import evaluate_gps_proximity
+    from app.features.contractor_automation.safety_helpers import (
+        evaluate_gps_proximity,
+        select_latest_before_after_comparison,
+    )
 
     max_dist = float(getattr(settings, "evidence_max_gps_distance_meters", 150.0)) if settings is not None else 150.0
     for er in conn.execute(
@@ -547,8 +551,16 @@ def _hydrate_assignments(
             )
         )
 
+    from dataclasses import asdict
+
     items: list[ContractorAssignmentItem] = []
     for r in raw_rows:
+        assignment_evidence = ev_by_a.get(r[0], [])
+        raw_comp = select_latest_before_after_comparison(
+            assignment_evidence,
+            max_radius_meters=max_dist,
+        )
+        comp_dto = BeforeAfterLocationComparison(**asdict(raw_comp)) if raw_comp is not None else None
         items.append(
             ContractorAssignmentItem(
                 id=r[0],
@@ -582,7 +594,8 @@ def _hydrate_assignments(
                 phone_fallback_next_at=r[28],
                 phone_fallback_last_status=r[29],
                 communications=comms_by_a.get(r[0], []),
-                evidence=ev_by_a.get(r[0], []),
+                evidence=assignment_evidence,
+                before_after_comparison=comp_dto,
                 created_at=r[30],
                 updated_at=r[31],
             )
@@ -1764,9 +1777,12 @@ def get_contractor_portal_assignment(
             """,
             (assignment_id,),
         ).fetchall()
+    from dataclasses import asdict
+
     from app.features.contractor_automation.safety_helpers import (
         build_google_maps_url,
         evaluate_gps_proximity,
+        select_latest_before_after_comparison,
     )
 
     max_dist = float(getattr(settings, "evidence_max_gps_distance_meters", 150.0))
@@ -1802,6 +1818,8 @@ def get_contractor_portal_assignment(
                 submitted_at=e[14],
             )
         )
+    raw_comp = select_latest_before_after_comparison(ev_items, max_radius_meters=max_dist)
+    comp_dto = BeforeAfterLocationComparison(**asdict(raw_comp)) if raw_comp is not None else None
     return ContractorPortalAssignmentView(
         assignment_id=row[0],
         tracking_ref=str(row[2]),
@@ -1824,6 +1842,7 @@ def get_contractor_portal_assignment(
         confirmation_decision_note=row[15],
         confirmed_at=row[16],
         evidence=ev_items,
+        before_after_comparison=comp_dto,
     )
 
 
@@ -2324,7 +2343,10 @@ def upload_completion_evidence(
     with open_backend_service_transaction(settings, actor_user_id=actor_uid) as conn:
         # PostGIS-safe canonical grievance coordinates lookup for 150m GPS verification (advisory flag!).
         case_lat, case_lon, _ = _lookup_grievance_coords(conn, g_id)
-        from app.features.contractor_automation.safety_helpers import evaluate_gps_proximity
+        from app.features.contractor_automation.safety_helpers import (
+        evaluate_gps_proximity,
+        select_latest_before_after_comparison,
+    )
 
         prox = evaluate_gps_proximity(
             photo_lat=exif_lat,
@@ -2560,7 +2582,10 @@ def verify_completion_evidence(
             )
 
         case_lat, case_lon, _ = _lookup_grievance_coords(conn, g_id)
-        from app.features.contractor_automation.safety_helpers import evaluate_gps_proximity
+        from app.features.contractor_automation.safety_helpers import (
+        evaluate_gps_proximity,
+        select_latest_before_after_comparison,
+    )
 
         prox = evaluate_gps_proximity(
             photo_lat=gps_lat,
@@ -3589,22 +3614,43 @@ def _verify_contractor_assignment_token(
     candidate_token: str,
 ) -> bool:
     """Verify legacy SHA-256 confirmation token OR HMAC-signed contractor portal token."""
-    raw = (candidate_token or "").strip()
+    from app.features.contractor_automation.safety_helpers import (
+        sanitize_action_token,
+        verify_signed_action_token,
+    )
+
+    raw = sanitize_action_token(candidate_token)
     if not raw:
+        logger.info(
+            "contractor_token_rejected assignment=%s reason=EMPTY_TOKEN",
+            assignment_id,
+        )
         return False
     if secrets.compare_digest(str(stored_hash), _hash_token(raw)):
         return True
     try:
-        from app.features.contractor_automation.safety_helpers import verify_signed_action_token
-
-        ok, _err = verify_signed_action_token(
+        ok, err_code = verify_signed_action_token(
             secret=_receipt_signing_secret(settings),
             token=raw,
             expected_purpose="contractor_portal",
             expected_target_id=str(assignment_id),
         )
+        if not ok:
+            logger.warning(
+                "contractor_token_rejected assignment=%s reason=%s token_len=%d",
+                assignment_id,
+                err_code,
+                len(raw),
+            )
         return bool(ok)
+    except HTTPException:
+        raise
     except Exception:
+        logger.warning(
+            "contractor_token_rejected assignment=%s reason=VERIFY_EXCEPTION",
+            assignment_id,
+            exc_info=True,
+        )
         return False
 
 

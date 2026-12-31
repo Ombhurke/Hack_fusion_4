@@ -231,13 +231,17 @@ describe('Group 3 Contractor Assignment & Multi-Channel UI', () => {
       expect(screen.getByText('LS-2026-P9')).toBeInTheDocument()
     })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Accept Assignment' }))
+    fireEvent.click(screen.getByRole('button', { name: /Accept assignment/i }))
     await waitFor(() => {
-      expect(respSpy).toHaveBeenCalledWith('a-1', {
-        decision: 'ACCEPT',
-        note: '',
-        token: 'tok123456',
-      })
+      expect(respSpy).toHaveBeenCalledWith(
+        'a-1',
+        {
+          decision: 'ACCEPT',
+          note: '',
+          token: 'tok123456',
+        },
+        { sandbox: false },
+      )
     })
   })
 
@@ -470,9 +474,10 @@ describe('Group 3 Contractor Assignment & Multi-Channel UI', () => {
       expect(screen.getByText('before-site.jpg')).toBeInTheDocument()
       expect(screen.getByText('after-site.jpg')).toBeInTheDocument()
     })
-    expect(screen.getByText(/GPS OK \(45m \/ 150m\)/i)).toBeInTheDocument()
-    expect(screen.getByText(/Outside 150m \(410m \/ 150m\)/i)).toBeInTheDocument()
+    expect(screen.getByText(/Within site range \(45\.0 m \/ 150 m\)/i)).toBeInTheDocument()
+    expect(screen.getByText(/Outside 150 m \(410\.0 m \/ 150 m\)/i)).toBeInTheDocument()
     expect(screen.getByText(/Location check flagged/i)).toBeInTheDocument()
+    expect(screen.getByText(/19\.100000, 77\.300000/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Approve BEFORE' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Approve & Resolve' })).toBeInTheDocument()
 
@@ -486,6 +491,58 @@ describe('Group 3 Contractor Assignment & Multi-Channel UI', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Approve BEFORE' }))
     await waitFor(() => {
       expect(screen.getByText(/Grievance stays open until the AFTER photo is approved/i)).toBeInTheDocument()
+    })
+  })
+
+  it('displays exact coordinates and before-after distance on contractor portal and sanitizes mobile tokens', async () => {
+    window.history.pushState({}, '', '/contractor/respond?assignment=a-ba&token=tok123456.,)')
+    const fetchSpy = vi.spyOn(contractorApi, 'fetchContractorPortalAssignment').mockResolvedValue({
+      assignment_id: 'a-ba',
+      tracking_ref: 'LS-TEST-OFFLINE',
+      grievance_title: 'Test road repair',
+      grievance_summary: 'Checking coordinates',
+      location_label: 'Nanded Test Site',
+      case_latitude: 19.166321,
+      case_longitude: 77.310412,
+      max_gps_distance_meters: 150,
+      department_name: 'Works',
+      contractor_name: 'Tester',
+      assignment_status: 'COMPLETED',
+      work_instructions: 'Compare photos',
+      visit_date: '2026-12-31',
+      visit_window_start: '09:00:00',
+      visit_window_end: '18:00:00',
+      resolution_deadline: new Date().toISOString(),
+      confirmation_deadline: new Date().toISOString(),
+      confirmation_decision_note: null,
+      confirmed_at: null,
+      evidence: [],
+      before_after_comparison: {
+        status: 'MATCHED',
+        distance_meters: 28.4,
+        max_radius_meters: 150,
+        flag_for_review: false,
+        before_evidence_id: 'b-1',
+        before_filename: 'before.jpg',
+        before_latitude: 19.166321,
+        before_longitude: 77.310412,
+        before_source: 'exif',
+        after_evidence_id: 'a-1',
+        after_filename: 'after.jpg',
+        after_latitude: 19.16655,
+        after_longitude: 77.31052,
+        after_source: 'exif',
+        summary: 'BEFORE and AFTER photos were taken 28.4 m apart (within 150 m range).',
+      },
+    })
+
+    render(<ContractorPortalPage />)
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith('a-ba', 'tok123456', { sandbox: false })
+      expect(screen.getByText(/28\.4 m \/ 150 m limit/i)).toBeInTheDocument()
+      expect(screen.getAllByText(/19\.166321, 77\.310412/i).length).toBeGreaterThanOrEqual(1)
+      expect(screen.getByText(/19\.166550, 77\.310520/i)).toBeInTheDocument()
+      expect(screen.getByText(/Same location range/i)).toBeInTheDocument()
     })
   })
 })

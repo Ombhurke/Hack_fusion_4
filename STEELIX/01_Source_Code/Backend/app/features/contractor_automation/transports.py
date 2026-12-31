@@ -117,12 +117,12 @@ def extract_exif_metadata_from_image_bytes(
                 exif_ifd = exif.get_ifd(ExifTags.IFD.Exif)
                 for tag_id in (36867, 36868):
                     if exif_ifd and exif_ifd.get(tag_id):
-                        raw_ts = str(exif_ifd.get(tag_id)).strip()
+                        raw_ts = str(exif_ifd.get(tag_id)).strip(" \x00")
                         break
             except Exception:
                 pass
             if not raw_ts and exif.get(306):
-                raw_ts = str(exif.get(306)).strip()
+                raw_ts = str(exif.get(306)).strip(" \x00")
             ts_iso: str | None = None
             if raw_ts:
                 from datetime import datetime as _dt
@@ -138,20 +138,64 @@ def extract_exif_metadata_from_image_bytes(
             if not gps_ifd:
                 return None, None, "unavailable", ts_iso, "GPS_MISSING"
 
+            def _rational_to_float(item: Any) -> float | None:
+                if isinstance(item, tuple) and len(item) == 2:
+                    num, den = float(item[0]), float(item[1])
+                    if den == 0.0:
+                        return None
+                    return num / den
+                return float(item)
+
             def _to_deg(val: Any) -> float | None:
                 try:
-                    d, m, s = float(val[0]), float(val[1]), float(val[2])
+                    if val is None or len(val) < 3:
+                        return None
+                    d = _rational_to_float(val[0])
+                    m = _rational_to_float(val[1])
+                    s = _rational_to_float(val[2])
+                    if d is None or m is None or s is None:
+                        return None
                     return d + (m / 60.0) + (s / 3600.0)
-                except TypeError, ValueError, ZeroDivisionError, IndexError:
+                except (TypeError, ValueError, ZeroDivisionError, IndexError):
                     return None
 
+            def _norm_ref(raw_ref: Any, default_ref: str) -> str:
+                if isinstance(raw_ref, bytes):
+                    raw_ref = raw_ref.decode("ascii", errors="ignore")
+                cleaned = str(raw_ref or default_ref).strip(" \x00").upper()
+                return cleaned[:1] if cleaned else default_ref
+
+            # Fallback to GPSDateStamp + GPSTimeStamp if camera EXIF omitted DateTimeOriginal
+            if not ts_iso and gps_ifd.get(29):
+                gps_date = str(gps_ifd.get(29)).strip(" \x00")
+                gps_time = gps_ifd.get(7)
+                if len(gps_date) >= 10:
+                    try:
+                        from datetime import datetime as _dt
+
+                        hh, mm, ss = 0, 0, 0
+                        if gps_time and len(gps_time) >= 3:
+                            h_val = _rational_to_float(gps_time[0])
+                            m_val = _rational_to_float(gps_time[1])
+                            s_val = _rational_to_float(gps_time[2])
+                            if h_val is not None and m_val is not None and s_val is not None:
+                                hh, mm, ss = int(h_val), int(m_val), int(s_val)
+                        ts_iso = _dt.strptime(
+                            f"{gps_date[:10]} {hh:02d}:{mm:02d}:{ss:02d}",
+                            "%Y:%m:%d %H:%M:%S",
+                        ).isoformat()
+                    except (TypeError, ValueError, ZeroDivisionError):
+                        pass
+
             lat_vals = gps_ifd.get(2)
-            lat_ref = str(gps_ifd.get(1) or "N").upper()
+            lat_ref = _norm_ref(gps_ifd.get(1), "N")
             lon_vals = gps_ifd.get(4)
-            lon_ref = str(gps_ifd.get(3) or "E").upper()
+            lon_ref = _norm_ref(gps_ifd.get(3), "E")
             lat = _to_deg(lat_vals)
             lon = _to_deg(lon_vals)
             if lat is None or lon is None:
+                return None, None, "unavailable", ts_iso, "GPS_INVALID"
+            if lat_ref not in {"N", "S"} or lon_ref not in {"E", "W"}:
                 return None, None, "unavailable", ts_iso, "GPS_INVALID"
             if lat_ref == "S":
                 lat = -abs(lat)
@@ -159,6 +203,8 @@ def extract_exif_metadata_from_image_bytes(
                 lon = -abs(lon)
             if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
                 return None, None, "unavailable", ts_iso, "GPS_OUT_OF_RANGE"
+            if abs(lat) < 1e-6 and abs(lon) < 1e-6:
+                return None, None, "unavailable", ts_iso, "GPS_INVALID_ZERO"
             integrity = "VALID" if ts_iso else "TIMESTAMP_MISSING"
             return round(lat, 6), round(lon, 6), "exif", ts_iso, integrity
     except Exception:
