@@ -501,7 +501,11 @@ export function App() {
       return <AdminExecutionExplorerPage key="admin-exec-list" />
     }
     if (pathname === '/admin/nyaya' || pathname.startsWith('/admin/nyaya/')) {
-      return <NyayaAdminPage key="admin-nyaya" />
+      return (
+        <AdminStaffRouteGuard>
+          <NyayaAdminPage key="admin-nyaya" />
+        </AdminStaffRouteGuard>
+      )
     }
     if (pathname.startsWith('/admin/operations')) {
       return (
