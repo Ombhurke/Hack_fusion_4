@@ -577,7 +577,7 @@ export const OfficerReviewDecisionBar: React.FC<OfficerReviewDecisionBarProps> =
                   onClick={() => toggleDrawer('accept')}
                   className="inline-flex min-h-10 items-center rounded-lg bg-[var(--ls-brand)] px-4 py-2 text-sm font-semibold text-[var(--ls-on-brand)] transition-colors hover:bg-[var(--ls-brand-hover)]"
                 >
-                  {canonicalStatus === 'ASSIGNED' ? 'Start Processing' : 'Accept for Processing'}
+                  Accept for Processing
                 </button>
               ) : isAlreadyAccepted ? (
                 <span className="inline-flex min-h-10 items-center rounded-lg border border-[var(--ls-state-success-border)] bg-[var(--ls-state-success-bg)] px-3.5 py-2 text-sm font-medium text-[var(--ls-state-success-fg)]">

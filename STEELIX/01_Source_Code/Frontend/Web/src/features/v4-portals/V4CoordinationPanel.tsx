@@ -88,7 +88,7 @@ export function V4CoordinationPanel({
   const loading = loadedKey !== currentKey
 
   const [selectedContactDbId, setSelectedContactDbId] = useState<string>('')
-  const [selectedChannel, setSelectedChannel] = useState<'email' | 'whatsapp' | 'both' | null>(null)
+  const [selectedChannel] = useState<'email' | 'whatsapp' | 'both' | null>(null)
   const [waMessageNote, setWaMessageNote] = useState('')
   const [waPreviewTouched, setWaPreviewTouched] = useState(false)
   const [editingOutboundId, setEditingOutboundId] = useState<string | null>(null)
